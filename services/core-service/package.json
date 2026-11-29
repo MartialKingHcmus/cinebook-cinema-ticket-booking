@@ -1,0 +1,40 @@
+{
+  "name": "@cinebook/core-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "build": "node --check src/app.js && node --check src/server.js",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "migrate:latest": "knex migrate:latest --knexfile knexfile.js",
+    "seed:run": "knex seed:run --knexfile knexfile.js",
+    "openapi:generate": "node scripts/generate-openapi.js",
+    "openapi:check": "npm run openapi:generate && redocly lint .generated/openapi.json"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^8.0.0",
+    "@cinebook/contracts": "*",
+    "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.0",
+    "compression": "^1.8.0",
+    "cors": "^2.8.0",
+    "express": "^5.0.0",
+    "express-rate-limit": "^8.0.0",
+    "helmet": "^8.0.0",
+    "jose": "^6.0.0",
+    "knex": "^3.0.0",
+    "pg": "^8.0.0",
+    "pino": "^10.0.0",
+    "pino-http": "^11.0.0",
+    "swagger-ui-express": "^5.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@redocly/cli": "^2.0.0",
+    "@vitest/coverage-v8": "^4.0.0",
+    "supertest": "^7.0.0",
+    "vitest": "^4.0.0"
+  }
+}

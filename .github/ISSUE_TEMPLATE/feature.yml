@@ -1,0 +1,23 @@
+name: Feature Request
+description: Đề xuất tính năng theo owner và contract.
+title: '[TVx][MODULE] '
+body:
+  - type: input
+    id: owner
+    attributes: { label: Owner, placeholder: 'TV1–TV5 và họ tên' }
+    validations: { required: true }
+  - type: input
+    id: source
+    attributes: { label: Yêu cầu nguồn, placeholder: 'docs/00, docs/10, task ID' }
+    validations: { required: true }
+  - type: textarea
+    id: story
+    attributes: { label: User story và phạm vi }
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes: { label: Acceptance criteria và test }
+    validations: { required: true }
+  - type: textarea
+    id: dependencies
+    attributes: { label: Phụ thuộc, contract, migration, UI }

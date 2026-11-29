@@ -1,0 +1,44 @@
+# Bộ tài liệu dự án – Cinebook Cinema Ticket Booking
+
+## Danh sách thành viên
+
+| Mã | Thành viên | Vai trò |
+|---|---|---|
+| TV1 | Võ Minh Khoa | Trưởng nhóm; Core foundation, Auth, User, RBAC, điều phối và hỗ trợ TV4 |
+| TV2 | Bùi Nhật Bảo | Cinema, Room, Seat Layout, Pricing, Combo |
+| TV3 | Lê Hoàng Nam | Movie, Genre, Showtime, Search |
+| TV4 | Trương Lê Vũ Hoàng | Seat Reservation, Booking, Ticket, Check-in |
+| TV5 | Huỳnh Vĩnh An | Payment, Notification, Reports |
+
+Trong các tài liệu kỹ thuật, `TV1`–`TV5` là mã thành viên tương ứng với tên trong bảng trên.
+
+Bộ tài liệu gồm yêu cầu gốc, phân công TV1–TV5, quy tắc chung, đánh giá độ phủ và UI context. Agent/AI đọc thêm [`AGENTS.md`](../AGENTS.md) ở gốc repository. Đọc theo thứ tự sau:
+
+| File | Nội dung |
+|---|---|
+| `00_YEU_CAU_DO_AN_GOC_DAY_DU.md` | Toàn bộ nội dung yêu cầu được chép lại từ 11 ảnh gốc, gồm mục tiêu, yêu cầu, vai trò, luồng nghiệp vụ, công nghệ, bảo mật, kiểm thử, hiệu năng, UI/UX, sản phẩm nộp và tiêu chí đánh giá. |
+| `01_THANH_VIEN_1_ARCHITECTURE_AUTH_USER.md` | Nhiệm vụ TV1: nền tảng Core Service, Authentication, Authorization, User Management. |
+| `02_THANH_VIEN_2_CINEMA_ROOM_SEAT_PRICING.md` | Nhiệm vụ TV2: cụm rạp, rạp, phòng, sơ đồ ghế vật lý, bảng giá, combo. |
+| `03_THANH_VIEN_3_MOVIE_GENRE_SHOWTIME.md` | Nhiệm vụ TV3: phim, thể loại, suất chiếu, tìm kiếm, autocomplete và lọc. |
+| `04_THANH_VIEN_4_BOOKING_SEAT_RESERVATION_TICKET.md` | Nhiệm vụ TV4: trạng thái ghế theo suất, giữ ghế, booking, vé QR, tra cứu, hủy, check-in. |
+| `05_THANH_VIEN_5_PAYMENT_NOTIFICATION_REPORTS.md` | Nhiệm vụ TV5: Payment Service, Notification Service, báo cáo và tích hợp. |
+| `06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md` | Quy tắc chung: ownership, cấu trúc thư mục, API contract, database, security, test, Git/PR/commit, Docker, kế hoạch. |
+| `07_DANH_GIA_PHAN_CONG_VA_DO_PHU_YEU_CAU.md` | Đối chiếu yêu cầu với owner, rủi ro phân công, bằng chứng cần bàn giao và ưu tiên trong 160 giờ. |
+| `08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md` | UI context, design system, state/route/API client, accessibility và quy tắc giao diện cho thành viên/AI. |
+| `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md` | Các quyết định kỹ thuật TV1 đã chốt cho ID, API, scope, booking/payment, UI và CI; kèm đầu ra Giai đoạn 1 còn phải thực hiện. |
+| `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` | Đối chiếu yêu cầu/tiêu chí chấm với owner, minh chứng cần lưu và kiến thức mỗi TV phải giải thích khi bảo vệ. |
+
+## Cách sử dụng
+
+1. Cả nhóm đọc `00_YEU_CAU_DO_AN_GOC_DAY_DU.md` để nắm yêu cầu nguyên gốc.
+2. Cả nhóm đọc quyết định đã chốt trong `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`, quy tắc `06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md` và UI context `08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md` trước khi code; agent đọc `AGENTS.md`.
+3. Mỗi thành viên đọc file nhiệm vụ tương ứng.
+4. Trước khi triển khai các module có phụ thuộc, chốt API contract và dữ liệu trong file chung hoặc `docs/api-contracts/`.
+5. Khi có quyết định kiến trúc mới, cập nhật `docs/adr/` và thông báo toàn nhóm.
+6. Dùng `07_DANH_GIA_PHAN_CONG_VA_DO_PHU_YEU_CAU.md` để kiểm tra owner, việc tích hợp và bằng chứng nộp; tài liệu chỉ phân công, chưa chứng minh đã triển khai.
+7. Mỗi TV dùng `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` để chuẩn bị minh chứng và phần trả lời; cập nhật link PR/test/ảnh/số đo thật khi hoàn thành.
+
+## Phân biệt yêu cầu gốc và đề xuất triển khai
+
+- File `00_...` là nội dung nguồn được chuyển từ ảnh sang Markdown.
+- Các file phân công và quy tắc chung có phần hướng dẫn triển khai. Quyết định nền tại `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md` đã được TV1 chốt; endpoint, DTO, migration và mock cụ thể trong file phân công vẫn là gợi ý cho đến khi provider/consumer duyệt contract. Yêu cầu gốc tại `00_...` giữ nguyên.

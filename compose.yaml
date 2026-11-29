@@ -1,0 +1,180 @@
+name: cinebook
+services:
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001/api/v1}
+    ports:
+      - '${WEB_PORT:-5173}:80'
+    depends_on:
+      core-service:
+        condition: service_healthy
+    networks: [public]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1/]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  core-service:
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile }
+    command:
+      [
+        sh,
+        -c,
+        'npm run migrate:latest -w @cinebook/core-service && npm run start -w @cinebook/core-service',
+      ]
+    environment:
+      NODE_ENV: development
+      CORE_PORT: 3001
+      CORE_DATABASE_URL: postgresql://core:${CORE_DB_PASSWORD}@core-db:5432/core_db
+      WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
+    ports: ['${CORE_PORT:-3001}:3001']
+    depends_on:
+      core-db: { condition: service_healthy }
+    networks: [public, core-private]
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  payment-service:
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile }
+    command:
+      [
+        sh,
+        -c,
+        'npm run migrate:latest -w @cinebook/payment-service && npm run start -w @cinebook/payment-service',
+      ]
+    environment:
+      NODE_ENV: development
+      PAYMENT_PORT: 3002
+      PAYMENT_DATABASE_URL: postgresql://payment:${PAYMENT_DB_PASSWORD}@payment-db:5432/payment_db
+      WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
+    ports: ['${PAYMENT_PORT:-3002}:3002']
+    depends_on:
+      payment-db: { condition: service_healthy }
+    networks: [public, payment-private]
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3002/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  notification-service:
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile }
+    command:
+      [
+        sh,
+        -c,
+        'npm run migrate:latest -w @cinebook/notification-service && npm run start -w @cinebook/notification-service',
+      ]
+    environment:
+      NODE_ENV: development
+      NOTIFICATION_PORT: 3003
+      NOTIFICATION_DATABASE_URL: postgresql://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification_db
+      WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    ports: ['${NOTIFICATION_PORT:-3003}:3003']
+    depends_on:
+      notification-db: { condition: service_healthy }
+    networks: [public, notification-private]
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3003/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  core-db:
+    image: postgres:17-alpine
+    environment:
+      {
+        POSTGRES_USER: core,
+        POSTGRES_PASSWORD: '${CORE_DB_PASSWORD:?Copy .env.example to .env}',
+        POSTGRES_DB: core_db,
+      }
+    ports: ['127.0.0.1:5433:5432']
+    volumes: [core-data:/var/lib/postgresql/data]
+    networks: [core-private]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U core -d core_db']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  payment-db:
+    image: postgres:17-alpine
+    environment:
+      {
+        POSTGRES_USER: payment,
+        POSTGRES_PASSWORD: '${PAYMENT_DB_PASSWORD:?Copy .env.example to .env}',
+        POSTGRES_DB: payment_db,
+      }
+    ports: ['127.0.0.1:5434:5432']
+    volumes: [payment-data:/var/lib/postgresql/data]
+    networks: [payment-private]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U payment -d payment_db']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  notification-db:
+    image: postgres:17-alpine
+    environment:
+      {
+        POSTGRES_USER: notification,
+        POSTGRES_PASSWORD: '${NOTIFICATION_DB_PASSWORD:?Copy .env.example to .env}',
+        POSTGRES_DB: notification_db,
+      }
+    ports: ['127.0.0.1:5435:5432']
+    volumes: [notification-data:/var/lib/postgresql/data]
+    networks: [notification-private]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U notification -d notification_db']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ['127.0.0.1:8025:8025']
+    networks: [notification-private, public]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8025/api/v1/info]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  core-data:
+  payment-data:
+  notification-data:
+
+networks:
+  public:
+  core-private:
+  payment-private:
+  notification-private:

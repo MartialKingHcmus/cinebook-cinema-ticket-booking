@@ -1,0 +1,92 @@
+# Cinebook – Cinema Ticket Booking System
+
+Nền tảng đồ án cho 5 thành viên: một React SPA, ba Express 5 service và ba PostgreSQL 17 database riêng. Repository này hiện là **foundation**. Chức năng nghiệp vụ, ERD, user stories, API contract và mock tích hợp phải được owner viết/review theo [quyết định giai đoạn 1](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md); health API không được xem là đã hoàn thành nghiệp vụ.
+
+## Thành viên và ownership
+
+| TV  | Thành viên                 | Back-end                                                | Front-end                                                  |
+| --- | -------------------------- | ------------------------------------------------------- | ---------------------------------------------------------- |
+| TV1 | Võ Minh Khoa (trưởng nhóm) | Core foundation, Auth, User, RBAC; điều phối/hỗ trợ TV4 | App shell, router root, shared UI/API client, auth/profile |
+| TV2 | Bùi Nhật Bảo               | Cinema, Room, Seat, Pricing, Combo                      | Rạp, ghế vật lý, giá, combo                                |
+| TV3 | Lê Hoàng Nam               | Movie, Genre, Showtime, Search                          | Phim, lịch chiếu                                           |
+| TV4 | Trương Lê Vũ Hoàng         | Seat Reservation, Booking, Ticket, Check-in             | Đặt vé, tra cứu, vé, check-in                              |
+| TV5 | Huỳnh Vĩnh An              | Payment Service, Notification Service, Core Reports     | Kết quả thanh toán, báo cáo                                |
+
+Chi tiết owner và quy tắc file chung ở [docs/06](docs/06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md). Mỗi feature giữ public entry riêng; TV1 ghép vào root route/Core bootstrap sau review. Không import sâu vào module khác hoặc tự sửa migration đã merge.
+
+Các giá trị màu/font hiện trong `apps/web/src/styles/index.css` là token khởi đầu để thống nhất skeleton; TV1 và nhóm cần review, chốt ở PR token/style đầu tiên theo docs/08 trước khi mở rộng UI.
+
+## Cấu trúc
+
+```text
+apps/web/                 React 19, Vite, React Router Data Router, TanStack Query, Tailwind 4
+services/core-service/    Express, Knex, OpenAPI, Core DB
+services/payment-service/ Express, Knex, OpenAPI, Payment DB
+services/notification-service/ Express, Knex, OpenAPI, Notification DB
+packages/contracts/       Zod schemas dùng chung đã được duyệt
+infra/docker/             Dockerfiles và nginx SPA fallback
+compose.yaml              Web, ba service, ba DB, Mailpit
+docs/                     Yêu cầu, quyết định, phân công, backlog và minh chứng
+docs-site/index.html      Bản HTML offline sinh tự động từ mọi docs/**/*.md
+scripts/build-docs.mjs    Markdown → HTML
+.github/workflows/        CI và GitHub Pages
+```
+
+## Bắt đầu trong 5 phút
+
+Yêu cầu Node.js **22+**, npm và Docker Compose. Trên Windows PowerShell có thể cần `npm.cmd` nếu execution policy chặn `npm.ps1`.
+
+```bash
+git clone <repository-url>
+cd <repository-directory>
+npm ci
+cp .env.example .env
+docker compose up --build -d
+docker compose ps
+```
+
+Windows PowerShell: `Copy-Item .env.example .env`. File `.env.example` chỉ chứa mật khẩu **dev local**; đổi toàn bộ credential trước khi dùng môi trường chia sẻ. `.env` không commit. Trong Compose, DB chỉ bind vào `127.0.0.1`; mỗi service chỉ truy cập DB riêng qua private network. Cổng mặc định: web `5173`, Core `3001`, Payment `3002`, Notification `3003`, Mailpit UI `8025`, DB local `5433–5435`.
+
+Kiểm tra: `http://localhost:5173`, tài liệu `http://localhost:5173/docs/index.html`, Swagger UI từng service tại `http://localhost:3001/docs`, `:3002/docs`, `:3003/docs`; OpenAPI JSON ở `/openapi.json`. `GET /health` báo process còn sống; `GET /ready` chỉ trả 200 khi DB truy cập được. Xem log: `docker compose logs -f core-service payment-service notification-service`. Dừng: `docker compose down` (giữ volume). Chỉ dùng `docker compose down -v` khi chủ động reset toàn bộ DB local.
+
+Compose tự chạy migration khi service khởi động. Hiện chỉ có thư mục migration/seed, chưa có bảng/seed nghiệp vụ. Sau khi owner thêm seed, chạy `docker compose exec core-service npm run seed:run -w @cinebook/core-service` và lệnh tương tự cho hai service còn lại. [Quy tắc database](docs/database/README.md) ghi chi tiết về migration, transaction và reset.
+
+## Chạy ứng dụng ngoài Compose
+
+Khởi động riêng ba DB bằng `docker compose up -d core-db payment-db notification-db mailpit`, nạp `.env` vào shell hoặc dùng Node 22 `--env-file=.env` cho service. Trong các terminal riêng:
+
+```bash
+npm run dev:web
+npm run dev:core
+npm run dev:payment
+npm run dev:notification
+```
+
+`npm run dev:*` không tự nạp `.env`; cần export biến môi trường từ `.env` trước. Các `*_DATABASE_URL` trong `.env.example` trỏ cổng DB local, còn Compose tự thay bằng hostname container. Front-end chỉ nhận biến public `VITE_API_BASE_URL`; không đưa secret vào `VITE_*`.
+
+## Lệnh kiểm tra
+
+```bash
+npm run lint
+npm run format:check
+npm run test
+npm run test:coverage
+npm run build
+npm run openapi:check
+npm run docs:build
+npm run docs:check
+```
+
+OpenAPI 3.1 sinh từ Zod trong từng service; schema nghiệp vụ phải do provider viết và consumer review. CI gồm unit/API test, coverage report, build, OpenAPI lint, npm audit và Compose smoke. Gate Core coverage tối thiểu 60% theo quyết định tạm thời trong docs/09; cần hỏi giảng viên cách diễn giải path `services/api` của đề. Kết quả E2E 5 luồng, component test theo đề và cloud deployment là công việc các giai đoạn sau; không được báo là đã hoàn thành từ skeleton này.
+
+## Cách làm việc
+
+Đọc [bộ docs](docs/README.md), [AGENTS.md](AGENTS.md), [quy tắc nhóm](docs/06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md), [UI context](docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md), [backlog](docs/implementation-backlog.md) và file phân công của mình. Branch từ `develop`: `feat/tv4-seat-hold`, `fix/tv3-showtime-filter`, `docs/team-api-contract`. Commit `feat(booking): add seat hold endpoint`. PR `[TV4][BOOKING] Add seat hold`; tối thiểu một reviewer khác tác giả, TV1 và owner liên quan review file chung; không merge khi CI đỏ. Xem [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Website tài liệu và ADR
+
+`npm run docs:build` quét đệ quy mọi Markdown trong `docs/`, giữ nội dung đầy đủ và tạo `docs-site/index.html` có thể mở trực tiếp bằng trình duyệt. Push tài liệu lên `main` sẽ kích hoạt workflow Pages sau khi chủ repository bật **Settings → Pages → Build and deployment → GitHub Actions**. Workflow dùng URL Pages do GitHub cấp, không hardcode username/repository. Các quyết định mới dùng [ADR template](docs/adr/0000-template.md); quyết định đã chốt ở docs/09 không được chọn lại bằng ADR mới.
+
+## Việc còn phải chốt trước khi code tích hợp
+
+User stories/use cases, ERD/owner bảng, sơ đồ SOA, contract+mock JSON success/error, transition table TV4/TV5 và credential theo endpoint cần được viết/review như [docs/09](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md). Một cặp module chỉ tích hợp song song sau khi provider và consumer duyệt contract. Mỗi thành viên giữ minh chứng và kiến thức trả lời ở [docs/10](docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md).

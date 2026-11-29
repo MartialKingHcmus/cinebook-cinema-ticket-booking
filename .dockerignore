@@ -1,0 +1,7 @@
+.git
+.env
+.npm-cache
+node_modules
+**/dist
+**/coverage
+**/.generated

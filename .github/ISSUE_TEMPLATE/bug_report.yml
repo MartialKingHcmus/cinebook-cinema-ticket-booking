@@ -1,0 +1,22 @@
+name: Bug Report
+description: Báo lỗi có bước tái hiện và bằng chứng.
+title: '[BUG][MODULE] '
+body:
+  - type: input
+    id: owner
+    attributes: { label: Module/owner }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Bước tái hiện, môi trường và dữ liệu mẫu }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Kết quả mong đợi và kết quả thực tế }
+    validations: { required: true }
+  - type: textarea
+    id: evidence
+    attributes: { label: Log đã che dữ liệu nhạy cảm, ảnh/video, test thất bại }
+  - type: input
+    id: source
+    attributes: { label: Contract hoặc yêu cầu liên quan }

@@ -1,0 +1,50 @@
+import {
+  healthResponseSchema,
+  readyResponseSchema,
+  errorResponseSchema,
+} from '@cinebook/contracts';
+import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+
+export function createOpenApi() {
+  const registry = new OpenAPIRegistry();
+  const health = registry.register('HealthResponse', healthResponseSchema);
+  const ready = registry.register('ReadyResponse', readyResponseSchema);
+  const error = registry.register('ErrorResponse', errorResponseSchema);
+  registry.registerPath({
+    method: 'get',
+    path: '/health',
+    operationId: 'getHealth',
+    security: [],
+    summary: 'Process health',
+    responses: {
+      200: { description: 'Process is alive', content: { 'application/json': { schema: health } } },
+      429: { description: 'Rate limit', content: { 'application/json': { schema: error } } },
+    },
+  });
+  registry.registerPath({
+    method: 'get',
+    path: '/ready',
+    operationId: 'getReady',
+    security: [],
+    summary: 'Database readiness',
+    responses: {
+      200: {
+        description: 'Database is reachable',
+        content: { 'application/json': { schema: ready } },
+      },
+      503: {
+        description: 'Database unavailable',
+        content: { 'application/json': { schema: error } },
+      },
+      429: { description: 'Rate limit', content: { 'application/json': { schema: error } } },
+    },
+  });
+  return new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: {
+      title: 'Cinebook Core Service',
+      version: '0.1.0',
+    },
+    servers: [{ url: '/' }],
+  });
+}

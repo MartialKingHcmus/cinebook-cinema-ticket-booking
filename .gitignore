@@ -1,0 +1,16 @@
+node_modules/
+.npm-cache/
+dist/
+apps/web/public/docs/
+coverage/
+.generated/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.idea/
+.vscode/
+secrets/
+playwright-report/
+test-results/

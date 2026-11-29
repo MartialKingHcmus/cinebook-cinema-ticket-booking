@@ -1,0 +1,20 @@
+name: Architecture Decision
+description: Thảo luận thay đổi quyết định qua ADR.
+title: '[ADR] '
+body:
+  - type: input
+    id: owner
+    attributes: { label: Owner và các consumer liên quan }
+    validations: { required: true }
+  - type: textarea
+    id: context
+    attributes: { label: Context và vấn đề }
+    validations: { required: true }
+  - type: textarea
+    id: options
+    attributes: { label: Các phương án và tác động }
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes: { label: Đề xuất, nguồn tài liệu, trạng thái Pending }
+    validations: { required: true }
