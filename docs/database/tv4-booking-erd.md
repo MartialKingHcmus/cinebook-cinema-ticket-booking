@@ -59,17 +59,18 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 
 **`seat_holds`**
 
-| Cột                | Kiểu dữ liệu       | Ràng buộc / Mặc định                    | Mô tả                                                    |
-| ------------------ | ------------------ | --------------------------------------- | -------------------------------------------------------- |
-| `id`               | `uuid`             | `PK, DEFAULT gen_random_uuid()`         | Khóa chính; kèm `UNIQUE (id, showtime_id)`               |
-| `showtime_id`      | `uuid`             | `NOT NULL, FK → showtimes(id) RESTRICT` | Suất chiếu                                               |
-| `actor_type`       | `hold_actor_type`  | `NOT NULL`                              | `CUSTOMER` hoặc `GUEST`                                  |
-| `user_id`          | `uuid`             | `NULL, FK → users(id) RESTRICT`         | `NOT NULL` nếu `CUSTOMER`, `NULL` nếu `GUEST`            |
-| `hold_key_version` | `smallint`         | `NOT NULL, DEFAULT 1`                   | Version của `HOLD_SECRET` dùng dẫn xuất `holdToken` HMAC |
-| `status`           | `seat_hold_status` | `NOT NULL, DEFAULT 'ACTIVE'`            | `ACTIVE`, `CONVERTED`, `RELEASED`, `EXPIRED`             |
-| `expires_at`       | `timestamptz`      | `NOT NULL`                              | `clock_timestamp() + INTERVAL '7 minutes'`               |
-| `created_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm tạo                                            |
-| `updated_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm cập nhật                                       |
+| Cột                | Kiểu dữ liệu       | Ràng buộc / Mặc định                    | Mô tả                                                          |
+| ------------------ | ------------------ | --------------------------------------- | -------------------------------------------------------------- |
+| `id`               | `uuid`             | `PK, DEFAULT gen_random_uuid()`         | Khóa chính; kèm `UNIQUE (id, showtime_id)`                     |
+| `showtime_id`      | `uuid`             | `NOT NULL, FK → showtimes(id) RESTRICT` | Suất chiếu                                                     |
+| `actor_type`       | `hold_actor_type`  | `NOT NULL`                              | `CUSTOMER` hoặc `GUEST`                                        |
+| `user_id`          | `uuid`             | `NULL, FK → users(id) RESTRICT`         | `NOT NULL` nếu `CUSTOMER`, `NULL` nếu `GUEST`                  |
+| `client_ip_hash`   | `varchar(64)`      | `NULL`                                  | Hash SHA-256 + server pepper của IP Guest (giới hạn 3 hold/IP) |
+| `hold_key_version` | `smallint`         | `NOT NULL, DEFAULT 1`                   | Version của `HOLD_SECRET` dùng dẫn xuất `holdToken` HMAC       |
+| `status`           | `seat_hold_status` | `NOT NULL, DEFAULT 'ACTIVE'`            | `ACTIVE`, `CONVERTED`, `RELEASED`, `EXPIRED`                   |
+| `expires_at`       | `timestamptz`      | `NOT NULL`                              | `clock_timestamp() + INTERVAL '7 minutes'`                     |
+| `created_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm tạo                                                  |
+| `updated_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm cập nhật                                             |
 
 **`seat_hold_items`**
 
@@ -84,39 +85,41 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 
 **`bookings`**
 
-| Cột                          | Kiểu dữ liệu          | Ràng buộc / Mặc định                    | Mô tả                                                                         |
-| ---------------------------- | --------------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
-| `id`                         | `uuid`                | `PK, DEFAULT gen_random_uuid()`         | Khóa chính; kèm `UNIQUE (id, showtime_id)`                                    |
-| `booking_code`               | `varchar(16)`         | `UNIQUE, NOT NULL`                      | Mã đặt chỗ Base32 ngẫu nhiên entropy cao                                      |
-| `hold_id`                    | `uuid`                | `UNIQUE, NOT NULL`                      | Composite FK `(hold_id, showtime_id) → seat_holds(id, showtime_id) RESTRICT`  |
-| `user_id`                    | `uuid`                | `NULL, FK → users(id) RESTRICT`         | Customer sở hữu đơn (`NULL` với Guest)                                        |
-| `guest_name`                 | `varchar(120)`        | `NULL`                                  | Bắt buộc khi `user_id IS NULL`                                                |
-| `guest_email`                | `varchar(255)`        | `NULL`                                  | Bắt buộc khi `user_id IS NULL`                                                |
-| `guest_phone`                | `varchar(20)`         | `NULL`                                  | SĐT liên hệ Guest                                                             |
-| `showtime_id`                | `uuid`                | `NOT NULL, FK → showtimes(id) RESTRICT` | Suất chiếu                                                                    |
-| `showtime_start_at`          | `timestamptz`         | `NOT NULL`                              | Snapshot giờ bắt đầu chiếu từ TV3 (cutoff 2h & check-in)                      |
-| `showtime_end_at`            | `timestamptz`         | `NOT NULL`                              | Snapshot giờ kết thúc chiếu từ TV3                                            |
-| `status`                     | `booking_status`      | `NOT NULL, DEFAULT 'PENDING_PAYMENT'`   | `PENDING_PAYMENT`, `CONFIRMED`, `PAYMENT_FAILED`, `EXPIRED`, `CANCELLED`      |
-| `refund_status`              | `refund_status`       | `NOT NULL, DEFAULT 'NONE'`              | `NONE`, `PENDING`, `SUCCEEDED`, `FAILED`, `MANUAL_REVIEW`                     |
-| `refund_attempt`             | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số attempt tạo key `refund:booking:<id>:attempt-<n>`                          |
-| `refund_requested_at`        | `timestamptz`         | `NULL`                                  | Mốc bắt đầu chờ refund (kiểm tra ngưỡng 15–30s)                               |
-| `refund_next_retry_at`       | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper retry refund                                                  |
-| `refund_reason`              | `refund_reason`       | `NULL`                                  | `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_AFTER_HOLD_EXPIRY`      |
-| `refund_id`                  | `varchar(128)`        | `NULL`                                  | Reference mã refund bên TV5                                                   |
-| `last_refund_error`          | `text`                | `NULL`                                  | Mã/thông báo lỗi refund gần nhất                                              |
-| `notification_status`        | `notification_status` | `NOT NULL, DEFAULT 'NONE'`              | `NONE`, `QUEUED`, `SENT`, `FAILED`                                            |
-| `notification_retry_count`   | `smallint`            | `NOT NULL, DEFAULT 0`                   | Giới hạn tối đa 5 lần retry tự động                                           |
-| `notification_next_retry_at` | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper retry/đối soát email                                          |
-| `payment_id`                 | `varchar(128)`        | `NULL`                                  | Reference transaction bên TV5 (Partial Unique `WHERE payment_id IS NOT NULL`) |
-| `payment_url`                | `text`                | `NULL`                                  | URL trang thanh toán mock của TV5                                             |
-| `notification_id`            | `varchar(128)`        | `NULL`                                  | Reference bản ghi thông báo bên TV5                                           |
-| `subtotal_vnd`               | `integer`             | `NOT NULL`                              | Tổng tiền trước điều chỉnh (`>= 0`)                                           |
-| `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`>= 0`)                                                 |
-| `expires_at`                 | `timestamptz`         | `NOT NULL`                              | Gán bằng `seat_holds.expires_at` (7 phút)                                     |
-| `confirmed_at`               | `timestamptz`         | `NULL`                                  | Thời điểm xác nhận đơn                                                        |
-| `cancelled_at`               | `timestamptz`         | `NULL`                                  | Thời điểm hoàn tất hủy đơn                                                    |
-| `created_at`                 | `timestamptz`         | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm tạo                                                                 |
-| `updated_at`                 | `timestamptz`         | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm cập nhật                                                            |
+| Cột                          | Kiểu dữ liệu          | Ràng buộc / Mặc định                    | Mô tả                                                                                                          |
+| ---------------------------- | --------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `id`                         | `uuid`                | `PK, DEFAULT gen_random_uuid()`         | Khóa chính; kèm `UNIQUE (id, showtime_id)`                                                                     |
+| `booking_code`               | `varchar(16)`         | `UNIQUE, NOT NULL`                      | Mã đặt chỗ Base32 ngẫu nhiên entropy cao                                                                       |
+| `hold_id`                    | `uuid`                | `UNIQUE, NOT NULL`                      | Composite FK `(hold_id, showtime_id) → seat_holds(id, showtime_id) RESTRICT`                                   |
+| `user_id`                    | `uuid`                | `NULL, FK → users(id) RESTRICT`         | Customer sở hữu đơn (`NULL` với Guest)                                                                         |
+| `guest_name`                 | `varchar(120)`        | `NULL`                                  | Bắt buộc khi `user_id IS NULL`                                                                                 |
+| `guest_email`                | `varchar(255)`        | `NULL`                                  | Bắt buộc khi `user_id IS NULL`                                                                                 |
+| `guest_phone`                | `varchar(20)`         | `NULL`                                  | SĐT liên hệ Guest                                                                                              |
+| `showtime_id`                | `uuid`                | `NOT NULL, FK → showtimes(id) RESTRICT` | Suất chiếu                                                                                                     |
+| `showtime_start_at`          | `timestamptz`         | `NOT NULL`                              | Snapshot giờ bắt đầu chiếu từ TV3 (cutoff 2h & check-in)                                                       |
+| `showtime_end_at`            | `timestamptz`         | `NOT NULL`                              | Snapshot giờ kết thúc chiếu từ TV3                                                                             |
+| `status`                     | `booking_status`      | `NOT NULL, DEFAULT 'PENDING_PAYMENT'`   | `PENDING_PAYMENT`, `CONFIRMED`, `PAYMENT_FAILED`, `EXPIRED`, `CANCELLED`                                       |
+| `refund_status`              | `refund_status`       | `NOT NULL, DEFAULT 'NONE'`              | `NONE`, `PENDING`, `SUCCEEDED`, `FAILED`, `MANUAL_REVIEW`                                                      |
+| `refund_attempt`             | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số attempt (chưa refund là `0`, lần đầu là `1`: `attempt-1`)                                                   |
+| `refund_requested_at`        | `timestamptz`         | `NULL`                                  | Mốc bắt đầu của attempt hiện tại (reset mỗi lần tăng attempt)                                                  |
+| `refund_next_retry_at`       | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper retry refund (`NULL` nếu `NONE`/`SUCCEEDED`/`MANUAL_REVIEW`/`CONFIRMED+FAILED`)                |
+| `refund_reason`              | `refund_reason`       | `NULL`                                  | `CUSTOMER_CANCELLED_BEFORE_CUTOFF`, `LATE_PAYMENT_AFTER_HOLD_EXPIRY`, `AMOUNT_MISMATCH`, `PAYMENT_ID_MISMATCH` |
+| `refund_amount_vnd`          | `integer`             | `NULL`                                  | Số tiền thực thu khi mismatch (`NULL` = hoàn toàn bộ `total_vnd`)                                              |
+| `refund_id`                  | `varchar(128)`        | `NULL`                                  | Reference mã refund bên TV5                                                                                    |
+| `last_refund_error`          | `text`                | `NULL`                                  | Mã/thông báo lỗi refund gần nhất                                                                               |
+| `notification_status`        | `notification_status` | `NOT NULL, DEFAULT 'NONE'`              | `NONE`, `QUEUED`, `SENT`, `FAILED`                                                                             |
+| `notification_retry_count`   | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số lần sweeper tự retry (tối đa 5)                                                                             |
+| `notification_resend_count`  | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số lần khách chủ động gọi `resend-email`                                                                       |
+| `notification_next_retry_at` | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper gửi/đối soát email (`NULL` khi `SENT` hoặc hết 5 lần thử)                                      |
+| `payment_id`                 | `varchar(128)`        | `NULL`                                  | Reference transaction bên TV5 (Partial Unique `WHERE payment_id IS NOT NULL`)                                  |
+| `payment_url`                | `text`                | `NULL`                                  | URL trang thanh toán mock của TV5                                                                              |
+| `notification_id`            | `varchar(128)`        | `NULL`                                  | Reference bản ghi thông báo bên TV5                                                                            |
+| `subtotal_vnd`               | `integer`             | `NOT NULL`                              | Tổng tiền trước điều chỉnh (`>= 0`)                                                                            |
+| `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`>= 0`)                                                                                  |
+| `expires_at`                 | `timestamptz`         | `NOT NULL`                              | Gán bằng `seat_holds.expires_at` (7 phút)                                                                      |
+| `confirmed_at`               | `timestamptz`         | `NULL`                                  | Thời điểm xác nhận đơn                                                                                         |
+| `cancelled_at`               | `timestamptz`         | `NULL`                                  | Thời điểm hoàn tất hủy đơn                                                                                     |
+| `created_at`                 | `timestamptz`         | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm tạo                                                                                                  |
+| `updated_at`                 | `timestamptz`         | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm cập nhật                                                                                             |
 
 **`booking_seats`**
 
@@ -188,7 +191,7 @@ ALTER TABLE bookings ADD CONSTRAINT chk_bookings_amounts
   CHECK (subtotal_vnd >= 0 AND total_vnd >= 0);
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_contact
-  CHECK (user_id IS NOT NULL OR (guest_name IS NOT NULL AND guest_email IS NOT NULL));
+  CHECK (user_id IS NOT NULL OR (guest_name IS NOT NULL AND guest_email IS NOT NULL AND guest_phone IS NOT NULL));
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_showtime_window
   CHECK (showtime_end_at > showtime_start_at);
@@ -197,12 +200,20 @@ ALTER TABLE bookings ADD CONSTRAINT chk_bookings_refund_reason
   CHECK ((refund_status = 'NONE') = (refund_reason IS NULL));
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_refund_retry_schedule
-  CHECK (refund_status NOT IN ('PENDING', 'FAILED') OR refund_next_retry_at IS NOT NULL);
+  CHECK (
+    (refund_status <> 'PENDING' OR refund_next_retry_at IS NOT NULL)
+    AND (refund_status NOT IN ('NONE', 'SUCCEEDED', 'MANUAL_REVIEW') OR refund_next_retry_at IS NULL)
+    AND (NOT (status = 'CONFIRMED' AND refund_status = 'FAILED') OR refund_next_retry_at IS NULL)
+    AND (NOT (status IN ('EXPIRED', 'PAYMENT_FAILED') AND refund_status = 'FAILED') OR refund_next_retry_at IS NOT NULL)
+  );
+
+ALTER TABLE bookings ADD CONSTRAINT chk_bookings_refund_amount
+  CHECK (refund_amount_vnd IS NULL OR refund_amount_vnd > 0);
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_notify_retry_schedule
   CHECK (
-    NOT (status = 'CONFIRMED' AND notification_status IN ('NONE', 'QUEUED', 'FAILED') AND notification_retry_count < 5)
-    OR notification_next_retry_at IS NOT NULL
+    (NOT (status = 'CONFIRMED' AND notification_status = 'NONE') OR notification_next_retry_at IS NOT NULL)
+    AND (notification_status NOT IN ('QUEUED', 'SENT') OR notification_next_retry_at IS NULL)
   );
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_confirmed_at
@@ -251,19 +262,21 @@ CREATE INDEX idx_seat_holds_active_exp
   ON seat_holds (expires_at)
   WHERE status = 'ACTIVE';
 
+CREATE INDEX idx_seat_holds_guest_ip_active
+  ON seat_holds (client_ip_hash)
+  WHERE status = 'ACTIVE' AND actor_type = 'GUEST';
+
 CREATE INDEX idx_bookings_pending_exp
   ON bookings (expires_at)
   WHERE status = 'PENDING_PAYMENT';
 
 CREATE INDEX idx_bookings_refund_sweeper
   ON bookings (refund_next_retry_at)
-  WHERE refund_status IN ('PENDING', 'FAILED');
+  WHERE refund_next_retry_at IS NOT NULL;
 
 CREATE INDEX idx_bookings_notify_sweeper
   ON bookings (notification_next_retry_at)
-  WHERE status = 'CONFIRMED'
-    AND notification_status IN ('NONE', 'QUEUED', 'FAILED')
-    AND notification_retry_count < 5;
+  WHERE notification_next_retry_at IS NOT NULL;
 ```
 
 ---
@@ -346,6 +359,8 @@ Enum refund_status {
 Enum refund_reason {
   CUSTOMER_CANCELLED_BEFORE_CUTOFF
   LATE_PAYMENT_AFTER_HOLD_EXPIRY
+  AMOUNT_MISMATCH
+  PAYMENT_ID_MISMATCH
 }
 
 Enum notification_status {
@@ -406,6 +421,7 @@ Table seat_holds [headercolor: #2563eb] {
   showtime_id uuid [not null]
   actor_type hold_actor_type [not null]
   user_id uuid [null]
+  client_ip_hash varchar(64) [null]
   hold_key_version smallint [not null, default: 1]
   status seat_hold_status [not null, default: 'ACTIVE']
   expires_at timestamptz [not null]
@@ -415,6 +431,7 @@ Table seat_holds [headercolor: #2563eb] {
   indexes {
     (id, showtime_id) [unique, name: 'uq_seat_holds_id_showtime']
     expires_at [name: 'idx_seat_holds_active_exp']
+    client_ip_hash [name: 'idx_seat_holds_guest_ip_active']
     (user_id, showtime_id) [name: 'idx_seat_holds_user_showtime_active']
   }
 }
@@ -448,10 +465,12 @@ Table bookings [headercolor: #059669] {
   refund_requested_at timestamptz [null]
   refund_next_retry_at timestamptz [null]
   refund_reason refund_reason [null]
+  refund_amount_vnd integer [null]
   refund_id varchar(128) [null]
   last_refund_error text [null]
   notification_status notification_status [not null, default: 'NONE']
   notification_retry_count smallint [not null, default: 0]
+  notification_resend_count smallint [not null, default: 0]
   notification_next_retry_at timestamptz [null]
   payment_id varchar(128) [null]
   payment_url text [null]
