@@ -234,6 +234,12 @@ apps/web/src/features/
 
 ## Đầu ra Giai đoạn 1 trước khi code tích hợp
 
+Bản soạn để owner/consumer review: [User stories và use cases TV3](requirements/tv3-user-stories-use-cases.md). Trạng thái Draft; chưa thay thế ERD, API contract/mock được duyệt hoặc minh chứng triển khai.
+
+Thiết kế dữ liệu để review: [ERD TV3 – phim, thể loại và suất chiếu](database/tv3-erd.md), gồm sơ đồ, PK/FK, quan hệ, constraint/index và thứ tự migration. Trạng thái Draft; chưa tạo migration hoặc đổi schema/contract.
+
+Gói contract để review: [API contract TV3](api-contracts/tv3-api-contract.md), kèm OpenAPI 3.1 Draft và JSON success/error theo 21 operation. Chưa approve, chưa mount route/schema nghiệp vụ; các đề xuất P-* phải được owner/consumer liên quan xác nhận trước tích hợp.
+
 - **User stories/use cases:** khách tìm/lọc phim và suất, manager lập/mở bán suất trong cluster, lịch chiếu trùng phòng và suất không còn bán.
 - **ERD:** movie, genre, movie–genre, showtime; PK/FK tới cinema/room của TV2, index theo tìm kiếm/lọc và ràng buộc thời gian.
 - **Contract:** DTO phim/suất, filter theo cinema/ngày Việt Nam/format/giờ, trạng thái showtime, room/cinema IDs cho TV4; có OpenAPI success/error và phạm vi manager.
