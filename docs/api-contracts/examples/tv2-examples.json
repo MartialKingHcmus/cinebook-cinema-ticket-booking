@@ -1,0 +1,286 @@
+{
+  "_meta": {
+    "description": "Mock JSON success/error examples cho TV2 API Contract (Draft 0.1.0-draft)",
+    "owner": "TV2 – Bùi Nhật Bảo"
+  },
+  "cinemaClusters": {
+    "createSuccess": {
+      "status": 201,
+      "body": {
+        "data": {
+          "id": "20000000-0000-4000-8000-000000000001",
+          "code": "HCM-CENTRAL",
+          "name": "Cinebook TP.HCM Trung Tâm",
+          "address": "Quận 1, TP. Hồ Chí Minh",
+          "status": "ACTIVE",
+          "createdAt": "2026-12-02T00:00:00.000Z",
+          "updatedAt": "2026-12-02T00:00:00.000Z"
+        },
+        "meta": {
+          "requestId": "req_tv2_cluster_create_ok"
+        }
+      }
+    },
+    "createConflictError": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "CLUSTER_CODE_CONFLICT",
+          "message": "Cluster code already exists",
+          "details": [
+            {
+              "path": "code",
+              "issue": "Cluster code HCM-CENTRAL is already in use"
+            }
+          ],
+          "requestId": "req_tv2_cluster_create_conflict"
+        }
+      }
+    }
+  },
+  "cinemas": {
+    "listSuccess": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": "30000000-0000-4000-8000-000000000001",
+            "clusterId": "20000000-0000-4000-8000-000000000001",
+            "name": "Cinebook Nguyễn Trãi",
+            "address": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+            "phone": "02838123456",
+            "status": "ACTIVE"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "pageSize": 20,
+          "totalItems": 1,
+          "totalPages": 1,
+          "requestId": "req_tv2_cinema_list_ok"
+        }
+      }
+    },
+    "managerOutOfScopeError": {
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "RESOURCE_NOT_FOUND",
+          "message": "Cinema not found",
+          "details": [],
+          "requestId": "req_tv2_cinema_out_of_scope"
+        }
+      }
+    }
+  },
+  "rooms": {
+    "createSuccess": {
+      "status": 201,
+      "body": {
+        "data": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "name": "Phòng 01 - IMAX",
+          "screenType": "IMAX",
+          "supportedFormats": ["2D", "3D", "IMAX"],
+          "totalRows": 8,
+          "totalCols": 12,
+          "layoutVersion": 1,
+          "status": "ACTIVE"
+        },
+        "meta": {
+          "requestId": "req_tv2_room_create_ok"
+        }
+      }
+    },
+    "disableInUseError": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "ROOM_IN_USE",
+          "message": "Room has active or scheduled showtimes",
+          "details": [],
+          "requestId": "req_tv2_room_in_use"
+        }
+      }
+    }
+  },
+  "seats": {
+    "getLayoutSuccess": {
+      "status": 200,
+      "body": {
+        "data": {
+          "roomId": "40000000-0000-4000-8000-000000000001",
+          "layoutVersion": 2,
+          "totalRows": 3,
+          "totalCols": 4,
+          "seats": [
+            {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "seatCode": "A01",
+              "rowLabel": "A",
+              "seatNumber": 1,
+              "displayOrder": 1,
+              "positionX": 0,
+              "positionY": 0,
+              "seatTypeCode": "NORMAL",
+              "seatGroupId": null,
+              "status": "ACTIVE"
+            },
+            {
+              "id": "50000000-0000-4000-8000-000000000002",
+              "seatCode": "A02",
+              "rowLabel": "A",
+              "seatNumber": 2,
+              "displayOrder": 2,
+              "positionX": 1,
+              "positionY": 0,
+              "seatTypeCode": "NORMAL",
+              "seatGroupId": null,
+              "status": "INACTIVE"
+            },
+            {
+              "id": "50000000-0000-4000-8000-000000000003",
+              "seatCode": "B01",
+              "rowLabel": "B",
+              "seatNumber": 1,
+              "displayOrder": 3,
+              "positionX": 0,
+              "positionY": 1,
+              "seatTypeCode": "VIP",
+              "seatGroupId": null,
+              "status": "ACTIVE"
+            },
+            {
+              "id": "50000000-0000-4000-8000-000000000004",
+              "seatCode": "C01",
+              "rowLabel": "C",
+              "seatNumber": 1,
+              "displayOrder": 4,
+              "positionX": 0,
+              "positionY": 2,
+              "seatTypeCode": "COUPLE",
+              "seatGroupId": "01937640-5555-7000-8000-000000000099",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "50000000-0000-4000-8000-000000000005",
+              "seatCode": "C02",
+              "rowLabel": "C",
+              "seatNumber": 2,
+              "displayOrder": 5,
+              "positionX": 1,
+              "positionY": 2,
+              "seatTypeCode": "COUPLE",
+              "seatGroupId": "01937640-5555-7000-8000-000000000099",
+              "status": "ACTIVE"
+            }
+          ]
+        },
+        "meta": {
+          "requestId": "req_tv2_seats_get_ok"
+        }
+      }
+    },
+    "invalidCoupleGroupError": {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "INVALID_COUPLE_GROUP",
+          "message": "Each COUPLE seat group must contain exactly 2 active/inactive matching seats in the same row",
+          "details": [
+            {
+              "path": "seats[3].seatGroupId",
+              "issue": "Group 01937640-5555-7000-8000-000000000099 has 1 seat instead of 2"
+            }
+          ],
+          "requestId": "req_tv2_seats_invalid_couple"
+        }
+      }
+    }
+  },
+  "pricing": {
+    "quoteSuccess": {
+      "status": 200,
+      "body": {
+        "data": {
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "format": "2D",
+          "atTime": "2026-12-03T12:00:00.000Z",
+          "pricesBySeatType": {
+            "NORMAL": {
+              "ruleId": "60000000-0000-4000-8000-000000000001",
+              "priceVnd": 85000,
+              "groupPriceVnd": null
+            },
+            "VIP": {
+              "ruleId": "60000000-0000-4000-8000-000000000002",
+              "priceVnd": 115000,
+              "groupPriceVnd": null
+            },
+            "COUPLE": {
+              "ruleId": "60000000-0000-4000-8000-000000000003",
+              "priceVnd": 110000,
+              "groupPriceVnd": 220000
+            }
+          }
+        },
+        "meta": {
+          "requestId": "req_tv2_pricing_quote_ok"
+        }
+      }
+    },
+    "negativePriceError": {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "message": "Request validation failed",
+          "details": [
+            {
+              "path": "priceVnd",
+              "issue": "Number must be greater than or equal to 0"
+            }
+          ],
+          "requestId": "req_tv2_pricing_negative"
+        }
+      }
+    }
+  },
+  "combos": {
+    "listSuccess": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": "01937640-6666-7000-8000-000000000005",
+            "name": "Combo Bap Nuoc 1",
+            "description": "1 Bắp lớn + 1 Nước ngọt lớn",
+            "priceVnd": 65000,
+            "imageUrl": null,
+            "status": "ACTIVE",
+            "items": [
+              {
+                "id": "70000000-0000-4000-8000-000000000001",
+                "itemName": "Bắp rang bơ lớn",
+                "quantity": 1
+              },
+              {
+                "id": "70000000-0000-4000-8000-000000000002",
+                "itemName": "Nước ngọt 22oz",
+                "quantity": 1
+              }
+            ]
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "pageSize": 20,
+          "totalItems": 1,
+          "totalPages": 1,
+          "requestId": "req_tv2_combos_list_ok"
+        }
+      }
+    }
+  }
+}
