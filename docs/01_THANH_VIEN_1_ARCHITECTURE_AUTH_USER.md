@@ -115,13 +115,13 @@ Các bảng thuộc quyền sở hữu TV1 trong Core DB:
 
 | Bảng | Mục đích | Trường chính gợi ý |
 |---|---|---|
-| `users` | Tài khoản | `id`, `email`, `password_hash`, `full_name`, `phone`, `email_verified_at`, `status`, `created_at`, `updated_at` |
+| `users` | Tài khoản | `id`, `email`, `password_hash` (nullable chỉ cho tài khoản mời còn pending), `full_name`, `phone`, `email_verified_at`, `status`, `created_at`, `updated_at` |
 | `roles` | Danh mục vai trò | `id`, `code`, `name` |
 | `user_roles` | Gán role | `user_id`, `role_id` |
 | `user_cluster_assignments` | Gán staff/manager vào cụm rạp | `user_id`, `cluster_id`, `assignment_role`, `active` |
 | `refresh_token_families` | Nhóm phiên refresh | `id`, `user_id`, `revoked_at`, `reuse_detected_at`, `created_at` |
 | `refresh_tokens` | Refresh token đã hash | `id`, `family_id`, `token_hash`, `expires_at`, `used_at`, `revoked_at`, `replaced_by_id` |
-| `email_verification_tokens` | Token xác thực email | `id`, `user_id`, `token_hash`, `expires_at`, `used_at` |
+| `email_verification_tokens` | Token xác thực email/kích hoạt tài khoản mời | `id`, `user_id`, `token_hash`, `purpose`, `expires_at`, `used_at` |
 | `password_reset_tokens` | Token reset mật khẩu | `id`, `user_id`, `token_hash`, `expires_at`, `used_at` |
 
 Quy tắc:
@@ -140,6 +140,8 @@ Prefix: `/api/v1`.
 |---|---|---|---|
 | `POST` | `/auth/register` | Đăng ký customer | Public |
 | `POST` | `/auth/verify-email` | Xác thực email | Public + token |
+| `POST` | `/auth/activate-account` | Nhân sự mời đặt mật khẩu lần đầu | Public + token |
+| `POST` | `/auth/resend-verification` | Gửi lại email xác thực với phản hồi không lộ tài khoản | Public |
 | `POST` | `/auth/login` | Đăng nhập | Public |
 | `POST` | `/auth/refresh` | Rotate refresh token | Cookie refresh |
 | `POST` | `/auth/logout` | Thu hồi phiên | Cookie/đăng nhập |
@@ -149,11 +151,14 @@ Prefix: `/api/v1`.
 | `GET` | `/users/me` | Hồ sơ hiện tại | Authenticated |
 | `PATCH` | `/users/me` | Cập nhật hồ sơ | Authenticated |
 | `GET` | `/admin/users` | Danh sách người dùng | Admin |
+| `POST` | `/admin/users` | Mời tạo tài khoản staff/manager/admin | Admin |
 | `GET` | `/admin/users/:userId` | Chi tiết người dùng | Admin |
 | `PATCH` | `/admin/users/:userId/status` | Khóa/mở tài khoản | Admin |
 | `PUT` | `/admin/users/:userId/roles` | Cập nhật role | Admin |
+| `GET` | `/admin/users/:userId/clusters` | Xem gán cụm rạp | Admin |
+| `PUT` | `/admin/users/:userId/clusters` | Thay tập gán cụm rạp | Admin |
 
-Đây là endpoint gợi ý; trước khi code phải chốt API contract ở file chung.
+Đây là danh sách phạm vi. DTO/claim/cookie/role/scope/response và 19 operation cụ thể nằm ở [TV1 Auth contract Proposed](api-contracts/tv1-auth-api.md), [OpenAPI Draft](api-contracts/tv1-openapi.draft.json), [mock](api-contracts/examples/tv1-examples.json) và [permission registry](api-contracts/endpoint-registry.md); provider/consumer phải duyệt trước code tích hợp. `users`/role/cluster/refresh bảng TV1 và migration order ở [ERD tổng](database/system-erd-and-order.md).
 
 ## 5. Bảo mật bắt buộc cần hoàn thành
 

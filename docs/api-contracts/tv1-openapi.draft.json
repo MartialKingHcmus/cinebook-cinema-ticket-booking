@@ -43,37 +43,7 @@
             }
           },
           "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -83,17 +53,7 @@
             }
           },
           "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -103,7 +63,7 @@
             }
           },
           "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -113,7 +73,17 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -153,37 +123,7 @@
             }
           },
           "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -193,7 +133,7 @@
             }
           },
           "409": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -203,7 +143,7 @@
             }
           },
           "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -213,7 +153,7 @@
             }
           },
           "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -223,7 +163,7 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -260,10 +200,18 @@
                   "$ref": "#/components/schemas/AuthResponse"
                 }
               }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Opaque cb_refresh; HttpOnly, SameSite=Strict, Path=/api/v1/auth; Secure in production",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -273,7 +221,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -283,37 +231,7 @@
             }
           },
           "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -323,7 +241,7 @@
             }
           },
           "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -333,7 +251,7 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -374,20 +292,18 @@
                   "$ref": "#/components/schemas/AuthResponse"
                 }
               }
-            }
-          },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Rotated or expired cb_refresh; HttpOnly, SameSite=Strict, Path=/api/v1/auth; Secure in production",
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "type": "string"
                 }
               }
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -397,47 +313,7 @@
             }
           },
           "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -447,7 +323,7 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -456,7 +332,19 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Must match configured WEB_ORIGIN"
+          }
+        ]
       }
     },
     "/auth/logout": {
@@ -471,80 +359,18 @@
         ],
         "responses": {
           "204": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
+            "description": "Success",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Rotated or expired cb_refresh; HttpOnly, SameSite=Strict, Path=/api/v1/auth; Secure in production",
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "type": "string"
                 }
               }
             }
           },
           "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -553,7 +379,19 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Must match configured WEB_ORIGIN"
+          }
+        ]
       }
     },
     "/auth/forgot-password": {
@@ -574,57 +412,7 @@
             }
           },
           "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -634,7 +422,7 @@
             }
           },
           "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -644,7 +432,7 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -684,37 +472,7 @@
             }
           },
           "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -724,7 +482,7 @@
             }
           },
           "409": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -734,7 +492,7 @@
             }
           },
           "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -744,7 +502,7 @@
             }
           },
           "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -754,7 +512,7 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -797,58 +555,8 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -858,7 +566,7 @@
             }
           },
           "422": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -868,7 +576,7 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -911,78 +619,8 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1013,58 +651,8 @@
               }
             }
           },
-          "400": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1074,17 +662,7 @@
             }
           },
           "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1128,7 +706,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1138,7 +716,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1148,57 +726,7 @@
             }
           },
           "403": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1214,7 +742,8 @@
             "in": "query",
             "schema": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "default": 1
             }
           },
           {
@@ -1223,10 +752,136 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["PENDING_VERIFICATION", "ACTIVE", "LOCKED"]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["createdAt", "email", "fullName"]
             }
           }
         ]
+      },
+      "post": {
+        "operationId": "createAdminUser",
+        "tags": ["Admin Users"],
+        "summary": "Invite operational user without temporary password",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreateUserRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Invitation created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/admin/users/{userId}": {
@@ -1251,7 +906,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1261,7 +916,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1271,7 +926,7 @@
             }
           },
           "403": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1281,47 +936,7 @@
             }
           },
           "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1366,7 +981,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1376,7 +991,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1386,7 +1001,7 @@
             }
           },
           "403": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1396,7 +1011,7 @@
             }
           },
           "404": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1406,17 +1021,7 @@
             }
           },
           "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1426,17 +1031,7 @@
             }
           },
           "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1491,7 +1086,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1501,7 +1096,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1511,7 +1106,7 @@
             }
           },
           "403": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1521,7 +1116,7 @@
             }
           },
           "404": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1531,17 +1126,7 @@
             }
           },
           "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1551,17 +1136,7 @@
             }
           },
           "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1616,7 +1191,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1626,7 +1201,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1636,7 +1211,7 @@
             }
           },
           "403": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1646,47 +1221,7 @@
             }
           },
           "404": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1729,7 +1264,7 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1739,7 +1274,7 @@
             }
           },
           "401": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1749,7 +1284,7 @@
             }
           },
           "403": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1759,7 +1294,7 @@
             }
           },
           "404": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1769,17 +1304,7 @@
             }
           },
           "409": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1789,17 +1314,7 @@
             }
           },
           "422": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1860,7 +1375,17 @@
             }
           },
           "400": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error; see tv1-auth-api.md error catalog",
             "content": {
               "application/json": {
                 "schema": {
@@ -1870,7 +1395,97 @@
             }
           },
           "429": {
-            "description": "Error",
+            "description": "Error; see tv1-auth-api.md error catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error; see tv1-auth-api.md error catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/activate-account": {
+      "post": {
+        "operationId": "activateAccount",
+        "tags": ["Auth"],
+        "summary": "Activate invited staff, manager or admin account using a one-time token",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateAccountRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account activated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivateAccountResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error; see tv1-auth-api.md",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error; see tv1-auth-api.md",
             "content": {
               "application/json": {
                 "schema": {
@@ -2001,6 +1616,12 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "clusterAssignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClusterAssignment"
+            }
           }
         },
         "required": [
@@ -2118,7 +1739,8 @@
             "type": ["string", "null"]
           }
         },
-        "required": []
+        "required": [],
+        "minProperties": 1
       },
       "UpdateStatusRequest": {
         "type": "object",
@@ -2257,32 +1879,6 @@
         },
         "required": ["passwordChanged"]
       },
-      "UserListData": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UserSummary"
-            }
-          },
-          "page": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "pageSize": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "total": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "required": ["items", "page", "pageSize", "total"]
-      },
       "RolesData": {
         "type": "object",
         "additionalProperties": false,
@@ -2396,10 +1992,13 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/UserListData"
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            }
           },
           "meta": {
-            "$ref": "#/components/schemas/Meta"
+            "$ref": "#/components/schemas/PaginationMeta"
           }
         },
         "required": ["data", "meta"]
@@ -2423,6 +2022,145 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ClustersData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": ["data", "meta"]
+      },
+      "PaginationMeta": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "totalItems": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalPages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": ["page", "pageSize", "totalItems", "totalPages", "requestId"]
+      },
+      "AdminCreateUserRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "fullName": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "roles": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": ["staff", "manager", "admin"]
+            },
+            "maxItems": 1
+          },
+          "clusterIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": ["email", "fullName", "roles"],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "roles": {
+                  "contains": {
+                    "type": "string",
+                    "enum": ["staff", "manager"]
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": ["clusterIds"],
+              "properties": {
+                "clusterIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "clusterIds": {
+                  "not": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ActivateAccountRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 72
+          }
+        },
+        "required": ["token", "newPassword"]
+      },
+      "ActivateAccountData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "const": "ACTIVE"
+          }
+        },
+        "required": ["userId", "status"]
+      },
+      "ActivateAccountResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ActivateAccountData"
           },
           "meta": {
             "$ref": "#/components/schemas/Meta"
