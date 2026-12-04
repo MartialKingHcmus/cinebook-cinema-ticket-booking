@@ -93,12 +93,12 @@
   - Suất chiếu bên TV3 vẫn đang ở trạng thái mở bán (`on_sale`) và chưa bắt đầu.
   - Các combo được chọn đang active ở phía TV2; nếu là Guest phải cung cấp đủ họ tên, email, SĐT.
 - **Luồng chính:**
-  1. Client gửi `holdId`, `comboItems`, thông tin liên hệ (nếu Guest) lên `POST /api/v1/bookings` kèm header `Idempotency-Key` (và `X-Hold-Token` nếu Guest).
+  1. Client gửi `holdId`, `comboItems`, `acceptedTotalVnd` đã được khách xác nhận và thông tin liên hệ (nếu Guest) lên `POST /api/v1/bookings` kèm header `Idempotency-Key` (và `X-Hold-Token` nếu Guest).
   2. Server kiểm tra `Idempotency-Key` của client theo phạm vi `(actor, operation)` và xử lý đủ 3 trường hợp:
      - _Cùng `Idempotency-Key` + cùng payload:_ trả về booking theo **trạng thái hiện tại** (có thể là `PENDING_PAYMENT`, `CONFIRMED` hoặc `EXPIRED`); nếu vẫn `PENDING_PAYMENT` và lần trước gọi TV5 bị timeout/5xx (chưa có `paymentId`) thì tiếp tục gọi lại TV5 bằng key tất định `payment:booking:<bookingId>`.
      - _Cùng `Idempotency-Key` + khác payload:_ từ chối `409 Conflict` (`IDEMPOTENCY_CONFLICT`).
      - _Khác `Idempotency-Key` nhưng `holdId` đã chuyển đổi:_ từ chối `409 Conflict` (bảo vệ bằng `UNIQUE(bookings.hold_id)`).
-  3. Server xác minh quyền sở hữu `holdId`, kiểm tra lại trạng thái `on_sale` của suất chiếu (TV3), truy vấn giá ghế và combo hiện hành từ TV2 (**không tin giá client gửi**), tính `subtotalVnd`, `totalVnd` (integer VND). (Nếu bảng giá thay đổi từ lúc chọn ghế, tổng tiền chính thức luôn tính theo giá hiện hành tại bước tạo booking và hiển thị rõ cho khách trước khi thanh toán).
+  3. Server xác minh quyền sở hữu `holdId`, kiểm tra lại trạng thái `on_sale` của suất chiếu (TV3), lấy thời điểm tính giá từ server, truy vấn rule hiệu lực và combo hiện hành từ TV2 (**không tin giá client gửi**), tính `subtotalVnd`, `totalVnd` (integer VND). Nếu `totalVnd !== acceptedTotalVnd`, trả `409 PRICE_CHANGED` kèm tổng mới; khách phải xác nhận lại trước khi tạo booking/payment, không gia hạn hold. Nếu khớp, tiếp tục và lưu snapshot giá; đổi rule sau đó không làm đổi booking đã tạo.
   4. Server mở transaction theo thứ tự khóa `seat_holds` → insert `bookings`: chuyển `seat_holds.status` từ `ACTIVE → CONVERTED`, tạo `bookings` (`PENDING_PAYMENT`, đặt `bookings.expires_at = seat_holds.expires_at`, lưu **snapshot `showtime_start_at`, `showtime_end_at`** từ TV3), lưu snapshot `booking_seats` và `booking_combos`, ghi `booking_events` rồi **commit DB trước khi gọi mạng**. (Nếu khách bỏ ngang không thanh toán ở trang Payment, giữ ghế tối đa hết TTL 7 phút rồi tự `EXPIRED`).
   5. Core gọi Payment Service (TV5) qua API nội bộ (API key + `Idempotency-Key: payment:booking:<bookingId>`) để tạo giao dịch `PENDING` với `bookingReference` và `amountVnd`, sau đó chạy `UPDATE bookings SET payment_id = COALESCE(payment_id, :pid), payment_url = COALESCE(payment_url, :purl) WHERE id = :id` và đối chiếu lại `payment_id === :pid` (nếu lệch do webhook bất thường thì ghi audit cảnh báo), rồi trả về cho client.
 - **Luồng lỗi & ngoại lệ:**
@@ -212,7 +212,7 @@
 ### `UC-TV4-04B` – Xác thực & Check-in vé QR
 
 - **Actor:** Staff.
-- **Tiền điều kiện:** Staff thuộc đúng cluster chứa rạp của suất chiếu; suất chiếu đang nằm trong **cửa sổ thời gian cho phép check-in** (từ **60 phút trước `startTime`** đến hết **`endTime`** của suất chiếu).
+- **Tiền điều kiện:** Staff thuộc đúng cluster chứa rạp của suất chiếu; suất chiếu đang nằm trong **cửa sổ thời gian cho phép check-in** (từ **60 phút trước `startAt`** đến hết **`endAt`** của suất chiếu).
 - **Luồng chính (theo đúng thứ tự kiểm tra để thông báo nhất quán):**
   1. Staff quét hoặc nhập `qrToken` kèm `showtimeId` gửi lên `POST /api/v1/staff/check-ins`.
   2. Server xác thực Access JWT, role và **cluster scope** của rạp chứa `showtimeId` (`403 Forbidden` nếu ngoài cluster).

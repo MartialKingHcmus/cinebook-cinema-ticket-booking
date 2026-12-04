@@ -76,16 +76,18 @@
   - Không cho chuyển `status = INACTIVE` đối với `cinema_cluster`, `cinema` hoặc `room` nếu vẫn còn suất chiếu `draft`/`on_sale` tương lai (`409 CLUSTER_IN_USE` / `CINEMA_IN_USE` / `ROOM_IN_USE`).
   - Khi `PATCH /admin/cinemas/{cinemaId}` đổi `clusterId`: kiểm tra cluster đích tồn tại (`422 REFERENCE_INVALID`), không trùng tên rạp trong cluster đích (`409 CINEMA_NAME_CONFLICT`), và chặn nếu rạp đang có suất `draft`/`on_sale` tương lai (`409 CINEMA_IN_USE`).
 - **Quy tắc tính giá phía server**:
-  - Khoảng hiệu lực dùng nửa mở `[validFrom, validTo)`: `(validFrom IS NULL OR validFrom <= atTime) AND (validTo IS NULL OR atTime < validTo)`. Nếu client không gửi `atTime` trong `/pricing/quote`, server mặc định `serverNow` (UTC).
+  - Khoảng hiệu lực dùng nửa mở `[validFrom, validTo)`: `(validFrom IS NULL OR validFrom <= atTime) AND (validTo IS NULL OR atTime < validTo)`. `atTime` là thời điểm UTC do **server** lấy khi tính quote/checkout; request `/pricing/quote` không nhận `atTime` từ client. Response trả `atTime` để giải thích giá vừa tính. Nếu sau này có rule theo ngày/khung giờ chiếu, điều kiện đó dùng giờ Asia/Ho_Chi_Minh của `showtimes.start_at`, tách khỏi thời điểm hiệu lực phiên bản bảng giá.
   - Thứ tự ưu tiên chọn `pricing_rules` (`status = ACTIVE`, còn hiệu lực tại `atTime`):
     1. Độ đặc hiệu phạm vi: `CINEMA` (3) > `CLUSTER` (2) > `GLOBAL` (1).
     2. Độ đặc hiệu định dạng: `format === showtimeFormat` (2) > `format === null` (1).
-    3. `priority` giảm dần, rồi `createdAt` mới nhất.
+    3. `priority` giảm dần, rồi `createdAt` mới nhất, cuối cùng `id` tăng dần để phá hòa tất định. TV2 phải trả `ruleId` đã chọn cho TV4 lưu/kiểm tra snapshot.
+  - Quote public chỉ là giá tham khảo. TV4 tính lại giá trên server khi checkout, so với tổng đã được khách chấp nhận; nếu khác thì trả `409 PRICE_CHANGED` cùng tổng mới để UI xác nhận lại **trước** khi tạo booking/payment. Booking đã tạo giữ nguyên snapshot VND integer; TV5 dùng đúng `amountVnd` từ Core. Các trường và mã lỗi checkout cần TV2/TV4 duyệt trong contract trước khi code.
   - Nếu `seatTypeCodes` được truyền trong `/pricing/quote`, chỉ tra cứu các loại ghế đó (mặc định `["NORMAL", "VIP", "COUPLE"]`). Nếu bất kỳ loại ghế yêu cầu nào không có rule hiệu lực → `422 PRICING_RULE_NOT_FOUND`.
   - Với ghế `COUPLE`: rule lưu `priceVnd` là giá **cả cặp** (`groupPriceVnd`). Trong `/pricing/quote`, `priceVnd` là giá tham chiếu `Math.floor(groupPriceVnd / 2)`. Khi phân bổ từng ghế cho `booking_seats.price_vnd` của TV4 theo thứ tự tất định `(displayOrder ASC, seatNumber ASC, id ASC)`:
     - `base = Math.floor(groupPriceVnd / 2)`
     - `remainder = groupPriceVnd % 2` (0 hoặc 1)
     - Ghế đầu tiên trong cặp nhận `base + remainder`, ghế thứ hai nhận `base`. Tổng 2 ghế luôn bằng `groupPriceVnd`.
+  - **Các ca contract test trước khi Accepted:** (1) rule hiệu lực trả giá và `ruleId` đúng; (2) giá đổi giữa quote và checkout → `409 PRICE_CHANGED`, chưa tạo payment; (3) `validTo == atTime` hoặc không còn rule → `PRICING_RULE_NOT_FOUND`; (4) hai rule cùng scope/format/priority/createdAt → chọn `id` tăng dần; (5) cặp giá lẻ 220001 VND → hai snapshot 110001 + 110000, tổng vẫn 220001. TV2 và TV4 cùng xác nhận fixture/mong đợi.
 - **Combo bắp nước**:
   - `items` trong `POST/PATCH` combo không được trùng `itemName` (không phân biệt hoa/thường sau trim → `422 VALIDATION_ERROR`).
 

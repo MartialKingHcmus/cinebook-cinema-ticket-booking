@@ -26,8 +26,8 @@ Toàn bộ **10 bảng** dưới đây nằm trong **`core_db`** (`Core Service`
 | `showtime_seats.seat_id`                                                                              | `seats(id)`                              | TV2 – Bùi Nhật Bảo  | `ON DELETE RESTRICT`; ghế vật lý và `seat_group_id`       |
 | `booking_combos.combo_id`                                                                             | `combos(id)`                             | TV2 – Bùi Nhật Bảo  | `ON DELETE RESTRICT`                                      |
 | `showtime_seats.showtime_id`, `seat_holds.showtime_id`, `bookings.showtime_id`, `tickets.showtime_id` | `showtimes(id)`                          | TV3 – Lê Hoàng Nam  | `ON DELETE RESTRICT`                                      |
-| `bookings.payment_id`, `bookings.refund_id`                                                           | Payment Service (`payment_db`)           | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**, chỉ là string reference qua API |
-| `bookings.notification_id`                                                                            | Notification Service (`notification_db`) | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**, chỉ là string reference qua API |
+| `bookings.payment_id`, `bookings.refund_id`                                                           | Payment Service (`payment_db`)           | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**; UUID reference qua API |
+| `bookings.notification_id`                                                                            | Notification Service (`notification_db`) | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**; UUID reference qua API |
 
 ---
 
@@ -104,15 +104,15 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 | `refund_next_retry_at`       | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper retry refund (`NULL` nếu `NONE`/`SUCCEEDED`/`MANUAL_REVIEW`/`CONFIRMED+FAILED`)                |
 | `refund_reason`              | `refund_reason`       | `NULL`                                  | `CUSTOMER_CANCELLED_BEFORE_CUTOFF`, `LATE_PAYMENT_AFTER_HOLD_EXPIRY`, `AMOUNT_MISMATCH`, `PAYMENT_ID_MISMATCH` |
 | `refund_amount_vnd`          | `integer`             | `NULL`                                  | Số tiền thực thu khi mismatch (`NULL` = hoàn toàn bộ `total_vnd`)                                              |
-| `refund_id`                  | `varchar(128)`        | `NULL`                                  | Reference mã refund bên TV5                                                                                    |
+| `refund_id`                  | `uuid`                | `NULL`                                  | Reference entity refund bên TV5; không có FK xuyên DB                                                          |
 | `last_refund_error`          | `text`                | `NULL`                                  | Mã/thông báo lỗi refund gần nhất                                                                               |
 | `notification_status`        | `notification_status` | `NOT NULL, DEFAULT 'NONE'`              | `NONE`, `QUEUED`, `SENT`, `FAILED`                                                                             |
 | `notification_retry_count`   | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số lần sweeper tự retry (tối đa 5)                                                                             |
 | `notification_resend_count`  | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số lần khách chủ động gọi `resend-email`                                                                       |
 | `notification_next_retry_at` | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper gửi/đối soát email (`NULL` khi `SENT` hoặc hết 5 lần thử)                                      |
-| `payment_id`                 | `varchar(128)`        | `NULL`                                  | Reference transaction bên TV5 (Partial Unique `WHERE payment_id IS NOT NULL`)                                  |
+| `payment_id`                 | `uuid`                | `NULL`                                  | Reference entity payment bên TV5 (Partial Unique `WHERE payment_id IS NOT NULL`)                                |
 | `payment_url`                | `text`                | `NULL`                                  | URL trang thanh toán mock của TV5                                                                              |
-| `notification_id`            | `varchar(128)`        | `NULL`                                  | Reference bản ghi thông báo bên TV5                                                                            |
+| `notification_id`            | `uuid`                | `NULL`                                  | Reference entity thông báo bên TV5; không có FK xuyên DB                                                       |
 | `subtotal_vnd`               | `integer`             | `NOT NULL`                              | Tổng tiền trước điều chỉnh (`>= 0`)                                                                            |
 | `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`>= 0`)                                                                                  |
 | `expires_at`                 | `timestamptz`         | `NOT NULL`                              | Gán bằng `seat_holds.expires_at` (7 phút)                                                                      |
@@ -163,7 +163,7 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 ### 3.5. `booking_events`, `payment_webhook_events` & `idempotency_keys`
 
 - **`booking_events`:** `id (uuid PK)`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `ticket_id (uuid NULL, FK → tickets(id) RESTRICT)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `created_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
-- **`payment_webhook_events`:** `id (uuid PK)`, `event_id (varchar(128) UNIQUE NOT NULL)`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `payment_id (varchar(128) NOT NULL)`, `booking_reference (varchar(16) NOT NULL)`, `amount_vnd (integer NOT NULL)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `processed_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
+- **`payment_webhook_events`:** `id (uuid PK)`, `event_id (uuid UNIQUE NOT NULL)`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `payment_id (uuid NOT NULL)`, `booking_reference (varchar(16) NOT NULL)`, `amount_vnd (integer NOT NULL)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `processed_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
 - **`idempotency_keys`:** `id (uuid PK)`, `actor_key (varchar(128) NOT NULL)`, `operation (idempotency_operation NOT NULL)`, `idempotency_key (varchar(128) NOT NULL)`, `request_hash (varchar(64) NOT NULL)`, `resource_id (uuid NOT NULL)`, `status_code (smallint NOT NULL)`, `created_at (timestamptz NOT NULL DEFAULT clock_timestamp())`, `expires_at (timestamptz NOT NULL)` — kèm `UNIQUE (actor_key, operation, idempotency_key)`.
 
 ---
@@ -466,15 +466,15 @@ Table bookings [headercolor: #059669] {
   refund_next_retry_at timestamptz [null]
   refund_reason refund_reason [null]
   refund_amount_vnd integer [null]
-  refund_id varchar(128) [null]
+  refund_id uuid [null]
   last_refund_error text [null]
   notification_status notification_status [not null, default: 'NONE']
   notification_retry_count smallint [not null, default: 0]
   notification_resend_count smallint [not null, default: 0]
   notification_next_retry_at timestamptz [null]
-  payment_id varchar(128) [null]
+  payment_id uuid [null]
   payment_url text [null]
-  notification_id varchar(128) [null]
+  notification_id uuid [null]
   subtotal_vnd integer [not null]
   total_vnd integer [not null]
   expires_at timestamptz [not null]
@@ -559,9 +559,9 @@ Table booking_events [headercolor: #7c3aed] {
 
 Table payment_webhook_events [headercolor: #7c3aed] {
   id uuid [pk, default: `gen_random_uuid()`]
-  event_id varchar(128) [unique, not null]
+  event_id uuid [unique, not null]
   booking_id uuid [null]
-  payment_id varchar(128) [not null]
+  payment_id uuid [not null]
   booking_reference varchar(16) [not null]
   amount_vnd integer [not null]
   event_type varchar(64) [not null]

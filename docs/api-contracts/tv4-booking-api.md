@@ -58,8 +58,8 @@
       "roomId": "01937640-3333-7000-8000-000000000003",
       "roomName": "Phong 02",
       "format": "2D",
-      "startTime": "2026-11-29T13:00:00.000Z",
-      "endTime": "2026-11-29T15:25:00.000Z",
+      "startAt": "2026-11-29T13:00:00.000Z",
+      "endAt": "2026-11-29T15:25:00.000Z",
       "status": "on_sale"
     },
     "seatMap": {
@@ -75,7 +75,7 @@
           "positionY": 6,
           "seatType": "VIP",
           "seatGroupId": null,
-          "isActive": true,
+          "physicalStatus": "ACTIVE",
           "priceVnd": 115000,
           "status": "AVAILABLE",
           "holdExpiresAt": null
@@ -89,7 +89,7 @@
           "positionY": 10,
           "seatType": "COUPLE",
           "seatGroupId": "01937640-5555-7000-8000-000000000099",
-          "isActive": true,
+          "physicalStatus": "ACTIVE",
           "priceVnd": 110000,
           "groupPriceVnd": 220000,
           "status": "HELD",
@@ -226,11 +226,13 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 - **Request Body (Zod):**
   - `holdId`: `uuid`
   - `comboItems`: `array({ comboId: uuid, quantity: int.min(1).max(20) }).default([])`
+  - `acceptedTotalVnd`: `integer >= 0` — tổng tiền khách vừa xác nhận trên UI; server chỉ dùng để phát hiện giá thay đổi, không dùng làm nguồn tính tiền.
   - `contact`: bắt buộc khi Guest (`{ guestName: string(2..120), guestEmail: email, guestPhone: string(9..20) }`); bỏ qua khi Customer (lấy từ hồ sơ user).
 
 ```json
 {
   "holdId": "01937651-0001-7000-8000-000000000010",
+  "acceptedTotalVnd": 295000,
   "comboItems": [
     {
       "comboId": "01937640-6666-7000-8000-000000000005",
@@ -280,8 +282,8 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
     "totalVnd": 295000,
     "expiresAt": "2026-11-29T09:25:00.000Z",
     "payment": {
-      "paymentId": "pay_0193765191007b3a9d22112233445566",
-      "paymentUrl": "http://localhost:5173/payment/mock?paymentId=pay_0193765191007b3a9d22112233445566"
+      "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+      "paymentUrl": "http://localhost:5173/payment/mock?paymentId=01937651-9100-7b3a-9d22-112233445566"
     }
   },
   "meta": { "requestId": "req_book_01" }
@@ -297,6 +299,19 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
     "message": "Seat hold has expired, please select seats again",
     "details": { "holdId": "01937651-0001-7000-8000-000000000010" },
     "requestId": "req_book_02"
+  }
+}
+```
+
+- **Giá thay đổi trước checkout:** Core lấy thời điểm tính giá từ server, tính lại giá ghế/combo và trả `409 PRICE_CHANGED` nếu khác `acceptedTotalVnd`. Không tạo booking/payment và không gia hạn hold; UI hiện tổng mới, yêu cầu khách xác nhận lại, sau đó gửi request mới với `Idempotency-Key` mới. Giá đã snapshot trong booking không đổi khi pricing rule cập nhật sau đó. TV2/TV4/TV5 phải review trường và mã lỗi này trước khi triển khai.
+
+```json
+{
+  "error": {
+    "code": "PRICE_CHANGED",
+    "message": "Price has changed; please confirm the new total",
+    "details": { "previousAcceptedTotalVnd": 295000, "currentTotalVnd": 305000 },
+    "requestId": "req_book_price_01"
   }
 }
 ```
@@ -338,8 +353,8 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
       "movieTitle": "Dune: Part Two",
       "cinemaName": "Cinebook Nguyen Du",
       "roomName": "Phong 02",
-      "startTime": "2026-11-29T13:00:00.000Z",
-      "endTime": "2026-11-29T15:25:00.000Z"
+      "startAt": "2026-11-29T13:00:00.000Z",
+      "endAt": "2026-11-29T15:25:00.000Z"
     },
     "contactMasked": {
       "name": "N*** A",
@@ -506,7 +521,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
       "movieTitle": "Dune: Part Two",
       "cinemaName": "Cinebook Nguyen Du",
       "roomName": "Phong 02",
-      "startTime": "2026-11-29T13:00:00.000Z"
+      "startAt": "2026-11-29T13:00:00.000Z"
     },
     "checkedInAt": null
   },
@@ -604,8 +619,8 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 | Provider                     | Dữ liệu / Middleware TV4 cần dùng                                        | Yêu cầu cụ thể                                                                                                                                                                                                    |
 | ---------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **TV1 (Auth/RBAC)**          | Middleware `authenticate`, `optionalAuth`, `authorize`, `scopeToCluster` | Chuẩn `req.user = { id, role, clusterIds }` và lỗi `401`/`403` thống nhất.                                                                                                                                        |
-| **TV2 (Seat/Pricing/Combo)** | Bảng/Repository `seats`, `pricing_rules`, `combos`                       | Trường `seats.seat_group_id` (ghế đôi), `seats.status` (`active`/`inactive`), hàm/lookup tính giá ghế theo `room`/`cinema`/`format`/`seatType` (integer VND), và `combos.price_vnd` + `status`.                   |
-| **TV3 (Showtime)**           | Bảng/Repository `showtimes`                                              | Trường `room_id`, `cinema_id`, `movie_id`, `start_time`, `end_time`, `format`, `status` (`on_sale`). Ràng buộc MVP: TV3 không hủy/xóa hoặc dời giờ suất chiếu đang có booking `CONFIRMED` hoặc `PENDING_PAYMENT`. |
+| **TV2 (Seat/Pricing/Combo)** | Bảng/Repository `seats`, `pricing_rules`, `combos`                       | Trường `seats.seat_group_id` (ghế đôi), `seats.status` (`ACTIVE`/`INACTIVE`), hàm/lookup tính giá ghế theo `room`/`cinema`/`format`/`seatType` (integer VND), và `combos.price_vnd` + `status`.                   |
+| **TV3 (Showtime)**           | Bảng/Repository `showtimes`                                              | Trường `room_id`, `cinema_id`, `movie_id`, `start_at`, `end_at`, `format`, `status` (`on_sale`). Ràng buộc MVP: TV3 không hủy/xóa hoặc dời giờ suất chiếu đang có booking `CONFIRMED` hoặc `PENDING_PAYMENT`. |
 
 ---
 
@@ -620,7 +635,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 ## 5. Checklist cần nhóm xác nhận trước khi code tích hợp
 
 - [ ] **TV1 (Võ Minh Khoa):** Xác nhận middleware auth/cluster scope và lỗi `403`/`404` thống nhất.
-- [ ] **TV2 (Bùi Nhật Bảo):** Xác nhận schema `seats` (`seatGroupId`, `isActive`), quy tắc chia `priceVnd` từng ghế từ `groupPriceVnd` ghế đôi và DTO `combos`.
-- [ ] **TV3 (Lê Hoàng Nam):** Xác nhận DTO `showtimes` (`startTime`, `endTime`, `status = 'on_sale'`).
+- [ ] **TV2 (Bùi Nhật Bảo):** Xác nhận schema `seats` (`seatGroupId`, `status: ACTIVE|INACTIVE`), phép chiếu `physicalStatus` trong SeatMap, quy tắc chia `priceVnd` từng ghế từ `groupPriceVnd` ghế đôi và DTO `combos`.
+- [ ] **TV3 (Lê Hoàng Nam):** Xác nhận DTO `showtimes` (`startAt`, `endAt`, `status = 'on_sale'`).
 - [ ] **TV5 (Huỳnh Vĩnh An):** Xác nhận màn hình Payment Result gọi `GET /api/v1/bookings/:bookingCode` của TV4 để hiển thị trạng thái thật.
 - [ ] **Front-end (TV4 + TV1):** Xác nhận bộ JSON mẫu đủ để dựng `BookingContext` + `useReducer`, `SeatMap` (polling 4s), Guest lookup/ticket access và Staff check-in.

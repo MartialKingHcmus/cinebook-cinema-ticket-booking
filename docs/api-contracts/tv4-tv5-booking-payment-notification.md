@@ -107,7 +107,23 @@ stateDiagram-v2
 | `Ticket`               | `VALID`                                                                | `POST /staff/check-ins`                                         | Lock `bookings FOR UPDATE`; `booking.status = 'CONFIRMED'` **AND `booking.refund_status IN ('NONE', 'FAILED')`** (chặn cả `PENDING`, `MANUAL_REVIEW`, `SUCCEEDED`)                                                                                                                                              | `CHECKED_IN`                                                                 | CAS `WHERE id = :ticketId AND status = 'VALID'`; lần 2 trả `409 Conflict`                                                                                                                                                                                                                                                                                                                                           |
 | `Ticket`               | `VALID`                                                                | Booking hủy thành công                                          | `bookings.status` chuyển `CANCELLED`                                                                                                                                                                                                                                                                            | `CANCELLED`                                                                  | Không thể check-in                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-### 2.3. Quy tắc chống Deadlock, Thời gian thực & CAS
+### 2.3. Bảng xử lý sự kiện lỗi và tính lặp (đầu vào review TV4/TV5)
+
+| Current state | Event | Preconditions | Next state | Side effects | Owner | Idempotency | Error handling |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Chưa có hold | Giữ ghế | Suất on_sale, ghế physical ACTIVE, theo suất AVAILABLE | Hold ACTIVE 7 phút | Ghế HELD | TV4 | Cùng key trả hold cũ, không kéo dài hạn | Ghế bận → 409; transaction rollback |
+| Hold ACTIVE | Tạo booking | Còn hạn, giá server khớp `acceptedTotalVnd` | PENDING_PAYMENT | Snapshot giá, commit Core trước HTTP Payment | TV4 | Cùng key/payload trả booking hiện tại | Giá đổi → 409, không tạo payment; Payment timeout → giữ booking và retry cùng key |
+| PENDING_PAYMENT | Webhook SUCCEEDED | HMAC hợp lệ, tiền/ID khớp, hold còn hạn | CONFIRMED | Ghế BOOKED, tạo vé một lần, enqueue email sau commit | TV4 nhận, TV5 gửi | `eventId` unique; cùng `paymentId` không cấp vé lần 2 | DB lỗi → 5xx để TV5 retry; sai HMAC → 401 |
+| PENDING_PAYMENT | Webhook FAILED | HMAC/ID khớp, chưa xác nhận | PAYMENT_FAILED | Nhả ghế bằng CAS | TV4 nhận, TV5 gửi | Event lặp → 200 | Callback SUCCEEDED sau đó đi nhánh refund, không cấp vé |
+| PENDING_PAYMENT | Hết 7 phút / SUCCEEDED trễ | Đồng hồ DB, hold hết hạn hoặc ghế bị chiếm | EXPIRED; nếu đã thu tiền thì refund PENDING | Không cấp vé, nhả ghế thuộc hold, gọi refund sau commit | TV4 + TV5 | Key refund theo booking/attempt | Timeout refund → giữ PENDING, đối soát/retry hữu hạn |
+| CONFIRMED | Khách hủy trước 2 giờ | Chưa check-in, refund chưa chạy | CONFIRMED + refund PENDING | Chưa nhả ghế/vé | TV4 + TV5 | Cùng attempt dùng cùng key | Refund lỗi chắc chắn → FAILED, vé/ghế giữ nguyên |
+| CONFIRMED + refund PENDING | Refund SUCCEEDED | TV5 xác nhận kết quả | CANCELLED + refund SUCCEEDED | Hủy vé, mở ghế bằng CAS | TV4 + TV5 | Cùng refund ID chỉ áp dụng một lần | Timeout/không rõ kết quả → đối soát, không mở ghế sớm |
+| CONFIRMED | Notification lỗi | Booking/vé đã xác nhận | CONFIRMED | Retry email, không rollback booking | TV5; TV4 theo dõi | Key gửi theo booking, resend có attempt riêng | SMTP lỗi → FAILED/queue retry hữu hạn |
+| Ticket VALID | Staff check-in | Đúng cluster, đúng cửa sổ, booking CONFIRMED và không refund đang chạy | CHECKED_IN | Ghi người/thời điểm check-in | TV4 | CAS ticket status | Quét lặp → 409, không có hai lần check-in |
+
+Các nhánh mismatch số tiền/ID, callback sai thứ tự, `MANUAL_REVIEW` và sweeper có điều kiện chi tiết ở bảng §2.2 và §2.4 bên dưới; TV4/TV5 phải review cùng test trước khi Accepted.
+
+### 2.4. Quy tắc chống Deadlock, Thời gian thực & CAS
 
 - **Thứ tự khóa toàn cục:** Mọi transaction đa bảng phải khóa theo đúng thứ tự: **`bookings` → `seat_holds` → `showtime_seats` (`ORDER BY id ASC`) → `tickets`**. (Riêng `POST /seat-holds` chỉ chạm `seat_holds` của hold mới/thay thế và `showtime_seats`, không khóa ngược lên `bookings` cũ).
 - **Kiểm tra thời hạn bằng `clock_timestamp()`:** Trong PostgreSQL, `NOW()` trả thời điểm bắt đầu transaction (`transaction_timestamp()`). Vì vậy mọi kiểm tra hết hạn `expires_at` / `cutoff` sau khi đã lấy row lock (`FOR UPDATE`) bắt buộc dùng **`clock_timestamp()`**.
@@ -129,10 +145,10 @@ Theo [`09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`](../09_QUYET_DINH_KY_THUAT_GIAI_DO
 
 | Chiều gọi                          | Endpoint                                                                                                                                                   | Cơ chế xác thực                       | Ghi chú triển khai                                                                                                                                                                                                          |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core (TV4) → Payment (TV5)         | `POST /internal/payments`, `GET /internal/payments/:paymentId`, `GET /internal/payments?bookingReference=...`, `POST /internal/payments/:paymentId/refund` | **API Key** (`X-Api-Key`)             | So sánh constant-time (`crypto.timingSafeEqual`); tách key riêng cho Core→Payment.                                                                                                                                          |
+| Core (TV4) → Payment (TV5)         | `POST /internal/payments`, `GET /internal/payments/:paymentId`, `GET /internal/payments?bookingReference=...`, `POST /internal/payments/:paymentId/refund` | **API Key** (`X-Api-Key`)             | So sánh constant-time (`crypto.timingSafeEqual`); tách key riêng cho Core→Payment; idempotency key cho mutation. |
 | Payment (TV5) → Core (TV4)         | `POST /internal/payment-events`                                                                                                                            | **HMAC-SHA256 trên raw body**         | Kèm `X-Webhook-Timestamp`, `X-Webhook-Event-Id`, `X-Webhook-Signature`; lệch timestamp tối đa **±300 giây**; TV5 phải ký lại timestamp mới khi retry.                                                                       |
 | Core (TV4) → Notification (TV5)    | `POST /internal/notifications/email`, `GET /internal/notifications/:id`                                                                                    | **Service Token JWT (EdDSA/Ed25519)** | `Authorization: Bearer <token>`, `iss: "core-service"`, `aud: "notification-service"`, `scope: "notifications:send"` hoặc `"notifications:read"`, `exp` tối đa **60 giây**; dùng cặp khóa Ed25519 riêng với JWT người dùng. |
-| Core Reports (TV5) → Payment (TV5) | `POST /internal/payments/facts/batch`                                                                                                                      | **Service Token JWT (EdDSA/Ed25519)** | Do TV5 sở hữu hai đầu theo hợp đồng Reports.                                                                                                                                                                                |
+| Core Reports (TV5) → Payment (TV5) | `POST /internal/payments/facts/batch`                                                                                                                      | **Service Token JWT (EdDSA/Ed25519)** | Scope `payments:facts:read`, `aud: "payment-service"`, `exp` tối đa 60 giây; do TV5 sở hữu hai đầu theo hợp đồng Reports. |
 
 > **Timeout & Retry chuẩn:** Mọi HTTP call liên service đặt timeout **5.000 ms** (cấu hình qua env), truyền `X-Request-Id` xuyên 3 service để truy vết log, không ghi log secret/API key/token.
 
@@ -162,12 +178,12 @@ Theo [`09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`](../09_QUYET_DINH_KY_THUAT_GIAI_DO
 ```json
 {
   "data": {
-    "paymentId": "pay_0193765191007b3a9d22112233445566",
+    "paymentId": "01937651-9100-7b3a-9d22-112233445566",
     "bookingReference": "CBK9F4K2M8",
     "amountVnd": 295000,
     "currency": "VND",
     "status": "PENDING",
-    "paymentUrl": "http://localhost:5173/payment/mock?paymentId=pay_0193765191007b3a9d22112233445566",
+    "paymentUrl": "http://localhost:5173/payment/mock?paymentId=01937651-9100-7b3a-9d22-112233445566",
     "createdAt": "2026-11-29T09:18:05.000Z"
   },
   "meta": { "requestId": "req_123456" }
@@ -201,18 +217,18 @@ Theo [`09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`](../09_QUYET_DINH_KY_THUAT_GIAI_DO
 - **Headers bắt buộc:**
   - `Content-Type: application/json`
   - `X-Webhook-Timestamp`: Unix epoch seconds (ví dụ `"1795943910"`). Hợp lệ khi `|NOW - timestamp| <= 300`.
-  - `X-Webhook-Event-Id`: ID duy nhất cho mỗi biến cố (ví dụ `"evt_01937652aabbccdd"`), **bắt buộc khớp `body.eventId`**.
+  - `X-Webhook-Event-Id`: ID duy nhất cho mỗi biến cố (ví dụ `"01937652-aabb-4cdd-8e11-223344556677"`), **bắt buộc khớp `body.eventId`**.
   - `X-Webhook-Signature`: `"v1=" + hex(HMAC_SHA256(WEBHOOK_SECRET, UTF8("${timestamp}.${eventId}.${rawBody}")))` — xác minh trên chính `rawBody` trước khi parse JSON, so sánh bằng `crypto.timingSafeEqual`.
   - `X-Request-Id`: UUID truy vết.
 - **Request Body:**
 
 ```json
 {
-  "eventId": "evt_01937652aabbccdd",
+  "eventId": "01937652-aabb-4cdd-8e11-223344556677",
   "eventType": "PAYMENT_SUCCEEDED",
   "occurredAt": "2026-11-29T09:19:10.000Z",
   "bookingReference": "CBK9F4K2M8",
-  "paymentId": "pay_0193765191007b3a9d22112233445566",
+  "paymentId": "01937651-9100-7b3a-9d22-112233445566",
   "status": "SUCCEEDED",
   "amountVnd": 295000,
   "providerReference": "MOCK_GW_987654"
@@ -227,7 +243,7 @@ _(Giá trị `eventType` / `status` hỗ trợ: `PAYMENT_SUCCEEDED` / `SUCCEEDED
 {
   "data": {
     "received": true,
-    "eventId": "evt_01937652aabbccdd",
+    "eventId": "01937652-aabb-4cdd-8e11-223344556677",
     "bookingStatus": "CONFIRMED",
     "duplicate": false
   },
@@ -306,8 +322,8 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
 ```json
 {
   "data": {
-    "paymentId": "pay_0193765191007b3a9d22112233445566",
-    "refundId": "ref_0193765311223344",
+    "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+    "refundId": "01937653-1122-4344-8a55-667788990011",
     "bookingReference": "CBK9F4K2M8",
     "amountVnd": 295000,
     "status": "REFUNDED",
@@ -380,7 +396,7 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
 ```json
 {
   "data": {
-    "notificationId": "ntf_0193765244556677",
+    "notificationId": "01937652-4455-4677-8a11-223344556688",
     "status": "QUEUED",
     "idempotencyKey": "notify:booking-confirmed:01937651-8f2a-7c10-9a11-445566778899"
   },
@@ -416,7 +432,7 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
      ```json
      {
        "data": {
-         "paymentId": "pay_0193765191007b3a9d22112233445566",
+         "paymentId": "01937651-9100-7b3a-9d22-112233445566",
          "bookingReference": "CBK9F4K2M8",
          "amountVnd": 295000,
          "currency": "VND",
@@ -434,7 +450,7 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
      ```json
      {
        "data": {
-         "notificationId": "ntf_0193765244556677",
+         "notificationId": "01937652-4455-4677-8a11-223344556688",
          "status": "SENT",
          "attemptCount": 1,
          "sentAt": "2026-11-29T09:19:14.000Z"

@@ -2330,10 +2330,6 @@
             "type": "string",
             "enum": ["2D", "3D", "IMAX"]
           },
-          "atTime": {
-            "type": "string",
-            "format": "date-time"
-          },
           "seatTypeCodes": {
             "type": "array",
             "minItems": 1,
