@@ -1,0 +1,2540 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cinebook TV2 API — REVIEW DRAFT",
+    "version": "0.1.0-draft",
+    "description": "Đặc tả review cho TV2 (Cinema Clusters, Cinemas, Rooms, Seats, Pricing, Combos). Chưa implement/chưa owner approve. Sau duyệt dùng Zod làm nguồn sinh OpenAPI production.",
+    "contact": {
+      "name": "TV2 Bùi Nhật Bảo; TV1/TV3/TV4/TV5 review"
+    },
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-Cinebook-Internal"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "Relative to Core Service origin; development ở cổng 3001."
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "CinemaClusters",
+      "description": "Quản lý cụm rạp (Admin)."
+    },
+    {
+      "name": "Cinemas",
+      "description": "Danh sách và quản lý rạp."
+    },
+    {
+      "name": "Rooms",
+      "description": "Danh sách và quản lý phòng chiếu."
+    },
+    {
+      "name": "Seats",
+      "description": "Sơ đồ ghế vật lý trong phòng."
+    },
+    {
+      "name": "Pricing",
+      "description": "Quy tắc giá vé và tra cứu giá phía server."
+    },
+    {
+      "name": "Combos",
+      "description": "Combo bắp nước và thành phần."
+    }
+  ],
+  "paths": {
+    "/admin/cinema-clusters": {
+      "get": {
+        "operationId": "listAdminCinemaClusters",
+        "tags": ["CinemaClusters"],
+        "summary": "Danh sách cụm rạp (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "$ref": "#/components/parameters/SearchQueryParam"
+          },
+          {
+            "$ref": "#/components/parameters/StatusFilterParam"
+          },
+          {
+            "$ref": "#/components/parameters/OrderParam"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Cột sắp xếp theo allowlist",
+            "schema": {
+              "type": "string",
+              "enum": ["code", "name", "createdAt"],
+              "default": "code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách cụm rạp phân trang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CinemaCluster"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCinemaCluster",
+        "tags": ["CinemaClusters"],
+        "summary": "Tạo cụm rạp mới (Admin)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CinemaClusterCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tạo cụm rạp thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CinemaCluster"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/cinema-clusters/{clusterId}": {
+      "get": {
+        "operationId": "getAdminCinemaCluster",
+        "tags": ["CinemaClusters"],
+        "summary": "Chi tiết cụm rạp (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClusterIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chi tiết cụm rạp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CinemaCluster"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateCinemaCluster",
+        "tags": ["CinemaClusters"],
+        "summary": "Cập nhật cụm rạp (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClusterIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CinemaClusterPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cập nhật thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CinemaCluster"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/cinemas": {
+      "get": {
+        "operationId": "listCinemas",
+        "tags": ["Cinemas"],
+        "summary": "Danh sách rạp theo quyền/phạm vi",
+        "security": [
+          {},
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "$ref": "#/components/parameters/SearchQueryParam"
+          },
+          {
+            "name": "clusterId",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo cụm rạp",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/StatusFilterParam"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Cột sắp xếp theo allowlist",
+            "schema": {
+              "type": "string",
+              "enum": ["name", "createdAt"],
+              "default": "name"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OrderParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách rạp phân trang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Cinema"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/cinemas": {
+      "post": {
+        "operationId": "createCinema",
+        "tags": ["Cinemas"],
+        "summary": "Tạo rạp mới (Admin)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CinemaCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tạo rạp thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Cinema"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/cinemas/{cinemaId}": {
+      "patch": {
+        "operationId": "updateCinema",
+        "tags": ["Cinemas"],
+        "summary": "Cập nhật rạp (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CinemaIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CinemaPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cập nhật rạp thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Cinema"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/cinemas/{cinemaId}/rooms": {
+      "get": {
+        "operationId": "listCinemaRooms",
+        "tags": ["Rooms"],
+        "summary": "Danh sách phòng chiếu của rạp",
+        "security": [
+          {},
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CinemaIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "$ref": "#/components/parameters/StatusFilterParam"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Cột sắp xếp theo allowlist",
+            "schema": {
+              "type": "string",
+              "enum": ["name", "createdAt"],
+              "default": "name"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OrderParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách phòng chiếu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Room"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/cinemas/{cinemaId}/rooms": {
+      "post": {
+        "operationId": "createRoom",
+        "tags": ["Rooms"],
+        "summary": "Tạo phòng chiếu mới trong rạp (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CinemaIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tạo phòng thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Room"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/rooms/{roomId}": {
+      "patch": {
+        "operationId": "updateRoom",
+        "tags": ["Rooms"],
+        "summary": "Cập nhật phòng chiếu (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RoomIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cập nhật phòng thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Room"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/rooms/{roomId}/seats": {
+      "get": {
+        "operationId": "getRoomSeats",
+        "tags": ["Seats"],
+        "summary": "Lấy sơ đồ ghế vật lý của phòng",
+        "security": [
+          {},
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RoomIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sơ đồ ghế vật lý",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoomSeatsPayload"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/rooms/{roomId}/seats": {
+      "put": {
+        "operationId": "replaceRoomSeats",
+        "tags": ["Seats"],
+        "summary": "Lưu/cập nhật sơ đồ ghế vật lý (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RoomIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceRoomSeatsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Lưu sơ đồ ghế thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RoomSeatsPayload"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/pricing-rules": {
+      "get": {
+        "operationId": "listPricingRules",
+        "tags": ["Pricing"],
+        "summary": "Danh sách quy tắc giá (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "$ref": "#/components/parameters/StatusFilterParam"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Cột sắp xếp theo allowlist",
+            "schema": {
+              "type": "string",
+              "enum": ["priority", "priceVnd", "createdAt"],
+              "default": "priority"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OrderParam"
+          },
+          {
+            "name": "scopeType",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo phạm vi",
+            "schema": {
+              "type": "string",
+              "enum": ["GLOBAL", "CLUSTER", "CINEMA"]
+            }
+          },
+          {
+            "name": "scopeId",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo UUID cụm hoặc rạp",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "seatTypeCode",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo loại ghế",
+            "schema": {
+              "type": "string",
+              "enum": ["NORMAL", "VIP", "COUPLE"]
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Lọc theo định dạng",
+            "schema": {
+              "type": "string",
+              "enum": ["2D", "3D", "IMAX"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách quy tắc giá phân trang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PricingRule"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPricingRule",
+        "tags": ["Pricing"],
+        "summary": "Tạo quy tắc giá vé (Admin)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingRuleCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tạo quy tắc giá thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PricingRule"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/pricing-rules/{ruleId}": {
+      "patch": {
+        "operationId": "updatePricingRule",
+        "tags": ["Pricing"],
+        "summary": "Cập nhật quy tắc giá vé (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RuleIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingRulePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cập nhật thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PricingRule"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/pricing/quote": {
+      "post": {
+        "operationId": "quoteSeatPrices",
+        "tags": ["Pricing"],
+        "summary": "Tra cứu giá vé theo rạp, định dạng và thời điểm",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingQuoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bảng giá áp dụng theo từng loại ghế",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PricingQuoteResponse"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/combos": {
+      "get": {
+        "operationId": "listCombos",
+        "tags": ["Combos"],
+        "summary": "Danh sách combo bắp nước",
+        "security": [
+          {},
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PageParam"
+          },
+          {
+            "$ref": "#/components/parameters/PageSizeParam"
+          },
+          {
+            "$ref": "#/components/parameters/StatusFilterParam"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Cột sắp xếp theo allowlist",
+            "schema": {
+              "type": "string",
+              "enum": ["name", "priceVnd", "createdAt"],
+              "default": "name"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OrderParam"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách combo phân trang",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Combo"
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/combos": {
+      "post": {
+        "operationId": "createCombo",
+        "tags": ["Combos"],
+        "summary": "Tạo combo bắp nước mới (Admin)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComboCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tạo combo thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Combo"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    },
+    "/admin/combos/{comboId}": {
+      "patch": {
+        "operationId": "updateCombo",
+        "tags": ["Combos"],
+        "summary": "Cập nhật combo bắp nước (Admin)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ComboIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComboPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cập nhật combo thành công",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Combo"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaSingle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/DependencyUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "parameters": {
+      "ClusterIdPath": {
+        "name": "clusterId",
+        "in": "path",
+        "required": true,
+        "description": "UUID cụm rạp",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "CinemaIdPath": {
+        "name": "cinemaId",
+        "in": "path",
+        "required": true,
+        "description": "UUID rạp chiếu",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "RoomIdPath": {
+        "name": "roomId",
+        "in": "path",
+        "required": true,
+        "description": "UUID phòng chiếu",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "RuleIdPath": {
+        "name": "ruleId",
+        "in": "path",
+        "required": true,
+        "description": "UUID quy tắc giá",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "ComboIdPath": {
+        "name": "comboId",
+        "in": "path",
+        "required": true,
+        "description": "UUID combo",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "PageParam": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "description": "Số trang (>= 1)",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      },
+      "PageSizeParam": {
+        "name": "pageSize",
+        "in": "query",
+        "required": false,
+        "description": "Số phần tử mỗi trang (1..100)",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "SearchQueryParam": {
+        "name": "q",
+        "in": "query",
+        "required": false,
+        "description": "Từ khóa tìm kiếm",
+        "schema": {
+          "type": "string",
+          "maxLength": 100
+        }
+      },
+      "StatusFilterParam": {
+        "name": "status",
+        "in": "query",
+        "required": false,
+        "description": "Lọc trạng thái ACTIVE/INACTIVE",
+        "schema": {
+          "type": "string",
+          "enum": ["ACTIVE", "INACTIVE"]
+        }
+      },
+      "OrderParam": {
+        "name": "order",
+        "in": "query",
+        "required": false,
+        "description": "Thứ tự sắp xếp",
+        "schema": {
+          "type": "string",
+          "enum": ["asc", "desc"],
+          "default": "asc"
+        }
+      }
+    },
+    "responses": {
+      "InvalidRequest": {
+        "description": "Tham số hoặc JSON không hợp lệ (400)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Chưa xác thực hoặc token hết hạn (401)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Không có quyền thực hiện (403)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Không tìm thấy hoặc ngoài phạm vi truy cập (404)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Xung đột dữ liệu hoặc đang được tham chiếu (409)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "Kích thước body vượt giới hạn (413)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Dữ liệu không hợp lệ theo quy tắc nghiệp vụ/Zod (422)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Vượt giới hạn tần suất gọi API (429)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Lỗi hệ thống nội bộ (500)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "DependencyUnavailable": {
+        "description": "Dịch vụ phụ thuộc tạm thời không khả dụng (503)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "MetaSingle": {
+        "type": "object",
+        "required": ["requestId"],
+        "properties": {
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "MetaPage": {
+        "type": "object",
+        "required": ["page", "pageSize", "totalItems", "totalPages", "requestId"],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "totalItems": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalPages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": ["path", "issue"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "details", "requestId"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              },
+              "requestId": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "CinemaCluster": {
+        "type": "object",
+        "required": ["id", "code", "name", "status"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": ["string", "null"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CinemaClusterCreate": {
+        "type": "object",
+        "required": ["code", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "address": {
+            "type": ["string", "null"],
+            "maxLength": 300
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"],
+            "default": "ACTIVE"
+          }
+        }
+      },
+      "CinemaClusterPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "address": {
+            "type": ["string", "null"],
+            "maxLength": 300
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "Cinema": {
+        "type": "object",
+        "required": ["id", "clusterId", "name", "address", "status"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clusterId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "phone": {
+            "type": ["string", "null"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "CinemaCreate": {
+        "type": "object",
+        "required": ["clusterId", "name", "address"],
+        "additionalProperties": false,
+        "properties": {
+          "clusterId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "phone": {
+            "type": ["string", "null"],
+            "maxLength": 30
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"],
+            "default": "ACTIVE"
+          }
+        }
+      },
+      "CinemaPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "clusterId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "phone": {
+            "type": ["string", "null"],
+            "maxLength": 30
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "Room": {
+        "type": "object",
+        "required": [
+          "id",
+          "cinemaId",
+          "name",
+          "screenType",
+          "supportedFormats",
+          "totalRows",
+          "totalCols",
+          "layoutVersion",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cinemaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "screenType": {
+            "type": "string",
+            "enum": ["2D", "3D", "IMAX"]
+          },
+          "supportedFormats": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["2D", "3D", "IMAX"]
+            },
+            "uniqueItems": true
+          },
+          "totalRows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalCols": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "layoutVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "RoomCreate": {
+        "type": "object",
+        "required": ["name", "screenType"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "screenType": {
+            "type": "string",
+            "enum": ["2D", "3D", "IMAX"]
+          },
+          "supportedFormats": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": ["2D", "3D", "IMAX"]
+            },
+            "uniqueItems": true
+          },
+          "totalRows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50,
+            "default": 0
+          },
+          "totalCols": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50,
+            "default": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"],
+            "default": "ACTIVE"
+          }
+        }
+      },
+      "RoomPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "screenType": {
+            "type": "string",
+            "enum": ["2D", "3D", "IMAX"]
+          },
+          "supportedFormats": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": ["2D", "3D", "IMAX"]
+            },
+            "uniqueItems": true
+          },
+          "totalRows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "totalCols": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "Seat": {
+        "type": "object",
+        "required": [
+          "id",
+          "seatCode",
+          "rowLabel",
+          "seatNumber",
+          "displayOrder",
+          "positionX",
+          "positionY",
+          "seatTypeCode",
+          "seatGroupId",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seatCode": {
+            "type": "string"
+          },
+          "rowLabel": {
+            "type": "string"
+          },
+          "seatNumber": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "displayOrder": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "positionX": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "positionY": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatTypeCode": {
+            "type": "string",
+            "enum": ["NORMAL", "VIP", "COUPLE"]
+          },
+          "seatGroupId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "SeatInput": {
+        "type": "object",
+        "required": [
+          "seatCode",
+          "rowLabel",
+          "seatNumber",
+          "displayOrder",
+          "positionX",
+          "positionY",
+          "seatTypeCode",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seatCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "rowLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8
+          },
+          "seatNumber": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "displayOrder": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "positionX": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "positionY": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seatTypeCode": {
+            "type": "string",
+            "enum": ["NORMAL", "VIP", "COUPLE"]
+          },
+          "seatGroupId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "RoomSeatsPayload": {
+        "type": "object",
+        "required": ["roomId", "layoutVersion", "totalRows", "totalCols", "seats"],
+        "properties": {
+          "roomId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "layoutVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "totalRows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalCols": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Seat"
+            }
+          }
+        }
+      },
+      "ReplaceRoomSeatsRequest": {
+        "type": "object",
+        "required": ["totalRows", "totalCols", "seats"],
+        "additionalProperties": false,
+        "properties": {
+          "totalRows": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "totalCols": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "seats": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/SeatInput"
+            }
+          }
+        }
+      },
+      "PricingRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "scopeType",
+          "scopeId",
+          "seatTypeCode",
+          "format",
+          "priceVnd",
+          "priority",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["GLOBAL", "CLUSTER", "CINEMA"]
+          },
+          "scopeId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "seatTypeCode": {
+            "type": "string",
+            "enum": ["NORMAL", "VIP", "COUPLE"]
+          },
+          "format": {
+            "type": ["string", "null"],
+            "enum": ["2D", "3D", "IMAX", null]
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validFrom": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "validTo": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "PricingRuleCreate": {
+        "type": "object",
+        "required": ["name", "scopeType", "seatTypeCode", "priceVnd"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": ["GLOBAL", "CLUSTER", "CINEMA"]
+          },
+          "scopeId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "seatTypeCode": {
+            "type": "string",
+            "enum": ["NORMAL", "VIP", "COUPLE"]
+          },
+          "format": {
+            "type": ["string", "null"],
+            "enum": ["2D", "3D", "IMAX", null]
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validFrom": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "validTo": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "priority": {
+            "type": "integer",
+            "default": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"],
+            "default": "ACTIVE"
+          }
+        }
+      },
+      "PricingRulePatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validFrom": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "validTo": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          }
+        }
+      },
+      "PricingQuoteRequest": {
+        "type": "object",
+        "required": ["cinemaId", "format"],
+        "additionalProperties": false,
+        "properties": {
+          "cinemaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "format": {
+            "type": "string",
+            "enum": ["2D", "3D", "IMAX"]
+          },
+          "atTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seatTypeCodes": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": ["NORMAL", "VIP", "COUPLE"]
+            }
+          }
+        }
+      },
+      "SeatTypePriceQuote": {
+        "type": "object",
+        "required": ["ruleId", "priceVnd", "groupPriceVnd"],
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groupPriceVnd": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          }
+        }
+      },
+      "PricingQuoteResponse": {
+        "type": "object",
+        "required": ["cinemaId", "format", "atTime", "pricesBySeatType"],
+        "properties": {
+          "cinemaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "format": {
+            "type": "string",
+            "enum": ["2D", "3D", "IMAX"]
+          },
+          "atTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pricesBySeatType": {
+            "type": "object",
+            "properties": {
+              "NORMAL": {
+                "$ref": "#/components/schemas/SeatTypePriceQuote"
+              },
+              "VIP": {
+                "$ref": "#/components/schemas/SeatTypePriceQuote"
+              },
+              "COUPLE": {
+                "$ref": "#/components/schemas/SeatTypePriceQuote"
+              }
+            }
+          }
+        }
+      },
+      "ComboItem": {
+        "type": "object",
+        "required": ["id", "itemName", "quantity"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "itemName": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "ComboItemInput": {
+        "type": "object",
+        "required": ["itemName", "quantity"],
+        "additionalProperties": false,
+        "properties": {
+          "itemName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      },
+      "Combo": {
+        "type": "object",
+        "required": ["id", "name", "priceVnd", "status", "items"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": ["string", "null"]
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "imageUrl": {
+            "type": ["string", "null"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComboItem"
+            }
+          }
+        }
+      },
+      "ComboCreate": {
+        "type": "object",
+        "required": ["name", "priceVnd", "items"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 500
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "imageUrl": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"],
+            "default": "ACTIVE"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ComboItemInput"
+            }
+          }
+        }
+      },
+      "ComboPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 500
+          },
+          "priceVnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "imageUrl": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "INACTIVE"]
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ComboItemInput"
+            }
+          }
+        }
+      }
+    }
+  }
+}
