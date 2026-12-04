@@ -80,3 +80,5 @@ Chỉ sau khi các contract của một cặp module được hai owner duyệt,
 | Hỏi giảng viên cách áp dụng coverage `services/api` ≥ 60% cho monorepo | TV1 | Path trong đề gốc khác cấu trúc repo; trong lúc chờ giữ gate Core ≥ 60%. |
 
 Khi các đầu ra Giai đoạn 1 được review, cập nhật API contract trong `docs/api-contracts/`, ADR cho thay đổi kiến trúc và checklist mục 16 của `06`. Không đánh dấu Giai đoạn 1 hoàn thành chỉ vì quyết định kiến trúc đã được chốt.
+
+**Bản thiết kế TV1 để review:** [Auth/User/RBAC contract](api-contracts/tv1-auth-api.md), [permission/API registry](api-contracts/endpoint-registry.md), [ERD tổng và migration/seed order](database/system-erd-and-order.md), [điểm cắm UI](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md) và [Definition of Ready](architecture/tv1-readiness.md). Các file này cụ thể hóa quyết định nền, vẫn là Proposed cho đến khi owner/consumer formal review; không đổi các quyết định đã chốt ở mục 1.

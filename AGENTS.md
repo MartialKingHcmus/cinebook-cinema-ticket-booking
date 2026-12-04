@@ -1,6 +1,6 @@
 # Hướng dẫn cho agent/AI trong dự án Cinebook
 
-Áp dụng cho toàn bộ repository. Trước khi sửa code, đọc `docs/README.md`, `docs/00_YEU_CAU_DO_AN_GOC_DAY_DU.md`, `docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`, `docs/06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md`, `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` và file phân công của module liên quan. Tài liệu yêu cầu gốc là nguồn yêu cầu; file `09` là quyết định kỹ thuật đã chốt, các endpoint/DTO cụ thể còn phải theo API contract được owner duyệt. Không sửa tài liệu gốc chỉ để hợp thức hóa code.
+Áp dụng cho toàn bộ repository. Trước khi sửa code, đọc `docs/README.md`, `docs/00_YEU_CAU_DO_AN_GOC_DAY_DU.md`, `docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`, `docs/06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md`, `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` và file phân công của module liên quan. Với API/database dùng chung, đọc thêm `docs/api-contracts/endpoint-registry.md`, `docs/api-contracts/tv1-auth-api.md` và `docs/database/system-erd-and-order.md`. Tài liệu yêu cầu gốc là nguồn yêu cầu; file `09` là quyết định kỹ thuật đã chốt, các endpoint/DTO cụ thể còn phải theo API contract được owner duyệt. Các file mới này là **Proposed/Needs Review**, không thay thế formal approval. Không sửa tài liệu gốc chỉ để hợp thức hóa code.
 
 ## Quy tắc làm việc
 

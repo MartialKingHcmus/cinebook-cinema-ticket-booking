@@ -401,6 +401,8 @@ Không tùy tiện dùng status khác nhau giữa các module cho cùng một lo
 
 Mỗi contract tích hợp tối thiểu ghi: endpoint/method, auth và scope, schema request/response/error, enum/status, ID và timestamp, idempotency/retry/timeout, version hoặc cách đổi tương thích, ví dụ thành công/lỗi. Provider viết contract/OpenAPI và test; consumer dùng contract để mock rồi thay bằng API thật. Không merge tích hợp khi hai bên đang hiểu khác về trường dữ liệu.
 
+TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint-registry.md), [Auth contract và middleware interface](api-contracts/tv1-auth-api.md), [ERD tổng/thứ tự migration](database/system-erd-and-order.md). Đây là bản **Proposed/Needs Review**; owner API/bảng phải xác nhận hàng của mình. Mọi PR đổi route, role, schema, FK hoặc credential phải cập nhật registry và contract nguồn trong cùng PR. Cột quyền UI không thay `authenticate`, `authorize`, `scopeToCinema` và ownership check ở server. Module TV2/TV3/TV4/Reports trong Core gọi nhau bằng service/repository nội bộ; API key/HMAC/service token chỉ dùng khi qua ranh giới Express service.
+
 ## 6. Quy tắc Database và migration
 
 ### 6.1. Ownership

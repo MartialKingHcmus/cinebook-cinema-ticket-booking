@@ -1,0 +1,560 @@
+{
+  "status": "REVIEW DRAFT ? not implemented",
+  "owner": "TV1 V? Minh Khoa",
+  "operations": {
+    "register": {
+      "request": {
+        "email": "demo@example.test",
+        "password": "<sample-password-12-chars>",
+        "fullName": "Demo Customer"
+      },
+      "success": {
+        "status": 201,
+        "body": {
+          "data": {
+            "userId": "11111111-1111-4111-8111-111111111111",
+            "email": "demo@example.test",
+            "status": "PENDING_VERIFICATION",
+            "verificationEmailQueued": true
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "EMAIL_ALREADY_REGISTERED",
+            "message": "EMAIL_ALREADY_REGISTERED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "verifyEmail": {
+      "request": {
+        "token": "<one-time-email-token>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "userId": "11111111-1111-4111-8111-111111111111",
+            "status": "ACTIVE",
+            "verifiedAt": "2026-12-04T08:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 410,
+        "body": {
+          "error": {
+            "code": "TOKEN_EXPIRED",
+            "message": "TOKEN_EXPIRED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "login": {
+      "request": {
+        "email": "demo@example.test",
+        "password": "<sample-password-12-chars>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "accessToken": "<mock-access-jwt>",
+            "tokenType": "Bearer",
+            "expiresIn": 900,
+            "user": {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "email": "demo@example.test",
+              "fullName": "Demo Customer",
+              "status": "ACTIVE",
+              "roles": ["customer"]
+            }
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        },
+        "headers": {
+          "Set-Cookie": "cb_refresh=<opaque>; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth"
+        }
+      },
+      "error": {
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "INVALID_CREDENTIALS",
+            "message": "INVALID_CREDENTIALS",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "refresh": {
+      "request": {
+        "cookie": "cb_refresh=<opaque>",
+        "origin": "http://localhost:5173"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "accessToken": "<mock-access-jwt>",
+            "tokenType": "Bearer",
+            "expiresIn": 900,
+            "user": {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "email": "demo@example.test",
+              "fullName": "Demo Customer",
+              "status": "ACTIVE",
+              "roles": ["customer"]
+            }
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        },
+        "headers": {
+          "Set-Cookie": "cb_refresh=<rotated>; HttpOnly; SameSite=Strict; Path=/api/v1/auth"
+        }
+      },
+      "error": {
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "REFRESH_REUSE_DETECTED",
+            "message": "REFRESH_REUSE_DETECTED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "logout": {
+      "request": {
+        "cookie": "cb_refresh=<opaque>",
+        "origin": "http://localhost:5173"
+      },
+      "success": {
+        "status": 204,
+        "body": null
+      },
+      "error": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "INVALID_ORIGIN",
+            "message": "INVALID_ORIGIN",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "forgotPassword": {
+      "request": {
+        "email": "demo@example.test"
+      },
+      "success": {
+        "status": 202,
+        "body": {
+          "data": {
+            "accepted": true
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 429,
+        "body": {
+          "error": {
+            "code": "RATE_LIMITED",
+            "message": "RATE_LIMITED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "resetPassword": {
+      "request": {
+        "token": "<one-time-reset-token>",
+        "newPassword": "<new-password-12-chars>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "passwordChanged": true
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 410,
+        "body": {
+          "error": {
+            "code": "TOKEN_EXPIRED",
+            "message": "TOKEN_EXPIRED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "changePassword": {
+      "request": {
+        "currentPassword": "<current-password>",
+        "newPassword": "<new-password-12-chars>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "passwordChanged": true
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "INVALID_CREDENTIALS",
+            "message": "INVALID_CREDENTIALS",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "getMe": {
+      "request": {
+        "authorization": "Bearer <mock-access-jwt>"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "email": "demo@example.test",
+            "fullName": "Demo Customer",
+            "status": "ACTIVE",
+            "roles": ["customer"],
+            "phone": null,
+            "emailVerifiedAt": "2026-12-04T08:00:00.000Z",
+            "createdAt": "2026-12-04T07:55:00.000Z",
+            "updatedAt": "2026-12-04T08:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "UNAUTHENTICATED",
+            "message": "UNAUTHENTICATED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "updateMe": {
+      "request": {
+        "fullName": "Demo Updated"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "email": "demo@example.test",
+            "fullName": "Demo Updated",
+            "status": "ACTIVE",
+            "roles": ["customer"],
+            "phone": null,
+            "emailVerifiedAt": "2026-12-04T08:00:00.000Z",
+            "createdAt": "2026-12-04T07:55:00.000Z",
+            "updatedAt": "2026-12-04T08:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "VALIDATION_ERROR",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "listUsers": {
+      "request": {
+        "page": 1,
+        "pageSize": 20
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "items": [
+              {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "email": "demo@example.test",
+                "fullName": "Demo Customer",
+                "status": "ACTIVE",
+                "roles": ["customer"]
+              }
+            ],
+            "page": 1,
+            "pageSize": 20,
+            "total": 1
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "FORBIDDEN",
+            "message": "FORBIDDEN",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "getUser": {
+      "request": {
+        "userId": "11111111-1111-4111-8111-111111111111"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "email": "demo@example.test",
+            "fullName": "Demo Customer",
+            "status": "ACTIVE",
+            "roles": ["customer"],
+            "phone": null,
+            "emailVerifiedAt": "2026-12-04T08:00:00.000Z",
+            "createdAt": "2026-12-04T07:55:00.000Z",
+            "updatedAt": "2026-12-04T08:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "RESOURCE_NOT_FOUND",
+            "message": "RESOURCE_NOT_FOUND",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "updateUserStatus": {
+      "request": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "status": "LOCKED"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "email": "demo@example.test",
+            "fullName": "Demo Customer",
+            "status": "LOCKED",
+            "roles": ["customer"],
+            "phone": null,
+            "emailVerifiedAt": "2026-12-04T08:00:00.000Z",
+            "createdAt": "2026-12-04T07:55:00.000Z",
+            "updatedAt": "2026-12-04T08:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "EMAIL_NOT_VERIFIED",
+            "message": "EMAIL_NOT_VERIFIED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "updateUserRoles": {
+      "request": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "roles": ["staff"]
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "userId": "11111111-1111-4111-8111-111111111111",
+            "roles": ["staff"]
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "LAST_ADMIN_REQUIRED",
+            "message": "LAST_ADMIN_REQUIRED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "listUserClusters": {
+      "request": {
+        "userId": "11111111-1111-4111-8111-111111111111"
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "items": [
+              {
+                "clusterId": "22222222-2222-4222-8222-222222222222",
+                "assignmentRole": "staff",
+                "active": true
+              }
+            ]
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "RESOURCE_NOT_FOUND",
+            "message": "RESOURCE_NOT_FOUND",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "updateUserClusters": {
+      "request": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "assignments": [
+          {
+            "clusterId": "22222222-2222-4222-8222-222222222222",
+            "assignmentRole": "staff",
+            "active": true
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "body": {
+          "data": {
+            "items": [
+              {
+                "clusterId": "22222222-2222-4222-8222-222222222222",
+                "assignmentRole": "staff",
+                "active": true
+              }
+            ]
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "REFERENCE_INVALID",
+            "message": "REFERENCE_INVALID",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    },
+    "resendVerification": {
+      "request": {
+        "email": "demo@example.test"
+      },
+      "success": {
+        "status": 202,
+        "body": {
+          "data": {
+            "accepted": true
+          },
+          "meta": {
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      },
+      "error": {
+        "status": 429,
+        "body": {
+          "error": {
+            "code": "RATE_LIMITED",
+            "message": "RATE_LIMITED",
+            "details": {},
+            "requestId": "req_tv1_mock_01"
+          }
+        }
+      }
+    }
+  }
+}

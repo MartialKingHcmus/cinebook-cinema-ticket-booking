@@ -4,6 +4,11 @@ OpenAPI nền hiện chỉ mô tả `/health` và `/ready` của ba service. Cá
 
 ## Gói contract để review
 
+- [TV1 Auth/User/RBAC contract](tv1-auth-api.md), [OpenAPI Draft](tv1-openapi.draft.json), [mock success/error](examples/tv1-examples.json): 17 operation, middleware interface, cookie/refresh/role/cluster scope; **Proposed**, chưa có Auth runtime.
+- [Endpoint registry và permission matrix](endpoint-registry.md): 84 endpoint TV1–TV5 (gồm một route demo-only đang BLOCKED), role theo từng route, credential/service boundary, owner/consumer và trạng thái review. Các DTO TV4/TV5 chưa có OpenAPI nghiệp vụ được duyệt.
+- [TV2 contract](tv2-api-contract.md), [OpenAPI Draft](tv2-openapi.draft.json), [mock](examples/tv2-examples.json): rạp, phòng, ghế, giá, combo; TV1/TV3/TV4/TV5 review điểm giao.
+- [TV4 booking](tv4-booking-api.md) và [TV4–TV5 payment/notification](tv4-tv5-booking-payment-notification.md): Draft Markdown và ví dụ; cần provider/consumer xác nhận, sau đó owner sinh OpenAPI từ Zod runtime.
+
 - [API contract TV3](tv3-api-contract.md): Draft `0.1.0-draft`, 21 operation cho phim/thể loại/suất/tìm kiếm; quyền, request/response, mã lỗi, ví dụ và P-01–P-10 cần owner/consumer review.
 - OpenAPI 3.1 TV3 Draft tại `docs/api-contracts/tv3-openapi.draft.json`: đặc tả review độc lập, chưa được mount vào Core hoặc sinh từ Zod runtime; sau approval triển khai schema và sinh OpenAPI theo pipeline chung.
 - JSON examples TV3 tại `docs/api-contracts/examples/tv3-examples.json`: success/error từng operation, scenario độc lập với clock cố định; không phải dữ liệu thật hoặc kết quả test API đã chạy.

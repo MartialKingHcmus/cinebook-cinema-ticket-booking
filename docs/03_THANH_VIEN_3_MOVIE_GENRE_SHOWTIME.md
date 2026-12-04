@@ -247,3 +247,10 @@ Gói contract để review: [API contract TV3](api-contracts/tv3-api-contract.md
 - **Review:** TV2 xác nhận cinema/room FK; TV4 xác nhận showtime DTO và trạng thái dùng cho booking; TV1 xác nhận scope manager.
 
 Trước khi demo/bảo vệ, đối chiếu phần TV3 trong `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`; lưu PR, kết quả test, ảnh và số đo thực tế để trả lời.
+
+### Bàn giao kỹ thuật từ TV1 (Proposed, cần TV3 review)
+
+- **Owner/bảng:** `movies`, `genres`, `movie_genres`, `showtimes`; migration sau `users`, `cinemas`, `rooms`, movie/genre như [ERD tổng](database/system-erd-and-order.md). TV2 cung cấp unique room–cinema nếu D-06 được duyệt; TV3 không sửa migration TV2.
+- **API:** 21 route trong [registry](api-contracts/endpoint-registry.md) và [TV3 contract](api-contracts/tv3-api-contract.md); cung cấp `startAt/endAt`, status/format/room/cinema cho TV4. Admin CRUD dùng `authenticate()+authorize('admin')`; manager showtimes dùng `authenticate()+authorize('manager','admin')+scopeToCinema(resolver)`, kiểm cluster ở DB cho list và resource. Dùng [middleware TV1](api-contracts/tv1-auth-api.md), không tự tạo auth guard mới.
+- **UI và thứ tự:** movie/genre/search public có thể bắt đầu ngay bằng mock đã có. Showtime publish/sửa cần TV2 chốt format/giá/phòng, TV4 chốt guard hold/booking, TV1 chốt scope. Export route fragment và dùng API client/Query keys ở [08](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md). Review O-01..10, D-01..10, P-01..10 theo nhóm ở [TV1 readiness](architecture/tv1-readiness.md).
+- **Acceptance/test:** FK room–cinema, GiST overlap hoặc cơ chế thay thế được review, filter ngày Việt Nam, manager ngoài scope 404, status/public DTO, OpenAPI sinh từ Zod và mock success/error; không coi Draft đã Accepted.

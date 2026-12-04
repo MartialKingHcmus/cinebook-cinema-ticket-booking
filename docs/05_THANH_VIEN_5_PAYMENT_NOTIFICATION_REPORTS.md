@@ -321,3 +321,10 @@ apps/web/src/features/
 - **Review:** TV4 xác nhận payment event, refund và booking status; TV1 xác nhận email auth/service token; TV2–TV3 xác nhận filter cinema/movie cho báo cáo. TV5 không đọc trực tiếp Core DB từ Payment/Notification Service.
 
 Trước khi demo/bảo vệ, đối chiếu phần TV5 trong `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`; lưu PR, test bảo mật/E2E, Mailpit, dashboard và số đo thực tế để trả lời.
+
+### Bàn giao kỹ thuật từ TV1 (Proposed, cần TV5 review)
+
+- **Owner/bảng:** Payment DB `payment_transactions`, `payment_events`, `webhook_deliveries`; Notification DB `notification_messages`, `notification_attempts`, `notification_templates`. [ERD tổng](database/system-erd-and-order.md) đề xuất thêm `payment_refunds` để lưu refundId/facts, **TV5 quyết định schema**. Không FK/DB query xuyên service. Reports là module TV5 trong Core, dùng repository Core và Payment facts API.
+- **API/credential:** cung cấp Payment/Notification internal và Reports ở [registry](api-contracts/endpoint-registry.md). Core→Payment create/lookup/refund API key; facts batch và Core→Notification Ed25519 service token tách khóa user JWT; Payment→Core HMAC raw body. TV1 cần [email verification/reset payload](api-contracts/tv1-auth-api.md); TV4 cần [event/refund/notification contract](api-contracts/tv4-tv5-booking-payment-notification.md). TV5 duyệt type/field/TTL/idempotency rồi thêm OpenAPI và mock của mình.
+- **Có thể bắt đầu:** Payment/Notification schema, fake payment độc lập, template Mailpit và mock facts. Nối booking/refund/email auth cần TV4/TV1 review. Manager reports dùng `authenticate()+authorize('manager','admin')+scopeToCinema(resolver)` từ TV1, filter cluster ở Core trước khi gọi Payment facts; UI dùng route fragment/client/token chung.
+- **Acceptance/test:** 401 sai API key/service token/HMAC, replay/timeout/idempotency, refund facts không đếm hai lần, Mailpit retry, manager ngoài scope, report doanh thu thuần/vé/occupancy không chia 0; Compose smoke và formal review/CI trước merge.

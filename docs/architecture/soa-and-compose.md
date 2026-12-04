@@ -64,7 +64,7 @@ flowchart LR
 | `SPA → Core`                 | Nghiệp vụ public/customer/staff/manager/admin                       | Access JWT Ed25519 (15 phút, memory) + Refresh Cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) | RBAC + cluster scope ở server, CORS allowlist, Origin check cho cookie endpoint, rate limit          |
 | `Core → Payment` (giao dịch) | Tạo payment, tra trạng thái, yêu cầu hoàn tiền giả lập              | **API Key** (so sánh hằng thời gian `timingSafeEqual`)                                          | `Idempotency-Key`, timeout hữu hạn, `x-request-id`                                                   |
 | `Core → Payment` (báo cáo)   | Lấy payment facts theo batch `bookingReference`                     | **Ed25519 Service Token** (`aud`, `scope`, `exp` ≤ 60 giây, cặp khóa riêng)                     | Timeout hữu hạn, `x-request-id`, không dùng JWT người dùng                                           |
-| `Payment → Core` (webhook)   | Gửi kết quả `SUCCEEDED` / `FAILED` / `REFUNDED`                     | **HMAC trên raw body** + `timestamp` + `eventId`                                                | Từ chối nếu quá 5 phút, unique `eventId` chống replay, constant-time compare, retry backoff hữu hạn  |
+| `Payment → Core` (webhook)   | Gửi `PAYMENT_SUCCEEDED` / `PAYMENT_FAILED` theo MVP                 | **HMAC trên raw body** + `timestamp` + `eventId`                                                | Từ chối nếu quá 5 phút, unique `eventId` chống replay, constant-time compare, retry backoff hữu hạn  |
 | `Core → Notification`        | Gửi email xác thực/reset (TV1) và email vé/QR sau `CONFIRMED` (TV4) | **Ed25519 Service Token** (`aud`, `scope`, `exp` ≤ 60 giây)                                     | `Idempotency-Key`, timeout hữu hạn, retry tách khỏi booking transaction (lỗi mail không rollback vé) |
 
 - **Truy vết request:** Mọi lời gọi từ SPA → Core → Payment/Notification phải truyền tiếp header `x-request-id` và ghi log JSON có cấu trúc qua `pino` / `pino-http` (che toàn bộ secret, password, token, API key).
@@ -136,3 +136,196 @@ Các điểm đã cập nhật nhỏ trong PR này để TV1 review:
 2. **Bổ sung `depends_on: mailpit` (`service_healthy`) cho `notification-service`:** Đảm bảo Mailpit sẵn sàng trước khi Notification Service nhận request gửi mail.
 3. **Khai báo biến URL nội bộ giữa các service trong `compose.yaml` và `.env.example`:** `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL` cho `core-service`; `CORE_SERVICE_URL` cho `payment-service`.
 4. **Quy ước rõ chỗ đặt biến credential liên service** (sẽ được từng module bổ sung Zod validation tại `RF-04` / `T5-02`, tuyệt đối không commit secret thật).
+
+## 5. Góc nhìn tổng quan và triển khai (TV1 bổ sung, Proposed)
+
+Sơ đồ §1 là SOA topology hiện có; dưới đây chỉ thêm góc nhìn actor/module/deployment. Contract Auth ở [TV1 Auth](../api-contracts/tv1-auth-api.md), quyền theo endpoint ở [registry](../api-contracts/endpoint-registry.md), ERD ở [system-erd-and-order](../database/system-erd-and-order.md). Sơ đồ là thiết kế, chưa chứng minh Compose đã chạy.
+
+```mermaid
+flowchart LR
+  Guest[Guest/Customer] --> Browser[React SPA]
+  Staff[Staff/Manager/Admin] --> Browser
+  Browser --> Core[Core REST API]
+  Core --> Pay[Payment Service]
+  Pay --> Core
+  Core --> Notif[Notification Service]
+  Notif --> Mail[Mailpit demo SMTP]
+  Manager[Manager report] --> Browser
+```
+
+```mermaid
+flowchart TB
+  subgraph Core[Core Service + core_db]
+    Auth[TV1 Auth/User/RBAC]
+    Cinema[TV2 Cinema/Seat/Pricing/Combo]
+    Movie[TV3 Movie/Showtime/Search]
+    Booking[TV4 Hold/Booking/Ticket]
+    Reports[TV5 Reports module]
+    Auth --> Cinema
+    Auth --> Movie
+    Auth --> Booking
+    Auth --> Reports
+    Cinema --> Booking
+    Movie --> Booking
+    Booking --> Reports
+  end
+  Booking -- REST/API key --> Payment[TV5 Payment + payment_db]
+  Payment -- signed webhook --> Booking
+  Booking -- REST/service token --> Notification[TV5 Notification + notification_db]
+  Auth -- verification/reset email --> Notification
+  Reports -- facts batch/service token --> Payment
+```
+
+Các mũi tên giữa module **trong Core** là gọi function/repository nội bộ trong cùng process/transaction khi cần, không phải HTTP hay truy cập DB chéo. `compose.yaml` hiện có 8 container: web, 3 service, 3 PostgreSQL và Mailpit. Port Payment/Notification hiện được publish cho **demo/local**; khi deploy cần gateway/reverse proxy chỉ cho SPA gọi Core và hạn chế `/internal` vào mạng riêng. Không suy từ sơ đồ rằng cloud đã triển khai.
+
+```mermaid
+flowchart LR
+  Internet --> ReverseProxy[Web/Nginx + HTTPS]
+  ReverseProxy --> SPA[Static React SPA]
+  SPA --> Core[Core API 3001]
+  Core --> CDB[(core_db)]
+  Core --> Payment[Payment API 3002]
+  Payment --> PDB[(payment_db)]
+  Payment --> Core
+  Core --> Notification[Notification API 3003]
+  Notification --> NDB[(notification_db)]
+  Notification --> SMTP[Mailpit local / SMTP deploy]
+```
+
+## 6. Sequence các luồng chính (thiết kế, chờ owner review)
+
+**Đăng ký/xác thực email — TV1↔TV5:**
+
+```mermaid
+sequenceDiagram
+  participant U as Browser
+  participant C as Core/TV1
+  participant DB as core_db
+  participant N as Notification/TV5
+  U->>C: POST /auth/register
+  C->>DB: TX tạo user PENDING + token hash
+  DB-->>C: commit
+  C->>N: POST /internal/notifications/email (service token, idempotency)
+  N-->>C: 202 QUEUED
+  C-->>U: 201 PENDING_VERIFICATION
+  U->>C: POST /auth/verify-email (one-time token)
+  C->>DB: TX khóa token, mark used, user ACTIVE
+  DB-->>C: commit
+  C-->>U: 200 ACTIVE
+```
+
+**Đăng nhập/refresh — TV1:**
+
+```mermaid
+sequenceDiagram
+  participant U as Browser/AuthProvider
+  participant C as Core/TV1
+  participant DB as core_db
+  U->>C: POST /auth/login email/password
+  C->>DB: kiểm bcrypt + ACTIVE; tạo family/hash refresh
+  DB-->>C: commit
+  C-->>U: access JWT 15m + HttpOnly refresh cookie
+  Note over U: access chỉ trong memory
+  U->>C: POST /auth/refresh cookie + Origin
+  C->>DB: TX lock family/token; rotate hoặc revoke family nếu reuse
+  DB-->>C: commit
+  C-->>U: JWT mới + cookie mới (hoặc 401)
+```
+
+**Guest/customer checkout — TV2/TV3/TV4/TV5:**
+
+```mermaid
+sequenceDiagram
+  participant U as Browser
+  participant C as Core/TV4
+  participant DB as core_db
+  participant P as Payment/TV5
+  U->>C: POST seat-holds (Idempotency-Key)
+  C->>DB: TX lock seat rows, hold 7m
+  DB-->>C: commit
+  C-->>U: holdId/expiresAt
+  U->>C: POST bookings (acceptedTotalVnd)
+  C->>DB: tính lại giá TV2 và suất TV3
+  alt giá thay đổi
+    C-->>U: 409 PRICE_CHANGED, chưa tạo payment
+  else giá khớp
+    C->>DB: TX convert hold + booking PENDING + snapshot
+    DB-->>C: commit
+    C->>P: POST /internal/payments API key + same idempotency key
+    P-->>C: paymentId/paymentUrl
+    C-->>U: PENDING_PAYMENT + paymentUrl
+  end
+```
+
+**Webhook/vé/email — transaction boundary không bao qua network:**
+
+```mermaid
+sequenceDiagram
+  participant P as Payment/TV5
+  participant C as Core/TV4
+  participant DB as core_db
+  participant N as Notification/TV5
+  P->>C: HMAC raw body + timestamp + eventId
+  C->>C: verify HMAC/clock/id
+  C->>DB: TX lock booking/hold/seats; unique eventId
+  alt hold còn hạn, amount/ID khớp
+    C->>DB: CONFIRMED + BOOKED + vé QR một lần
+  else hold hết hoặc ghế bị chiếm
+    C->>DB: EXPIRED + refund PENDING; không cấp vé
+  end
+  DB-->>C: commit
+  C-->>P: 200 ack (hoặc 5xx để retry khi DB rollback)
+  opt CONFIRMED
+    C->>N: email vé sau commit, service token + idempotency
+    N-->>C: 202 QUEUED; lỗi mail không rollback vé
+  end
+```
+
+**Hủy/hoàn tiền và check-in — TV4↔TV5:**
+
+```mermaid
+sequenceDiagram
+  participant U as Browser/Staff
+  participant C as Core/TV4
+  participant DB as core_db
+  participant P as Payment/TV5
+  U->>C: POST booking cancel trước startAt-2h
+  C->>DB: TX check ticket/check-in; refund PENDING
+  DB-->>C: commit; giữ vé/ghế
+  C->>P: POST refund API key + idempotency
+  alt refund xác nhận thành công
+    P-->>C: refundId SUCCEEDED
+    C->>DB: TX CANCELLED, hủy vé, mở ghế CAS
+  else refund timeout/lỗi
+    P-->>C: timeout/error
+    C->>DB: giữ CONFIRMED, vé và ghế; retry/đối soát
+  end
+  U->>C: POST /staff/check-ins QR
+  C->>DB: TX lock booking/ticket; cluster+time+status; CAS VALID→CHECKED_IN
+  DB-->>C: commit hoặc 409 lần quét lặp
+```
+
+Mỗi sequence chỉ mô tả boundary và bất biến. Branch chi tiết webhook trễ, mismatch, refund retry và notification retry thuộc [TV4–TV5 contract](../api-contracts/tv4-tv5-booking-payment-notification.md), chưa có E2E.
+
+## 7. Smoke test cần TV1 chạy khi có Docker
+
+Chạy trong **checkout thử nghiệm riêng** với `.env` demo riêng; không đè `.env` hoặc volume đang dùng. Dùng project name `cinebook_tv1_smoke` để Compose tạo network/volume riêng. Các lệnh dưới kiểm topology skeleton, chưa chứng minh chức năng nghiệp vụ nếu migration/seed của owner chưa có.
+
+```powershell
+Copy-Item .env.example .env # chỉ trong checkout thử nghiệm mới, chưa có .env
+docker compose -p cinebook_tv1_smoke config
+docker compose -p cinebook_tv1_smoke up --build -d
+docker compose -p cinebook_tv1_smoke ps
+Invoke-WebRequest http://localhost:3001/health
+Invoke-WebRequest http://localhost:3001/ready
+Invoke-WebRequest http://localhost:3002/health
+Invoke-WebRequest http://localhost:3002/ready
+Invoke-WebRequest http://localhost:3003/health
+Invoke-WebRequest http://localhost:3003/ready
+Invoke-WebRequest http://localhost:5173/
+Invoke-WebRequest http://localhost:5173/docs/index.html
+docker compose -p cinebook_tv1_smoke logs --no-color core-service payment-service notification-service
+docker compose -p cinebook_tv1_smoke down # giữ volume để còn kiểm tra nếu lỗi
+```
+
+Topology hiện tại kỳ vọng **8 container** theo `compose.yaml`; nếu config đổi, dùng `docker compose ps` làm nguồn sự thật. Sau khi owner có migration/seed, chạy `npm run migrate:latest` và `npm run seed:run` trong đúng service/database của project thử nghiệm, kiểm số bảng/FK và seed idempotent; lưu log làm minh chứng. Trước khi merge cần smoke cả CI Linux; lệnh ở trên chưa được chạy tại máy TV1 vì Docker chưa có trong PATH.

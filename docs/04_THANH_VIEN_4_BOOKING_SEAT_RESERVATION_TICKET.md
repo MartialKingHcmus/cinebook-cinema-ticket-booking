@@ -334,3 +334,10 @@ apps/web/src/features/
 - **Review:** TV2 xác nhận ghế/giá/combo; TV3 xác nhận suất; TV5 xác nhận payment/notification/reports event; TV1 xác nhận auth/scope và hỗ trợ review race condition. TV4 vẫn là owner nghiệp vụ.
 
 Trước khi demo/bảo vệ, đối chiếu phần TV4 trong `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`; lưu PR, test race/idempotency/E2E, sơ đồ Flux và số đo thực tế để trả lời.
+
+### Bàn giao kỹ thuật từ TV1 (Proposed, cần TV4 review)
+
+- **Owner/bảng:** `showtime_seats`, `seat_holds`, `seat_hold_items`, `bookings`, `booking_seats`, `booking_combos`, `tickets`, `booking_events`, `payment_webhook_events`, `idempotency_keys`; xem [ERD tổng](database/system-erd-and-order.md). Migration sau TV1 user, TV2 seat/combo, TV3 showtime; FK ngược nullable trên showtime_seats thêm sau bảng holds/bookings.
+- **API cung cấp/tiêu thụ:** 12 public/staff route + webhook ở [registry](api-contracts/endpoint-registry.md). Tiêu thụ TV2 price/physical seat, TV3 showtime `startAt/endAt`, TV5 payment/refund/notification và [Auth middleware TV1](api-contracts/tv1-auth-api.md). Customer ownership dùng `requireOwner`; Guest dùng proof riêng; staff dùng `scopeToCinema(...,{outsideScopeStatus:403})` theo contract TV4, kiểm cluster từ showtime/ticket trong DB.
+- **Có thể bắt đầu:** seat map/hold nguyên tử, test hai khách giữ cùng ghế và TTL bằng mock TV2/TV3. Checkout/payment, refund và email cần TV2/TV3/TV5 review contract; TV1 hỗ trợ khóa transaction/scope, không nhận ownership nghiệp vụ. UI checkout dùng Context+useReducer chỉ cho draft, server là nguồn giá/ghế.
+- **Acceptance/test:** price change 409 trước payment, hold retry không gia hạn, webhook trễ/lặp không cấp vé hai lần, refund lỗi giữ ghế/vé, check-in CAS một lần, QR không PII, auth/IDOR/cluster tests và E2E qua service boundary.

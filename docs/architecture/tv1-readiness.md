@@ -9,11 +9,11 @@
 | Yêu cầu, phân công, quy tắc                     | PARTIAL      | `00`–`10`, backlog có độ phủ; chưa có review xác nhận từng contract                                                     | TV1 + cả nhóm                   |
 | Monorepo, SPA, 3 Express skeleton               | PARTIAL      | `package.json`, `apps/web`, `services/*`; health/readiness có code nhưng cần smoke từ DB trống                          | TV1                             |
 | SOA, 3 DB, Compose, Mailpit                     | NEEDS REVIEW | `soa-and-compose.md`, `compose.yaml`; cần chạy thực tế và kiểm migration/seed                                           | TV1 + TV5                       |
-| ERD tổng và migration order                     | MISSING      | ERD TV2/TV3/TV4 là Draft, chưa có ERD Core hợp nhất; Payment/Notification ERD chưa có                                   | TV1 tổng hợp; từng owner viết   |
-| Auth contract, permission matrix, cluster scope | MISSING      | TV1 có phân công và quyết định nền nhưng thiếu endpoint DTO, claim, cookie, middleware interface và mock                | TV1; TV2/TV4/TV5 review         |
-| API registry, Zod/OpenAPI production            | PARTIAL      | TV2/TV3 draft JSON, TV4 Markdown, runtime chỉ OpenAPI base; chưa có contract đã duyệt                                   | TV1 registry; provider từng API |
+| ERD tổng và migration order                     | NEEDS REVIEW | `database/system-erd-and-order.md` đã ghép 3 DB và thứ tự; TV2–TV5 chưa duyệt FK/Payment/Notification schema          | TV1 tổng hợp; từng owner viết   |
+| Auth contract, permission matrix, cluster scope | NEEDS REVIEW | `api-contracts/tv1-auth-api.md` + OpenAPI/mock và registry đã có; middleware runtime chưa triển khai                   | TV1; TV2/TV4/TV5 review         |
+| API registry, Zod/OpenAPI production            | PARTIAL      | Registry 84 endpoint và Draft TV1–TV3 có; TV4/TV5 chưa có OpenAPI runtime, mọi contract còn chờ review                 | TV1 registry; provider từng API |
 | Booking/Payment/Notification transition         | NEEDS REVIEW | `tv4-tv5-booking-payment-notification.md` khá chi tiết; TV4/TV5 chưa duyệt chéo, chưa có test                           | TV4 + TV5; TV1 điều phối        |
-| Front-end route, token, client, state           | PARTIAL      | SPA shell và `08` có quy tắc; cần chốt route root, token cụ thể, query keys/auth provider trước khi các feature cắm vào | TV1 + owner UI                  |
+| Front-end route, token, client, state           | NEEDS REVIEW | `08 §7` đề xuất route/client/AuthProvider/query keys dựa trên token code hiện có; runtime vẫn chỉ là skeleton          | TV1 + owner UI                  |
 | CI, PR/release, docs site                       | PARTIAL      | workflow đã có nhưng chưa có CI run/Approve ở các PR hiện tại; docs-site sinh từ Markdown                               | TV1                             |
 | Test/deploy/minh chứng                          | MISSING      | Test health đơn vị có; chưa có E2E topology, cloud URL, PDF/video                                                       | Mỗi TV + TV1 tích hợp           |
 
@@ -23,8 +23,8 @@
 | --------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------- |
 | Yêu cầu được gán owner, không chồng lấn | PARTIAL            | Phân công có; TV1 rà lại ERD tổng và quyền sở hữu bảng liên kết.                                  |
 | Quyết định nền thống nhất               | PARTIAL            | `09` đã chốt; các đề xuất ở mục 2 cần owner/consumer review.                                      |
-| Contract và mock của các cặp phụ thuộc  | BLOCKED            | TV1 auth/scope thiếu; TV2–TV4 giá/ghế, TV3–TV4 showtime, TV4–TV5 payment cần formal review.       |
-| ERD tổng, thứ tự migration và seed      | BLOCKED            | Thiếu bản ghép Core và ERD TV5; chốt PK/FK liên module trước migration.                           |
+| Contract và mock của các cặp phụ thuộc  | NEEDS REVIEW       | TV1 Auth Draft đã có; TV2–TV4 giá/ghế, TV3–TV4 showtime, TV4–TV5 payment và TV1–TV5 email cần formal review. |
+| ERD tổng, thứ tự migration và seed      | NEEDS REVIEW       | Bản ghép và thứ tự có trong `system-erd-and-order.md`; TV5 cần ERD chi tiết, owner chốt FK/vòng phụ thuộc.   |
 | State transition booking/payment        | NEEDS REVIEW       | Bảng Draft đã có; TV4/TV5 kiểm các nhánh timeout, retry, hoàn tiền và viết contract test.         |
 | Git workflow và generated docs          | COMPLETE (quy tắc) | `06` đã nêu develop→main release PR, formal Approve/CI, HTML sinh tập trung; cần áp dụng thực tế. |
 | Foundation chạy từ DB trống             | PARTIAL            | Skeleton có; cần Compose smoke, migration/seed và chứng cứ health/readiness.                      |
@@ -72,15 +72,27 @@ Các dòng dưới đây là **phương án đề xuất**, không phải quyế
 | P-09     | 7 route bổ sung → chỉ đăng ký khi root/owner duyệt; không làm route trùng.                                    | TV3 / TV1, TV4   | TV3-API, app router           | Chờ review       |
 | P-10     | Timeout/retry → đọc retry hữu hạn, mutation chỉ với idempotency key; contract version rõ.                     | TV3 / TV1, UI    | TV3-API, 06                   | Chờ review       |
 
+### Nhóm review để không hỏi 34 câu rời rạc
+
+| Nhóm | Mã quyết định | Nguồn đã chốt / phương án TV1 chuẩn bị | Người cần duyệt |
+| --- | --- | --- | --- |
+| Quy ước nền có thể dùng ngay | O-TV2-04, O-05 (timezone), O-08 (`startAt/endAt`), P-08 (envelope), D-05 (FK users) | `00/06/09`; TV1 đã đưa vào Auth/registry/ERD Draft. Phần chi tiết owner vẫn review, không đổi quyết định nền. | TV1 + owner liên quan |
+| TV2↔TV3↔TV4: room/seat/price | O-TV2-01..03, O-01..03, O-09, D-01..04, D-06, D-08..09, P-01..05 | Chốt một lần schema room/format, seat state, quote, overlap, showtime edit/publish; test fixture chung. | TV2, TV3, TV4; TV1 điều phối |
+| TV3 catalog/search/lifecycle | O-04, O-06..07, D-07, D-10, P-06..07, P-09..10 | TV3 chọn policy MVP rõ, TV1 chỉ chốt middleware/route root và review scope. | TV3, TV1; TV4/TV5 khi consumer |
+| TV4↔TV5 booking/payment | TV4/TV5 transition, credential, refund/notification ngoài danh sách O/D/P | Bảng trạng thái Draft đã có; TV4/TV5 ký contract event, amount, retry, idempotency và test. | TV4, TV5, TV1 |
+| Ngoài MVP/giảng viên | O-10 hủy suất có booking là EXT; coverage path `services/api` | O-10 không bắt buộc MVP; TV1 hỏi giảng viên cách tính coverage monorepo, tạm giữ Core ≥60%. | TV3/TV4/TV5; giảng viên cho coverage |
+
+Các mã không nêu riêng trong một nhóm vẫn có dòng và owner ở bảng trên (đặc biệt O-TV2-02, P-03, D-02). Không tự đổi trạng thái sang Accepted khi chưa có formal review.
+
 ## 3. Công việc TV1 còn phải làm
 
 `Tự làm` là code/tài liệu TV1 sở hữu; `Tổng hợp` là review, không nhận thay nghiệp vụ TV2–TV5. Giờ ước lượng là phần TV1 trong ngân sách nhóm 160 giờ; cần cắt scope nếu vượt.
 
 | ID  | Công việc / trách nhiệm                                                           | Hiện trạng, lý do                           | Phụ thuộc / thành viên chờ | File dự kiến / đầu ra                                                         | Acceptance criteria                                                    | Ưu tiên | Giờ |
 | --- | --------------------------------------------------------------------------------- | ------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------- | --: |
-| A1  | Auth contract, role/scope, cookie/deploy matrix (tự làm)                          | MISSING; mọi protected API phụ thuộc        | TV2–TV5, TV5 email         | `docs/api-contracts/tv1-auth-api.md`, permission matrix, mock                 | DTO/claim/401/403/404/scope, refresh và email flow được consumer duyệt | P0      |   6 |
-| A2  | ERD tổng Core, ownership và migration/seed order (tổng hợp)                       | MISSING; tránh FK sai thứ tự                | TV2/TV3/TV4 ERD, TV5 DB    | `docs/database/README.md`, ERD tổng                                           | FK liên module, user–cluster, seed từ DB trống được owner xác nhận     | P0      |   5 |
-| A3  | API registry, shared middleware interfaces và credential matrix (tự làm + review) | PARTIAL; contract Draft chưa cắm được       | TV2–TV5                    | `docs/api-contracts/README.md`, `packages/contracts`, `services/core-service` | Provider/consumer ký review; Zod/OpenAPI/mock success/error khớp       | P0      |   6 |
+| A1  | Auth contract, role/scope, cookie/deploy matrix (tự làm)                          | NEEDS REVIEW; Draft 17 operation đã có      | TV2–TV5, TV5 email         | `docs/api-contracts/tv1-auth-api.md`, permission matrix, mock                 | DTO/claim/401/403/404/scope, refresh và email flow được consumer duyệt | P0      |   6 |
+| A2  | ERD tổng Core, ownership và migration/seed order (tổng hợp)                       | NEEDS REVIEW; bản tổng đã có                | TV2/TV3/TV4 ERD, TV5 DB    | `docs/database/system-erd-and-order.md`                                       | FK liên module, user–cluster, seed từ DB trống được owner xác nhận     | P0      |   5 |
+| A3  | API registry, shared middleware interfaces và credential matrix (tự làm + review) | PARTIAL; registry có, middleware chưa có    | TV2–TV5                    | `docs/api-contracts/endpoint-registry.md`, `services/core-service`            | Provider/consumer ký review; Zod/OpenAPI/mock success/error khớp       | P0      |   6 |
 | A4  | Chốt 34 quyết định mục 2 và TV4–TV5 transition (điều phối)                        | NEEDS REVIEW; nguy cơ code lệch             | TV2–TV5                    | PR review trên docs owner, ADR nếu đổi `09`                                   | Quyết định Accept/Reject rõ; không còn trường hai tên ở boundary       | P0      |   4 |
 | A5  | Compose, health/readiness, migration/seed smoke (tự làm + TV5 review)             | PARTIAL; skeleton chưa chứng minh chạy sạch | TV2–TV5                    | `compose.yaml`, README runbook, CI log                                        | `docker compose up`, 3 DB và service ready, seed mẫu không mất dữ liệu | P0      |   5 |
 | A6  | Auth/user/RBAC + scope middleware (tự làm)                                        | MISSING; backend phụ thuộc                  | TV2–TV5                    | Core auth/users migrations, handlers, test                                    | 401/403/404, IDOR, refresh rotation, role/cluster tests qua API        | P1      |  22 |
@@ -89,13 +101,13 @@ Các dòng dưới đây là **phương án đề xuất**, không phải quyế
 | A9  | E2E 5 luồng, bảo mật và evidence (điều phối)                                      | MISSING; cần sản phẩm thật                  | TV2–TV5 code               | `tests/e2e`, `10`, báo cáo                                                    | Demo từ DB trống, log/test/số đo gắn PR, đủ rubric                     | P2      |   6 |
 | A10 | Cloud, CSR/SSR, hiệu năng, PDF/video (điều phối)                                  | MISSING; cuối kỳ                            | Tích hợp toàn hệ thống     | deploy, report, demo                                                          | URL công khai, phép đo tái lập, video ≤15 phút                         | P2      |   8 |
 
-**Tổng TV1 ước lượng: 75 giờ**; vượt phần 30 giờ chức năng TV1 trong backlog nếu hiểu là toàn bộ công sức TV1. Nhóm cần phân bổ lại thời gian điều phối/tích hợp hoặc giảm phạm vi tối ưu hóa P2, nhưng không chuyển ownership module nghiệp vụ sang TV1. Ưu tiên A1–A5 trước khi nối module; A6–A8 thực hiện song song.
+**Cập nhật 04/12/2026:** A1–A3 đã có tài liệu/contract Draft (`tv1-auth-api`, 17-operation OpenAPI/mock, registry 84 endpoint, ERD tổng), A4 đã nhóm câu hỏi review, A5 đã có runbook. Chưa có formal approval, middleware/Auth runtime, migration nghiệp vụ hay Compose smoke; do đó A1–A5 vẫn **Needs Review/Partial**, không Done. Ước lượng 75 giờ ở bảng là tổng ban đầu, không phải thời gian đã tiêu hoặc cam kết hoàn thành. Phạm vi TV1 còn lại ước tính **45–55 giờ** nếu tự làm cả Auth runtime, app shell, CI, tích hợp và P2; vượt phần 30 giờ trong kế hoạch 160 giờ. Để bám 160 giờ: TV1 tập trung review P0, Auth/RBAC và shared shell (~30–35 giờ); TV2–TV5 tự viết migration/test/OpenAPI/evidence của module; P2 đo lường/báo cáo chia theo minh chứng mỗi owner. TV1 vẫn điều phối, không nhận triển khai nghiệp vụ của TV khác.
 
 ## 4. Handoff ngắn cho từng TV
 
 | TV  | Có thể bắt đầu                                             | Chờ trước khi tích hợp                                              | Cần duyệt                                            |
 | --- | ---------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------- |
-| TV1 | A1–A5 ngay; A6/A7 theo contract                            | ERD TV2 cluster cho user assignment, TV5 email                      | A1–A5 với provider/consumer                          |
+| TV1 | Review A1–A5; triển khai A6/A7 theo contract Draft          | ERD TV2 cluster cho user assignment, TV5 email                      | A1–A5 với provider/consumer                          |
 | TV2 | CRUD cluster/cinema/room/seat/combo và migration bảng mình | TV1 auth/scope để bảo vệ endpoint, TV3 format, TV4 pricing checkout | O-TV2-01..04, quote server time, physicalStatus      |
 | TV3 | Movie/genre CRUD, draft showtime theo mock                 | TV2 room/format/pricing, TV1 auth, TV4 guard hold                   | O/D/P-*, `startAt/endAt`, overlap/mutation           |
 | TV4 | Seat hold/seat map/test cạnh tranh cục bộ                  | TV2 giá/ghế, TV3 showtime, TV5 payment, TV1 auth                    | UUID, giá đổi, booking transition và DB types        |

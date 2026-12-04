@@ -4,6 +4,9 @@ Ba PostgreSQL 17 database độc lập: `core_db` (Core Service; TV1 điều ph�
 
 ## Thiết kế theo module
 
+- [ERD tổng và migration/seed order](system-erd-and-order.md): TV1 tổng hợp Core/Payment/Notification, owner, vòng FK TV4 và dependency; **Proposed**, mỗi owner phải xác nhận bảng mình.
+- [ERD TV2](tv2-erd.md) và [ERD TV4](tv4-booking-erd.md): Draft của owner tương ứng; là nguồn chi tiết cho bảng trong ERD tổng.
+
 - [ERD TV3 – phim, thể loại và suất chiếu](tv3-erd.md): bản Draft có bảng/cột/PK/FK, ràng buộc, index và thứ tự migration; cần TV1/TV2/TV4 review trước triển khai. Tài liệu không thay ERD tổng hoặc API contract được duyệt.
 
 ## Migration và seed
