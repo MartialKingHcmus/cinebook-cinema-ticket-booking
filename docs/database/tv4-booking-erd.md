@@ -20,14 +20,14 @@ Toàn bộ **10 bảng** dưới đây nằm trong **`core_db`** (`Core Service`
 
 ### Điểm nối sang module khác (trong cùng `core_db`) & Ranh giới ngoài DB
 
-| Bảng / Cột của TV4                                                                                    | Tham chiếu tới                           | Owner bảng đích     | Ràng buộc & Ghi chú                                       |
-| ----------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------- | --------------------------------------------------------- |
-| `seat_holds.user_id`, `bookings.user_id`, `tickets.checked_in_by`                                     | `users(id)`                              | TV1 – Võ Minh Khoa  | `ON DELETE RESTRICT`; `user_id` nullable cho Guest        |
-| `showtime_seats.seat_id`                                                                              | `seats(id)`                              | TV2 – Bùi Nhật Bảo  | `ON DELETE RESTRICT`; ghế vật lý và `seat_group_id`       |
-| `booking_combos.combo_id`                                                                             | `combos(id)`                             | TV2 – Bùi Nhật Bảo  | `ON DELETE RESTRICT`                                      |
-| `showtime_seats.showtime_id`, `seat_holds.showtime_id`, `bookings.showtime_id`, `tickets.showtime_id` | `showtimes(id)`                          | TV3 – Lê Hoàng Nam  | `ON DELETE RESTRICT`                                      |
-| `bookings.payment_id`, `bookings.refund_id`                                                           | Payment Service (`payment_db`)           | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**; UUID reference qua API |
-| `bookings.notification_id`                                                                            | Notification Service (`notification_db`) | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**; UUID reference qua API |
+| Bảng / Cột của TV4                                                                                    | Tham chiếu tới                           | Owner bảng đích     | Ràng buộc & Ghi chú                                 |
+| ----------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------- | --------------------------------------------------- |
+| `seat_holds.user_id`, `bookings.user_id`, `tickets.checked_in_by`                                     | `users(id)`                              | TV1 – Võ Minh Khoa  | `ON DELETE RESTRICT`; `user_id` nullable cho Guest  |
+| `showtime_seats.seat_id`                                                                              | `seats(id)`                              | TV2 – Bùi Nhật Bảo  | `ON DELETE RESTRICT`; ghế vật lý và `seat_group_id` |
+| `booking_combos.combo_id`                                                                             | `combos(id)`                             | TV2 – Bùi Nhật Bảo  | `ON DELETE RESTRICT`                                |
+| `showtime_seats.showtime_id`, `seat_holds.showtime_id`, `bookings.showtime_id`, `tickets.showtime_id` | `showtimes(id)`                          | TV3 – Lê Hoàng Nam  | `ON DELETE RESTRICT`                                |
+| `bookings.payment_id`, `bookings.refund_id`                                                           | Payment Service (`payment_db`)           | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**; UUID reference qua API    |
+| `bookings.notification_id`                                                                            | Notification Service (`notification_db`) | TV5 – Huỳnh Vĩnh An | **Không có FK xuyên DB**; UUID reference qua API    |
 
 ---
 
@@ -110,7 +110,7 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 | `notification_retry_count`   | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số lần sweeper tự retry (tối đa 5)                                                                             |
 | `notification_resend_count`  | `smallint`            | `NOT NULL, DEFAULT 0`                   | Số lần khách chủ động gọi `resend-email`                                                                       |
 | `notification_next_retry_at` | `timestamptz`         | `NULL`                                  | Mốc hẹn sweeper gửi/đối soát email (`NULL` khi `SENT` hoặc hết 5 lần thử)                                      |
-| `payment_id`                 | `uuid`                | `NULL`                                  | Reference entity payment bên TV5 (Partial Unique `WHERE payment_id IS NOT NULL`)                                |
+| `payment_id`                 | `uuid`                | `NULL`                                  | Reference entity payment bên TV5 (Partial Unique `WHERE payment_id IS NOT NULL`)                               |
 | `payment_url`                | `text`                | `NULL`                                  | URL trang thanh toán mock của TV5                                                                              |
 | `notification_id`            | `uuid`                | `NULL`                                  | Reference entity thông báo bên TV5; không có FK xuyên DB                                                       |
 | `subtotal_vnd`               | `integer`             | `NOT NULL`                              | Tổng tiền trước điều chỉnh (`>= 0`)                                                                            |
