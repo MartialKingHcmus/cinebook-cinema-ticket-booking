@@ -2,6 +2,10 @@
 
 Ba PostgreSQL 17 database độc lập: `core_db` (Core Service; TV1 điều phối bảng TV1–TV4 và báo cáo TV5), `payment_db` (Payment Service; TV5), `notification_db` (Notification Service; TV5). Mỗi service chỉ dùng URL DB của mình, không có FK xuyên database. ERD và owner từng bảng vẫn phải được cả nhóm review theo tài liệu 09.
 
+## Thiết kế theo module
+
+- [ERD TV3 – phim, thể loại và suất chiếu](tv3-erd.md): bản Draft có bảng/cột/PK/FK, ràng buộc, index và thứ tự migration; cần TV1/TV2/TV4 review trước triển khai. Tài liệu không thay ERD tổng hoặc API contract được duyệt.
+
 ## Migration và seed
 
 - Mỗi owner tạo migration timestamp cho bảng của mình trong `src/db/migrations` của đúng service; mỗi migration có `up` và `down`. FK tới bảng của module khác đặt sau migration tạo bảng đích. Không sửa migration đã merge.

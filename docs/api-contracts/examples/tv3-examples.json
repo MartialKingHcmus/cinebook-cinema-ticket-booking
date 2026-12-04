@@ -1,0 +1,1659 @@
+{
+  "contractVersion": "0.1.0-draft",
+  "status": "Draft; mocks only, chưa là API chạy thật",
+  "fixtureClockUtc": "2026-12-02T00:00:00.000Z",
+  "notes": [
+    "Scenario độc lập, không chạy liên tiếp để tạo trùng ID.",
+    "Buffer 15 phút chỉ là giả định fixture, cần owner duyệt policy.",
+    "Token placeholder không phải JWT thật.",
+    "204 bodyAbsent=true chỉ metadata fixture, không gửi JSON null."
+  ],
+  "operations": {
+    "OP-01": {
+      "operationId": "listMovies",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 20,
+            "sort": "releaseDate",
+            "order": "desc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "title": "Chuyến tàu cuối cùng",
+                "slug": "chuyen-tau-cuoi-cung",
+                "durationMinutes": 120,
+                "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                "ageRating": "T13",
+                "releaseDate": "2026-12-01",
+                "status": "now_showing",
+                "genres": [
+                  {
+                    "id": "20000000-0000-4000-8000-000000000001",
+                    "name": "Hành động",
+                    "slug": "hanh-dong"
+                  }
+                ]
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 101,
+            "sort": "releaseDate",
+            "order": "desc"
+          }
+        },
+        "response": {
+          "status": 400,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Yêu cầu không hợp lệ.",
+              "details": [
+                {
+                  "path": "pageSize",
+                  "issue": "Phải là số nguyên từ 1 đến 100."
+                }
+              ],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-02": {
+      "operationId": "suggestMovies",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies/suggestions",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "limit": 8,
+            "q": "Chuyến"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "title": "Chuyến tàu cuối cùng",
+                "slug": "chuyen-tau-cuoi-cung",
+                "posterUrl": "https://example.com/cinebook/poster-demo.jpg"
+              }
+            ],
+            "meta": {
+              "limit": 8,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies/suggestions",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "q": "a",
+            "limit": 8
+          }
+        },
+        "response": {
+          "status": 400,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Yêu cầu không hợp lệ.",
+              "details": [
+                {
+                  "path": "q",
+                  "issue": "Cần ít nhất 2 ký tự sau trim."
+                }
+              ],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-03": {
+      "operationId": "getMovie",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies/10000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "title": "Chuyến tàu cuối cùng",
+              "slug": "chuyen-tau-cuoi-cung",
+              "durationMinutes": 120,
+              "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+              "ageRating": "T13",
+              "releaseDate": "2026-12-01",
+              "status": "now_showing",
+              "genres": [
+                {
+                  "id": "20000000-0000-4000-8000-000000000001",
+                  "name": "Hành động",
+                  "slug": "hanh-dong"
+                }
+              ],
+              "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+              "director": "Đạo diễn mẫu",
+              "castNames": ["Diễn viên mẫu"],
+              "trailerUrl": null
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "UUID không tồn tại hoặc movie hidden; trả cùng 404.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies/90000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-04": {
+      "operationId": "listGenres",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/genres",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 20,
+            "sort": "name",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "20000000-0000-4000-8000-000000000001",
+                "name": "Hành động",
+                "slug": "hanh-dong"
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/genres",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 101,
+            "sort": "name",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 400,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Yêu cầu không hợp lệ.",
+              "details": [
+                {
+                  "path": "pageSize",
+                  "issue": "Phải là số nguyên từ 1 đến 100."
+                }
+              ],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-05": {
+      "operationId": "listShowtimes",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/showtimes",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "status": "on_sale",
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "50000000-0000-4000-8000-000000000001",
+                "movieId": "10000000-0000-4000-8000-000000000001",
+                "cinemaId": "30000000-0000-4000-8000-000000000001",
+                "roomId": "40000000-0000-4000-8000-000000000001",
+                "format": "2D",
+                "startAt": "2026-12-03T12:00:00.000Z",
+                "endAt": "2026-12-03T14:00:00.000Z",
+                "status": "on_sale",
+                "isBookable": true,
+                "unavailableReason": null
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/showtimes",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "status": "on_sale",
+            "page": 1,
+            "pageSize": 101,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 400,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Yêu cầu không hợp lệ.",
+              "details": [
+                {
+                  "path": "pageSize",
+                  "issue": "Phải là số nguyên từ 1 đến 100."
+                }
+              ],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-06": {
+      "operationId": "listMovieShowtimes",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies/10000000-0000-4000-8000-000000000001/showtimes",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "status": "on_sale",
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "50000000-0000-4000-8000-000000000001",
+                "movieId": "10000000-0000-4000-8000-000000000001",
+                "cinemaId": "30000000-0000-4000-8000-000000000001",
+                "roomId": "40000000-0000-4000-8000-000000000001",
+                "format": "2D",
+                "startAt": "2026-12-03T12:00:00.000Z",
+                "endAt": "2026-12-03T14:00:00.000Z",
+                "status": "on_sale",
+                "isBookable": true,
+                "unavailableReason": null
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Phim không tồn tại/không public.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/movies/90000000-0000-4000-8000-000000000001/showtimes",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "status": "on_sale",
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-07": {
+      "operationId": "listCinemaShowtimes",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/cinemas/30000000-0000-4000-8000-000000000001/showtimes",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "status": "on_sale",
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "50000000-0000-4000-8000-000000000001",
+                "movieId": "10000000-0000-4000-8000-000000000001",
+                "cinemaId": "30000000-0000-4000-8000-000000000001",
+                "roomId": "40000000-0000-4000-8000-000000000001",
+                "format": "2D",
+                "startAt": "2026-12-03T12:00:00.000Z",
+                "endAt": "2026-12-03T14:00:00.000Z",
+                "status": "on_sale",
+                "isBookable": true,
+                "unavailableReason": null
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Cinema path không tồn tại/không được public theo contract TV2.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/cinemas/90000000-0000-4000-8000-000000000001/showtimes",
+          "headers": {
+            "Accept": "application/json"
+          },
+          "query": {
+            "status": "on_sale",
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-08": {
+      "operationId": "getShowtime",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/showtimes/50000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "movieId": "10000000-0000-4000-8000-000000000001",
+              "cinemaId": "30000000-0000-4000-8000-000000000001",
+              "roomId": "40000000-0000-4000-8000-000000000001",
+              "format": "2D",
+              "startAt": "2026-12-03T12:00:00.000Z",
+              "endAt": "2026-12-03T14:00:00.000Z",
+              "status": "on_sale",
+              "isBookable": true,
+              "unavailableReason": null
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Suất không tồn tại/draft/movie hidden; cùng 404.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/showtimes/90000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-09": {
+      "operationId": "listAdminMovies",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/admin/movies",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 20,
+            "sort": "updatedAt",
+            "order": "desc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "title": "Chuyến tàu cuối cùng",
+                "slug": "chuyen-tau-cuoi-cung",
+                "durationMinutes": 120,
+                "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                "ageRating": "T13",
+                "releaseDate": "2026-12-01",
+                "status": "now_showing",
+                "genres": [
+                  {
+                    "id": "20000000-0000-4000-8000-000000000001",
+                    "name": "Hành động",
+                    "slug": "hanh-dong"
+                  }
+                ],
+                "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+                "director": "Đạo diễn mẫu",
+                "castNames": ["Diễn viên mẫu"],
+                "trailerUrl": null,
+                "createdAt": "2026-12-01T00:00:00.000Z",
+                "updatedAt": "2026-12-01T00:00:00.000Z"
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Access token hợp lệ nhưng role manager.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/admin/movies",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 20,
+            "sort": "updatedAt",
+            "order": "desc"
+          }
+        },
+        "response": {
+          "status": 403,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "FORBIDDEN",
+              "message": "Bạn không có quyền thực hiện thao tác này.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-10": {
+      "operationId": "getAdminMovie",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/admin/movies/10000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "title": "Chuyến tàu cuối cùng",
+              "slug": "chuyen-tau-cuoi-cung",
+              "durationMinutes": 120,
+              "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+              "ageRating": "T13",
+              "releaseDate": "2026-12-01",
+              "status": "now_showing",
+              "genres": [
+                {
+                  "id": "20000000-0000-4000-8000-000000000001",
+                  "name": "Hành động",
+                  "slug": "hanh-dong"
+                }
+              ],
+              "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+              "director": "Đạo diễn mẫu",
+              "castNames": ["Diễn viên mẫu"],
+              "trailerUrl": null,
+              "createdAt": "2026-12-01T00:00:00.000Z",
+              "updatedAt": "2026-12-01T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/admin/movies/90000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-11": {
+      "operationId": "createMovie",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/admin/movies",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "title": "Chuyến tàu cuối cùng",
+            "slug": "chuyen-tau-cuoi-cung",
+            "durationMinutes": 120,
+            "status": "now_showing",
+            "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+            "director": "Đạo diễn mẫu",
+            "castNames": ["Diễn viên mẫu"],
+            "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+            "trailerUrl": null,
+            "ageRating": "T13",
+            "releaseDate": "2026-12-01",
+            "genreIds": ["20000000-0000-4000-8000-000000000001"]
+          }
+        },
+        "response": {
+          "status": 201,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "title": "Chuyến tàu cuối cùng",
+              "slug": "chuyen-tau-cuoi-cung",
+              "durationMinutes": 120,
+              "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+              "ageRating": "T13",
+              "releaseDate": "2026-12-01",
+              "status": "now_showing",
+              "genres": [
+                {
+                  "id": "20000000-0000-4000-8000-000000000001",
+                  "name": "Hành động",
+                  "slug": "hanh-dong"
+                }
+              ],
+              "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+              "director": "Đạo diễn mẫu",
+              "castNames": ["Diễn viên mẫu"],
+              "trailerUrl": null,
+              "createdAt": "2026-12-01T00:00:00.000Z",
+              "updatedAt": "2026-12-01T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/admin/movies",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "title": "Chuyến tàu cuối cùng",
+            "slug": "chuyen-tau-cuoi-cung",
+            "durationMinutes": 0,
+            "status": "now_showing",
+            "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+            "director": "Đạo diễn mẫu",
+            "castNames": ["Diễn viên mẫu"],
+            "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+            "trailerUrl": null,
+            "ageRating": "T13",
+            "releaseDate": "2026-12-01",
+            "genreIds": ["20000000-0000-4000-8000-000000000001"]
+          }
+        },
+        "response": {
+          "status": 422,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Dữ liệu nhập không hợp lệ.",
+              "details": [
+                {
+                  "path": "durationMinutes",
+                  "issue": "Phải là số nguyên dương."
+                }
+              ],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-12": {
+      "operationId": "patchMovie",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/admin/movies/10000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "title": "Chuyến tàu cuối cùng – bản cập nhật"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "title": "Chuyến tàu cuối cùng – bản cập nhật",
+              "slug": "chuyen-tau-cuoi-cung",
+              "durationMinutes": 120,
+              "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+              "ageRating": "T13",
+              "releaseDate": "2026-12-01",
+              "status": "now_showing",
+              "genres": [
+                {
+                  "id": "20000000-0000-4000-8000-000000000001",
+                  "name": "Hành động",
+                  "slug": "hanh-dong"
+                }
+              ],
+              "synopsis": "Nội dung phim giả lập phục vụ review contract.",
+              "director": "Đạo diễn mẫu",
+              "castNames": ["Diễn viên mẫu"],
+              "trailerUrl": null,
+              "createdAt": "2026-12-01T00:00:00.000Z",
+              "updatedAt": "2026-12-02T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Phim đã có suất, không đổi duration/slug theo policy đề xuất.",
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/admin/movies/10000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "durationMinutes": 130
+          }
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "MOVIE_IN_USE",
+              "message": "Phim đang được sử dụng nên chưa thể thực hiện thay đổi này.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-13": {
+      "operationId": "deleteMovie",
+      "given": "Movie hidden không còn movie_genres/showtimes/tham chiếu khác.",
+      "success": {
+        "request": {
+          "method": "DELETE",
+          "path": "/api/v1/admin/movies/10000000-0000-4000-8000-000000000002",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 204,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store"
+          },
+          "bodyAbsent": true
+        }
+      },
+      "error": {
+        "given": "Movie còn tham chiếu; không cascade.",
+        "request": {
+          "method": "DELETE",
+          "path": "/api/v1/admin/movies/10000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "MOVIE_IN_USE",
+              "message": "Phim đang được sử dụng nên chưa thể thực hiện thay đổi này.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-14": {
+      "operationId": "createGenre",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/admin/genres",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "name": "Hành động",
+            "slug": "hanh-dong"
+          }
+        },
+        "response": {
+          "status": 201,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "20000000-0000-4000-8000-000000000001",
+              "name": "Hành động",
+              "slug": "hanh-dong"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Đã có genre tên khớp lower/trim.",
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/admin/genres",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "name": "Hành động",
+            "slug": "hanh-dong"
+          }
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "GENRE_NAME_CONFLICT",
+              "message": "Tên thể loại đã tồn tại.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-15": {
+      "operationId": "patchGenre",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/admin/genres/20000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "name": "Hành động và phiêu lưu"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "20000000-0000-4000-8000-000000000001",
+              "name": "Hành động và phiêu lưu",
+              "slug": "hanh-dong"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Request/điều kiện khác được mô tả trong ví dụ lỗi.",
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/admin/genres/20000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "name": ""
+          }
+        },
+        "response": {
+          "status": 422,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Dữ liệu nhập không hợp lệ.",
+              "details": [
+                {
+                  "path": "name",
+                  "issue": "Không được để trống."
+                }
+              ],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-16": {
+      "operationId": "deleteGenre",
+      "given": "Genre không còn liên kết movie_genres.",
+      "success": {
+        "request": {
+          "method": "DELETE",
+          "path": "/api/v1/admin/genres/20000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 204,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store"
+          },
+          "bodyAbsent": true
+        }
+      },
+      "error": {
+        "given": "Genre vẫn đang được phim sử dụng.",
+        "request": {
+          "method": "DELETE",
+          "path": "/api/v1/admin/genres/20000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "GENRE_IN_USE",
+              "message": "Thể loại đang được sử dụng.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-17": {
+      "operationId": "listManagerShowtimes",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/manager/showtimes",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          },
+          "query": {
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": [
+              {
+                "id": "50000000-0000-4000-8000-000000000001",
+                "movieId": "10000000-0000-4000-8000-000000000001",
+                "cinemaId": "30000000-0000-4000-8000-000000000001",
+                "roomId": "40000000-0000-4000-8000-000000000001",
+                "format": "2D",
+                "startAt": "2026-12-03T12:00:00.000Z",
+                "endAt": "2026-12-03T14:00:00.000Z",
+                "status": "draft",
+                "isBookable": false,
+                "unavailableReason": "NOT_ON_SALE",
+                "bufferMinutes": 15,
+                "occupiedUntilAt": "2026-12-03T14:15:00.000Z",
+                "createdBy": "60000000-0000-4000-8000-000000000001",
+                "createdAt": "2026-12-02T00:00:00.000Z",
+                "updatedAt": "2026-12-02T00:00:00.000Z"
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "pageSize": 20,
+              "totalItems": 1,
+              "totalPages": 1,
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "cinemaId ngoài cluster hoặc không tồn tại; cùng 404.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/manager/showtimes",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          },
+          "query": {
+            "cinemaId": "90000000-0000-4000-8000-000000000001",
+            "page": 1,
+            "pageSize": 20,
+            "sort": "startAt",
+            "order": "asc"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-18": {
+      "operationId": "getManagerShowtime",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "movieId": "10000000-0000-4000-8000-000000000001",
+              "cinemaId": "30000000-0000-4000-8000-000000000001",
+              "roomId": "40000000-0000-4000-8000-000000000001",
+              "format": "2D",
+              "startAt": "2026-12-03T12:00:00.000Z",
+              "endAt": "2026-12-03T14:00:00.000Z",
+              "status": "draft",
+              "isBookable": false,
+              "unavailableReason": "NOT_ON_SALE",
+              "bufferMinutes": 15,
+              "occupiedUntilAt": "2026-12-03T14:15:00.000Z",
+              "createdBy": "60000000-0000-4000-8000-000000000001",
+              "createdAt": "2026-12-02T00:00:00.000Z",
+              "updatedAt": "2026-12-02T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Showtime ID tồn tại nhưng nằm ngoài cluster của manager.",
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>"
+          }
+        },
+        "response": {
+          "status": 404,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "RESOURCE_NOT_FOUND",
+              "message": "Không tìm thấy tài nguyên.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-19": {
+      "operationId": "createShowtime",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/manager/showtimes",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "movieId": "10000000-0000-4000-8000-000000000001",
+            "cinemaId": "30000000-0000-4000-8000-000000000001",
+            "roomId": "40000000-0000-4000-8000-000000000001",
+            "format": "2D",
+            "startAt": "2026-12-03T12:00:00.000Z"
+          }
+        },
+        "response": {
+          "status": 201,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "movieId": "10000000-0000-4000-8000-000000000001",
+              "cinemaId": "30000000-0000-4000-8000-000000000001",
+              "roomId": "40000000-0000-4000-8000-000000000001",
+              "format": "2D",
+              "startAt": "2026-12-03T12:00:00.000Z",
+              "endAt": "2026-12-03T14:00:00.000Z",
+              "status": "draft",
+              "isBookable": false,
+              "unavailableReason": "NOT_ON_SALE",
+              "bufferMinutes": 15,
+              "occupiedUntilAt": "2026-12-03T14:15:00.000Z",
+              "createdBy": "60000000-0000-4000-8000-000000000001",
+              "createdAt": "2026-12-02T00:00:00.000Z",
+              "updatedAt": "2026-12-02T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Cùng room đã có khoảng chiếm phòng giao nhau.",
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/manager/showtimes",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "movieId": "10000000-0000-4000-8000-000000000001",
+            "cinemaId": "30000000-0000-4000-8000-000000000001",
+            "roomId": "40000000-0000-4000-8000-000000000001",
+            "format": "2D",
+            "startAt": "2026-12-03T12:00:00.000Z"
+          }
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "SHOWTIME_OVERLAP",
+              "message": "Phòng đã có lịch chiếu trong khoảng thời gian này.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-20": {
+      "operationId": "patchShowtime",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "startAt": "2026-12-03T12:30:00.000Z"
+          }
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "movieId": "10000000-0000-4000-8000-000000000001",
+              "cinemaId": "30000000-0000-4000-8000-000000000001",
+              "roomId": "40000000-0000-4000-8000-000000000001",
+              "format": "2D",
+              "startAt": "2026-12-03T12:30:00.000Z",
+              "endAt": "2026-12-03T14:30:00.000Z",
+              "status": "draft",
+              "isBookable": false,
+              "unavailableReason": "NOT_ON_SALE",
+              "bufferMinutes": 15,
+              "occupiedUntilAt": "2026-12-03T14:45:00.000Z",
+              "createdBy": "60000000-0000-4000-8000-000000000001",
+              "createdAt": "2026-12-02T00:00:00.000Z",
+              "updatedAt": "2026-12-02T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Cùng ID nhưng scenario error có status on_sale hoặc tham chiếu TV4.",
+        "request": {
+          "method": "PATCH",
+          "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "startAt": "2026-12-03T12:30:00.000Z"
+          }
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "SHOWTIME_LOCKED",
+              "message": "Suất chiếu không còn được phép chỉnh sửa.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    },
+    "OP-21": {
+      "operationId": "publishShowtime",
+      "given": "Dữ liệu độc lập, quyền/ID hợp lệ theo scenario.",
+      "success": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001/publish",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_success",
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "data": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "movieId": "10000000-0000-4000-8000-000000000001",
+              "cinemaId": "30000000-0000-4000-8000-000000000001",
+              "roomId": "40000000-0000-4000-8000-000000000001",
+              "format": "2D",
+              "startAt": "2026-12-03T12:00:00.000Z",
+              "endAt": "2026-12-03T14:00:00.000Z",
+              "status": "on_sale",
+              "isBookable": true,
+              "unavailableReason": null,
+              "bufferMinutes": 15,
+              "occupiedUntilAt": "2026-12-03T14:15:00.000Z",
+              "createdBy": "60000000-0000-4000-8000-000000000001",
+              "createdAt": "2026-12-02T00:00:00.000Z",
+              "updatedAt": "2026-12-02T00:00:00.000Z"
+            },
+            "meta": {
+              "requestId": "req_tv3_example_success"
+            }
+          }
+        }
+      },
+      "error": {
+        "given": "Suất đã started/completed hoặc đã đến giờ bắt đầu.",
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001/publish",
+          "headers": {
+            "Accept": "application/json",
+            "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "response": {
+          "status": 409,
+          "headers": {
+            "X-Request-Id": "req_tv3_example_error",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "SHOWTIME_NOT_SELLABLE",
+              "message": "Suất chiếu không đủ điều kiện mở bán.",
+              "details": [],
+              "requestId": "req_tv3_example_error"
+            }
+          }
+        }
+      }
+    }
+  }
+}
