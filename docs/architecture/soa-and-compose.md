@@ -196,7 +196,7 @@ flowchart LR
 
 **Đăng ký/xác thực email — TV1↔TV5:**
 
-Admin mời staff/manager/admin theo [TV1 Auth Draft](../api-contracts/tv1-auth-api.md) dùng cùng ranh giới transaction/email: Core tạo user `PENDING_VERIFICATION` không có mật khẩu, commit rồi gửi email `ACCOUNT_ACTIVATION`; người nhận gọi `POST /auth/activate-account` để đặt mật khẩu và kích hoạt. Luồng mời này còn chờ TV1/TV5 review.
+Trong MVP TV1 chọn nhân sự tự đăng ký/xác thực email như customer, sau đó admin gán role và cluster theo [TV1 Auth Draft](../api-contracts/tv1-auth-api.md). Không phát sinh email kích hoạt riêng; TV5 vẫn cần review payload `VERIFY_EMAIL`/`PASSWORD_RESET` trước khi contract email được Accepted.
 
 ```mermaid
 sequenceDiagram

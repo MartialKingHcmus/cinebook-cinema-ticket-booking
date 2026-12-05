@@ -65,7 +65,7 @@ Code hiện có: `apps/web/src/app/router.jsx` chỉ mount home, `providers.jsx`
 | `/`, `/movies`, `/movies/:movieId`, `/showtimes`, `/cinemas` | Customer/Public shell; TV3/TV2 | Public | Search/filter trong URL; TanStack Query |
 | `/showtimes/:showtimeId/seats`, `/checkout`, `/bookings/:bookingCode`, `/tickets/:ticketCode` | Customer shell; TV4 | Guest hoặc customer, owner proof trên API | BookingContext + `useReducer` chỉ draft; refetch ghế/giá/hold |
 | `/payment/mock`, `/payment/result` | Customer shell; TV5 | Public theo booking code, Core API là nguồn status | Redirect không xác nhận vé |
-| `/login`, `/register`, `/verify-email`, `/activate-account`, `/forgot-password`, `/reset-password`, `/profile` | Auth/Customer shell; TV1 | Profile cần auth | Auth provider memory, RHF/Zod; link mời nhân sự đặt mật khẩu lần đầu; xóa one-time token khỏi URL/history sau khi dùng |
+| `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/profile` | Auth/Customer shell; TV1 | Profile cần auth | Auth provider memory, RHF/Zod; nhân sự dùng register/verify như customer rồi admin gán quyền; xóa one-time token khỏi URL/history sau khi dùng |
 | `/admin/*` | Admin layout; TV1 shell, TV2/TV3/TV1 feature | admin | Config cinema/room/pricing/movie/user; API vẫn authorize |
 | `/manager/showtimes`, `/manager/reports` | Manager layout; TV3/TV5 | manager/admin | Chọn cụm/rạp trong scope; URL filter |
 | `/staff/check-ins`, `/staff/showtimes/:showtimeId/attendees` | Staff layout; TV4 | staff/manager/admin | Check-in QR; API kiểm cluster/time/ticket |

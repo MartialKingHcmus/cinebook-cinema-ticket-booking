@@ -4,8 +4,8 @@ OpenAPI nền hiện chỉ mô tả `/health` và `/ready` của ba service. Cá
 
 ## Gói contract để review
 
-- [TV1 Auth/User/RBAC contract](tv1-auth-api.md), [OpenAPI Draft](tv1-openapi.draft.json), [mock success/error](examples/tv1-examples.json): 19 operation, middleware interface, cookie/refresh/role/cluster scope; **Proposed**, chưa có Auth runtime.
-- [Endpoint registry và permission matrix](endpoint-registry.md): 86 endpoint TV1–TV5 (gồm một route demo-only đang BLOCKED), role theo từng route, credential/service boundary, owner/consumer và trạng thái review. Các DTO TV4/TV5 chưa có OpenAPI nghiệp vụ được duyệt.
+- [TV1 Auth/User/RBAC contract](tv1-auth-api.md), [OpenAPI Draft](tv1-openapi.draft.json), [mock success/error](examples/tv1-examples.json): 17 operation, middleware interface, cookie/refresh/role/cluster scope; **Proposed**, chưa có Auth runtime. TV1 chọn self-register → verify → admin gán role/cluster cho nhân sự; TV5 còn review email.
+- [Endpoint registry và permission matrix](endpoint-registry.md): 84 endpoint TV1–TV5 (gồm một route demo-only đang BLOCKED), role theo từng route, credential/service boundary, owner/consumer và trạng thái review. Các DTO TV4/TV5 chưa có OpenAPI nghiệp vụ được duyệt.
 - [TV2 contract](tv2-api-contract.md), [OpenAPI Draft](tv2-openapi.draft.json), [mock](examples/tv2-examples.json): rạp, phòng, ghế, giá, combo; TV1/TV3/TV4/TV5 review điểm giao.
 - [TV4 booking](tv4-booking-api.md) và [TV4–TV5 payment/notification](tv4-tv5-booking-payment-notification.md): Draft Markdown và ví dụ; cần provider/consumer xác nhận, sau đó owner sinh OpenAPI từ Zod runtime.
 
