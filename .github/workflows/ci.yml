@@ -26,6 +26,7 @@ jobs:
       - run: npm run openapi:check
       - run: npm run docs:build
       - run: npm run docs:check
+      - run: git diff --exit-code -- docs-site/index.html
       - run: npm audit --audit-level=high
       - name: Integration smoke on Compose
         run: |

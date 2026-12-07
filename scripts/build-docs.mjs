@@ -55,7 +55,7 @@ for (const file of files) {
   const path = relative(docsDir, file).replaceAll('\\', '/');
   let source;
   try {
-    source = await readFile(file, 'utf8');
+    source = (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
   } catch (error) {
     throw new Error(`Cannot read ${path}: ${error.message}`);
   }
