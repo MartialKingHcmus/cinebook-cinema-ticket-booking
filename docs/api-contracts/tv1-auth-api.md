@@ -41,7 +41,7 @@ Tất cả path dưới đây ghép với `/api/v1`. Response thành công luôn
 
 ### TV1 → TV5: email xác thực và reset
 
-Core gọi `POST /internal/notifications/email` bằng **service token Ed25519 riêng**, `aud=notification-service`, `scope=notifications:send`, `exp ≤ 60s`, `X-Request-Id` và `Idempotency-Key` ổn định theo token id. Payload đề xuất `{type: VERIFY_EMAIL|PASSWORD_RESET, recipientEmail, recipientName, actionUrl, expiresAt}`; URL được tạo từ allowlisted `WEB_ORIGIN`, không nhận URL từ client. TV5 escape template, không log token/URL; trả `202 {notificationId, status: QUEUED}`. TV5 cần duyệt `type`, field, TTL/retry và template trước khi Accepted. Lỗi email không biến tài khoản pending thành ACTIVE và không làm lộ trạng thái email ở forgot-password/resend-verification. TV1 cần retry hữu hạn hoặc để khách yêu cầu resend sau rate limit, không gửi vô hạn.
+Core dùng [contract gửi email chung của TV5](tv4-tv5-booking-payment-notification.md). Hai template Auth là `VERIFY_EMAIL` và `PASSWORD_RESET`. Request dùng `{ templateCode, recipientEmail, recipientName, payload: { actionUrl, expiresAt } }`. Core tạo URL từ `WEB_ORIGIN` đã cấu hình và dùng key theo UUID bản ghi token, không dùng token thô. Timeout hoặc lỗi email không làm tài khoản pending thành ACTIVE. Forgot-password và resend-verification vẫn trả phản hồi chung, không để lộ tài khoản. Resend chủ động phát hành token mới sau rate limit. TTL của token và contract email còn chờ TV5 review.
 
 ## 3. Middleware interface để module khác dùng
 

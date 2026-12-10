@@ -24,6 +24,7 @@
 | `UC-TV4-03` | `03A`–`03C` | Tra cứu booking, xem vé QR, lịch sử & hủy vé         | Guest, Customer | TV1 (auth), TV5 (refund)                          |
 | `UC-TV4-04` | `04A`–`04B` | Danh sách khách theo suất & check-in vé QR           | Staff           | TV1 (cluster scope), TV3 (suất)                   |
 | `UC-TV4-05` | `—`         | Job nền (Sweeper dọn hạn, retry refund/email)        | Hệ thống (Core) | TV5 (Payment/Notify)                              |
+| `UC-TV4-06` | `—`         | Xem và quản lý đặt chỗ vận hành (M04 Proposed)       | Admin, Manager  | TV1 (role/scope), TV5 (refund)                    |
 
 ---
 
@@ -108,6 +109,8 @@
   - Gọi Payment Service (TV5) timeout hoặc `5xx`: booking vẫn ở `PENDING_PAYMENT`, trả thông báo để client retry bằng cùng `idempotencyKey` trong thời hạn `expires_at` còn lại.
 - **Hậu điều kiện:** `seat_holds` chuyển `CONVERTED`, có đúng 1 `bookings` ở `PENDING_PAYMENT` lưu snapshot giá từ server và phiên thanh toán tương ứng bên TV5 (khi gọi TV5 thành công).
 - **Tiêu chí nghiệm thu:** Giá lưu DB khớp giá server từ TV2 dù client sửa payload; gửi 2 request với cùng `holdId` nhưng khác `idempotencyKey` chỉ tạo đúng 1 booking.
+
+**M03 · Proposed:** Giá thành phần 0 VND hợp lệ. Khi tổng server bằng 0, Core trả `422 CHECKOUT_TOTAL_ZERO` và giữ hạn hold cũ. Tổng dương khớp giá mới được snapshot/tạo payment. Input tổng sai kiểu/phạm vi trả `422 VALIDATION_ERROR`. Tổng server ngoài phạm vi hợp lệ trả 500 và không ghi booking. Xem [fixture M03](../api-contracts/examples/merge-readiness-examples.json).
 
 ### `UC-TV4-02B` – Xử lý Payment Webhook
 
@@ -248,6 +251,16 @@
 - **Tiêu chí nghiệm thu:** Chạy sweeper song song trên 2 worker không xử lý trùng cùng 1 bản ghi; booking `CONFIRMED + FAILED` không bị sweeper tự động hoàn tiền.
 
 ---
+
+## `UC-TV4-06` – Xem và quản lý đặt chỗ vận hành
+
+**M04 · Proposed.** TV4 triển khai theo [API vận hành](../api-contracts/tv4-booking-api.md). TV1 review role và phạm vi, TV5 review refund.
+
+1. Manager mở danh sách, lọc theo rạp/suất/trạng thái và mở chi tiết trong cụm được gán. Admin xem được toàn hệ thống. Core lọc scope trước count và chỉ trả DTO vận hành.
+2. Admin chọn lý do hủy cho đơn đã xác nhận, chưa check-in và còn trong cutoff 2 giờ. Core gọi lại cùng nghiệp vụ hủy/refund, ghi audit actor/lý do. Refund chờ hoặc lỗi thì vẫn giữ đơn, vé và ghế. Refund thành công mới hủy.
+3. Thiếu/sai quyền trả 401/403. Manager truy cập ID ngoài cụm trả 404 như không tồn tại. Manager không được hủy qua route admin.
+
+**Nghiệm thu:** danh sách/tổng số của manager không lộ cụm khác, chi tiết ngoài cụm trả 404, admin đọc toàn hệ thống, manager hủy bị 403, admin hủy quá hạn hoặc vé đã check-in bị 409, retry không hoàn tiền lần hai, DTO không lộ thông tin liên hệ/QR.
 
 ## Phạm vi ngoài MVP (phụ thuộc TV2 / TV3 / Vận hành)
 

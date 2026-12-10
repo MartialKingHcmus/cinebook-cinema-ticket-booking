@@ -1,0 +1,488 @@
+{
+  "status": "Proposed / Needs Review",
+  "M02": {
+    "fixtureClockUtc": "2026-12-11T12:50:00.000Z",
+    "verify": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "VERIFY_EMAIL",
+          "recipientEmail": "demo@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "actionUrl": "https://web.example.test/verify-email?token=fixture-verify",
+            "expiresAt": "2026-12-11T13:00:00.000Z"
+          }
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "data": {
+            "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+            "status": "QUEUED",
+            "idempotencyKey": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "reset": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:password-reset:01937651-8f2a-7c10-9a11-000000000002",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "PASSWORD_RESET",
+          "recipientEmail": "demo@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "actionUrl": "https://web.example.test/reset-password?token=fixture-reset",
+            "expiresAt": "2026-12-11T13:00:00.000Z"
+          }
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "data": {
+            "notificationId": "01937651-8f2a-7c10-9a11-000000000009",
+            "status": "QUEUED",
+            "idempotencyKey": "notify:password-reset:01937651-8f2a-7c10-9a11-000000000002"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "ticket": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:booking-confirmed:01937651-8f2a-7c10-9a11-000000000003",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "BOOKING_TICKETS_QR",
+          "recipientEmail": "demo@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "bookingCode": "CBK9F4K2M8",
+            "movieTitle": "Demo Movie",
+            "cinemaName": "Cinebook",
+            "roomName": "Phòng 02",
+            "showtimeStartIso": "2026-12-11T13:00:00.000Z",
+            "seats": ["F05"],
+            "combos": [],
+            "totalVnd": 115000,
+            "tickets": [
+              {
+                "ticketCode": "TK7M9P2Q8X",
+                "seatCode": "F05",
+                "qrToken": "CBK.Zml4dHVyZS10aWNrZXQ"
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "data": {
+            "notificationId": "01937651-8f2a-7c10-9a11-000000000010",
+            "status": "QUEUED",
+            "idempotencyKey": "notify:booking-confirmed:01937651-8f2a-7c10-9a11-000000000003"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "sameKeySamePayload": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "VERIFY_EMAIL",
+          "recipientEmail": "demo@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "actionUrl": "https://web.example.test/verify-email?token=fixture-verify",
+            "expiresAt": "2026-12-11T13:00:00.000Z"
+          }
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "data": {
+            "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+            "status": "QUEUED",
+            "idempotencyKey": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "expected": "One queue item. Same ID after HTTP timeout or after worker sends."
+    },
+    "sameKeyDifferentPayload": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "VERIFY_EMAIL",
+          "recipientEmail": "other@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "actionUrl": "https://web.example.test/verify-email?token=fixture-verify",
+            "expiresAt": "2026-12-11T13:00:00.000Z"
+          }
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "IDEMPOTENCY_CONFLICT",
+            "message": "Key already used",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "invalidTemplatePayload": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "VERIFY_EMAIL",
+          "recipientEmail": "demo@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "actionUrl": "https://web.example.test/verify-email?token=fixture-verify"
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Invalid template payload",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "expiredAuth": {
+      "request": {
+        "headers": {
+          "Idempotency-Key": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000011",
+          "X-Request-Id": "req_step01_001"
+        },
+        "body": {
+          "templateCode": "VERIFY_EMAIL",
+          "recipientEmail": "demo@example.test",
+          "recipientName": "Demo Customer",
+          "payload": {
+            "actionUrl": "https://web.example.test/verify-email?token=fixture-verify",
+            "expiresAt": "2026-12-11T12:49:59.000Z"
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Invalid template payload",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    }
+  },
+  "M03": {
+    "zeroComponentPositiveTotal": {
+      "request": {
+        "holdId": "01937651-8f2a-7c10-9a11-000000000004",
+        "acceptedTotalVnd": 115000,
+        "comboItems": [{ "comboId": "01937651-8f2a-7c10-9a11-000000000005", "quantity": 1 }]
+      },
+      "server": {
+        "seatPriceVnd": 115000,
+        "pricingRuleId": "60000000-0000-4000-8000-000000000002",
+        "comboPriceVnd": 0,
+        "totalVnd": 115000
+      },
+      "checkout": {
+        "status": 201
+      },
+      "payment": {
+        "request": {
+          "bookingReference": "CBK9F4K2M8",
+          "bookingId": "01937651-8f2a-7c10-9a11-000000000003",
+          "amountVnd": 115000,
+          "currency": "VND",
+          "expiresAt": "2026-12-10T10:07:00.000Z",
+          "description": "Cinebook booking CBK9F4K2M8"
+        },
+        "status": 201
+      },
+      "expected": "Booking snapshots the positive total, one Payment call."
+    },
+    "zeroTotal": {
+      "request": {
+        "holdId": "01937651-8f2a-7c10-9a11-000000000004",
+        "acceptedTotalVnd": 0
+      },
+      "server": {
+        "seatPriceVnd": 0,
+        "comboPriceVnd": 0,
+        "totalVnd": 0
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "CHECKOUT_TOTAL_ZERO",
+            "message": "Checkout total must be greater than zero",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "expected": "No booking, no Payment call, unchanged hold expiry."
+    },
+    "invalidClientTotal": {
+      "inputs": [-1, 0.5, 2147483648],
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Invalid acceptedTotalVnd",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "invalidServerTotal": {
+      "computedTotals": [-1, 0.5, 2147483648],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": {
+            "code": "INTERNAL_ERROR",
+            "message": "Internal server error",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "expected": "No booking and no Payment call."
+    },
+    "invalidPaymentAmount": {
+      "inputs": [0, -1, 0.5, 2147483648],
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Invalid amount",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "expected": "No Payment row."
+    },
+    "priceChanged": {
+      "request": {
+        "holdId": "01937651-8f2a-7c10-9a11-000000000004",
+        "acceptedTotalVnd": 0
+      },
+      "server": {
+        "totalVnd": 115000
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "PRICE_CHANGED",
+            "message": "Price has changed",
+            "details": {
+              "previousAcceptedTotalVnd": 0,
+              "currentTotalVnd": 115000
+            },
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "expected": "No booking until positive total is confirmed."
+    }
+  },
+  "M04": {
+    "scopedList": {
+      "role": "manager",
+      "query": {
+        "cinemaId": "01937651-8f2a-7c10-9a11-000000000006",
+        "page": 1,
+        "pageSize": 20
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "01937651-8f2a-7c10-9a11-000000000003",
+              "bookingCode": "CBK9F4K2M8",
+              "cinemaId": "01937651-8f2a-7c10-9a11-000000000006",
+              "showtimeId": "01937651-8f2a-7c10-9a11-000000000007",
+              "startAt": "2026-12-11T13:00:00.000Z",
+              "status": "CONFIRMED",
+              "refundStatus": "NONE",
+              "totalVnd": 115000,
+              "createdAt": "2026-12-10T10:00:00.000Z"
+            }
+          ],
+          "meta": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 1,
+            "totalPages": 1,
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "detail": {
+      "role": "manager",
+      "bookingId": "01937651-8f2a-7c10-9a11-000000000003",
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": "01937651-8f2a-7c10-9a11-000000000003",
+            "bookingCode": "CBK9F4K2M8",
+            "cinemaId": "01937651-8f2a-7c10-9a11-000000000006",
+            "showtimeId": "01937651-8f2a-7c10-9a11-000000000007",
+            "startAt": "2026-12-11T13:00:00.000Z",
+            "status": "CONFIRMED",
+            "refundStatus": "NONE",
+            "totalVnd": 115000,
+            "createdAt": "2026-12-10T10:00:00.000Z",
+            "seatCodes": ["F05"],
+            "combos": []
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "outsideScope": {
+      "role": "manager",
+      "bookingId": "01937651-8f2a-7c10-9a11-000000000003",
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "RESOURCE_NOT_FOUND",
+            "message": "Booking not found",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "managerCancel": {
+      "role": "manager",
+      "bookingId": "01937651-8f2a-7c10-9a11-000000000003",
+      "body": {
+        "reason": "CUSTOMER_REQUEST"
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "FORBIDDEN",
+            "message": "Insufficient permission",
+            "details": {},
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    },
+    "adminCancel": {
+      "role": "admin",
+      "bookingId": "01937651-8f2a-7c10-9a11-000000000003",
+      "body": {
+        "reason": "CUSTOMER_REQUEST"
+      },
+      "pending": {
+        "status": 202,
+        "body": {
+          "data": {
+            "bookingCode": "CBK9F4K2M8",
+            "status": "CONFIRMED",
+            "refundStatus": "PENDING",
+            "message": "Refund is being processed"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "confirmed": {
+        "status": 200,
+        "body": {
+          "data": {
+            "bookingCode": "CBK9F4K2M8",
+            "status": "CANCELLED",
+            "refundStatus": "SUCCEEDED",
+            "refundedAmountVnd": 115000,
+            "cancelledAt": "2026-12-10T10:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      },
+      "repeated": {
+        "status": 200,
+        "body": {
+          "data": {
+            "bookingCode": "CBK9F4K2M8",
+            "status": "CANCELLED",
+            "refundStatus": "SUCCEEDED",
+            "refundedAmountVnd": 115000,
+            "cancelledAt": "2026-12-10T10:00:00.000Z"
+          },
+          "meta": {
+            "requestId": "req_step01_001"
+          }
+        }
+      }
+    }
+  }
+}

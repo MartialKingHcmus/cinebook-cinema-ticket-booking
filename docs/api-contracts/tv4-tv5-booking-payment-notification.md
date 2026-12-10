@@ -143,12 +143,12 @@ Các nhánh mismatch số tiền/ID, callback sai thứ tự, `MANUAL_REVIEW` v�
 
 Theo [`09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`](../09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md#L29):
 
-| Chiều gọi                          | Endpoint                                                                                                                                                   | Cơ chế xác thực                       | Ghi chú triển khai                                                                                                                                                                                                          |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core (TV4) → Payment (TV5)         | `POST /internal/payments`, `GET /internal/payments/:paymentId`, `GET /internal/payments?bookingReference=...`, `POST /internal/payments/:paymentId/refund` | **API Key** (`X-Api-Key`)             | So sánh constant-time (`crypto.timingSafeEqual`); tách key riêng cho Core→Payment; idempotency key cho mutation.                                                                                                            |
-| Payment (TV5) → Core (TV4)         | `POST /internal/payment-events`                                                                                                                            | **HMAC-SHA256 trên raw body**         | Kèm `X-Webhook-Timestamp`, `X-Webhook-Event-Id`, `X-Webhook-Signature`; lệch timestamp tối đa **±300 giây**; TV5 phải ký lại timestamp mới khi retry.                                                                       |
-| Core (TV4) → Notification (TV5)    | `POST /internal/notifications/email`, `GET /internal/notifications/:id`                                                                                    | **Service Token JWT (EdDSA/Ed25519)** | `Authorization: Bearer <token>`, `iss: "core-service"`, `aud: "notification-service"`, `scope: "notifications:send"` hoặc `"notifications:read"`, `exp` tối đa **60 giây**; dùng cặp khóa Ed25519 riêng với JWT người dùng. |
-| Core Reports (TV5) → Payment (TV5) | `POST /internal/payments/facts/batch`                                                                                                                      | **Service Token JWT (EdDSA/Ed25519)** | Scope `payments:facts:read`, `aud: "payment-service"`, `exp` tối đa 60 giây; do TV5 sở hữu hai đầu theo hợp đồng Reports.                                                                                                   |
+| Chiều gọi                           | Endpoint                                                                                                                                                   | Cơ chế xác thực                       | Ghi chú triển khai                                                                                                                                                                                                          |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core (TV4) → Payment (TV5)          | `POST /internal/payments`, `GET /internal/payments/:paymentId`, `GET /internal/payments?bookingReference=...`, `POST /internal/payments/:paymentId/refund` | **API Key** (`X-Api-Key`)             | So sánh constant-time (`crypto.timingSafeEqual`); tách key riêng cho Core→Payment; idempotency key cho mutation.                                                                                                            |
+| Payment (TV5) → Core (TV4)          | `POST /internal/payment-events`                                                                                                                            | **HMAC-SHA256 trên raw body**         | Kèm `X-Webhook-Timestamp`, `X-Webhook-Event-Id`, `X-Webhook-Signature`; lệch timestamp tối đa **±300 giây**; TV5 phải ký lại timestamp mới khi retry.                                                                       |
+| Core (TV1/TV4) → Notification (TV5) | `POST /internal/notifications/email`, `GET /internal/notifications/:id`                                                                                    | **Service Token JWT (EdDSA/Ed25519)** | `Authorization: Bearer <token>`, `iss: "core-service"`, `aud: "notification-service"`, `scope: "notifications:send"` hoặc `"notifications:read"`, `exp` tối đa **60 giây**. Dùng cặp khóa Ed25519 riêng với JWT người dùng. |
+| Core Reports (TV5) → Payment (TV5)  | `POST /internal/payments/facts/batch`                                                                                                                      | **Service Token JWT (EdDSA/Ed25519)** | Scope `payments:facts:read`, `aud: "payment-service"`, `exp` tối đa 60 giây; do TV5 sở hữu hai đầu theo hợp đồng Reports.                                                                                                   |
 
 > **Timeout & Retry chuẩn:** Mọi HTTP call liên service đặt timeout **5.000 ms** (cấu hình qua env), truyền `X-Request-Id` xuyên 3 service để truy vết log, không ghi log secret/API key/token.
 
@@ -205,7 +205,8 @@ Theo [`09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`](../09_QUYET_DINH_KY_THUAT_GIAI_DO
 
 - **Quy tắc tích hợp:**
   - Nếu Core gọi TV5 bị timeout/5xx: Core đã lưu `bookings` (`PENDING_PAYMENT`); khi client retry `POST /bookings` cùng `idempotencyKey`, Core gọi lại `POST /internal/payments` với **cùng `Idempotency-Key: payment:booking:<bookingId>`**.
-  - TV5 phải chặn `amountVnd <= 0` (`422`), trả `401` nếu thiếu/sai `X-Api-Key`, và **kiểm tra `expiresAt` trên cổng thanh toán giả lập** để từ chối thanh toán khi quá hạn 7 phút (giảm tối đa ca callback trễ).
+  - **M03 · Proposed:** Payment chỉ nhận `amountVnd` là số nguyên từ 1 đến 2.147.483.647, ngoài phạm vi trả `422 VALIDATION_ERROR` và không tạo giao dịch. Core kiểm tổng server trước khi ghi booking/gọi Payment. Tổng 0 trả `422 CHECKOUT_TOTAL_ZERO` ở Core, không gửi sang Payment. TV2 vẫn có thể quote thành phần 0 VND. Xem [fixture hai phía](examples/merge-readiness-examples.json).
+  - TV5 trả `401` nếu thiếu/sai `X-Api-Key`, và **kiểm tra `expiresAt` trên cổng thanh toán giả lập** để từ chối thanh toán khi quá hạn 7 phút.
 
 ---
 
@@ -353,11 +354,22 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
 
 ---
 
-### 4.4. Core (TV4) → Notification (TV5): Gửi email vé & mã QR
+### 4.4. Notification email contract
 
-- **Endpoint:** `POST /internal/notifications/email`
-- **Headers:** `Authorization: Bearer <EdDSA_Service_JWT>`, `X-Request-Id: <uuid>`, `Idempotency-Key: notify:booking-confirmed:<bookingId>` _(lần gửi đầu & retry tự động khi lỗi; nếu khách bấm `resend-email` sau khi đã gửi thành công thì dùng `notify:booking-resend:<bookingId>:<resendAttempt>`)_
-- **Request Body:** _(Chỉ truyền `Idempotency-Key` qua HTTP Header để tránh lệch giữa Header và Body.)_
+**M02 · Proposed / Needs Review (TV5 provider, TV1 và TV4 consumer).** `POST /internal/notifications/email` dùng chung cho ba loại email. Xem [OpenAPI Draft](tv4-tv5-openapi.draft.json) và [mock](examples/merge-readiness-examples.json).
+
+- Bắt buộc có Bearer service token theo §3 với scope `notifications:send`, `X-Request-Id` là correlation ID của Core (chuỗi, giữ nguyên qua service) và `Idempotency-Key` ở header. Response HTTP trả cùng ID ở header và envelope.
+- Body JSON strict: `{ templateCode, recipientEmail, recipientName, payload }`. Email hợp lệ, tên không rỗng, dữ liệu người nhận lấy từ Core, tên và nội dung dùng khi render phải được escape. `templateCode` quyết định schema của `payload`. Không có template `ACCOUNT_ACTIVATION` trong MVP.
+
+| Template             | Dữ liệu trong `payload`                                               | Key ổn định cho cùng yêu cầu                                                                                      |
+| -------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `VERIFY_EMAIL`       | `actionUrl`, `expiresAt` ISO UTC                                      | `notify:verify-email:<tokenRecordId>`                                                                             |
+| `PASSWORD_RESET`     | `actionUrl`, `expiresAt` ISO UTC                                      | `notify:password-reset:<tokenRecordId>`                                                                           |
+| `BOOKING_TICKETS_QR` | Snapshot booking/ghế/combo/vé như ví dụ bên dưới, chỉ sau `CONFIRMED` | `notify:booking-confirmed:<bookingId>`. Resend chủ động dùng `notify:booking-resend:<bookingId>:<resendAttempt>`. |
+
+Với mail Auth, Core dựng `actionUrl` từ `WEB_ORIGIN`, TV5 kiểm origin cấu hình và từ chối payload hết hạn khi tiếp nhận. Worker bỏ lượt gửi Auth đã hết hạn. Token, URL hành động, QR token và PII không xuất hiện trong log. UUID bản ghi token dùng trong key, token thô chỉ có trong URL gửi đến người dùng.
+
+Ví dụ request email vé:
 
 ```json
 {
@@ -417,10 +429,9 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
 }
 ```
 
-- **Ranh giới dữ liệu người nhận & retry giữa Core (TV4) và Notification (TV5):**
-  - `recipientEmail` và `recipientName` do Core cung cấp từ `users` (với Customer) hoặc `bookings.guest_*` (với Guest).
-  - Khi Notification Service trả `202 Accepted`, Core đặt `notification_status = QUEUED` và **`notification_next_retry_at = NULL`** (coi `QUEUED` là trạng thái bàn giao xong phía Core; TV5 tự chịu trách nhiệm retry SMTP/Mailpit nội bộ). Nếu khách chưa nhận được mail và bấm gửi lại (`POST /api/v1/bookings/:bookingCode/resend-email`), Core gửi request mới với `Idempotency-Key: notify:booking-resend:<bookingId>:<resendAttempt>`.
-  - Nếu HTTP call từ Core sang Notification Service bị timeout/5xx/unreachable, Core đặt `notification_status = FAILED` và để sweeper nền retry với **cùng `Idempotency-Key: notify:booking-confirmed:<bookingId>`** (tối đa 5 lần; hết 5 lần đặt `notification_next_retry_at = NULL`).
+- **Validation:** `400 INVALID_REQUEST` cho JSON hoặc header bắt buộc sai, `401 INVALID_SERVICE_TOKEN` cho credential sai, `422 VALIDATION_ERROR` cho body không khớp template, URL ngoài origin hoặc email Auth hết hạn. Lỗi dùng envelope chung, `details` chỉ ghi path/issue an toàn, không echo giá trị nhạy cảm.
+- **Chống enqueue lặp:** TV5 lưu key unique, dấu vân tay của payload chuẩn hóa và ID notification trong cùng thao tác ghi bền vững. Cùng key và payload trả lại `202` với cùng `notificationId` và `status: QUEUED` như ACK tiếp nhận, kể cả khi worker đã gửi. Trạng thái hiện tại đọc qua GET ở §4.5. Cùng key khác payload trả `409 IDEMPOTENCY_CONFLICT`. Kiểm replay sau xác thực và kiểm schema, trước guard thời hạn chỉ áp dụng cho bản ghi mới.
+- **Timeout và lỗi:** Core dùng timeout 5.000 ms. Timeout, mất kết nối, `5xx` hoặc `429` có thể retry cùng key/payload với backoff hữu hạn (tối đa 5 lần retry, tôn trọng `Retry-After` nếu có). Dừng khi nhận `202`, gặp lỗi 4xx cố định hoặc token Auth hết hạn. Với booking, Core ghi trạng thái bàn giao và ngưng sweeper khi nhận `202`. TV5 sở hữu retry SMTP/Mailpit sau bàn giao, có giới hạn và trạng thái lỗi cuối. Lỗi email không rollback booking/vé hoặc tự kích hoạt tài khoản.
 
 ---
 
@@ -474,6 +485,8 @@ _(Giá trị `reason`: `CUSTOMER_CANCELLED_BEFORE_CUTOFF` hoặc `LATE_PAYMENT_A
 
 - [ ] **TV5 (Huỳnh Vĩnh An):** Xác nhận path/payload `POST /internal/payments`, `POST /internal/payments/:paymentId/refund`, `GET /internal/payments/:paymentId`, `GET /internal/payments?bookingReference=...`, việc dùng `WEB_ORIGIN` cho `returnUrl` và quy tắc retry refund theo `attempt-<n>`.
 - [ ] **TV5 (Huỳnh Vĩnh An):** Xác nhận webhook chỉ gồm `PAYMENT_SUCCEEDED` & `PAYMENT_FAILED` (không gửi `PAYMENT_REFUNDED`), chuỗi ký HMAC `${timestamp}.${eventId}.${rawBody}`, `X-Webhook-Event-Id === body.eventId`, và ký lại timestamp mới khi TV5 retry.
-- [ ] **TV5 (Huỳnh Vĩnh An):** Xác nhận payload `BOOKING_TICKETS_QR`, truyền `Idempotency-Key` qua Header và cơ chế trả `202 Accepted` + tự retry SMTP/Mailpit.
+- [ ] **M02 · TV5:** Xác nhận ba schema template, scope, lưu key và ACK `202`, lỗi validation, dừng email Auth hết hạn và retry SMTP/Mailpit.
+- [ ] **M02 · TV1/TV4:** Xác nhận key ổn định và ranh giới retry phía Core. TV1 duyệt hai payload Auth, TV4 duyệt snapshot vé, resend và xử lý timeout sau commit.
+- [ ] **M03 · TV2/TV4/TV5:** TV2 duyệt giá thành phần 0 VND, TV4 duyệt guard tổng server trước khi tạo booking/payment, TV5 duyệt giới hạn dương và fixture hai phía.
 - [ ] **TV1 (Võ Minh Khoa):** Xác nhận chuẩn `Service Token JWT (EdDSA/Ed25519)` (`iss`, `aud`, `scope`, `exp ≤ 60s`), `X-Request-Id`, và cặp khóa/env names trong `.env.example`.
 - [ ] **TV4 + TV5:** Xác nhận trang kết quả thanh toán (UI của TV5) chỉ hiển thị trạng thái bằng cách refetch `GET /api/v1/bookings/:bookingCode` từ Core API.

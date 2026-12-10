@@ -226,7 +226,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 - **Request Body (Zod):**
   - `holdId`: `uuid`
   - `comboItems`: `array({ comboId: uuid, quantity: int.min(1).max(20) }).default([])`
-  - `acceptedTotalVnd`: `integer >= 0` — tổng tiền khách vừa xác nhận trên UI; server chỉ dùng để phát hiện giá thay đổi, không dùng làm nguồn tính tiền.
+  - `acceptedTotalVnd`: số nguyên từ 0 đến 2.147.483.647 — tổng tiền khách vừa xác nhận trên UI; server chỉ dùng để phát hiện giá thay đổi.
   - `contact`: bắt buộc khi Guest (`{ guestName: string(2..120), guestEmail: email, guestPhone: string(9..20) }`); bỏ qua khi Customer (lấy từ hồ sơ user).
 
 ```json
@@ -303,7 +303,8 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Giá thay đổi trước checkout:** Core lấy thời điểm tính giá từ server, tính lại giá ghế/combo và trả `409 PRICE_CHANGED` nếu khác `acceptedTotalVnd`. Không tạo booking/payment và không gia hạn hold; UI hiện tổng mới, yêu cầu khách xác nhận lại, sau đó gửi request mới với `Idempotency-Key` mới. Giá đã snapshot trong booking không đổi khi pricing rule cập nhật sau đó. TV2/TV4/TV5 phải review trường và mã lỗi này trước khi triển khai.
+- **M03 · Proposed:** `acceptedTotalVnd` là số nguyên từ 0 đến 2.147.483.647. Số âm, số lẻ hoặc vượt giới hạn PostgreSQL `integer` trả `422 VALIDATION_ERROR`. Khi tạo booking mới sau các guard hold/ownership, Core tính lại giá ghế/combo bằng thời điểm server. Tổng server bằng 0 trả `422 CHECKOUT_TOTAL_ZERO` (kiểm trước so sánh giá), không tạo booking/payment và không gia hạn hold. Tổng server âm, lẻ hoặc vượt giới hạn là lỗi dữ liệu/nội bộ, trả `500 INTERNAL_ERROR`, ghi cảnh báo nội bộ và không ghi booking/gọi Payment.
+- **Giá thay đổi trước checkout:** Với tổng server hợp lệ và dương, nếu khác `acceptedTotalVnd` trả `409 PRICE_CHANGED`. Không tạo booking/payment và không gia hạn hold. UI hiện tổng mới để khách xác nhận và gửi request mới với key mới. Khi cùng key/payload đã tạo booking, replay dùng snapshot đã ghi. Cùng key khác payload giữ quy tắc `409 IDEMPOTENCY_CONFLICT`. Xem [fixture M03](examples/merge-readiness-examples.json). TV2/TV4/TV5 cùng review trước khi triển khai.
 
 ```json
 {
@@ -613,6 +614,24 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 ```
 
 ---
+
+### 2.12. Danh sách, chi tiết và hủy đặt chỗ qua màn hình vận hành
+
+**M04 · Proposed / Needs Review.** TV4 sở hữu API/UI, TV1 review xác thực, role và scope, TV5 xác nhận tái sử dụng refund. Tham chiếu quyền admin/manager trong [yêu cầu gốc §2.1](../00_YEU_CAU_DO_AN_GOC_DAY_DU.md).
+
+| Endpoint                                         | Quyền và kết quả                                                                                                               |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/manager/bookings`                   | Manager xem đơn trong các cụm được gán, admin xem toàn hệ thống. `200` với `data: BookingOpsSummary[]` và metadata phân trang. |
+| `GET /api/v1/manager/bookings/{bookingId}`       | Cùng quyền đọc. `bookingId` phải là UUID. `200` với `data: BookingOpsDetail`.                                                  |
+| `POST /api/v1/admin/bookings/{bookingId}/cancel` | Chỉ admin. UUID path, body `{ reason: "CUSTOMER_REQUEST"                                                                       | "OPERATIONAL_ISSUE" }`. Tái sử dụng kết quả hủy ở §2.7: `200`nếu refund thành công hoặc đã hủy,`202` nếu còn chờ refund. |
+
+- **Query:** `page` mặc định 1, `pageSize` mặc định 20/tối đa 100, tùy chọn `cinemaId`, `showtimeId`, `status`, `bookingCode` khớp chính xác và `createdFrom`/`createdTo` UTC (nửa mở, có thể truyền từng biên). Sort cố định `createdAt DESC, id DESC`. Kiểm schema path/query, lọc assignment và scope trước count/pagination. Manager không có assignment và không lọc tài nguyên cụ thể nhận danh sách rỗng. Filter ID hợp lệ nhưng không tồn tại hoặc ngoài cụm trả `404 RESOURCE_NOT_FOUND`, giống truy cập chi tiết ngoài scope. Lỗi role `403 FORBIDDEN`, chưa xác thực `401 UNAUTHENTICATED`.
+- **Quyền tài nguyên:** Resolve booking → showtime → cinema → cluster tại server. Manager chỉ đọc theo active assignment, admin được đọc toàn hệ thống và gọi thao tác hủy. Quyền sở hữu customer và chứng minh guest tại §2.5–2.9 vẫn áp dụng cho route tương ứng. Booking code hoặc UUID không cấp quyền vào route vận hành.
+- **DTO:** `BookingOpsSummary = { id, bookingCode, cinemaId, showtimeId, startAt, status, refundStatus, totalVnd, createdAt }`. `BookingOpsDetail` thêm `seatCodes[]` và `combos[]: { name, quantity, unitPriceVnd }`. Chỉ trả DTO allowlist, bỏ tên/điện thoại/email khách, QR, token và chi tiết Payment nội bộ. Response dùng `Cache-Control: no-store`.
+- **Hủy vận hành:** `reason` là mã audit. Ghi actor admin và reason vào `booking_events` khi chấp nhận yêu cầu mới. TV4 dùng chung transaction, lock và refund workflow với §2.7, kiểm booking `CONFIRMED`, chưa check-in và cutoff 2 giờ ở lần đầu. TV5 nhận mã hiện tại `CUSTOMER_CANCELLED_BEFORE_CUTOFF` cho nhánh refund hủy đúng hạn, còn actor/lý do vận hành nằm trong Core audit. Nếu gọi lại khi đang chờ thì dùng guard và key refund theo attempt hiện tại. Chỉ chuyển `CANCELLED` và nhả ghế/vé sau khi xác nhận refund thành công. Đơn đã hủy trả kết quả đã lưu, không refund lại. Đơn trạng thái khác trả `409 BOOKING_NOT_CANCELLABLE`. Các conflict cutoff/đã check-in/đang refund/refund từ chối dùng mã §2.7. UUID không có trả `404 RESOURCE_NOT_FOUND`, body sai trả `422 VALIDATION_ERROR`.
+- [ ] **TV4:** xác nhận DTO tối thiểu, filter, phạm vi hủy và dùng chung state transition/lock. **TV1:** xác nhận role, scope, 404 và redaction. **TV5:** xác nhận endpoint admin dùng nguyên refund key theo attempt.
+
+[OpenAPI Draft](tv4-tv5-openapi.draft.json) và [mock M04](examples/merge-readiness-examples.json) mô tả phần bổ sung để review.
 
 ## 3. Hợp đồng phụ thuộc cần TV1, TV2, TV3 xác nhận
 

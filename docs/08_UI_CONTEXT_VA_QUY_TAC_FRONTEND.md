@@ -68,6 +68,7 @@ Code hiện có: `apps/web/src/app/router.jsx` chỉ mount home, `providers.jsx`
 | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/profile` | Auth/Customer shell; TV1 | Profile cần auth | Auth provider memory, RHF/Zod; nhân sự dùng register/verify như customer rồi admin gán quyền; xóa one-time token khỏi URL/history sau khi dùng |
 | `/admin/*` | Admin layout; TV1 shell, TV2/TV3/TV1 feature | admin | Config cinema/room/pricing/movie/user; API vẫn authorize |
 | `/manager/showtimes`, `/manager/reports` | Manager layout; TV3/TV5 | manager/admin | Chọn cụm/rạp trong scope; URL filter |
+| `/admin/bookings`, `/manager/bookings` | Admin/Manager layout; TV4 | admin toàn hệ thống, manager chỉ đọc trong cụm | M04 Proposed. Lọc theo URL, DTO giới hạn, admin xác nhận trước hủy. |
 | `/staff/check-ins`, `/staff/showtimes/:showtimeId/attendees` | Staff layout; TV4 | staff/manager/admin | Check-in QR; API kiểm cluster/time/ticket |
 
 **Route fragment:** mỗi `features/<module>/index.js` export `routes` (route objects) và public component/hook cần dùng; TV1 import một lần ở root router. Fragment chỉ khai báo relative path dưới layout đã giao, có `ErrorBoundary` hoặc dùng boundary chung, lazy load page. Không import file sâu qua feature khác. `admin`, `manager`, `staff` dùng layout và fallback 403 riêng; không coi guard là server authorization.

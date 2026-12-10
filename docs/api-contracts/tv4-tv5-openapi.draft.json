@@ -1,0 +1,1291 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cinebook Notification and Booking Operations Draft",
+    "version": "0.1.0-draft",
+    "description": "Proposed / Needs Review. Design-only subset for M02 and M04."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/internal/notifications/email": {
+      "post": {
+        "operationId": "enqueueNotificationEmail",
+        "summary": "Enqueue notification email",
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "description": "EdDSA/Ed25519, iss core-service, aud notification-service, scope notifications:send, TTL at most 60s.",
+        "parameters": [
+          {
+            "name": "X-Request-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              },
+              "examples": {
+                "VERIFY_EMAIL": {
+                  "value": {
+                    "templateCode": "VERIFY_EMAIL",
+                    "recipientEmail": "demo@example.test",
+                    "recipientName": "Demo Customer",
+                    "payload": {
+                      "actionUrl": "https://web.example.test/verify-email?token=fixture-verify",
+                      "expiresAt": "2026-12-11T13:00:00.000Z"
+                    }
+                  }
+                },
+                "PASSWORD_RESET": {
+                  "value": {
+                    "templateCode": "PASSWORD_RESET",
+                    "recipientEmail": "demo@example.test",
+                    "recipientName": "Demo Customer",
+                    "payload": {
+                      "actionUrl": "https://web.example.test/reset-password?token=fixture-reset",
+                      "expiresAt": "2026-12-11T13:00:00.000Z"
+                    }
+                  }
+                },
+                "BOOKING_TICKETS_QR": {
+                  "value": {
+                    "templateCode": "BOOKING_TICKETS_QR",
+                    "recipientEmail": "demo@example.test",
+                    "recipientName": "Demo Customer",
+                    "payload": {
+                      "bookingCode": "CBK9F4K2M8",
+                      "movieTitle": "Demo Movie",
+                      "cinemaName": "Cinebook",
+                      "roomName": "Phòng 02",
+                      "showtimeStartIso": "2026-12-11T13:00:00.000Z",
+                      "seats": ["F05"],
+                      "combos": [],
+                      "totalVnd": 115000,
+                      "tickets": [
+                        {
+                          "ticketCode": "TK7M9P2Q8X",
+                          "seatCode": "F05",
+                          "qrToken": "CBK.Zml4dHVyZS10aWNrZXQ"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Durable enqueue or idempotent replay ACK.",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationQueued"
+                },
+                "example": {
+                  "data": {
+                    "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+                    "status": "QUEUED",
+                    "idempotencyKey": "notify:verify-email:01937651-8f2a-7c10-9a11-000000000001"
+                  },
+                  "meta": {
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid service token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency key reused with different payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "IDEMPOTENCY_CONFLICT",
+                    "message": "Key already used",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid template payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Invalid template payload",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Retryable rate limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Notification temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manager/bookings": {
+      "get": {
+        "operationId": "listOperationsBookings",
+        "summary": "List bookings for operations",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "description": "Manager scope applies before pagination and count. Admin can read all clusters.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cinemaId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "showtimeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["PENDING_PAYMENT", "CONFIRMED", "PAYMENT_FAILED", "EXPIRED", "CANCELLED"]
+            }
+          },
+          {
+            "name": "bookingCode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "createdFrom",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          },
+          {
+            "name": "createdTo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped page.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingOpsPage"
+                },
+                "example": {
+                  "data": [
+                    {
+                      "id": "01937651-8f2a-7c10-9a11-000000000003",
+                      "bookingCode": "CBK9F4K2M8",
+                      "cinemaId": "01937651-8f2a-7c10-9a11-000000000006",
+                      "showtimeId": "01937651-8f2a-7c10-9a11-000000000007",
+                      "startAt": "2026-12-11T13:00:00.000Z",
+                      "status": "CONFIRMED",
+                      "refundStatus": "NONE",
+                      "totalVnd": 115000,
+                      "createdAt": "2026-12-10T10:00:00.000Z"
+                    }
+                  ],
+                  "meta": {
+                    "page": 1,
+                    "pageSize": 20,
+                    "totalItems": 1,
+                    "totalPages": 1,
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Insufficient permission",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found or outside cluster scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "RESOURCE_NOT_FOUND",
+                    "message": "Booking not found",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manager/bookings/{bookingId}": {
+      "get": {
+        "operationId": "getOperationsBooking",
+        "summary": "Read a booking for operations",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bookingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized booking detail.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingOpsDetail"
+                },
+                "example": {
+                  "data": {
+                    "id": "01937651-8f2a-7c10-9a11-000000000003",
+                    "bookingCode": "CBK9F4K2M8",
+                    "cinemaId": "01937651-8f2a-7c10-9a11-000000000006",
+                    "showtimeId": "01937651-8f2a-7c10-9a11-000000000007",
+                    "startAt": "2026-12-11T13:00:00.000Z",
+                    "status": "CONFIRMED",
+                    "refundStatus": "NONE",
+                    "totalVnd": 115000,
+                    "createdAt": "2026-12-10T10:00:00.000Z",
+                    "seatCodes": ["F05"],
+                    "combos": []
+                  },
+                  "meta": {
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Insufficient permission",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found or outside cluster scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "RESOURCE_NOT_FOUND",
+                    "message": "Booking not found",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bookings/{bookingId}/cancel": {
+      "post": {
+        "operationId": "cancelOperationsBooking",
+        "summary": "Request booking cancellation as admin",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bookingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCancelRequest"
+              },
+              "example": {
+                "reason": "CUSTOMER_REQUEST"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Refund completed or previously cancelled.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingCancelled"
+                },
+                "example": {
+                  "data": {
+                    "bookingCode": "CBK9F4K2M8",
+                    "status": "CANCELLED",
+                    "refundStatus": "SUCCEEDED",
+                    "refundedAmountVnd": 115000,
+                    "cancelledAt": "2026-12-10T10:00:00.000Z"
+                  },
+                  "meta": {
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Refund is pending.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingRefundPending"
+                },
+                "example": {
+                  "data": {
+                    "bookingCode": "CBK9F4K2M8",
+                    "status": "CONFIRMED",
+                    "refundStatus": "PENDING",
+                    "message": "Refund is being processed"
+                  },
+                  "meta": {
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Insufficient permission",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found or outside cluster scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "RESOURCE_NOT_FOUND",
+                    "message": "Booking not found",
+                    "details": {},
+                    "requestId": "req_step01_001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Booking state, cutoff, check-in or refund conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid cancellation reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "serviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "EmailRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VERIFY_EMAIL"
+          },
+          {
+            "$ref": "#/components/schemas/PASSWORD_RESET"
+          },
+          {
+            "$ref": "#/components/schemas/BOOKING_TICKETS_QR"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "templateCode",
+          "mapping": {
+            "VERIFY_EMAIL": "#/components/schemas/VERIFY_EMAIL",
+            "PASSWORD_RESET": "#/components/schemas/PASSWORD_RESET",
+            "BOOKING_TICKETS_QR": "#/components/schemas/BOOKING_TICKETS_QR"
+          }
+        }
+      },
+      "NotificationQueued": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["notificationId", "status", "idempotencyKey"],
+            "additionalProperties": false,
+            "properties": {
+              "notificationId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["QUEUED"]
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": ["requestId"],
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      },
+      "BookingOpsPage": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "bookingCode",
+                "cinemaId",
+                "showtimeId",
+                "startAt",
+                "status",
+                "refundStatus",
+                "totalVnd",
+                "createdAt"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "bookingCode": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cinemaId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "showtimeId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "startAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "Z$"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["PENDING_PAYMENT", "CONFIRMED", "PAYMENT_FAILED", "EXPIRED", "CANCELLED"]
+                },
+                "refundStatus": {
+                  "type": "string",
+                  "enum": ["NONE", "PENDING", "SUCCEEDED", "FAILED", "MANUAL_REVIEW"]
+                },
+                "totalVnd": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "Z$"
+                }
+              }
+            },
+            "minItems": 0
+          },
+          "meta": {
+            "type": "object",
+            "required": ["page", "pageSize", "totalItems", "totalPages", "requestId"],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "pageSize": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "totalItems": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "totalPages": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      },
+      "BookingOpsDetail": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "id",
+              "bookingCode",
+              "cinemaId",
+              "showtimeId",
+              "startAt",
+              "status",
+              "refundStatus",
+              "totalVnd",
+              "createdAt",
+              "seatCodes",
+              "combos"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "bookingCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cinemaId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "showtimeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "startAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["PENDING_PAYMENT", "CONFIRMED", "PAYMENT_FAILED", "EXPIRED", "CANCELLED"]
+              },
+              "refundStatus": {
+                "type": "string",
+                "enum": ["NONE", "PENDING", "SUCCEEDED", "FAILED", "MANUAL_REVIEW"]
+              },
+              "totalVnd": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "seatCodes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "combos": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "quantity", "unitPriceVnd"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "unitPriceVnd": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    }
+                  }
+                },
+                "minItems": 0
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": ["requestId"],
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      },
+      "AdminCancelRequest": {
+        "type": "object",
+        "required": ["reason"],
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": ["CUSTOMER_REQUEST", "OPERATIONAL_ISSUE"]
+          }
+        }
+      },
+      "BookingCancelled": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "bookingCode",
+              "status",
+              "refundStatus",
+              "refundedAmountVnd",
+              "cancelledAt"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "bookingCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": ["CANCELLED"]
+              },
+              "refundStatus": {
+                "type": "string",
+                "enum": ["SUCCEEDED"]
+              },
+              "refundedAmountVnd": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "cancelledAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": ["requestId"],
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      },
+      "BookingRefundPending": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["bookingCode", "status", "refundStatus", "message"],
+            "additionalProperties": false,
+            "properties": {
+              "bookingCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": ["CONFIRMED"]
+              },
+              "refundStatus": {
+                "type": "string",
+                "enum": ["PENDING"]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": ["requestId"],
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error"],
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "requestId"],
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "details": {
+                "type": ["object", "array"]
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      },
+      "VERIFY_EMAIL": {
+        "type": "object",
+        "required": ["templateCode", "recipientEmail", "recipientName", "payload"],
+        "additionalProperties": false,
+        "properties": {
+          "templateCode": {
+            "type": "string",
+            "enum": ["VERIFY_EMAIL"]
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "recipientName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object",
+            "required": ["actionUrl", "expiresAt"],
+            "additionalProperties": false,
+            "properties": {
+              "actionUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
+          }
+        }
+      },
+      "PASSWORD_RESET": {
+        "type": "object",
+        "required": ["templateCode", "recipientEmail", "recipientName", "payload"],
+        "additionalProperties": false,
+        "properties": {
+          "templateCode": {
+            "type": "string",
+            "enum": ["PASSWORD_RESET"]
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "recipientName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object",
+            "required": ["actionUrl", "expiresAt"],
+            "additionalProperties": false,
+            "properties": {
+              "actionUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
+          }
+        }
+      },
+      "BOOKING_TICKETS_QR": {
+        "type": "object",
+        "required": ["templateCode", "recipientEmail", "recipientName", "payload"],
+        "additionalProperties": false,
+        "properties": {
+          "templateCode": {
+            "type": "string",
+            "enum": ["BOOKING_TICKETS_QR"]
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "recipientName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object",
+            "required": [
+              "bookingCode",
+              "movieTitle",
+              "cinemaName",
+              "roomName",
+              "showtimeStartIso",
+              "seats",
+              "combos",
+              "totalVnd",
+              "tickets"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "bookingCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "movieTitle": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cinemaName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "roomName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "showtimeStartIso": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "seats": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "combos": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "quantity"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  }
+                },
+                "minItems": 0
+              },
+              "totalVnd": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "tickets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["ticketCode", "seatCode", "qrToken"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "ticketCode": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "seatCode": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "qrToken": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

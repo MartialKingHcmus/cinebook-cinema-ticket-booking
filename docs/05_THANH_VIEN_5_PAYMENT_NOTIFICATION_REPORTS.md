@@ -328,3 +328,9 @@ Trước khi demo/bảo vệ, đối chiếu phần TV5 trong `10_MA_TRAN_YEU_CA
 - **API/credential:** cung cấp Payment/Notification internal và Reports ở [registry](api-contracts/endpoint-registry.md). Core→Payment create/lookup/refund API key; facts batch và Core→Notification Ed25519 service token tách khóa user JWT; Payment→Core HMAC raw body. TV1 cần [email verification/reset payload](api-contracts/tv1-auth-api.md); TV4 cần [event/refund/notification contract](api-contracts/tv4-tv5-booking-payment-notification.md). TV5 duyệt type/field/TTL/idempotency rồi thêm OpenAPI và mock của mình.
 - **Có thể bắt đầu:** Payment/Notification schema, fake payment độc lập, template Mailpit và mock facts. Nối booking/refund/email auth cần TV4/TV1 review. Manager reports dùng `authenticate()+authorize('manager','admin')+scopeToCinema(resolver)` từ TV1, filter cluster ở Core trước khi gọi Payment facts; UI dùng route fragment/client/token chung.
 - **Acceptance/test:** 401 sai API key/service token/HMAC, replay/timeout/idempotency, refund facts không đếm hai lần, Mailpit retry, manager ngoài scope, report doanh thu thuần/vé/occupancy không chia 0; Compose smoke và formal review/CI trước merge.
+
+### Review bổ sung M02, M03 và M08
+
+- **M02:** TV5 review [schema email dùng chung](api-contracts/tv4-tv5-booking-payment-notification.md) cho xác thực, reset và vé QR, gồm ACK bền vững, replay và retry sau enqueue.
+- **M03:** Payment chỉ nhận tổng dương trong giới hạn PostgreSQL integer. Core xử lý tổng 0 trước khi tạo booking/payment, xem [contract phối hợp](api-contracts/tv4-tv5-booking-payment-notification.md).
+- **M08:** TV5 chuẩn bị schema/fixture payment facts, mẫu số lịch sử và test retry/refund theo [backlog Reports](implementation-backlog.md).

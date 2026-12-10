@@ -341,3 +341,7 @@ Trước khi demo/bảo vệ, đối chiếu phần TV4 trong `10_MA_TRAN_YEU_CA
 - **API cung cấp/tiêu thụ:** 12 public/staff route + webhook ở [registry](api-contracts/endpoint-registry.md). Tiêu thụ TV2 price/physical seat, TV3 showtime `startAt/endAt`, TV5 payment/refund/notification và [Auth middleware TV1](api-contracts/tv1-auth-api.md). Customer ownership dùng `requireOwner`; Guest dùng proof riêng; staff dùng `scopeToCinema(...,{outsideScopeStatus:403})` theo contract TV4, kiểm cluster từ showtime/ticket trong DB.
 - **Có thể bắt đầu:** seat map/hold nguyên tử, test hai khách giữ cùng ghế và TTL bằng mock TV2/TV3. Checkout/payment, refund và email cần TV2/TV3/TV5 review contract; TV1 hỗ trợ khóa transaction/scope, không nhận ownership nghiệp vụ. UI checkout dùng Context+useReducer chỉ cho draft, server là nguồn giá/ghế.
 - **Acceptance/test:** price change 409 trước payment, hold retry không gia hạn, webhook trễ/lặp không cấp vé hai lần, refund lỗi giữ ghế/vé, check-in CAS một lần, QR không PII, auth/IDOR/cluster tests và E2E qua service boundary.
+
+### Bàn giao quản lý đặt chỗ vận hành (M04 Proposed)
+
+TV4 sở hữu API/UI danh sách và chi tiết booking. Admin đọc toàn hệ thống và có thể yêu cầu hủy theo policy chung. Manager chỉ đọc trong cụm được gán. TV1 review Auth/RBAC/scope và TV5 review refund. Xem [UC-TV4-06](requirements/tv4-booking-use-cases.md), [API Draft](api-contracts/tv4-booking-api.md) và task T4-05 trong [backlog](implementation-backlog.md).

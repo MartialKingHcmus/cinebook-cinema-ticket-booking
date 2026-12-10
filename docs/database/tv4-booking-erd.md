@@ -114,7 +114,7 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 | `payment_url`                | `text`                | `NULL`                                  | URL trang thanh toán mock của TV5                                                                              |
 | `notification_id`            | `uuid`                | `NULL`                                  | Reference entity thông báo bên TV5; không có FK xuyên DB                                                       |
 | `subtotal_vnd`               | `integer`             | `NOT NULL`                              | Tổng tiền trước điều chỉnh (`>= 0`)                                                                            |
-| `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`>= 0`)                                                                                  |
+| `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`> 0`, M03 Proposed). Từng thành phần giá vẫn có thể bằng 0.                             |
 | `expires_at`                 | `timestamptz`         | `NOT NULL`                              | Gán bằng `seat_holds.expires_at` (7 phút)                                                                      |
 | `confirmed_at`               | `timestamptz`         | `NULL`                                  | Thời điểm xác nhận đơn                                                                                         |
 | `cancelled_at`               | `timestamptz`         | `NULL`                                  | Thời điểm hoàn tất hủy đơn                                                                                     |
@@ -188,7 +188,7 @@ ALTER TABLE showtime_seats ADD CONSTRAINT chk_showtime_seats_cas_state
   );
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_amounts
-  CHECK (subtotal_vnd >= 0 AND total_vnd >= 0);
+  CHECK (subtotal_vnd >= 0 AND total_vnd > 0);
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_contact
   CHECK (user_id IS NOT NULL OR (guest_name IS NOT NULL AND guest_email IS NOT NULL AND guest_phone IS NOT NULL));

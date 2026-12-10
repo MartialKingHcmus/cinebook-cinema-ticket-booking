@@ -88,6 +88,7 @@
     - `remainder = groupPriceVnd % 2` (0 hoặc 1)
     - Ghế đầu tiên trong cặp nhận `base + remainder`, ghế thứ hai nhận `base`. Tổng 2 ghế luôn bằng `groupPriceVnd`.
   - **Các ca contract test trước khi Accepted:** (1) rule hiệu lực trả giá và `ruleId` đúng; (2) giá đổi giữa quote và checkout → `409 PRICE_CHANGED`, chưa tạo payment; (3) `validTo == atTime` hoặc không còn rule → `PRICING_RULE_NOT_FOUND`; (4) hai rule cùng scope/format/priority/createdAt → chọn `id` tăng dần; (5) cặp giá lẻ 220001 VND → hai snapshot 110001 + 110000, tổng vẫn 220001. TV2 và TV4 cùng xác nhận fixture/mong đợi.
+  - **M03 · Proposed:** Giá từng thành phần/quote có thể bằng 0. Quote không quyết định đơn được thanh toán. TV4 kiểm tổng server dương trước khi tạo booking và gọi Payment, tổng 0 trả `422 CHECKOUT_TOTAL_ZERO` tại checkout. TV2/TV4/TV5 review [fixture M03](examples/merge-readiness-examples.json) trước khi nối luồng.
 - **Combo bắp nước**:
   - `items` trong `POST/PATCH` combo không được trùng `itemName` (không phân biệt hoa/thường sau trim → `422 VALIDATION_ERROR`).
 
