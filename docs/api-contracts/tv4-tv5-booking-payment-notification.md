@@ -7,6 +7,8 @@
 
 ---
 
+TV4 và TV5 dùng [Database Design Baseline v1](../database/system-erd-and-order.md) cho idempotency, sự kiện và refund. Payment giữ mốc thu khi đổi trạng thái REFUNDED, lưu mốc hoàn trên refund và cung cấp cả hai cho facts batch M08. Notification trả ACK sau commit với cùng notificationId khi replay. Thiết kế DB không đổi request/response đã mô tả bên dưới.
+
 ## 1. Tập trạng thái đã chốt & Trạng thái phụ trợ nội bộ
 
 ### 1.1. Các enum nền đã chốt trong `docs/09` (không tự ý đổi)

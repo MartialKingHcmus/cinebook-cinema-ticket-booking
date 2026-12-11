@@ -1,164 +1,352 @@
-# ERD tổng, ownership và thứ tự migration/seed
+# Database Design Baseline v1 — ERD tổng và thứ tự migration
 
-**Owner tổng hợp:** TV1 Võ Minh Khoa. **Trạng thái:** Proposed; TV2–TV5 phải duyệt bảng của mình và FK liên module. Nguồn: [TV1](../01_THANH_VIEN_1_ARCHITECTURE_AUTH_USER.md), [TV2 ERD](tv2-erd.md), [TV3 ERD](tv3-erd.md), [TV4 ERD](tv4-booking-erd.md), [TV5](../05_THANH_VIEN_5_PAYMENT_NOTIFICATION_REPORTS.md), [quyết định 09](../09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md). Bảng ở đây là bản tổng hợp, từ điển chi tiết owner ở các file nguồn; **chưa có migration nghiệp vụ nào được triển khai/duyệt**.
+**TV1 Võ Minh Khoa chọn baseline v1 ngày 11/12/2026.** Owner/consumer review và formal approval GitHub còn chờ. Các bảng dưới đây là thiết kế triển khai, trạng thái schema đã triển khai phải theo migration thực tế từng nhánh. Chưa chạy migration hoặc kiểm thử PostgreSQL cho baseline này.
 
-## 1. Ranh giới ba database
+## 1. Ranh giới và ownership
+
+| Database         | Owner                  | Bảng thuộc owner                                                                                                                                                            | Từ điển và DDL thiết kế                                     |
+| ---------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Core (30)        | TV1 Võ Minh Khoa       | `users`, `roles`, `user_roles`, `user_cluster_assignments`, `refresh_token_families`, `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`                | [TV1 Auth](tv1-auth-erd.md)                                 |
+| Core (30)        | TV2 Bùi Nhật Bảo       | `cinema_clusters`, `cinemas`, `rooms`, `seat_types`, `seats`, `pricing_rules`, `combos`, `combo_items`                                                                      | [TV2 Catalog/Pricing](tv2-erd.md)                           |
+| Core (30)        | TV3 Lê Hoàng Nam       | `movies`, `genres`, `movie_genres`, `showtimes`                                                                                                                             | [TV3 Movies/Showtimes](tv3-erd.md)                          |
+| Core (30)        | TV4 Trương Lê Vũ Hoàng | `showtime_seats`, `seat_holds`, `seat_hold_items`, `bookings`, `booking_seats`, `booking_combos`, `tickets`, `booking_events`, `payment_webhook_events`, `idempotency_keys` | [TV4 Booking/Ticket](tv4-booking-erd.md)                    |
+| Payment (4)      | TV5 Huỳnh Vĩnh An      | `payment_transactions`, `payment_events`, `webhook_deliveries`, `payment_refunds`                                                                                           | [TV5 Payment/Notification](tv5-payment-notification-erd.md) |
+| Notification (3) | TV5 Huỳnh Vĩnh An      | `notification_templates`, `notification_messages`, `notification_attempts`                                                                                                  | [TV5 Payment/Notification](tv5-payment-notification-erd.md) |
+
+Reports của TV5 đọc dữ liệu theo contract Core và Payment; baseline không tạo bảng Reports. Cột bắt buộc dùng NOT NULL, không có DB default khi từ điển không nêu. Cột nullable mặc định NULL nếu từ điển không ghi khác. UUID do service/seed cấp trừ các cột có DB default được nêu rõ. Mặc định FK trong cả ba DB là **ON UPDATE NO ACTION, ON DELETE RESTRICT**, ID không đổi. Ngoại lệ DELETE gồm `refresh_tokens.replaced_by_id` SET NULL, `combo_items.combo_id` và FK ghép từ `seat_hold_items` đến `seat_holds` CASCADE. UUID/reference dùng xuyên service chỉ là dữ liệu. Enum và CHECK theo từ điển module.
+
+## 2. Sơ đồ theo database
+
+### Core DB
+
+```mermaid
+erDiagram
+    users {
+        uuid id PK
+    }
+    roles {
+        uuid id PK
+    }
+    user_roles {
+        uuid user_id PK,FK
+        uuid role_id PK,FK
+    }
+    user_cluster_assignments {
+        uuid id PK
+        uuid user_id FK
+        uuid cluster_id FK
+    }
+    refresh_token_families {
+        uuid id PK
+        uuid user_id FK
+    }
+    refresh_tokens {
+        uuid id PK
+        uuid family_id FK
+        uuid replaced_by_id FK
+    }
+    email_verification_tokens {
+        uuid id PK
+        uuid user_id FK
+    }
+    password_reset_tokens {
+        uuid id PK
+        uuid user_id FK
+    }
+    cinema_clusters {
+        uuid id PK
+    }
+    cinemas {
+        uuid id PK
+        uuid cluster_id FK
+    }
+    rooms {
+        uuid id PK
+        uuid cinema_id FK
+    }
+    seat_types {
+        uuid id PK
+    }
+    seats {
+        uuid id PK
+        uuid room_id FK
+        uuid seat_type_id FK
+    }
+    pricing_rules {
+        uuid id PK
+        uuid seat_type_id FK
+        uuid scope_id
+    }
+    combos {
+        uuid id PK
+    }
+    combo_items {
+        uuid id PK
+        uuid combo_id FK
+    }
+    movies {
+        uuid id PK
+    }
+    genres {
+        uuid id PK
+    }
+    movie_genres {
+        uuid movie_id PK,FK
+        uuid genre_id PK,FK
+    }
+    showtimes {
+        uuid id PK
+        uuid movie_id FK
+        uuid room_id FK
+        uuid cinema_id FK
+        uuid created_by FK
+    }
+    showtime_seats {
+        uuid id PK
+        uuid showtime_id FK
+        uuid seat_id FK
+        uuid current_hold_id FK
+        uuid current_booking_id FK
+    }
+    seat_holds {
+        uuid id PK
+        uuid showtime_id FK
+        uuid user_id FK
+    }
+    seat_hold_items {
+        uuid id PK
+        uuid hold_id FK
+        uuid showtime_id FK
+        uuid seat_id FK
+    }
+    bookings {
+        uuid id PK
+        uuid hold_id FK
+        uuid showtime_id FK
+        uuid user_id FK
+        uuid payment_id
+    }
+    booking_seats {
+        uuid id PK
+        uuid booking_id FK
+        uuid showtime_id FK
+        uuid seat_id FK
+    }
+    booking_combos {
+        uuid id PK
+        uuid booking_id FK
+        uuid combo_id FK
+    }
+    tickets {
+        uuid id PK
+        uuid booking_id FK
+        uuid booking_seat_id FK
+        uuid showtime_id FK
+        uuid checked_in_by FK
+    }
+    booking_events {
+        uuid id PK
+        uuid booking_id FK
+        uuid ticket_id FK
+    }
+    payment_webhook_events {
+        uuid id PK
+        uuid booking_id FK
+        uuid event_id UK
+        uuid payment_id
+    }
+    idempotency_keys {
+        uuid id PK
+        uuid resource_id
+    }
+    users ||--o{ user_roles : user_id
+    roles ||--o{ user_roles : role_id
+    users ||--o{ user_cluster_assignments : user_id
+    cinema_clusters ||--o{ user_cluster_assignments : cluster_id
+    users ||--o{ refresh_token_families : user_id
+    refresh_token_families ||--o{ refresh_tokens : family_id
+    refresh_tokens o|--o{ refresh_tokens : replaced_by_id
+    users ||--o{ email_verification_tokens : user_id
+    users ||--o{ password_reset_tokens : user_id
+    cinema_clusters ||--o{ cinemas : cluster_id
+    cinemas ||--o{ rooms : cinema_id
+    rooms ||--o{ seats : room_id
+    seat_types ||--o{ seats : seat_type_id
+    seat_types ||--o{ pricing_rules : seat_type_id
+    combos ||--o{ combo_items : combo_id
+    movies ||--o{ movie_genres : movie_id
+    genres ||--o{ movie_genres : genre_id
+    movies ||--o{ showtimes : movie_id
+    cinemas ||--o{ showtimes : cinema_id
+    rooms ||--o{ showtimes : room_and_cinema
+    users ||--o{ showtimes : created_by
+    showtimes ||--o{ showtime_seats : showtime_id
+    seats ||--o{ showtime_seats : seat_id
+    showtimes ||--o{ seat_holds : showtime_id
+    users o|--o{ seat_holds : user_id
+    seat_holds ||--o{ seat_hold_items : hold_and_showtime
+    showtime_seats ||--o{ seat_hold_items : showtime_and_seat
+    seat_holds o|--o{ showtime_seats : current_hold_and_showtime
+    bookings o|--o{ showtime_seats : current_booking_and_showtime
+    seat_holds ||--o| bookings : hold_and_showtime
+    showtimes ||--o{ bookings : showtime_id
+    users o|--o{ bookings : user_id
+    bookings ||--o{ booking_seats : booking_and_showtime
+    showtime_seats ||--o{ booking_seats : showtime_and_seat
+    bookings ||--o{ booking_combos : booking_id
+    combos ||--o{ booking_combos : combo_id
+    bookings ||--o{ tickets : booking_and_showtime
+    booking_seats ||--o| tickets : booking_seat_and_booking
+    showtimes ||--o{ tickets : showtime_id
+    users o|--o{ tickets : checked_in_by
+    bookings o|--o{ booking_events : booking_id
+    tickets o|--o{ booking_events : ticket_id
+    bookings o|--o{ payment_webhook_events : booking_id
+```
+
+Các cạnh trong Core là FK thật. Các nhãn chứa `and` biểu thị FK ghép. Mỗi hold có tối đa một booking, mỗi booking seat có tối đa một ticket. Ticket giữ dấu check-in tùy chọn ngay trên hàng vé. Các trường `pricing_rules.scope_id`, `booking_seats.pricing_rule_id`, `bookings.payment_id`, `bookings.refund_id`, `bookings.notification_id` và `idempotency_keys.resource_id` là reference do service kiểm tra. Mỗi guest hold/booking có thể không có user; ownership dùng credential/guest token của contract TV4. Admin và Manager resolve scope qua booking → showtime → cinema → cluster; quyền sửa/hủy dùng cùng state machine như contract Booking.
+
+### Payment DB
+
+```mermaid
+erDiagram
+    payment_transactions {
+        uuid id PK
+        uuid booking_id UK
+    }
+    payment_events {
+        uuid event_id PK
+        uuid transaction_id FK
+    }
+    webhook_deliveries {
+        uuid id PK
+        uuid event_id FK
+    }
+    payment_refunds {
+        uuid id PK
+        uuid payment_id FK
+    }
+    payment_transactions ||--o{ payment_events : transaction_id
+    payment_transactions ||--o{ payment_refunds : payment_id
+    payment_events ||--o{ webhook_deliveries : event_id
+```
+
+### Notification DB
+
+```mermaid
+erDiagram
+    notification_templates {
+        uuid id PK
+    }
+    notification_messages {
+        uuid id PK
+        uuid template_id FK
+    }
+    notification_attempts {
+        uuid id PK
+        uuid notification_id FK
+    }
+    notification_templates ||--o{ notification_messages : template_id
+    notification_messages ||--o{ notification_attempts : notification_id
+```
+
+### Liên kết logic qua API
 
 ```mermaid
 flowchart LR
-  SPA[React SPA] --> Core[Core Service]
-  Core --> CoreDB[(core_db: TV1–TV4 + Reports TV5)]
-  Core -- API key: create/lookup/refund --> Payment[Payment Service]
-  Payment --> PaymentDB[(payment_db: TV5)]
-  Payment -- HMAC webhook --> Core
-  Core -- Ed25519 service token: email --> Notify[Notification Service]
-  Notify --> NotifyDB[(notification_db: TV5)]
-  Core -- Ed25519 service token: facts batch --> Payment
+    C["Core DB · bookings / tickets / users"]
+    P["Payment DB · transactions / events / refunds"]
+    N["Notification DB · messages"]
+    C -->|"Create / refund / facts batch: bookingReference và ID tương ứng"| P
+    P -->|"Webhook: eventId, paymentId, bookingReference"| C
+    C -->|"Verify/reset hoặc ticket QR: templateCode, payload, idempotency key"| N
+    N -->|"ACK 202: notificationId"| C
 ```
 
-`bookings.payment_id/refund_id/notification_id` là **UUID reference logic**, không có FK xuyên database. Payment dùng `booking_reference` để đối soát Core, Notification dùng `bookingId`/`ticketId` trong payload, không truy cập Core DB. Reports là module TV5 **trong Core Service**, đọc Core DB qua repository và hỏi Payment facts qua API.
+Không có FK hoặc JOIN SQL giữa các database. Đồng bộ và truy vết dùng ID ổn định, request ID, idempotency, webhook và API kiểm tra trạng thái theo [contract TV4–TV5](../api-contracts/tv4-tv5-booking-payment-notification.md).
 
-## 2. Core DB – quan hệ chính
+## 3. Constraint và index thuộc baseline
 
-```mermaid
-erDiagram
-  users ||--o{ user_roles : has
-  roles ||--o{ user_roles : grants
-  users ||--o{ user_cluster_assignments : assigned
-  cinema_clusters ||--o{ user_cluster_assignments : scopes
-  users ||--o{ refresh_token_families : owns
-  refresh_token_families ||--o{ refresh_tokens : rotates
-  users ||--o{ email_verification_tokens : verifies
-  users ||--o{ password_reset_tokens : resets
-  cinema_clusters ||--o{ cinemas : contains
-  cinemas ||--o{ rooms : contains
-  rooms ||--o{ seats : contains
-  seat_types ||--o{ seats : classifies
-  seat_types ||--o{ pricing_rules : prices
-  combos ||--o{ combo_items : contains
-  movies ||--o{ movie_genres : has
-  genres ||--o{ movie_genres : categorizes
-  movies ||--o{ showtimes : schedules
-  rooms ||--o{ showtimes : hosts
-  showtimes ||--o{ showtime_seats : has
-  seats ||--o{ showtime_seats : snapshots
-  showtimes ||--o{ seat_holds : holds
-  seat_holds ||--o{ seat_hold_items : contains
-  seat_holds ||--o| bookings : converts
-  bookings ||--o{ booking_seats : contains
-  bookings ||--o{ booking_combos : contains
-  booking_seats ||--o| tickets : issues
-  bookings ||--o{ booking_events : audits
-  bookings ||--o{ payment_webhook_events : receives
-```
+PostgreSQL tạo index cho PK, UNIQUE và exclusion constraint. Các FK ghép cần bộ cột PK hoặc UNIQUE tương ứng ở đích; ví dụ `rooms(id, cinema_id)` cần thiết cho FK ghép dù đã có PK `id`. Không tạo thêm index trùng. Chi tiết từng cột, enum và tên constraint theo từ điển.
 
-`showtimes` còn có FK tới `cinemas` và `showtimes.created_by → users.id`; `booking_combos` tới `combos`, `booking_seats` tới `seats`; `tickets.checked_in_by` tới `users`. Bảng TV4 có FK ngược nullable từ `showtime_seats.current_hold_id/current_booking_id` tới `seat_holds/bookings`: tạo bảng trước, **thêm FK ngược bằng ALTER TABLE sau khi bảng đích tồn tại**. Không bỏ FK hoặc tắt constraint để lách vòng. FK ghép room–cinema của TV3 cần TV2 tạo unique `(id, cinema_id)` trước; TV1 chốt hướng FK ghép D-06, TV2/TV3 review DDL.
+| Owner / DB         | Ràng buộc/index đúng đắn                                                                                                                                                                                                                                                                                           | Tác dụng                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| TV1 / Core         | Unique email chuẩn hóa, role code, token hash, assignment bộ user/cluster/role; PK ghép user_roles                                                                                                                                                                                                                 | Chống trùng tài khoản, token và quyền.                                                                                    |
+| TV2 / Core         | Unique code cụm chuẩn hóa, tên rạp theo cụm, tên phòng theo rạp, seat type code, tọa độ/nhãn ghế trong phòng, tên combo chuẩn hóa và tên item chuẩn hóa theo combo; UNIQUE rooms(id, cinema_id)                                                                                                                    | Không trùng danh mục, tọa độ layout hay khóa đích phòng/rạp.                                                              |
+| TV3 / Core         | Unique slug phim/thể loại và tên thể loại chuẩn hóa; PK ghép movie_genres; GiST exclusion theo phòng và khoảng chiếm phòng                                                                                                                                                                                         | Chống trùng genre và lịch phòng khi ghi đồng thời.                                                                        |
+| TV4 / Core         | Unique ghế theo suất, cặp ID/suất của hold và booking, cặp ID/booking của booking seat, ghế theo hold/booking, combo theo booking, hold_id và booking_code, booking_seat_id/ticket_code/qr_token_hash, webhook event_id, bộ actor/operation/key; partial UNIQUE hold ACTIVE theo user/suất và payment_id khác NULL | Khóa đích FK ghép, quyền chiếm ghế hiện tại, booking/vé duy nhất, dedup. Lịch sử cùng ghế qua nhiều booking vẫn được lưu. |
+| TV5 / Payment      | Unique booking ID và code, idempotency key theo giao dịch/hoàn tiền, bộ event type theo giao dịch, delivery theo event/target, số attempt theo payment; partial UNIQUE refund theo payment khi PENDING hoặc REFUNDED                                                                                               | Chống tạo lại payment, phát lặp event/delivery, hoàn tiền kép.                                                            |
+| TV5 / Notification | Unique code/version, partial unique một template active theo code, unique idempotency key và attempt number theo message                                                                                                                                                                                           | Chống trùng template đang dùng và enqueue lặp.                                                                            |
 
-### Data dictionary rút gọn Core DB
+Chỉ mục cho tìm kiếm, filter, JOIN, sort, pagination, sweeper và Reports theo [DB-PERF-01](../implementation-backlog.md#database-performance-optimization-db-perf-01) sau khi có SQL và dữ liệu thực tế. Phần này không chặn baseline hoặc PR technical alignment.
 
-`PK uuid` trừ bảng nối có PK ghép; `NN` = NOT NULL, `?` = nullable. Tất cả timestamp dùng `timestamptz` UTC, tiền `integer` VND. Constraint/index chưa có migration thực tế vẫn là Draft của owner.
+## 4. Phân bổ invariant
 
-| Bảng                        | Owner | PK / FK quan trọng                                                                                         | UQ, index và cột thiết yếu                                                                                                                                                                  |
-| --------------------------- | ----- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`                     | TV1   | `id uuid`; không FK                                                                                        | `email text NN` unique theo lower(trim); `password_hash text NN`, `full_name text NN`, `phone text?`, `status text NN`, `email_verified_at timestamptz?`; index status/email. **Proposed**  |
-| `roles`                     | TV1   | `id uuid`                                                                                                  | `code text NN UNIQUE` (`customer/staff/manager/admin`), `name text NN`; seed cố định. **Proposed**                                                                                          |
-| `user_roles`                | TV1   | PK `(user_id,role_id)`; FK users/roles RESTRICT                                                            | Unique từ PK; không lưu `guest`. **Proposed**                                                                                                                                               |
-| `user_cluster_assignments`  | TV1   | PK `id uuid`; FK `user_id→users`, `cluster_id→cinema_clusters` RESTRICT                                    | Unique `(user_id,cluster_id,assignment_role)`; `assignment_role text NN`, `active boolean NN`; index `(cluster_id,active)`. **Proposed**, TV2 review FK                                     |
-| `refresh_token_families`    | TV1   | `id uuid`; FK `user_id→users`                                                                              | `revoked_at?`, `reuse_detected_at?`; index user/active. **Proposed**                                                                                                                        |
-| `refresh_tokens`            | TV1   | `id uuid`; FK `family_id→refresh_token_families`, `replaced_by_id→refresh_tokens?`                         | `token_hash text NN UNIQUE`, `expires_at NN`, `used_at?`, `revoked_at?`; index family/expiry. **Proposed**                                                                                  |
-| `email_verification_tokens` | TV1   | `id uuid`; FK `user_id→users`                                                                              | `token_hash text NN UNIQUE`, `expires_at NN`, `used_at?`; index user/expiry. **Proposed**                                                                                                   |
-| `password_reset_tokens`     | TV1   | `id uuid`; FK `user_id→users`                                                                              | `token_hash text NN UNIQUE`, `expires_at NN`, `used_at?`; index user/expiry. **Proposed**                                                                                                   |
-| `cinema_clusters`           | TV2   | `id uuid`                                                                                                  | `code` unique normalized; `status ACTIVE/INACTIVE`; index status. TV2 ERD Draft                                                                                                             |
-| `cinemas`                   | TV2   | `id uuid`; `cluster_id→cinema_clusters` NN                                                                 | Unique name per cluster; index cluster/status. TV2 ERD Draft                                                                                                                                |
-| `rooms`                     | TV2   | `id uuid`; `cinema_id→cinemas` NN                                                                          | Unique name per cinema; `screen_type`, `supported_formats`, `layout_version`; unique `(id,cinema_id)` trước D-06. TV2 ERD Draft                                                             |
-| `seat_types`                | TV2   | `id uuid`                                                                                                  | `code` unique (`NORMAL/VIP/COUPLE`); TV2 ERD Draft                                                                                                                                          |
-| `seats`                     | TV2   | `id uuid`; `room_id→rooms`, `seat_type_id→seat_types` NN                                                   | Unique `(room_id,seat_code)` và tọa độ; `seat_group_id uuid?`, `status ACTIVE/INACTIVE`; index room/status. TV2 ERD Draft                                                                   |
-| `pricing_rules`             | TV2   | `id uuid`; `seat_type_id→seat_types` NN; scope ID nullable theo scope                                      | `valid_from?`, `valid_to?`, `priority`, `price_vnd integer NN`; index `(status,seat_type_id,scope_type,scope_id,format)`; rule tie-breaker theo contract. TV2 ERD Draft                     |
-| `combos`                    | TV2   | `id uuid`                                                                                                  | Unique normalized name; `price_vnd integer NN`, status; TV2 ERD Draft                                                                                                                       |
-| `combo_items`               | TV2   | `id uuid`; `combo_id→combos` NN                                                                            | Unique normalized item per combo; TV2 ERD Draft                                                                                                                                             |
-| `movies`                    | TV3   | `id uuid`                                                                                                  | Unique slug; `duration_minutes >0`, status; index public/search theo query. TV3 ERD Draft                                                                                                   |
-| `genres`                    | TV3   | `id uuid`                                                                                                  | Unique slug/name normalized; TV3 ERD Draft                                                                                                                                                  |
-| `movie_genres`              | TV3   | PK `(movie_id,genre_id)`; FK movies/genres                                                                 | Theo D-01 chờ review; không thêm bảng trùng.                                                                                                                                                |
-| `showtimes`                 | TV3   | `id uuid`; FK movie/cinema/room/user `created_by` NN                                                       | `start_at/end_at/occupied_until_at timestamptz NN`, status, format; GiST exclusion overlap đề xuất; FK ghép room–cinema D-06; end_at hết phim, occupied_until_at sau 15 phút. TV3 ERD Draft |
-| `showtime_seats`            | TV4   | `id uuid`; FK showtime/seat NN; `current_hold_id?`, `current_booking_id?` FK ngược sau                     | Unique `(showtime_id,seat_id)`; status AVAILABLE/HELD/BOOKED/BLOCKED; index showtime/status. TV4 ERD Draft                                                                                  |
-| `seat_holds`                | TV4   | `id uuid`; FK showtime NN, user?                                                                           | Unique `(id,showtime_id)`; status, expires_at NN; index expiry/active. TV4 ERD Draft                                                                                                        |
-| `seat_hold_items`           | TV4   | `id uuid`; FK hold/showtime/seat NN                                                                        | Unique `(hold_id,seat_id)`; TV4 ERD Draft                                                                                                                                                   |
-| `bookings`                  | TV4   | `id uuid`; FK hold unique NN, showtime NN, user?; payment/refund/notification UUID references **không FK** | Unique `booking_code`, partial unique payment_id; status, snapshots, total_vnd integer NN > 0 (M03 TV1 đã chốt), expires_at NN. TV4 ERD Draft                                               |
-| `booking_seats`             | TV4   | `id uuid`; FK booking/showtime/seat NN                                                                     | Unique `(booking_id,seat_id)`; price snapshot integer NN; snapshot pricing_rule_id; TV4 ERD Draft                                                                                           |
-| `booking_combos`            | TV4   | `id uuid`; FK booking/combo NN                                                                             | Unique `(booking_id,combo_id)`; quantity/price snapshot. TV4 ERD Draft                                                                                                                      |
-| `tickets`                   | TV4   | `id uuid`; FK booking/booking_seat/showtime NN, checked_in_by user?                                        | Unique booking_seat/ticket_code/qr_token_hash; status VALID/CHECKED_IN/CANCELLED. TV4 ERD Draft                                                                                             |
-| `booking_events`            | TV4   | `id uuid`; FK booking? theo owner                                                                          | Audit transition; index booking/time. TV4 ERD Draft                                                                                                                                         |
-| `payment_webhook_events`    | TV4   | `id uuid`; FK booking?; payment_id UUID reference                                                          | `event_id uuid UNIQUE`, payload hash/body, processed_at; TV4 ERD Draft                                                                                                                      |
-| `idempotency_keys`          | TV4   | `id uuid`; resource_id UUID (logic)                                                                        | Unique `(actor_key,operation,idempotency_key)`, request_hash, expiry; TV4 ERD Draft                                                                                                         |
+| Nghiệp vụ                    | DB                                                                                                 | Transaction service / API                                                                                                                                                                         |
+| ---------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ghế đôi và chống đặt trùng   | Một hàng `showtime_seats` trên mỗi cặp suất/ghế, CHECK trạng thái/owner, FK ghép bảo vệ đúng suất. | Chuẩn hóa đủ cặp, khóa hai ghế và chuyển cả hai trong cùng transaction. TV2 bảo vệ đúng hai ghế kề cùng nhóm. API không nhận giá từ client.                                                       |
+| Hold 7 phút                  | CHECK expiry bằng created_at + 7 phút, partial UNIQUE hold customer ACTIVE.                        | Một mốc clock_timestamp sau lock. Retry cùng key không kéo dài. Service kiểm clock, reclaim/CAS và quota guest.                                                                                   |
+| Lịch chiếu, buffer, format   | FK ghép room/cinema, CHECK buffer/giờ, exclusion GiST cùng phòng trên khoảng nửa mở đã gồm buffer. | Server tính end và occupied_until, xác nhận format thuộc room, map overlap thành 409; khóa phòng trước suất khi ghi.                                                                              |
+| Snapshot và checkout         | CHECK snapshot giá không âm, tổng booking/payment dương.                                           | Chọn rule bằng giờ server, khóa và chốt giá/nội dung; 409 PRICE_CHANGED hoặc 422 CHECKOUT_TOTAL_ZERO trước ghi.                                                                                   |
+| Payment, webhook và refund   | Unique booking/payment key, eventId, refund guard; amounts dương.                                  | Đối chiếu ID/code/amount và payload hash. Core ghi dedup/state một transaction, ACK sau commit, xử lý thu muộn/refund ngoài transaction đang giữ khóa. Payment giữ captured_at khi refund.        |
+| Check-in và scope            | Một ticket/booking seat, CHECK hai cột check-in theo trạng thái, FK staff user.                    | Verify quyền/cluster và QR, chuyển VALID → CHECKED_IN nguyên tử, cùng thứ tự khóa với hủy. API kiểm ownership/IDOR trước trả dữ liệu.                                                             |
+| Revenue và occupancy lịch sử | `captured_at`, `refunded_at`, snapshot giá, `showtimes.sellable_seat_count`.                       | Tổng thu và hoàn theo thời điểm tương ứng. TV3 chụp mẫu số sau khi khởi tạo ghế theo suất lúc publish, TV4 giữ lịch sử vé. TV5 lấy facts theo batch và xử lý mẫu số 0/NULL theo Reports contract. |
+| Notification                 | Unique key, template/version, attempt; payload/token được bảo vệ theo từ điển.                     | ACK sau enqueue bền vững, retry theo policy và dùng lại cùng key. Không gọi SMTP trong transaction khóa job.                                                                                      |
 
-### Payment DB (TV5, chưa có ERD chi tiết được duyệt)
+## 5. Migration order
 
-```mermaid
-erDiagram
-  payment_transactions ||--o{ payment_events : emits
-  payment_events ||--o{ webhook_deliveries : delivered
-  payment_transactions ||--o{ payment_refunds : refunds
-```
+Chốt thứ tự timestamp Core theo bảng dưới trước khi nhập nhánh. Owner viết migration bảng mình, có thể viết song song; test trên DB sạch theo dependency thật. FK không liệt kê ở dòng ALTER được tạo cùng bảng nguồn. Mỗi file có up/down; rollback theo chiều ngược lại, tháo FK vòng trước khi drop bảng. Migration đã merge chỉ được sửa bằng migration tiếp nối.
 
-| Bảng                   | PK/FK, UQ và cột tối thiểu đề xuất                                                                                                                                                                                                    | Review                                        |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `payment_transactions` | `id uuid PK`; `booking_reference varchar(16) NN`, `amount_vnd integer NN > 0 (M03 TV1 đã chốt)`, `currency='VND'`, `status`, `idempotency_key text NN UNIQUE`, `provider_reference text?`, timestamps; index booking_reference/status | TV5 xác nhận uniqueness khi retry/attempt     |
-| `payment_events`       | `id uuid PK`, `event_id uuid UNIQUE NN`, `transaction_id uuid FK NN`, `event_type`, `payload_hash`, `processed_at`; index transaction/time                                                                                            | TV5 xác nhận event schema                     |
-| `webhook_deliveries`   | `id uuid PK`, `event_id uuid FK NN`, target, attempt_count, next_retry_at?, status; unique `(event_id,target)`, index retry                                                                                                           | TV5 xác nhận retry/backoff                    |
-| `payment_refunds`      | **Bảng bổ sung đề xuất**, `id uuid PK`, `payment_id uuid FK NN`, `amount_vnd integer NN`, status, idempotency_key UNIQUE, timestamps; cần net revenue/refundId ổn định                                                                | TV5 + TV4 review; chưa có trong phân công ERD |
+### Core DB
 
-### Notification DB (TV5, chưa có ERD chi tiết được duyệt)
+| Bậc | Owner | Tạo / ALTER                                                                                  | Tiền điều kiện                                                     |
+| --- | ----- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| C01 | TV1   | `users`, `roles`                                                                             | DB sạch                                                            |
+| C02 | TV1   | `user_roles`, `refresh_token_families`, `email_verification_tokens`, `password_reset_tokens` | C01                                                                |
+| C03 | TV1   | `refresh_tokens` và self-FK replaced_by_id                                                   | C02                                                                |
+| C04 | TV2   | `cinema_clusters`, `seat_types`, `combos`                                                    | DB có chain tới C03                                                |
+| C05 | TV1   | `user_cluster_assignments`                                                                   | users C01 và **cinema_clusters thật** C04                          |
+| C06 | TV2   | `cinemas`, `combo_items`                                                                     | C04                                                                |
+| C07 | TV2   | `rooms` và UNIQUE đích (id, cinema_id), `pricing_rules`                                      | C04, C06                                                           |
+| C08 | TV2   | `seats`                                                                                      | C04, C07                                                           |
+| C09 | TV3   | `movies`, `genres`                                                                           | Độc lập về FK                                                      |
+| C10 | TV3   | `movie_genres`                                                                               | C09                                                                |
+| C11 | TV3   | `btree_gist` trước `showtimes` và exclusion                                                  | C01, C06, C07, C09. TV3 phối hợp TV1 xác minh quyền tạo extension. |
+| C12 | TV4   | Các enum của TV4, `showtime_seats`, `seat_holds`                                             | C01, C08, C11. Chưa thêm hai FK ngược từ showtime_seats.           |
+| C13 | TV4   | `seat_hold_items`, `bookings`                                                                | C01, C11, C12                                                      |
+| C14 | TV4   | `booking_seats`, `booking_combos`, `payment_webhook_events`, `idempotency_keys`              | C04, C12, C13                                                      |
+| C15 | TV4   | `tickets`                                                                                    | C01, C11, C13, C14                                                 |
+| C16 | TV4   | `booking_events`; ALTER `showtime_seats` thêm hai FK ghép current_hold và current_booking    | C12, C13, C15                                                      |
 
-```mermaid
-erDiagram
-  notification_templates ||--o{ notification_messages : renders
-  notification_messages ||--o{ notification_attempts : retries
-```
+Hai FK ở C16 dùng `(current_hold_id, showtime_id) → seat_holds(id, showtime_id)` và `(current_booking_id, showtime_id) → bookings(id, showtime_id)`. Dùng mặc định MATCH SIMPLE để ID NULL không tạo reference. Bảng booking_events chỉ tạo sau tickets. Khi rollback extension, TV3 chỉ gỡ extension nếu migration sở hữu và không còn consumer.
 
-| Bảng                     | PK/FK, UQ và cột tối thiểu đề xuất                                                                                                                                                                                                    | Review                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `notification_templates` | `id uuid PK`, `code text NN`, `version integer NN`, subject/body, active; unique `(code,version)`                                                                                                                                     | TV5 review template version |
-| `notification_messages`  | `id uuid PK`, `template_id uuid? FK`, template code, recipient, payload fingerprint, status (M02 TV1 đã chốt), `idempotency_key text UNIQUE`, provider_message_id?, created_at/sent_at?; booking/ticket UUID chỉ là reference payload | TV5 review privacy/TTL      |
-| `notification_attempts`  | `id uuid PK`, `notification_id uuid FK NN`, attempt_number NN, error_code?, attempted_at NN; unique `(notification_id,attempt_number)`                                                                                                | TV5 review retry            |
+### Payment DB
 
-## 3. Migration dependency order
+| Bậc | Owner | Tạo                                 | Tiền điều kiện  |
+| --- | ----- | ----------------------------------- | --------------- |
+| P01 | TV5   | `payment_transactions`              | Payment DB sạch |
+| P02 | TV5   | `payment_events`, `payment_refunds` | P01             |
+| P03 | TV5   | `webhook_deliveries`                | P02             |
 
-Mỗi owner tạo migration cho **bảng của mình**; TV1 chỉ tổng hợp dependency. Các service có migration chain độc lập. Migration đã merge không sửa lại; thêm migration mới. Bảng sau là thứ tự topo, các bảng cùng bậc có thể chạy trong cùng migration owner nếu FK đã sẵn. Không chạy migration TV4 trước TV2/TV3.
+### Notification DB
 
-| Order | Table                                                                                                                      | Owner | Dependencies                                                                | Migration responsibility            |
-| ----: | -------------------------------------------------------------------------------------------------------------------------- | ----- | --------------------------------------------------------------------------- | ----------------------------------- |
-|     1 | `users`, `roles`                                                                                                           | TV1   | Không                                                                       | TV1 tạo schema/index                |
-|     2 | `user_roles`, `refresh_token_families`, `email_verification_tokens`, `password_reset_tokens`                               | TV1   | users/roles                                                                 | TV1                                 |
-|     3 | `refresh_tokens`                                                                                                           | TV1   | refresh families; self-FK `replaced_by_id` thêm sau nếu cần                 | TV1                                 |
-|     4 | `cinema_clusters`, `seat_types`, `combos`                                                                                  | TV2   | Không hoặc TV2 enum                                                         | TV2                                 |
-|     5 | `user_cluster_assignments`                                                                                                 | TV1   | users + cinema_clusters                                                     | TV1 tạo FK sau TV2 cluster          |
-|     6 | `cinemas`, `combo_items`                                                                                                   | TV2   | clusters/combos                                                             | TV2                                 |
-|     7 | `rooms`, `pricing_rules`                                                                                                   | TV2   | cinemas/seat_types; scope ref theo TV2                                      | TV2                                 |
-|     8 | `seats`                                                                                                                    | TV2   | rooms/seat_types                                                            | TV2                                 |
-|     9 | `movies`, `genres`                                                                                                         | TV3   | Không                                                                       | TV3                                 |
-|    10 | `movie_genres`                                                                                                             | TV3   | movies/genres, D-01                                                         | TV3                                 |
-|    11 | `showtimes`                                                                                                                | TV3   | movies, rooms, cinemas, users; TV2 unique room/cinema trước D-06            | TV3; TV2 cung cấp unique đích       |
-|    12 | `showtime_seats`, `seat_holds`                                                                                             | TV4   | showtimes, seats, users; **chưa** gắn FK ngược current_hold/current_booking | TV4                                 |
-|    13 | `seat_hold_items`, `bookings`                                                                                              | TV4   | holds, showtime_seats, users, showtimes                                     | TV4                                 |
-|    14 | `booking_seats`, `booking_combos`, `booking_events`, `payment_webhook_events`, `idempotency_keys`                          | TV4   | bookings, seats, combos, showtime_seats                                     | TV4                                 |
-|    15 | `tickets` và FK ngược nullable trên `showtime_seats`                                                                       | TV4   | booking_seats/bookings/users/holds                                          | TV4 ALTER TABLE có constraint/index |
-|    P1 | Payment DB: `payment_transactions` → `payment_events` → `webhook_deliveries`; `payment_refunds` sau transactions nếu duyệt | TV5   | Chỉ trong payment_db                                                        | TV5                                 |
-|    N1 | Notification DB: `notification_templates` → `notification_messages` → `notification_attempts`                              | TV5   | Chỉ trong notification_db                                                   | TV5                                 |
+| Bậc | Owner | Tạo                      | Tiền điều kiện       |
+| --- | ----- | ------------------------ | -------------------- |
+| N01 | TV5   | `notification_templates` | Notification DB sạch |
+| N02 | TV5   | `notification_messages`  | N01                  |
+| N03 | TV5   | `notification_attempts`  | N02                  |
 
-**Vòng phụ thuộc cần kiểm bằng migration test:** `showtime_seats.current_hold_id` → `seat_holds`, `showtime_seats.current_booking_id` → `bookings`, trong khi hold/booking lại dùng showtime seat. Tách phần FK ngược ra order 15; không tạo vòng trong migration 12. `tickets.checked_in_by` dùng users đã ở order 1. Migration của TV1 bảng assignment ở order 5 không thể chạy tự động trước TV2 order 4; TV1 cần orchestrate migration Core theo file thứ tự hoặc giao ước prefix timestamp và CI chạy từ DB trống.
+### Seed order
 
-## 4. Seed order và dữ liệu demo
+| DB / bậc        | Owner | Seed và dependency                                                                                                                                                                  |
+| --------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core 01         | TV1   | Role cố định → admin/customer demo đã xác minh → user_roles; hash mật khẩu lấy từ env local/CI.                                                                                     |
+| Core 02         | TV2   | Cluster → cinema → room; seat_types trước seats. Có đủ cặp COUPLE và ghế INACTIVE cho thử nghiệm.                                                                                   |
+| Core 03         | TV1   | Manager/staff demo → user_roles → assignments tới cluster thật; có cluster ngoài scope.                                                                                             |
+| Core 04         | TV2   | Pricing sau scope xác định và seat_types; combos trước combo_items.                                                                                                                 |
+| Core 05         | TV3   | Movies và genres trước movie_genres; showtimes sau movie, room/cinema, user. TV3 phối hợp TV4 tạo showtime_seats và snapshot sức chứa cùng transaction khi publish suất demo.       |
+| Core 06         | TV4   | Dùng showtime_seats từ bậc 05, tạo holds/items → bookings/seats/combos → tickets/events nếu cần demo. Luồng demo trả tiền dùng reference khớp dữ liệu Payment; ưu tiên tạo qua API. |
+| Payment 01      | TV5   | Không cần seed production. Scenario demo có transaction → event/refund → delivery, đối chiếu booking ID/reference với Core nếu dùng chung kịch bản.                                 |
+| Notification 01 | TV5   | Seed một phiên bản active cho VERIFY_EMAIL, PASSWORD_RESET, BOOKING_TICKETS_QR; demo tùy chọn message trước attempts, dùng địa chỉ giả.                                             |
 
-| Bậc | Seed                                                                 | Owner | Điều kiện                                                                             |
-| --: | -------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------- |
-|   1 | Role cố định, admin đã xác thực, customer demo                       | TV1   | Mật khẩu demo lấy từ env local/CI, bcrypt hash; không commit secret hoặc PII thật.    |
-|   2 | Cluster                                                              | TV2   | Sau migration cluster; dùng mã giả `DEMO-HCM`.                                        |
-|   3 | Manager/staff demo và cluster assignments                            | TV1   | Sau bậc 1–2; ACTIVE, email `example.test`; một cluster ngoài scope để test 403/404.   |
-|   4 | Cinema → room → seat layout/seat types                               | TV2   | Có ghế thường/VIP/cặp, ghế INACTIVE, room supports format.                            |
-|   5 | Pricing rules → combo/items                                          | TV2   | Có rule hiệu lực/hết hạn và giá cặp lẻ để test.                                       |
-|   6 | Movies → genres → movie_genres                                       | TV3   | Có phim public/hidden, slug/genre giả.                                                |
-|   7 | Showtimes                                                            | TV3   | Có admin/manager created_by, room/price hợp lệ, biên ngày Việt Nam.                   |
-|   8 | Showtime seats/hold/booking/tickets **chỉ trong seed demo tùy chọn** | TV4   | Không seed vé đã thanh toán giả nếu Payment DB chưa có facts tương ứng.               |
-|   9 | Payment/Notification demo references                                 | TV5   | Seed độc lập theo API/mock, không tạo FK xuyên DB; đối soát bookingReference nếu cần. |
-
-Seed phải idempotent theo natural key/UUID cố định cho môi trường demo, không xóa dữ liệu người dùng khi chạy lại. Smoke test chạy trên DB **mới riêng**; không dùng `docker compose down -v` trên volume đang dùng. TV5 xác nhận hai ERD riêng và bảng `payment_refunds`; TV2/TV3/TV4 xác nhận FK/index của mình trước khi Accepted.
+Seed idempotent theo UUID hoặc natural key cố định, không xóa dữ liệu người dùng. Kiểm chứng up/down/up trên DB thử riêng. TV1 điều phối tên migration và thứ tự nhập. Owner review FK/schema của mình; thay đổi xuyên module cần PR cập nhật ERD, contract liên quan và migration tương ứng.

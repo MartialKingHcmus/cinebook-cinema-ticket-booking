@@ -156,19 +156,19 @@ erDiagram
 
 ## 4. Từ điển dữ liệu phần TV2
 
-Quy ước: `NN` = `NOT NULL`; `NULL` = cho phép rỗng. Mọi timestamp dùng `timestamptz` (UTC).
+Áp dụng [Database Design Baseline v1](system-erd-and-order.md). TV2 sở hữu 8 bảng. Ký hiệu NN, mặc định cột và FK theo ERD tổng. Provider/consumer review và kiểm chứng PostgreSQL còn chờ.
 
 ### 4.1. `cinema_clusters`
 
-| Cột          | Kiểu PostgreSQL | Null / Default                           | Khóa / Ràng buộc / Ý nghĩa                                                                 |
-| ------------ | --------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `id`         | `uuid`          | NN; `gen_random_uuid()` hoặc server UUID | PK `pk_cinema_clusters`.                                                                   |
-| `code`       | `text`          | NN                                       | UNIQUE theo `lower(btrim(code))` (`uq_cinema_clusters_code`); `CHECK (btrim(code) <> '')`. |
-| `name`       | `text`          | NN                                       | `CHECK (btrim(name) <> '')`.                                                               |
-| `address`    | `text`          | NULL                                     | Địa chỉ khu vực/trụ sở cụm.                                                                |
-| `status`     | `text`          | NN; `'ACTIVE'`                           | `CHECK (status IN ('ACTIVE', 'INACTIVE'))`.                                                |
-| `created_at` | `timestamptz`   | NN; `CURRENT_TIMESTAMP`                  | Thời điểm tạo.                                                                             |
-| `updated_at` | `timestamptz`   | NN; `CURRENT_TIMESTAMP`                  | Thời điểm cập nhật.                                                                        |
+| Cột          | Kiểu PostgreSQL | Null / Default          | Khóa / Ràng buộc / Ý nghĩa                                                                 |
+| ------------ | --------------- | ----------------------- | ------------------------------------------------------------------------------------------ |
+| `id`         | `uuid`          | NN; UUID do service cấp | PK `pk_cinema_clusters`.                                                                   |
+| `code`       | `text`          | NN                      | UNIQUE theo `lower(btrim(code))` (`uq_cinema_clusters_code`); `CHECK (btrim(code) <> '')`. |
+| `name`       | `text`          | NN                      | `CHECK (btrim(name) <> '')`.                                                               |
+| `address`    | `text`          | NULL                    | Địa chỉ khu vực/trụ sở cụm.                                                                |
+| `status`     | `text`          | NN; `'ACTIVE'`          | `CHECK (status IN ('ACTIVE', 'INACTIVE'))`.                                                |
+| `created_at` | `timestamptz`   | NN; `CURRENT_TIMESTAMP` | Thời điểm tạo.                                                                             |
+| `updated_at` | `timestamptz`   | NN; `CURRENT_TIMESTAMP` | Thời điểm cập nhật.                                                                        |
 
 ### 4.2. `cinemas`
 
@@ -185,19 +185,19 @@ Quy ước: `NN` = `NOT NULL`; `NULL` = cho phép rỗng. Mọi timestamp dùng 
 
 ### 4.3. `rooms`
 
-| Cột                 | Kiểu PostgreSQL | Null / Default          | Khóa / Ràng buộc / Ý nghĩa                                                                                                                                                                                                                                               |
-| ------------------- | --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                | `uuid`          | NN                      | PK `pk_rooms`.                                                                                                                                                                                                                                                           |
-| `cinema_id`         | `uuid`          | NN                      | FK → `cinemas(id) ON DELETE RESTRICT`; thêm UNIQUE `(id, cinema_id)` trước composite FK `(room_id, cinema_id)` theo D-06. TV2/TV3 review DDL.                                                                                                                            |
-| `name`              | `text`          | NN                      | `CHECK (btrim(name) <> '')`; UNIQUE `(cinema_id, lower(btrim(name)))` (`uq_rooms_cinema_name`).                                                                                                                                                                          |
-| `screen_type`       | `text`          | NN                      | `CHECK (screen_type IN ('2D', '3D', 'IMAX'))`.                                                                                                                                                                                                                           |
-| `supported_formats` | `text[]`        | NN; `ARRAY['2D']`       | Tập định dạng phòng hỗ trợ (từ `{'2D','3D','IMAX'}`), không trùng phần tử; `CHECK (supported_formats <@ ARRAY['2D','3D','IMAX']::text[] AND cardinality(supported_formats) >= 1 AND screen_type = ANY(supported_formats))`, giúp TV3 kiểm tra `ROOM_FORMAT_UNSUPPORTED`. |
-| `total_rows`        | `integer`       | NN; `0`                 | `CHECK (total_rows >= 0 AND total_rows <= 50)`.                                                                                                                                                                                                                          |
-| `total_cols`        | `integer`       | NN; `0`                 | `CHECK (total_cols >= 0 AND total_cols <= 50)`.                                                                                                                                                                                                                          |
-| `layout_version`    | `integer`       | NN; `1`                 | `CHECK (layout_version >= 1)`; tăng +1 mỗi lần cập nhật layout ghế.                                                                                                                                                                                                      |
-| `status`            | `text`          | NN; `'ACTIVE'`          | `CHECK (status IN ('ACTIVE', 'INACTIVE'))`.                                                                                                                                                                                                                              |
-| `created_at`        | `timestamptz`   | NN; `CURRENT_TIMESTAMP` | Thời điểm tạo.                                                                                                                                                                                                                                                           |
-| `updated_at`        | `timestamptz`   | NN; `CURRENT_TIMESTAMP` | Thời điểm cập nhật.                                                                                                                                                                                                                                                      |
+| Cột                 | Kiểu PostgreSQL | Null / Default          | Khóa / Ràng buộc / Ý nghĩa                                                                                                                                                                                                                                                                                                               |
+| ------------------- | --------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                | `uuid`          | NN                      | PK `pk_rooms`.                                                                                                                                                                                                                                                                                                                           |
+| `cinema_id`         | `uuid`          | NN                      | FK → `cinemas(id) ON DELETE RESTRICT`; thêm UNIQUE `(id, cinema_id)` trước composite FK `(room_id, cinema_id)` theo D-06. TV2/TV3 review DDL.                                                                                                                                                                                            |
+| `name`              | `text`          | NN                      | `CHECK (btrim(name) <> '')`; UNIQUE `(cinema_id, lower(btrim(name)))` (`uq_rooms_cinema_name`).                                                                                                                                                                                                                                          |
+| `screen_type`       | `text`          | NN                      | `CHECK (screen_type IN ('2D', '3D', 'IMAX'))`.                                                                                                                                                                                                                                                                                           |
+| `supported_formats` | `text[]`        | NN; service gán         | Tập định dạng phòng hỗ trợ. Service mặc định [screenType] khi tạo không gửi supportedFormats, chuẩn hóa danh sách không trùng, không NULL; `CHECK (supported_formats <@ ARRAY['2D','3D','IMAX']::text[] AND cardinality(supported_formats) >= 1 AND screen_type = ANY(supported_formats))`, giúp TV3 kiểm tra `ROOM_FORMAT_UNSUPPORTED`. |
+| `total_rows`        | `integer`       | NN; `0`                 | `CHECK (total_rows >= 0 AND total_rows <= 50)`.                                                                                                                                                                                                                                                                                          |
+| `total_cols`        | `integer`       | NN; `0`                 | `CHECK (total_cols >= 0 AND total_cols <= 50)`.                                                                                                                                                                                                                                                                                          |
+| `layout_version`    | `integer`       | NN; `1`                 | `CHECK (layout_version >= 1)`; tăng +1 mỗi lần cập nhật layout ghế.                                                                                                                                                                                                                                                                      |
+| `status`            | `text`          | NN; `'ACTIVE'`          | `CHECK (status IN ('ACTIVE', 'INACTIVE'))`.                                                                                                                                                                                                                                                                                              |
+| `created_at`        | `timestamptz`   | NN; `CURRENT_TIMESTAMP` | Thời điểm tạo.                                                                                                                                                                                                                                                                                                                           |
+| `updated_at`        | `timestamptz`   | NN; `CURRENT_TIMESTAMP` | Thời điểm cập nhật.                                                                                                                                                                                                                                                                                                                      |
 
 ### 4.4. `seat_types`
 
@@ -275,17 +275,12 @@ Quy ước: `NN` = `NOT NULL`; `NULL` = cho phép rỗng. Mọi timestamp dùng 
 | `item_name` | `text`          | NN             | `CHECK (btrim(item_name) <> '')`.    |
 | `quantity`  | `integer`       | NN             | `CHECK (quantity > 0)`.              |
 
-## 5. Chỉ mục (Indexes) phục vụ truy vấn
+## 5. Unique và index đúng đắn
 
-| Bảng            | Index đề xuất                                                             | Mục đích                                                      |
-| --------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `cinemas`       | `idx_cinemas_cluster_status (cluster_id, status)`                         | Lọc rạp theo cụm và trạng thái (Manager scope & Public list). |
-| `rooms`         | `idx_rooms_cinema_status (cinema_id, status)`                             | Lấy danh sách phòng theo rạp.                                 |
-| `seats`         | `idx_seats_room_display (room_id, display_order)`                         | Render sơ đồ ghế vật lý theo thứ tự hiển thị.                 |
-| `seats`         | `idx_seats_group (seat_group_id) WHERE seat_group_id IS NOT NULL`         | Tra cứu nhanh 2 ghế thuộc cùng cặp `COUPLE`.                  |
-| `pricing_rules` | `idx_pricing_lookup (status, seat_type_id, scope_type, scope_id, format)` | Tra cứu quy tắc giá nhanh trong luồng đặt vé TV4.             |
-| `combos`        | `idx_combos_status (status)`                                              | Lọc combo đang bán (`ACTIVE`).                                |
-| `combo_items`   | `idx_combo_items_combo (combo_id)`                                        | Join/nạp thành phần combo không gây N+1.                      |
+- Unique expression cho `lower(btrim(code))` của cụm, tên rạp chuẩn hóa trong cụm, tên phòng chuẩn hóa trong rạp và tên combo chuẩn hóa toàn hệ thống.
+- Unique expression `(combo_id, lower(btrim(item_name)))` của `combo_items` chặn lặp tên thành phần trong cùng combo.
+- UNIQUE cho code loại ghế và các bộ khóa danh tính/tọa độ ghế ở mục 4. UNIQUE `rooms(id, cinema_id)` là khóa đích của FK ghép TV3.
+- Index hỗ trợ layout, pricing lookup, filter và JOIN theo [DB-PERF-01](../implementation-backlog.md#database-performance-optimization-db-perf-01).
 
 ## 6. Thứ tự Migration và phối hợp nhóm
 

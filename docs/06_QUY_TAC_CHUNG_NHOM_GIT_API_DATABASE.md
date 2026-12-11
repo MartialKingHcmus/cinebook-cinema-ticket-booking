@@ -403,7 +403,7 @@ Không tùy tiện dùng status khác nhau giữa các module cho cùng một lo
 
 Mỗi contract tích hợp tối thiểu ghi: endpoint/method, auth và scope, schema request/response/error, enum/status, ID và timestamp, idempotency/retry/timeout, version hoặc cách đổi tương thích, ví dụ thành công/lỗi. Provider viết contract/OpenAPI và test; consumer dùng contract để mock rồi thay bằng API thật. Không merge tích hợp khi hai bên đang hiểu khác về trường dữ liệu.
 
-TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint-registry.md), [Auth contract và middleware interface](api-contracts/tv1-auth-api.md), [ERD tổng/thứ tự migration](database/system-erd-and-order.md). Đây là bản **Proposed/Needs Review**; owner API/bảng phải xác nhận hàng của mình. Mọi PR đổi route, role, schema, FK hoặc credential phải cập nhật registry và contract nguồn trong cùng PR. Cột quyền UI không thay `authenticate`, `authorize`, `scopeToCinema` và ownership check ở server. Module TV2/TV3/TV4/Reports trong Core gọi nhau bằng service/repository nội bộ; API key/HMAC/service token chỉ dùng khi qua ranh giới Express service.
+TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint-registry.md), [Auth contract và middleware interface](api-contracts/tv1-auth-api.md), [ERD tổng/thứ tự migration](database/system-erd-and-order.md). Registry/contract ở trạng thái **Proposed/Needs Review**. TV1 đã chọn baseline ERD, owner API/bảng xác nhận điểm giao và migration của mình. Mọi PR đổi route, role, schema, FK hoặc credential phải cập nhật registry và contract nguồn trong cùng PR. Cột quyền UI không thay `authenticate`, `authorize`, `scopeToCinema` và ownership check ở server. Module TV2/TV3/TV4/Reports trong Core gọi nhau bằng service/repository nội bộ; API key/HMAC/service token chỉ dùng khi qua ranh giới Express service.
 
 ## 6. Quy tắc Database và migration
 
@@ -423,9 +423,9 @@ TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint
 - Seed phải idempotent hoặc có hướng dẫn reset database.
 - Không commit dữ liệu cá nhân/thật vào seed.
 - Không chạy seed phá dữ liệu production.
-- Mọi FK, unique constraint, check constraint và index phải được khai báo rõ.
+- Mọi FK, unique constraint, check constraint và index phải được khai báo rõ theo [Database Design Baseline v1](database/system-erd-and-order.md). Chỉ tạo index bảo đảm tính toàn vẹn hoặc chống xung đột trong baseline. Dùng index PostgreSQL sinh từ PK/UNIQUE và GiST exclusion, tránh index trùng. Index tìm kiếm, JOIN, sắp xếp, phân trang và Reports theo [DB-PERF-01](implementation-backlog.md#database-performance-optimization-db-perf-01).
 - Kiểm tra migration trên database trống trước khi PR.
-- Migration có FK liên module phải chạy sau migration bảng đích; cụ thể TV1 `user_cluster_assignments.cluster_id` tham chiếu `cinema_clusters.id` do TV2 tạo. Owner bảng liên kết tạo migration sau khi bảng đích tồn tại. Không dùng migration của module khác để lách thứ tự.
+- Migration có FK liên module phải chạy sau migration bảng đích; cụ thể TV1 `user_cluster_assignments.cluster_id` tham chiếu `cinema_clusters.id` do TV2 tạo. Owner bảng liên kết tạo migration sau khi bảng đích tồn tại. TV1 điều phối tên và thứ tự timestamp theo ba chain trong ERD. Owner review mọi thay đổi xuyên module trong PR có ERD, contract liên quan và migration tương ứng.
 
 ### 6.3. Transaction
 

@@ -59,6 +59,13 @@ TV1 đã chốt phương án kỹ thuật dưới đây. Provider/consumer vẫn
 - Chi tiết màu/font có thể tinh chỉnh sau khi TV1 tạo token/mẫu đầu tiên; không chặn backend.
 - Không cần triển khai WebSocket, thanh toán thật, Google login hoặc LLM trong MVP.
 
+### Database Design Baseline v1
+
+TV1 chọn [Database Design Baseline v1](database/system-erd-and-order.md): Core 30 bảng, Payment 4 bảng và Notification 3 bảng. Owner triển khai các migration độc lập theo thứ tự Core C01–C16, Payment P01–P03 và Notification N01–N03. Các thay đổi schema liên module cần PR cập nhật ERD, contract ảnh hưởng và migration. Mọi owner xác nhận khóa đích, enum và dữ liệu bàn giao. TV1 theo dõi formal approval, migration thực tế và kiểm chứng PostgreSQL riêng.
+
+- TV3 chốt `showtimes.sellable_seat_count` khi publish trong transaction room → showtime. Giá trị dùng cho occupancy lịch sử. TV5 lấy facts thu/hoàn từ `captured_at` và `refunded_at` theo batch bookingReference.
+- Chỉ tạo index cần cho PK, unique và cơ chế chống xung đột. Tối ưu truy vấn là [DB-PERF-01](implementation-backlog.md#database-performance-optimization-db-perf-01), sau khi có repository và dữ liệu kiểm thử.
+
 ## 3. Kickoff và đầu ra Giai đoạn 1
 
 Quyết định kiến trúc đã được TV1 chốt. Giai đoạn 1 chỉ kết thúc khi các đầu ra bên dưới được viết và owner/consumer liên quan review; bảng quyết định này chưa phải API contract hoặc ERD.
@@ -87,7 +94,7 @@ Chỉ sau khi các contract của một cặp module được hai owner duyệt,
 |---|---|---|
 | Gửi quyết định này cho TV2–TV5 và ghi nhận phản hồi | TV1 | Để các owner biết cùng một contract nền và nêu xung đột thực tế trước khi code. |
 | Viết user stories/use cases và tiêu chí nghiệm thu | Mỗi TV phần mình; TV1 tổng hợp | Quyết định kỹ thuật không thay mô tả luồng và trường hợp lỗi của người dùng. |
-| Vẽ ERD tổng, PK/FK, thứ tự migration và sơ đồ 3 service/3 DB | Mỗi owner bảng; TV1 tổng hợp | Hiện mới có bảng gợi ý, chưa có sơ đồ được review. |
+| Vẽ ERD tổng, PK/FK, thứ tự migration và sơ đồ 3 service/3 DB | Mỗi owner bảng; TV1 tổng hợp | Đã có Database Design Baseline v1 do TV1 chọn, owner review còn chờ. |
 | Viết API/OpenAPI contract và mock JSON có success/error cho từng điểm giao | Provider viết, consumer xác nhận; TV1 theo dõi | Các field, enum, permission, trạng thái và ví dụ cụ thể vẫn cần chốt ở mức endpoint. |
 | Lập bảng chuyển trạng thái booking/payment/ticket, event schema và credential theo endpoint | TV4 + TV5, TV1 review | Quy tắc ở mục 1 chưa đủ để triển khai race, retry và callback trễ an toàn. |
 | Tạo repo, npm workspace/lockfile, cấu hình lint/format, CI, Compose, env example, migration/seed và PR mẫu | TV1 điều phối, TV5 góp Payment/Notification | Các lựa chọn đã chốt nhưng chưa có file chạy thật; Giai đoạn 2 triển khai skeleton. |
@@ -96,4 +103,4 @@ Chỉ sau khi các contract của một cặp module được hai owner duyệt,
 
 Khi các đầu ra Giai đoạn 1 được review, cập nhật API contract trong `docs/api-contracts/`, ADR cho thay đổi kiến trúc và checklist mục 16 của `06`. Không đánh dấu Giai đoạn 1 hoàn thành chỉ vì quyết định kiến trúc đã được chốt.
 
-**Bản thiết kế TV1 để review:** [Auth/User/RBAC contract](api-contracts/tv1-auth-api.md), [permission/API registry](api-contracts/endpoint-registry.md), [ERD tổng và migration/seed order](database/system-erd-and-order.md), [điểm cắm UI](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md) và [Definition of Ready](architecture/tv1-readiness.md). Các file này cụ thể hóa quyết định nền, vẫn là Proposed cho đến khi owner/consumer formal review; không đổi các quyết định đã chốt ở mục 1.
+**Bản thiết kế TV1 để review:** [Auth/User/RBAC contract](api-contracts/tv1-auth-api.md), [permission/API registry](api-contracts/endpoint-registry.md), [ERD tổng và migration/seed order](database/system-erd-and-order.md), [điểm cắm UI](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md) và [Definition of Ready](architecture/tv1-readiness.md). ERD theo Database Design Baseline v1 do TV1 chọn. Contract và các điểm giao vẫn chờ owner/consumer review và formal approval.

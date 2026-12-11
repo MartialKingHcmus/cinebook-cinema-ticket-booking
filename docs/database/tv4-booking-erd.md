@@ -7,6 +7,8 @@
 
 ---
 
+**Database Design Baseline v1.** TV4 sở hữu 10 bảng. Policy default/FK và thứ tự Core theo [ERD tổng](system-erd-and-order.md). Review owner/consumer và kiểm chứng PostgreSQL còn chờ.
+
 ## 1. Tổng quan sở hữu bảng & Ranh giới liên module
 
 Toàn bộ **10 bảng** dưới đây nằm trong **`core_db`** (`Core Service`) và thuộc quyền sở hữu migration của **TV4**:
@@ -33,7 +35,7 @@ Toàn bộ **10 bảng** dưới đây nằm trong **`core_db`** (`Core Service`
 
 ## 2. Sơ đồ quan hệ thực thể (ERD)
 
-- **Sơ đồ tương tác (`dbdiagram.io`):** [Xem sơ đồ ERD TV4 trên dbdiagram.io](https://dbdiagram.io/d/cinema-booking-erd-6aa810ed36f99825648dc2f3) _(zoom & kéo thả từng cụm bảng trực tiếp)_.
+- **Sơ đồ tham khảo (`dbdiagram.io`, snapshot trước baseline):** [Xem sơ đồ ERD TV4 trên dbdiagram.io](https://dbdiagram.io/d/cinema-booking-erd-6aa810ed36f99825648dc2f3) _(zoom & kéo thả từng cụm bảng trực tiếp)_.
 - **Mã nguồn DBML:** Xem ở Mục 7 bên dưới để import/chỉnh sửa lại trên `dbdiagram.io`.
 
 ---
@@ -59,18 +61,18 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 
 **`seat_holds`**
 
-| Cột                | Kiểu dữ liệu       | Ràng buộc / Mặc định                    | Mô tả                                                          |
-| ------------------ | ------------------ | --------------------------------------- | -------------------------------------------------------------- |
-| `id`               | `uuid`             | `PK, DEFAULT gen_random_uuid()`         | Khóa chính; kèm `UNIQUE (id, showtime_id)`                     |
-| `showtime_id`      | `uuid`             | `NOT NULL, FK → showtimes(id) RESTRICT` | Suất chiếu                                                     |
-| `actor_type`       | `hold_actor_type`  | `NOT NULL`                              | `CUSTOMER` hoặc `GUEST`                                        |
-| `user_id`          | `uuid`             | `NULL, FK → users(id) RESTRICT`         | `NOT NULL` nếu `CUSTOMER`, `NULL` nếu `GUEST`                  |
-| `client_ip_hash`   | `varchar(64)`      | `NULL`                                  | Hash SHA-256 + server pepper của IP Guest (giới hạn 3 hold/IP) |
-| `hold_key_version` | `smallint`         | `NOT NULL, DEFAULT 1`                   | Version của `HOLD_SECRET` dùng dẫn xuất `holdToken` HMAC       |
-| `status`           | `seat_hold_status` | `NOT NULL, DEFAULT 'ACTIVE'`            | `ACTIVE`, `CONVERTED`, `RELEASED`, `EXPIRED`                   |
-| `expires_at`       | `timestamptz`      | `NOT NULL`                              | `clock_timestamp() + INTERVAL '7 minutes'`                     |
-| `created_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm tạo                                                  |
-| `updated_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm cập nhật                                             |
+| Cột                | Kiểu dữ liệu       | Ràng buộc / Mặc định                    | Mô tả                                                        |
+| ------------------ | ------------------ | --------------------------------------- | ------------------------------------------------------------ |
+| `id`               | `uuid`             | `PK, DEFAULT gen_random_uuid()`         | Khóa chính; kèm `UNIQUE (id, showtime_id)`                   |
+| `showtime_id`      | `uuid`             | `NOT NULL, FK → showtimes(id) RESTRICT` | Suất chiếu                                                   |
+| `actor_type`       | `hold_actor_type`  | `NOT NULL`                              | `CUSTOMER` hoặc `GUEST`                                      |
+| `user_id`          | `uuid`             | `NULL, FK → users(id) RESTRICT`         | `NOT NULL` nếu `CUSTOMER`, `NULL` nếu `GUEST`                |
+| `client_ip_hash`   | `varchar(64)`      | `NULL`                                  | Hash IP với pepper, bắt buộc cho Guest và NULL cho Customer  |
+| `hold_key_version` | `smallint`         | `NOT NULL, DEFAULT 1`                   | Version của `HOLD_SECRET` dùng dẫn xuất `holdToken` HMAC     |
+| `status`           | `seat_hold_status` | `NOT NULL, DEFAULT 'ACTIVE'`            | `ACTIVE`, `CONVERTED`, `RELEASED`, `EXPIRED`                 |
+| `expires_at`       | `timestamptz`      | `NOT NULL`                              | `created_at + INTERVAL '7 minutes'`, service gán             |
+| `created_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Mốc service lấy một lần sau khóa và dùng khi gán expires_at. |
+| `updated_at`       | `timestamptz`      | `NOT NULL, DEFAULT clock_timestamp()`   | Thời điểm cập nhật                                           |
 
 **`seat_hold_items`**
 
@@ -163,9 +165,9 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 
 ### 3.5. `booking_events`, `payment_webhook_events` & `idempotency_keys`
 
-- **`booking_events`:** `id (uuid PK)`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `ticket_id (uuid NULL, FK → tickets(id) RESTRICT)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `created_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
-- **`payment_webhook_events`:** `id (uuid PK)`, `event_id (uuid UNIQUE NOT NULL)`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `payment_id (uuid NOT NULL)`, `booking_reference (varchar(16) NOT NULL)`, `amount_vnd (integer NOT NULL)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `processed_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
-- **`idempotency_keys`:** `id (uuid PK)`, `actor_key (varchar(128) NOT NULL)`, `operation (idempotency_operation NOT NULL)`, `idempotency_key (varchar(128) NOT NULL)`, `request_hash (varchar(64) NOT NULL)`, `resource_id (uuid NOT NULL)`, `status_code (smallint NOT NULL)`, `created_at (timestamptz NOT NULL DEFAULT clock_timestamp())`, `expires_at (timestamptz NOT NULL)` — kèm `UNIQUE (actor_key, operation, idempotency_key)`.
+- **`booking_events`:** `id (uuid PK DEFAULT gen_random_uuid())`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `ticket_id (uuid NULL, FK → tickets(id) RESTRICT)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `created_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
+- **`payment_webhook_events`:** `id (uuid PK DEFAULT gen_random_uuid())`, `event_id (uuid UNIQUE NOT NULL)`, `booking_id (uuid NULL, FK → bookings(id) RESTRICT)`, `payment_id (uuid NOT NULL)`, `booking_reference (varchar(16) NOT NULL)`, `amount_vnd (integer NOT NULL)`, `event_type (varchar(64) NOT NULL)`, `payload (jsonb NOT NULL)`, `processed_at (timestamptz NOT NULL DEFAULT clock_timestamp())`.
+- **`idempotency_keys`:** `id (uuid PK DEFAULT gen_random_uuid())`, `actor_key (varchar(128) NOT NULL)`, `operation (idempotency_operation NOT NULL)`, `idempotency_key (varchar(128) NOT NULL)`, `request_hash (varchar(64) NOT NULL)`, `resource_id (uuid NOT NULL)`, `status_code (smallint NOT NULL)`, `created_at (timestamptz NOT NULL DEFAULT clock_timestamp())`, `expires_at (timestamptz NOT NULL)` — kèm `UNIQUE (actor_key, operation, idempotency_key)`.
 
 ---
 
@@ -177,9 +179,12 @@ Các ràng buộc dưới đây bắt buộc được khai báo trực tiếp tr
 -- 1. CHECK constraints (bảo toàn tiền, trạng thái & nghiệp vụ)
 ALTER TABLE seat_holds ADD CONSTRAINT chk_seat_holds_actor
   CHECK (
-    (actor_type = 'CUSTOMER' AND user_id IS NOT NULL)
-    OR (actor_type = 'GUEST' AND user_id IS NULL)
+    (actor_type = 'CUSTOMER' AND user_id IS NOT NULL AND client_ip_hash IS NULL)
+    OR (actor_type = 'GUEST' AND user_id IS NULL AND client_ip_hash IS NOT NULL)
   );
+
+ALTER TABLE seat_holds ADD CONSTRAINT chk_seat_holds_ttl
+  CHECK (isfinite(created_at) AND expires_at = created_at + INTERVAL '7 minutes');
 
 ALTER TABLE showtime_seats ADD CONSTRAINT chk_showtime_seats_cas_state
   CHECK (
@@ -205,7 +210,6 @@ ALTER TABLE bookings ADD CONSTRAINT chk_bookings_refund_retry_schedule
     (refund_status <> 'PENDING' OR refund_next_retry_at IS NOT NULL)
     AND (refund_status NOT IN ('NONE', 'SUCCEEDED', 'MANUAL_REVIEW') OR refund_next_retry_at IS NULL)
     AND (NOT (status = 'CONFIRMED' AND refund_status = 'FAILED') OR refund_next_retry_at IS NULL)
-    AND (NOT (status IN ('EXPIRED', 'PAYMENT_FAILED') AND refund_status = 'FAILED') OR refund_next_retry_at IS NOT NULL)
   );
 
 ALTER TABLE bookings ADD CONSTRAINT chk_bookings_refund_amount
@@ -224,21 +228,21 @@ ALTER TABLE bookings ADD CONSTRAINT chk_bookings_cancelled_at
   CHECK (status <> 'CANCELLED' OR cancelled_at IS NOT NULL);
 
 ALTER TABLE booking_seats ADD CONSTRAINT chk_booking_seats_price
-  CHECK (price_vnd >= 0);
+  CHECK (price_vnd >= 0 AND seat_type_snapshot IN ('NORMAL', 'VIP', 'COUPLE'));
 
 ALTER TABLE booking_combos ADD CONSTRAINT chk_booking_combos_values
   CHECK (quantity > 0 AND unit_price_vnd >= 0);
 
 ALTER TABLE tickets ADD CONSTRAINT chk_tickets_checked_in
   CHECK (
-    (status = 'CHECKED_IN') = (checked_in_at IS NOT NULL)
-    AND (status <> 'CHECKED_IN' OR checked_in_by IS NOT NULL)
+    ((status = 'CHECKED_IN') = (checked_in_at IS NOT NULL))
+    AND ((status = 'CHECKED_IN') = (checked_in_by IS NOT NULL))
   );
 
 ALTER TABLE payment_webhook_events ADD CONSTRAINT chk_webhook_amount
-  CHECK (amount_vnd > 0);
+  CHECK (amount_vnd > 0 AND event_type IN ('PAYMENT_SUCCEEDED', 'PAYMENT_FAILED'));
 
--- 2. Partial Unique & Partial Indexes (tối ưu truy vấn & sweeper)
+-- 2. Partial UNIQUE dùng để bảo vệ invariant
 CREATE UNIQUE INDEX uq_seat_holds_user_showtime_active
   ON seat_holds (user_id, showtime_id)
   WHERE status = 'ACTIVE' AND user_id IS NOT NULL;
@@ -246,72 +250,32 @@ CREATE UNIQUE INDEX uq_seat_holds_user_showtime_active
 CREATE UNIQUE INDEX uq_bookings_payment_id
   ON bookings (payment_id)
   WHERE payment_id IS NOT NULL;
-
-CREATE INDEX idx_showtime_seats_held_exp
-  ON showtime_seats (hold_expires_at)
-  WHERE status = 'HELD';
-
-CREATE INDEX idx_showtime_seats_hold
-  ON showtime_seats (current_hold_id)
-  WHERE current_hold_id IS NOT NULL;
-
-CREATE INDEX idx_showtime_seats_booking
-  ON showtime_seats (current_booking_id)
-  WHERE current_booking_id IS NOT NULL;
-
-CREATE INDEX idx_seat_holds_active_exp
-  ON seat_holds (expires_at)
-  WHERE status = 'ACTIVE';
-
-CREATE INDEX idx_seat_holds_guest_ip_active
-  ON seat_holds (client_ip_hash)
-  WHERE status = 'ACTIVE' AND actor_type = 'GUEST';
-
-CREATE INDEX idx_bookings_pending_exp
-  ON bookings (expires_at)
-  WHERE status = 'PENDING_PAYMENT';
-
-CREATE INDEX idx_bookings_refund_sweeper
-  ON bookings (refund_next_retry_at)
-  WHERE refund_next_retry_at IS NOT NULL;
-
-CREATE INDEX idx_bookings_notify_sweeper
-  ON bookings (notification_next_retry_at)
-  WHERE notification_next_retry_at IS NOT NULL;
 ```
 
 ---
 
 ## 5. Kỹ thuật xử lý DB chống Race Condition & Deadlock
 
-1. **Khởi tạo dòng `showtime_seats`:** Luồng hold khóa suất rồi upsert ghế cần dùng theo seat ID ổn định, sau đó khóa hàng ghế theo showtime_seats.id tăng dần. Sắp thứ tự trong mỗi lớp cho cả nhóm ghế cũ/mới.
+1. **Khởi tạo dòng `showtime_seats`:** TV4 cung cấp logic để TV3 gọi trong transaction publish. Sau room → showtime, tạo/khóa ghế theo thứ tự cố định, giữ BLOCKED. Hold chỉ khóa các hàng có sẵn theo showtime_seats.id tăng dần. Ghế không thuộc tập bán lúc publish không được bổ sung trong luồng hold.
 2. **Reclaim hold hết hạn của chính user khi `CREATE_HOLD`:** Vì có `uq_seat_holds_user_showtime_active`, nếu Customer tạo hold mới trên cùng suất chiếu trong khi hold cũ vẫn mang `status = 'ACTIVE'` (kể cả đã quá hạn nhưng sweeper chưa quét), transaction `POST /seat-holds` khóa và chuyển hold cũ của `user_id` đó sang `EXPIRED`/`RELEASED` trước khi insert hold mới.
 3. **Thứ tự khóa:** `rooms` → `showtimes` → `showtime_seats` (id ASC) → `seat_holds` → `bookings` → `tickets`. Chỉ lấy lớp cần, kiểm lại scope/state sau khóa. Không lấy khóa lớp sớm hơn khi đã có lớp sau. Nếu tập khóa thay đổi thì rollback, retry hữu hạn. Check-in và bước yêu cầu refund có thể chỉ khóa booking → ticket. Bước mở lại ghế khóa ghế trước booking.
 4. **Dùng `clock_timestamp()` sau khi lấy lock:** Mọi phép kiểm tra `expires_at` / cutoff 2h / cửa sổ check-in sau `FOR UPDATE` dùng `clock_timestamp()`, không dùng `NOW()`.
-5. **Sweeper:** Quét ID ứng viên theo lô. Nhánh expiry có ghế phải lấy khóa theo thứ tự trên. `SKIP LOCKED` chỉ dùng ở đúng lớp và phải bỏ mục nếu thiếu khóa. Claim retry có thể là transaction riêng chỉ chạm booking, không giữ qua HTTP.
+5. **Quota Guest:** Với CREATE_HOLD, lấy advisory lock cấp transaction (namespace cố định + khóa suy từ IP hash) trước room/showtime/seat. Sau lock, kiểm tối đa 3 hold ACTIVE còn hạn trên toàn bộ suất. Retry cùng key trả về hold đã tạo. Các đường tạo/thay hold Guest đi cùng protocol; không lưu IP thô.
+6. **Sweeper:** Quét ID ứng viên theo lô. Nhánh expiry có ghế phải lấy khóa theo thứ tự trên. `SKIP LOCKED` chỉ dùng ở đúng lớp và phải bỏ mục nếu thiếu khóa. Claim retry có thể là transaction riêng chỉ chạm booking, không giữ qua HTTP.
 
 ---
 
-## 6. Thứ tự Migration trong `core-service`
+## 6. Thứ tự migration Core
 
-Theo [`docs/database/README.md`](README.md), mỗi migration phải có đủ `up` và `down` và không được sửa sau khi đã merge:
+Theo bậc C12–C16 trong [ERD tổng](system-erd-and-order.md). Tạo enum và showtime_seats/seat_holds ở C12, seat_hold_items/bookings ở C13, các booking line, webhook dedup và idempotency ở C14, tickets ở C15. C16 tạo booking_events và thêm hai FK ghép ngược từ showtime_seats đến seat_holds/bookings. Các FK này dùng MATCH SIMPLE, ON DELETE RESTRICT, ON UPDATE NO ACTION. Khi down, gỡ hai FK trước khi drop bảng đích.
 
-1. **Tiền điều kiện (chạy trước):**
-   - TV1: `users`
-   - TV2: `cinema_clusters`, `cinemas`, `rooms`, `seat_types`, `seats`, `pricing_rules`, `combos`
-   - TV3: `genres`, `movies`, `showtimes`
-2. **Thứ tự bảng của TV4 (chạy sau bước 1):**
-   1. Tạo các Enum types (`showtime_seat_status`, `seat_hold_status`, `hold_actor_type`, `booking_status`, `refund_status`, `refund_reason`, `notification_status`, `ticket_status`, `idempotency_operation`).
-   2. Tạo `seat_holds` (kèm `uq_seat_holds_id_showtime`, `uq_seat_holds_user_showtime_active`).
-   3. Tạo `bookings` (kèm `uq_bookings_id_showtime`, `uq_bookings_payment_id`).
-   4. Tạo `showtime_seats` (FK tới `seat_holds` và `bookings`).
-   5. Tạo `seat_hold_items`, `booking_seats`, `booking_combos`.
-   6. Tạo `tickets`.
-   7. Tạo `booking_events`, `payment_webhook_events`, `idempotency_keys`.
+TV4 lên lịch retry cho refund FAILED do lỗi xác định ở nhánh thu muộn trong giới hạn contract. Kết quả đối soát thủ công kết thúc có thể giữ FAILED và không đặt lịch.
 
----
+Một seat đã nhả có thể xuất hiện ở nhiều booking lịch sử. Khóa duy nhất toàn suất nằm ở showtime_seats. TV4 kiểm đúng room khi tạo showtime_seats dựa vào showtime và seat, rồi dùng CAS để chuyển quyền chiếm ghế. Quyền check-in và hủy dùng guard server trên booking/ticket theo contract. Khi audit có cả booking_id và ticket_id, service kiểm vé thuộc booking trước khi ghi.
 
-## 7. Mã DBML gốc (`dbdiagram.io`)
+## 7. Mã DBML (`dbdiagram.io`)
+
+SQL mục 4 khai báo hai partial UNIQUE. DBML chỉ biểu diễn FK và các khóa thường. Index quét expiry/retry chuyển sang [DB-PERF-01](../implementation-backlog.md#database-performance-optimization-db-perf-01).
 
 <details>
 <summary>Mở xem toàn bộ mã DBML dùng để vẽ lại trên dbdiagram.io</summary>
@@ -410,10 +374,6 @@ Table showtime_seats [headercolor: #2563eb] {
 
   indexes {
     (showtime_id, seat_id) [unique, name: 'uq_showtime_seats_showtime_seat']
-    (showtime_id, status) [name: 'idx_showtime_seats_availability']
-    hold_expires_at [name: 'idx_showtime_seats_held_exp']
-    current_hold_id [name: 'idx_showtime_seats_hold']
-    current_booking_id [name: 'idx_showtime_seats_booking']
   }
 }
 
@@ -431,9 +391,6 @@ Table seat_holds [headercolor: #2563eb] {
 
   indexes {
     (id, showtime_id) [unique, name: 'uq_seat_holds_id_showtime']
-    expires_at [name: 'idx_seat_holds_active_exp']
-    client_ip_hash [name: 'idx_seat_holds_guest_ip_active']
-    (user_id, showtime_id) [name: 'idx_seat_holds_user_showtime_active']
   }
 }
 
@@ -445,7 +402,6 @@ Table seat_hold_items [headercolor: #2563eb] {
 
   indexes {
     (hold_id, seat_id) [unique, name: 'uq_seat_hold_items_hold_seat']
-    (showtime_id, seat_id) [name: 'idx_seat_hold_items_showtime_seat']
   }
 }
 
@@ -486,12 +442,6 @@ Table bookings [headercolor: #059669] {
 
   indexes {
     (id, showtime_id) [unique, name: 'uq_bookings_id_showtime']
-    (user_id, created_at) [name: 'idx_bookings_user_history']
-    expires_at [name: 'idx_bookings_pending_exp']
-    refund_next_retry_at [name: 'idx_bookings_refund_sweeper']
-    notification_next_retry_at [name: 'idx_bookings_notify_sweeper']
-    showtime_id [name: 'idx_bookings_showtime']
-    payment_id [name: 'idx_bookings_payment_id']
   }
 }
 
@@ -508,7 +458,6 @@ Table booking_seats [headercolor: #059669] {
   indexes {
     (id, booking_id) [unique, name: 'uq_booking_seats_id_booking']
     (booking_id, seat_id) [unique, name: 'uq_booking_seats_booking_seat']
-    (showtime_id, seat_id) [name: 'idx_booking_seats_showtime_seat']
   }
 }
 
@@ -522,7 +471,6 @@ Table booking_combos [headercolor: #059669] {
 
   indexes {
     (booking_id, combo_id) [unique, name: 'uq_booking_combos_booking_combo']
-    booking_id [name: 'idx_booking_combos_booking']
   }
 }
 
@@ -539,10 +487,6 @@ Table tickets [headercolor: #d97706] {
   checked_in_by uuid [null]
   created_at timestamptz [not null, default: `clock_timestamp()`]
 
-  indexes {
-    booking_id [name: 'idx_tickets_booking']
-    (showtime_id, status) [name: 'idx_tickets_showtime_status']
-  }
 }
 
 Table booking_events [headercolor: #7c3aed] {
@@ -553,10 +497,6 @@ Table booking_events [headercolor: #7c3aed] {
   payload jsonb [not null]
   created_at timestamptz [not null, default: `clock_timestamp()`]
 
-  indexes {
-    (booking_id, created_at) [name: 'idx_booking_events_booking_created']
-    ticket_id [name: 'idx_booking_events_ticket']
-  }
 }
 
 Table payment_webhook_events [headercolor: #7c3aed] {
@@ -570,10 +510,6 @@ Table payment_webhook_events [headercolor: #7c3aed] {
   payload jsonb [not null]
   processed_at timestamptz [not null, default: `clock_timestamp()`]
 
-  indexes {
-    (payment_id, event_type) [name: 'idx_webhook_events_payment_type']
-    booking_id [name: 'idx_webhook_events_booking']
-  }
 }
 
 Table idempotency_keys [headercolor: #7c3aed] {
@@ -589,7 +525,6 @@ Table idempotency_keys [headercolor: #7c3aed] {
 
   indexes {
     (actor_key, operation, idempotency_key) [unique, name: 'uq_idempotency_actor_op_key']
-    expires_at [name: 'idx_idempotency_expires']
   }
 }
 

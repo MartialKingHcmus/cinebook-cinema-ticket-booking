@@ -31,7 +31,7 @@ TV2 sở hữu dữ liệu, API và giao diện quản trị cho cơ sở vật 
 | Auth, role, `user_cluster_assignments`, shared middleware/UI | TV1   | Dùng middleware auth/RBAC/`scopeToCinema` của TV1; TV2 tạo bảng `cinema_clusters` trước migration FK của TV1.                            |
 | Phim, thể loại, suất chiếu                                   | TV3   | Cung cấp `cinemas`, `rooms` (cùng định dạng phòng hỗ trợ) để TV3 gán lịch chiếu và validate không trùng/không sai định dạng.             |
 | Trạng thái ghế theo suất, hold, booking, snapshot giá        | TV4   | Cung cấp sơ đồ ghế vật lý (`seats` + `seat_group_id` cho ghế đôi + `status`), hàm/API tra cứu giá vé server và danh sách combo đang bán. |
-| Báo cáo doanh thu, lấp đầy                                   | TV5   | Cung cấp số ghế vật lý `active` trong phòng để TV5 tính mẫu số occupancy (loại ghế `inactive`).                                          |
+| Báo cáo doanh thu, lấp đầy                                   | TV5   | Cung cấp layout ACTIVE/INACTIVE để TV3 chụp sức chứa khi publish. TV5 đọc snapshot của suất để lập báo cáo lịch sử.                      |
 
 ### 2.2. Tác nhân và quyền ở mức nghiệp vụ
 

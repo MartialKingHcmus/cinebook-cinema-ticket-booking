@@ -2,7 +2,7 @@
 
 - **Provider/owner:** TV2 – Bùi Nhật Bảo; Core Service.
 - **Phiên bản:** `0.1.0-draft`, ngày 02/12/2026. **Trạng thái: Draft – chưa owner/consumer nào được ghi nhận approve.**
-- **Consumer/reviewer:** TV1 (auth/scope/cluster FK/client), TV3 (`cinemas`/`rooms`/`supportedFormats` cho showtimes), TV4 (`seats`/`seatGroupId`/`pricing`/`combos` cho booking & seat reservation), TV5 (`seats` active count cho reports).
+- **Consumer/reviewer:** TV1 (auth/scope/cluster FK/client), TV3 (`cinemas`/`rooms`/`supportedFormats` cho showtimes), TV4 (`seats`/`seatGroupId`/`pricing`/`combos` cho booking & seat reservation), TV5 (Reports đọc snapshot sức chứa do TV3 lập từ layout TV2).
 - **Gói review:** bản diễn giải này, OpenAPI 3.1 tại `docs/api-contracts/tv2-openapi.draft.json`, JSON success/error tại `docs/api-contracts/examples/tv2-examples.json`.
 
 ## 1. Quy ước request/response và quyền
@@ -58,6 +58,7 @@
 
 ### 3.1. Điểm giao TV2 ↔ TV3 (Showtimes)
 
+- Khi tạo phòng, thiếu `supportedFormats` thì service lưu `[screenType]`. Danh sách gồm định dạng phòng hỗ trợ, không lặp mục.
 - `Room` trả về `id`, `cinemaId`, `name`, `screenType` (`2D | 3D | IMAX`), `supportedFormats` (`["2D", ...]`), `status` (`ACTIVE | INACTIVE`), `layoutVersion`.
 - Khi TV3 tạo/publish suất chiếu:
   - Kiểm tra `room.cinemaId === cinemaId` (sai → `422 ROOM_CINEMA_MISMATCH`).
