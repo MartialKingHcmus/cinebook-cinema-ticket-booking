@@ -81,6 +81,15 @@ Mục này chia nhỏ T1-01..04/RF-01..04 để TV1 code đúng dependency; khô
 - **T4-05/T5-03:** Contract vận hành và email đã có hướng TV1 chốt. Provider/consumer còn xác nhận trước triển khai. Giữ formal approval của PR riêng với trạng thái task.
 - **M06:** Foundation PR của TV1 sửa validation thành details[].issue và timeout tính cả lúc đọc body. M08 giữ tiêu chí ở trên; occupancy dựa vào sức chứa lịch sử theo suất.
 
+## Quản trị và kiểm thử quyền database
+
+Nguồn chi tiết là [chính sách quản trị database và AI](database/database-governance-and-security.md). Owner các module vẫn viết migration/seed theo baseline. TV1 phối hợp TV5 cho Payment/Notification.
+
+| Task      | Owner            | Phạm vi                                                                                                                                         | Phụ thuộc                                                                                        | Nghiệm thu                                                                                                                                | Bằng chứng                                                                    | Ưu tiên và thời điểm                                      |
+| --------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------- |
+| DB-GOV-01 | TV1 Võ Minh Khoa | Provision role/owner, CONNECT và ACL theo bảng/cột, tách credential/runner, Knex metadata, PUBLIC/default ACL, agent/network và kế hoạch backup | Owner review matrix, môi trường PostgreSQL thử; M06 có PR Foundation riêng cùng phạm vi tích hợp | Ba runtime, migrator và dev tách quyền. Privilege tối thiểu cho object hiện hữu; bảng mới mặc định từ chối. Runner protected do TV1 duyệt | Bootstrap đã review, role/owner/ACL dump đã lọc, CI/provisioning log theo SHA | P0 Foundation, trước khi cấp shared credentials · Todo    |
+| DB-SEC-01 | TV1 Võ Minh Khoa | Test positive/negative, kết nối chéo DB, metadata, cột nhạy cảm, ACL tương lai, giới hạn AI/OS/Docker, backup/restore                           | DB-GOV-01 và PostgreSQL 17 cách ly                                                               | Các case mục 8 chạy với đúng login và thu được kết quả mong đợi. Restore thử thành công, kiểm ACL và không có đường AI đến DB dùng chung  | Report theo identity, SHA, SQLSTATE, logs đã lọc và checklist hạ tầng         | P0 Foundation, trước khi cấp shared credentials · NOT RUN |
+
 ## Database Performance Optimization (DB-PERF-01)
 
 **Todo · Owner TV1 Võ Minh Khoa, phối hợp owner từng module.** Bắt đầu khi đã có Repository, SQL thực tế và dữ liệu kiểm thử đại diện. Công việc này không chặn ERD baseline hoặc PR technical alignment.
@@ -88,5 +97,5 @@ Mục này chia nhỏ T1-01..04/RF-01..04 để TV1 code đúng dependency; khô
 1. Ghi nhận truy vấn tìm kiếm, filter, JOIN, sort, pagination, sweeper và Reports. Phân tích cardinality và điều kiện lọc.
 2. Đo baseline bằng `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL thử. Với câu lệnh ghi, dùng dữ liệu test và rollback hoặc môi trường cô lập.
 3. Đề xuất loại index và lý do, đánh giá thứ tự cột của composite index theo điều kiện lọc/sắp xếp. Kiểm index dư thừa hoặc trùng tiền tố với PK/UNIQUE.
-4. Benchmark trước/sau với cùng dữ liệu và thống kê. Đánh giá cả latency, buffers và chi phí cho INSERT, UPDATE, DELETE.
+4. Benchmark trước/sau với cùng dữ liệu và thống kê. Đánh giá cả latency, buffers, dung lượng lưu trữ và chi phí cho INSERT, UPDATE, DELETE.
 5. Khi số liệu xác nhận lợi ích, thêm index bằng migration mới có owner review. Đính kèm SQL, plans, số đo đọc/ghi và kết quả up/down. Giữ migration đã merge nguyên vẹn.

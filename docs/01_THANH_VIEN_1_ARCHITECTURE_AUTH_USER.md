@@ -32,6 +32,10 @@ Bạn chịu trách nhiệm xây dựng nền móng kỹ thuật để các modu
 
 Thành viên 1 xây middleware dùng chung, nhưng không tự ý viết thay nghiệp vụ của các module khác.
 
+### Trách nhiệm DBA
+
+TV1 quản trị role, credential, ACL, migration shared, backup và restore của cả ba PostgreSQL database. TV1 thiết kế bảng Core Auth/User và review migration của các owner theo [chính sách quản trị database và AI](database/database-governance-and-security.md).
+
 ### Hỗ trợ TV4 mà không chồng quyền sở hữu
 
 - **TV4 vẫn sở hữu** `seat-reservations`, `bookings`, `tickets`, `check-ins`, schema/migration của các bảng này, API nghiệp vụ và UI booking.

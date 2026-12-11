@@ -34,6 +34,7 @@ Bộ tài liệu gồm yêu cầu gốc, phân công TV1–TV5, quy tắc chung,
 | [`api-contracts/tv1-auth-api.md`](api-contracts/tv1-auth-api.md) | TV1 Auth/User/RBAC contract Proposed; có OpenAPI Draft và mock JSON, chưa có runtime. |
 | [`api-contracts/endpoint-registry.md`](api-contracts/endpoint-registry.md) | Registry và permission matrix từng endpoint TV1–TV5; owner/consumer cần review quyền và schema. |
 | [`database/system-erd-and-order.md`](database/system-erd-and-order.md) | ERD tổng ba DB, owner từng bảng, vòng FK, thứ tự migration/seed; các bảng TV2–TV5 vẫn thuộc owner tương ứng. |
+| [Quản trị database và AI](database/database-governance-and-security.md) | Ma trận 37 bảng, trách nhiệm DBA và designer, role PostgreSQL, migration, credential và kiểm thử quyền. |
 
 ## Cách sử dụng
 

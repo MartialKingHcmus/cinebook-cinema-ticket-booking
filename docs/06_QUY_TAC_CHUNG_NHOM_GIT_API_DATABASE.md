@@ -409,6 +409,8 @@ TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint
 
 ### 6.1. Ownership
 
+TV1 Võ Minh Khoa là DBA cho ba database. Owner của module vẫn thiết kế ERD, viết migration/seed và test bảng của mình. Object owner PostgreSQL là role kỹ thuật do TV1 quản lý. TV1 hỗ trợ TV4 về constraint, transaction, locking và consistency. Xem [chính sách quản trị database và AI](database/database-governance-and-security.md).
+
 - Mỗi bảng có một owner duy nhất.
 - Chỉ owner tạo/sửa migration của bảng đó.
 - Module khác có thể tham chiếu bảng qua repository/API contract, nhưng không tự thêm/sửa cột.
@@ -426,6 +428,8 @@ TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint
 - Mọi FK, unique constraint, check constraint và index phải được khai báo rõ theo [Database Design Baseline v1](database/system-erd-and-order.md). Chỉ tạo index bảo đảm tính toàn vẹn hoặc chống xung đột trong baseline. Dùng index PostgreSQL sinh từ PK/UNIQUE và GiST exclusion, tránh index trùng. Index tìm kiếm, JOIN, sắp xếp, phân trang và Reports theo [DB-PERF-01](implementation-backlog.md#database-performance-optimization-db-perf-01).
 - Kiểm tra migration trên database trống trước khi PR.
 - Migration có FK liên module phải chạy sau migration bảng đích; cụ thể TV1 `user_cluster_assignments.cluster_id` tham chiếu `cinema_clusters.id` do TV2 tạo. Owner bảng liên kết tạo migration sau khi bảng đích tồn tại. TV1 điều phối tên và thứ tự timestamp theo ba chain trong ERD. Owner review mọi thay đổi xuyên module trong PR có ERD, contract liên quan và migration tương ứng.
+
+Shared dev áp ma trận quyền giới hạn. Runtime dùng credential DML riêng, dev dùng login cá nhân và chỉ ghi dữ liệu được cấp. DDL/DCL và metadata Knex thuộc TV1 hoặc pipeline đã duyệt; mọi thay đổi quyền phải được review. AI chỉ kết nối DB local/CI cách ly. Trên shared dev/production dùng API/tool có thao tác được cấp và không nhận raw SQL.
 
 ### 6.3. Transaction
 

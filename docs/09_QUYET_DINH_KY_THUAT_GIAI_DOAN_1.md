@@ -66,6 +66,10 @@ TV1 chọn [Database Design Baseline v1](database/system-erd-and-order.md): Core
 - TV3 chốt `showtimes.sellable_seat_count` khi publish trong transaction room → showtime. Giá trị dùng cho occupancy lịch sử. TV5 lấy facts thu/hoàn từ `captured_at` và `refunded_at` theo batch bookingReference.
 - Chỉ tạo index cần cho PK, unique và cơ chế chống xung đột. Tối ưu truy vấn là [DB-PERF-01](implementation-backlog.md#database-performance-optimization-db-perf-01), sau khi có repository và dữ liệu kiểm thử.
 
+### Quản trị database và quyền AI
+
+TV1 quản lý PostgreSQL role, ownership, ACL và migration shared. Module owner viết migration và test local. Runtime, migrator, DBA và developer dùng danh tính riêng. Direct DML của dev chỉ áp dụng theo matrix shared dev, các thao tác đổi trạng thái nghiệp vụ đi qua API. AI chạy SQL trên local/CI cách ly và dùng API/tool được cấp ở shared hoặc production. [Chính sách, ma trận 37 bảng và test plan](database/database-governance-and-security.md) đã được đưa vào thiết kế PR #7 để owner review. Foundation PR triển khai và kiểm chứng PostgreSQL trước khi cấp shared credentials.
+
 ## 3. Kickoff và đầu ra Giai đoạn 1
 
 Quyết định kiến trúc đã được TV1 chốt. Giai đoạn 1 chỉ kết thúc khi các đầu ra bên dưới được viết và owner/consumer liên quan review; bảng quyết định này chưa phải API contract hoặc ERD.

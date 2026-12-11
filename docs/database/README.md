@@ -8,6 +8,8 @@ Ba PostgreSQL 17 database độc lập: `core_db` (Core Service; TV1 điều ph�
 - Core: [TV1 Auth](tv1-auth-erd.md), [TV2 Cinema/Layout/Pricing](tv2-erd.md), [TV3 Movie/Showtime](tv3-erd.md) và [TV4 Booking/Ticket](tv4-booking-erd.md).
 - [TV5 Payment và Notification](tv5-payment-notification-erd.md).
 
+- [Quản trị database và AI](database-governance-and-security.md) mô tả quyền PostgreSQL, quyền developer theo bảng và cách ly AI.
+
 ## Migration và seed
 
 - Mỗi owner tạo migration timestamp cho bảng của mình trong `src/db/migrations` của đúng service; mỗi migration có `up` và `down`. FK tới bảng của module khác đặt sau migration tạo bảng đích. Không sửa migration đã merge.
@@ -25,4 +27,4 @@ docker compose exec payment-service npm run migrate:latest -w @cinebook/payment-
 docker compose exec notification-service npm run migrate:latest -w @cinebook/notification-service
 ```
 
-Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>` sau khi owner thêm seed. Container tự chạy migration khi khởi động. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ. Thay đổi schema qua migration mới, cập nhật ERD/contract/test và yêu cầu owner liên quan review.
+Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>` sau khi owner thêm seed. Compose hiện tại tự chạy migration khi khởi động, chỉ dùng cho môi trường local cách ly. Môi trường dùng chung cần runner riêng và test quyền theo policy trước khi cấp quyền truy cập. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ. Thay đổi schema qua migration mới, cập nhật ERD/contract/test và yêu cầu owner liên quan review.

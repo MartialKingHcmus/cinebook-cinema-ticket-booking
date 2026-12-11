@@ -270,10 +270,11 @@ NN phải đi kèm CHECK; CHECK không thay NN. Không dùng CHECK chứa thời
 Baseline yêu cầu transaction service và **exclusion constraint** bảo vệ DB. PostgreSQL hỗ trợ constraint không giao nhau trên range; `btree_gist` có operator class cho UUID để ghép điều kiện cùng room. Tham khảo [Range constraints](https://www.postgresql.org/docs/17/rangetypes.html#RANGETYPES-CONSTRAINT) và [btree_gist](https://www.postgresql.org/docs/17/btree-gist.html).
 
 ```sql
--- DDL thiết kế. TV3 và TV1 xác minh quyền tạo extension trước nghiệm thu.
+-- Phần provisioning của TV1 trên Core, chạy trước C11.
 -- Không chạy lệnh này trong task thiết kế ERD.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
+-- Phần TV3 ở C11, chạy bằng migrator Core đã được duyệt.
 ALTER TABLE showtimes
   ADD CONSTRAINT ex_showtimes_room_occupied
   EXCLUDE USING gist (
@@ -339,7 +340,7 @@ TV4 phải phối hợp race giữa **sửa room/thời gian suất** và **tạ
 
 ## 9. Thứ tự migration và seed
 
-TV3 tạo movies và genres ở C09, movie_genres ở C10, extension btree_gist và showtimes ở C11. Các khóa đích users, cinemas, rooms(id, cinema_id) có trước C11. Seed theo [ERD tổng](system-erd-and-order.md). Với suất demo đã publish, chạy logic tạo ghế theo suất và chốt sức chứa ở mục 6.1 trong cùng transaction.
+TV3 tạo movies và genres ở C09, movie_genres ở C10 và showtimes ở C11. TV1 provision btree_gist trước C11 theo [chính sách quản trị database](database-governance-and-security.md). Các khóa đích users, cinemas, rooms(id, cinema_id) có trước C11. Seed theo [ERD tổng](system-erd-and-order.md). Với suất demo đã publish, chạy logic tạo ghế theo suất và chốt sức chứa ở mục 6.1 trong cùng transaction.
 
 ## 10. Các lựa chọn thiết kế cần review
 

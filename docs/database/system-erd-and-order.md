@@ -2,6 +2,8 @@
 
 **TV1 Võ Minh Khoa chọn baseline v1 ngày 11/12/2026.** Owner/consumer review và formal approval GitHub còn chờ. Các bảng dưới đây là thiết kế triển khai, trạng thái schema đã triển khai phải theo migration thực tế từng nhánh. Chưa chạy migration hoặc kiểm thử PostgreSQL cho baseline này.
 
+Ownership trong ERD là trách nhiệm thiết kế và migration. Vai trò sở hữu object PostgreSQL, matrix 37 bảng và cách áp migration trên shared database theo [chính sách quản trị database và AI](database-governance-and-security.md).
+
 ## 1. Ranh giới và ownership
 
 | Database         | Owner                  | Bảng thuộc owner                                                                                                                                                            | Từ điển và DDL thiết kế                                     |
@@ -299,24 +301,24 @@ Chốt thứ tự timestamp Core theo bảng dưới trước khi nhập nhánh.
 
 ### Core DB
 
-| Bậc | Owner | Tạo / ALTER                                                                                  | Tiền điều kiện                                                     |
-| --- | ----- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| C01 | TV1   | `users`, `roles`                                                                             | DB sạch                                                            |
-| C02 | TV1   | `user_roles`, `refresh_token_families`, `email_verification_tokens`, `password_reset_tokens` | C01                                                                |
-| C03 | TV1   | `refresh_tokens` và self-FK replaced_by_id                                                   | C02                                                                |
-| C04 | TV2   | `cinema_clusters`, `seat_types`, `combos`                                                    | DB có chain tới C03                                                |
-| C05 | TV1   | `user_cluster_assignments`                                                                   | users C01 và **cinema_clusters thật** C04                          |
-| C06 | TV2   | `cinemas`, `combo_items`                                                                     | C04                                                                |
-| C07 | TV2   | `rooms` và UNIQUE đích (id, cinema_id), `pricing_rules`                                      | C04, C06                                                           |
-| C08 | TV2   | `seats`                                                                                      | C04, C07                                                           |
-| C09 | TV3   | `movies`, `genres`                                                                           | Độc lập về FK                                                      |
-| C10 | TV3   | `movie_genres`                                                                               | C09                                                                |
-| C11 | TV3   | `btree_gist` trước `showtimes` và exclusion                                                  | C01, C06, C07, C09. TV3 phối hợp TV1 xác minh quyền tạo extension. |
-| C12 | TV4   | Các enum của TV4, `showtime_seats`, `seat_holds`                                             | C01, C08, C11. Chưa thêm hai FK ngược từ showtime_seats.           |
-| C13 | TV4   | `seat_hold_items`, `bookings`                                                                | C01, C11, C12                                                      |
-| C14 | TV4   | `booking_seats`, `booking_combos`, `payment_webhook_events`, `idempotency_keys`              | C04, C12, C13                                                      |
-| C15 | TV4   | `tickets`                                                                                    | C01, C11, C13, C14                                                 |
-| C16 | TV4   | `booking_events`; ALTER `showtime_seats` thêm hai FK ghép current_hold và current_booking    | C12, C13, C15                                                      |
+| Bậc | Owner | Tạo / ALTER                                                                                  | Tiền điều kiện                                                                                     |
+| --- | ----- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| C01 | TV1   | `users`, `roles`                                                                             | DB sạch                                                                                            |
+| C02 | TV1   | `user_roles`, `refresh_token_families`, `email_verification_tokens`, `password_reset_tokens` | C01                                                                                                |
+| C03 | TV1   | `refresh_tokens` và self-FK replaced_by_id                                                   | C02                                                                                                |
+| C04 | TV2   | `cinema_clusters`, `seat_types`, `combos`                                                    | DB có chain tới C03                                                                                |
+| C05 | TV1   | `user_cluster_assignments`                                                                   | users C01 và **cinema_clusters thật** C04                                                          |
+| C06 | TV2   | `cinemas`, `combo_items`                                                                     | C04                                                                                                |
+| C07 | TV2   | `rooms` và UNIQUE đích (id, cinema_id), `pricing_rules`                                      | C04, C06                                                                                           |
+| C08 | TV2   | `seats`                                                                                      | C04, C07                                                                                           |
+| C09 | TV3   | `movies`, `genres`                                                                           | Độc lập về FK                                                                                      |
+| C10 | TV3   | `movie_genres`                                                                               | C09                                                                                                |
+| C11 | TV3   | `showtimes` và exclusion                                                                     | C01, C06, C07, C09. TV1 provision `btree_gist` ở Core trước C11. TV3 kiểm extension và constraint. |
+| C12 | TV4   | Các enum của TV4, `showtime_seats`, `seat_holds`                                             | C01, C08, C11. Chưa thêm hai FK ngược từ showtime_seats.                                           |
+| C13 | TV4   | `seat_hold_items`, `bookings`                                                                | C01, C11, C12                                                                                      |
+| C14 | TV4   | `booking_seats`, `booking_combos`, `payment_webhook_events`, `idempotency_keys`              | C04, C12, C13                                                                                      |
+| C15 | TV4   | `tickets`                                                                                    | C01, C11, C13, C14                                                                                 |
+| C16 | TV4   | `booking_events`; ALTER `showtime_seats` thêm hai FK ghép current_hold và current_booking    | C12, C13, C15                                                                                      |
 
 Hai FK ở C16 dùng `(current_hold_id, showtime_id) → seat_holds(id, showtime_id)` và `(current_booking_id, showtime_id) → bookings(id, showtime_id)`. Dùng mặc định MATCH SIMPLE để ID NULL không tạo reference. Bảng booking_events chỉ tạo sau tickets. Khi rollback extension, TV3 chỉ gỡ extension nếu migration sở hữu và không còn consumer.
 

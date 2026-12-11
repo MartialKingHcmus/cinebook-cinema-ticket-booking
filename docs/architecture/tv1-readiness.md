@@ -107,6 +107,8 @@ Các mã không nêu riêng trong một nhóm vẫn có dòng và owner ở bả
 
 ## 4. Handoff ngắn cho từng TV
 
+**Database governance:** [Chính sách và ma trận 37 bảng](../database/database-governance-and-security.md) đã có để review. Bảo xác nhận cột catalog được ghi, Nam xác nhận cột room/showtime cần đọc, Hoàng và An xác nhận projection chẩn đoán và các thao tác đi qua API. Mỗi owner tiếp tục soạn migration/seed và test local cách ly. TV1 giữ quyền DBA và điều phối runner shared.
+
 | TV  | Có thể bắt đầu                                             | Chờ trước khi tích hợp                                              | Cần duyệt                                            |
 | --- | ---------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------- |
 | TV1 | Review A1–A5; triển khai A6/A7 theo contract Draft         | ERD TV2 cluster cho user assignment, TV5 email                      | A1–A5 với provider/consumer                          |
@@ -187,6 +189,8 @@ Mỗi owner trả lời trên **cùng PR tích hợp** bằng một trong ba d�
 - **Gửi TV5:** “An review `05` §3–6, contract TV4↔TV5 §2–4 và `tv1-auth-api.md` §2. Nhờ chốt DB Payment/Notification, API key/HMAC/service token, email payload, retry/refund/payment facts. TV1 đã chọn self-register→verify→admin gán role/cluster và rút `ACCOUNT_ACTIVATION` khỏi MVP; nhờ An xác nhận tác động Notification hoặc nêu điểm phải sửa trước khi Accepted.”
 
 ## 7. Docker/CI và giới hạn kiểm chứng
+
+PR #7 cần review, formal approval, CI và Compose smoke theo merge gate. Thiết kế governance đã có, kiểm thử quyền thật thuộc Foundation PR. Chỉ cấp quyền shared sau khi Foundation chứng minh separation, ACL/ownership, isolation của agent và test positive/negative trên PostgreSQL. Các bảng được thêm sau tiếp tục qua cùng chính sách.
 
 Trên máy kiểm tra hiện tại không có `docker`/`docker-compose` trong PATH; không tìm thấy Docker Desktop ở đường cài mặc định, mục cài đặt Windows thông dụng hoặc service `com.docker.service`/`docker`. Lệnh `wsl --list --verbose` bị từ chối truy cập trong môi trường này, nên không khẳng định tình trạng WSL hay một bản Docker cài ở đường khác. File Compose parse được với 8 service, 3 volume và 4 network; **Compose runtime, ba DB, Mailpit và health/readiness qua container chưa PASS**. Nếu máy có Docker ở đường khác, thêm CLI vào PATH, mở Desktop/daemon rồi kiểm `docker version`, `docker compose version`, `docker info`; chạy smoke bằng project name và môi trường cách ly, không dùng `down -v` hoặc đụng volume hiện có. Cách ít phụ thuộc máy cá nhân là PR vào `develop` để GitHub Actions chạy Compose trên runner mới; đọc log `/ready`, web, migration của từng service và kết quả job. `knexfile.js`/script migrate/seed đã có, nhưng chưa có migration/seed nghiệp vụ để chứng minh boot từ DB trống với dữ liệu demo. Lệnh local `format:check`, lint, test (16/16), build, OpenAPI, docs và `npm audit --audit-level=high` đã đạt; đây không thay cho Compose smoke/CI của PR.
 
