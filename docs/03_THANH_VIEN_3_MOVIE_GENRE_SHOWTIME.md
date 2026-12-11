@@ -47,7 +47,7 @@ Xây dựng dữ liệu nội dung phim và lịch chiếu để khách có th�
 - Kiểm tra phòng thuộc đúng rạp/cụm rạp.
 - Kiểm tra suất chiếu nằm trong thời gian hợp lệ.
 - Kiểm tra trùng lịch trong cùng phòng; không cho tạo hai suất chiếu chồng lấn thời gian.
-- Thống nhất có thời gian dọn phòng/buffer giữa hai suất chiếu hay không.
+- Áp dụng buffer dọn phòng 15 phút theo quyết định TV1.
 - Quản lý trạng thái nghiệp vụ: `on_sale`, `started`, `completed` và trạng thái phụ như draft/cancelled nếu nhóm cần.
 - Manager chỉ quản lý lịch chiếu của các cinema thuộc cluster được gán; admin có quyền toàn hệ thống.
 - Cung cấp API danh sách suất chiếu cho trang phim và luồng booking.
@@ -126,7 +126,7 @@ Luồng đề xuất:
 
 1. Validate movie, room, cinema, format, start/end time.
 2. Xác minh room thuộc cinema tương ứng.
-3. Tính `end_at` từ `start_at + duration_minutes` và buffer nếu nhóm quy định.
+3. Tính `end_at` = hết phim và `occupied_until_at = end_at + 15 phút`. Dùng khoảng `[start_at, occupied_until_at)` để kiểm overlap.
 4. Trong transaction, khóa phạm vi phòng hoặc sử dụng cơ chế database phù hợp để tránh hai request đồng thời cùng tạo lịch chồng lấn.
 5. Kiểm tra điều kiện giao nhau: suất mới bắt đầu trước khi suất cũ kết thúc và kết thúc sau khi suất cũ bắt đầu.
 6. Nếu xung đột, trả 409 Conflict.
@@ -234,6 +234,12 @@ apps/web/src/features/
 
 ## Đầu ra Giai đoạn 1 trước khi code tích hợp
 
+Bản soạn để owner/consumer review: [User stories và use cases TV3](requirements/tv3-user-stories-use-cases.md). Trạng thái Draft; chưa thay thế ERD, API contract/mock được duyệt hoặc minh chứng triển khai.
+
+Thiết kế dữ liệu để review: [ERD TV3 – phim, thể loại và suất chiếu](database/tv3-erd.md), gồm sơ đồ, PK/FK, quan hệ, constraint/index và thứ tự migration. Trạng thái Draft; chưa tạo migration hoặc đổi schema/contract.
+
+Gói contract để review: [API contract TV3](api-contracts/tv3-api-contract.md), kèm OpenAPI 3.1 Draft và JSON success/error theo 21 operation. Chưa approve, chưa mount route/schema nghiệp vụ; các đề xuất P-* phải được owner/consumer liên quan xác nhận trước tích hợp.
+
 - **User stories/use cases:** khách tìm/lọc phim và suất, manager lập/mở bán suất trong cluster, lịch chiếu trùng phòng và suất không còn bán.
 - **ERD:** movie, genre, movie–genre, showtime; PK/FK tới cinema/room của TV2, index theo tìm kiếm/lọc và ràng buộc thời gian.
 - **Contract:** DTO phim/suất, filter theo cinema/ngày Việt Nam/format/giờ, trạng thái showtime, room/cinema IDs cho TV4; có OpenAPI success/error và phạm vi manager.
@@ -241,3 +247,10 @@ apps/web/src/features/
 - **Review:** TV2 xác nhận cinema/room FK; TV4 xác nhận showtime DTO và trạng thái dùng cho booking; TV1 xác nhận scope manager.
 
 Trước khi demo/bảo vệ, đối chiếu phần TV3 trong `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`; lưu PR, kết quả test, ảnh và số đo thực tế để trả lời.
+
+### Bàn giao kỹ thuật từ TV1 (Proposed, cần TV3 review)
+
+- **Owner/bảng:** `movies`, `genres`, `movie_genres`, `showtimes`; migration sau `users`, `cinemas`, `rooms`, movie/genre như [ERD tổng](database/system-erd-and-order.md). TV2 cung cấp unique room–cinema theo D-06, chờ review DDL; TV3 không sửa migration TV2.
+- **API:** 21 route trong [registry](api-contracts/endpoint-registry.md) và [TV3 contract](api-contracts/tv3-api-contract.md); cung cấp `startAt/endAt`, status/format/room/cinema cho TV4. Admin CRUD dùng `authenticate()+authorize('admin')`; manager showtimes dùng `authenticate()+authorize('manager','admin')+scopeToCinema(resolver)`, kiểm cluster ở DB cho list và resource. Dùng [middleware TV1](api-contracts/tv1-auth-api.md), không tự tạo auth guard mới.
+- **UI và thứ tự:** movie/genre/search public có thể bắt đầu ngay bằng mock đã có. Showtime publish/sửa cần TV2 chốt format/giá/phòng, TV4 chốt guard hold/booking, TV1 chốt scope. Export route fragment và dùng API client/Query keys ở [08](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md). Review O-01..10, D-01..10, P-01..10 theo nhóm ở [TV1 readiness](architecture/tv1-readiness.md).
+- **Acceptance/test:** FK room–cinema, GiST overlap hoặc cơ chế thay thế được review, filter ngày Việt Nam, manager ngoài scope 404, status/public DTO, OpenAPI sinh từ Zod và mock success/error; không coi Draft đã Accepted.

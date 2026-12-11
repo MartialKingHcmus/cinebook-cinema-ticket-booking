@@ -27,6 +27,14 @@ Bộ tài liệu gồm yêu cầu gốc, phân công TV1–TV5, quy tắc chung,
 | `08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md` | UI context, design system, state/route/API client, accessibility và quy tắc giao diện cho thành viên/AI. |
 | `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md` | Các quyết định kỹ thuật TV1 đã chốt cho ID, API, scope, booking/payment, UI và CI; kèm đầu ra Giai đoạn 1 còn phải thực hiện. |
 | `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` | Đối chiếu yêu cầu/tiêu chí chấm với owner, minh chứng cần lưu và kiến thức mỗi TV phải giải thích khi bảo vệ. |
+| [`requirements/tv3-user-stories-use-cases.md`](requirements/tv3-user-stories-use-cases.md) | Bản Draft user stories/use cases TV3: actor, luồng chính/lỗi, tiêu chí nghiệm thu, điểm còn mở và review trước khi chốt contract. |
+| [`database/tv3-erd.md`](database/tv3-erd.md) | ERD Draft TV3: sơ đồ, cột, PK/FK, cardinality, constraint/index, overlap, thứ tự migration và điểm cần owner/consumer review. |
+| [`api-contracts/tv3-api-contract.md`](api-contracts/tv3-api-contract.md) | Gói API contract TV3 Draft: 21 operation, request/response, quyền, mã lỗi, OpenAPI 3.1 và JSON success/error để owner/consumer review. |
+| [`architecture/tv1-readiness.md`](architecture/tv1-readiness.md) | Bản tích hợp TV1: trạng thái thiết kế/foundation, sổ quyết định Draft, Definition of Ready, công việc P0–P2 và handoff từng thành viên. |
+| [`api-contracts/tv1-auth-api.md`](api-contracts/tv1-auth-api.md) | TV1 Auth/User/RBAC contract Proposed; có OpenAPI Draft và mock JSON, chưa có runtime. |
+| [`api-contracts/endpoint-registry.md`](api-contracts/endpoint-registry.md) | Registry và permission matrix từng endpoint TV1–TV5; owner/consumer cần review quyền và schema. |
+| [`database/system-erd-and-order.md`](database/system-erd-and-order.md) | ERD tổng ba DB, owner từng bảng, vòng FK, thứ tự migration/seed; các bảng TV2–TV5 vẫn thuộc owner tương ứng. |
+| [Quản trị database và AI](database/database-governance-and-security.md) | Ma trận 37 bảng, trách nhiệm DBA và designer, role PostgreSQL, migration, credential và kiểm thử quyền. |
 
 ## Cách sử dụng
 

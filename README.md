@@ -49,7 +49,7 @@ Windows PowerShell: `Copy-Item .env.example .env`. File `.env.example` chỉ ch�
 
 Kiểm tra: `http://localhost:5173`, tài liệu `http://localhost:5173/docs/index.html`, Swagger UI từng service tại `http://localhost:3001/docs`, `:3002/docs`, `:3003/docs`; OpenAPI JSON ở `/openapi.json`. `GET /health` báo process còn sống; `GET /ready` chỉ trả 200 khi DB truy cập được. Xem log: `docker compose logs -f core-service payment-service notification-service`. Dừng: `docker compose down` (giữ volume). Chỉ dùng `docker compose down -v` khi chủ động reset toàn bộ DB local.
 
-Compose tự chạy migration khi service khởi động. Hiện chỉ có thư mục migration/seed, chưa có bảng/seed nghiệp vụ. Sau khi owner thêm seed, chạy `docker compose exec core-service npm run seed:run -w @cinebook/core-service` và lệnh tương tự cho hai service còn lại. [Quy tắc database](docs/database/README.md) ghi chi tiết về migration, transaction và reset.
+Compose hiện tại tự chạy migration khi service khởi động và dành cho local cách ly. [Chính sách quyền database và AI](docs/database/database-governance-and-security.md) ghi thay đổi Foundation cần triển khai trước khi cấp quyền shared. Hiện chỉ có thư mục migration/seed, chưa có bảng/seed nghiệp vụ. Sau khi owner thêm seed, chạy `docker compose exec core-service npm run seed:run -w @cinebook/core-service` và lệnh tương tự cho hai service còn lại. [Quy tắc database](docs/database/README.md) ghi chi tiết về migration, transaction và reset.
 
 ## Chạy ứng dụng ngoài Compose
 
@@ -77,7 +77,7 @@ npm run docs:build
 npm run docs:check
 ```
 
-OpenAPI 3.1 sinh từ Zod trong từng service; schema nghiệp vụ phải do provider viết và consumer review. CI gồm unit/API test, coverage report, build, OpenAPI lint, npm audit và Compose smoke. Gate Core coverage tối thiểu 60% theo quyết định tạm thời trong docs/09; cần hỏi giảng viên cách diễn giải path `services/api` của đề. Kết quả E2E 5 luồng, component test theo đề và cloud deployment là công việc các giai đoạn sau; không được báo là đã hoàn thành từ skeleton này.
+OpenAPI 3.1 sinh từ Zod trong từng service; schema nghiệp vụ phải do provider viết và consumer review. CI gồm unit/API test, coverage report, build, OpenAPI lint, npm audit và Compose smoke. Job `CI / checks` trên GitHub kiểm 8 service bằng dữ liệu giả, gồm sentinel build context, SQL kiểm kết nối 3 DB, health/readiness, Web và Mailpit. Gate Core coverage tối thiểu 60% theo quyết định tạm thời trong docs/09; cần hỏi giảng viên cách diễn giải path `services/api` của đề. Kết quả E2E 5 luồng, component test theo đề và cloud deployment là công việc các giai đoạn sau; không được báo là đã hoàn thành từ skeleton này.
 
 ## Cách làm việc
 
