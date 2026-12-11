@@ -161,50 +161,50 @@ erDiagram
     }
     users ||--o{ user_roles : user_id
     roles ||--o{ user_roles : role_id
-    users ||--o{ user_cluster_assignments : user_id
-    cinema_clusters ||--o{ user_cluster_assignments : cluster_id
-    users ||--o{ refresh_token_families : user_id
-    refresh_token_families ||--o{ refresh_tokens : family_id
-    refresh_tokens o|--o{ refresh_tokens : replaced_by_id
-    users ||--o{ email_verification_tokens : user_id
-    users ||--o{ password_reset_tokens : user_id
-    cinema_clusters ||--o{ cinemas : cluster_id
-    cinemas ||--o{ rooms : cinema_id
-    rooms ||--o{ seats : room_id
-    seat_types ||--o{ seats : seat_type_id
-    seat_types ||--o{ pricing_rules : seat_type_id
-    combos ||--o{ combo_items : combo_id
+    users ||..o{ user_cluster_assignments : user_id
+    cinema_clusters ||..o{ user_cluster_assignments : cluster_id
+    users ||..o{ refresh_token_families : user_id
+    refresh_token_families ||..o{ refresh_tokens : family_id
+    refresh_tokens o|..o{ refresh_tokens : replaced_by_id
+    users ||..o{ email_verification_tokens : user_id
+    users ||..o{ password_reset_tokens : user_id
+    cinema_clusters ||..o{ cinemas : cluster_id
+    cinemas ||..o{ rooms : cinema_id
+    rooms ||..o{ seats : room_id
+    seat_types ||..o{ seats : seat_type_id
+    seat_types ||..o{ pricing_rules : seat_type_id
+    combos ||..o{ combo_items : combo_id
     movies ||--o{ movie_genres : movie_id
     genres ||--o{ movie_genres : genre_id
-    movies ||--o{ showtimes : movie_id
-    cinemas ||--o{ showtimes : cinema_id
-    rooms ||--o{ showtimes : room_and_cinema
-    users ||--o{ showtimes : created_by
-    showtimes ||--o{ showtime_seats : showtime_id
-    seats ||--o{ showtime_seats : seat_id
-    showtimes ||--o{ seat_holds : showtime_id
-    users o|--o{ seat_holds : user_id
-    seat_holds ||--o{ seat_hold_items : hold_and_showtime
-    showtime_seats ||--o{ seat_hold_items : showtime_and_seat
-    seat_holds o|--o{ showtime_seats : current_hold_and_showtime
-    bookings o|--o{ showtime_seats : current_booking_and_showtime
-    seat_holds ||--o| bookings : hold_and_showtime
-    showtimes ||--o{ bookings : showtime_id
-    users o|--o{ bookings : user_id
-    bookings ||--o{ booking_seats : booking_and_showtime
-    showtime_seats ||--o{ booking_seats : showtime_and_seat
-    bookings ||--o{ booking_combos : booking_id
-    combos ||--o{ booking_combos : combo_id
-    bookings ||--o{ tickets : booking_and_showtime
-    booking_seats ||--o| tickets : booking_seat_and_booking
-    showtimes ||--o{ tickets : showtime_id
-    users o|--o{ tickets : checked_in_by
-    bookings o|--o{ booking_events : booking_id
-    tickets o|--o{ booking_events : ticket_id
-    bookings o|--o{ payment_webhook_events : booking_id
+    movies ||..o{ showtimes : movie_id
+    cinemas ||..o{ showtimes : cinema_id
+    rooms ||..o{ showtimes : room_and_cinema
+    users ||..o{ showtimes : created_by
+    showtimes ||..o{ showtime_seats : showtime_id
+    seats ||..o{ showtime_seats : seat_id
+    showtimes ||..o{ seat_holds : showtime_id
+    users o|..o{ seat_holds : user_id
+    seat_holds ||..o{ seat_hold_items : hold_and_showtime
+    showtime_seats ||..o{ seat_hold_items : showtime_and_seat
+    seat_holds o|..o{ showtime_seats : current_hold_and_showtime
+    bookings o|..o{ showtime_seats : current_booking_and_showtime
+    seat_holds ||..o| bookings : hold_and_showtime
+    showtimes ||..o{ bookings : showtime_id
+    users o|..o{ bookings : user_id
+    bookings ||..o{ booking_seats : booking_and_showtime
+    showtime_seats ||..o{ booking_seats : showtime_and_seat
+    bookings ||..o{ booking_combos : booking_id
+    combos ||..o{ booking_combos : combo_id
+    bookings ||..o{ tickets : booking_and_showtime
+    booking_seats ||..o| tickets : booking_seat_and_booking
+    showtimes ||..o{ tickets : showtime_id
+    users o|..o{ tickets : checked_in_by
+    bookings o|..o{ booking_events : booking_id
+    tickets o|..o{ booking_events : ticket_id
+    bookings o|..o{ payment_webhook_events : booking_id
 ```
 
-Các cạnh trong Core là FK thật. Các nhãn chứa `and` biểu thị FK ghép. Mỗi hold có tối đa một booking, mỗi booking seat có tối đa một ticket. Ticket giữ dấu check-in tùy chọn ngay trên hàng vé. Các trường `pricing_rules.scope_id`, `booking_seats.pricing_rule_id`, `bookings.payment_id`, `bookings.refund_id`, `bookings.notification_id` và `idempotency_keys.resource_id` là reference do service kiểm tra. Mỗi guest hold/booking có thể không có user; ownership dùng credential/guest token của contract TV4. Admin và Manager resolve scope qua booking → showtime → cinema → cluster; quyền sửa/hủy dùng cùng state machine như contract Booking.
+Các cạnh trong Core là FK thật. Nét liền biểu thị FK nằm trong PK bảng con, nét đứt biểu thị FK ngoài PK. Các nhãn chứa `and` biểu thị FK ghép. Mỗi hold có tối đa một booking, mỗi booking seat có tối đa một ticket. Ticket giữ dấu check-in tùy chọn ngay trên hàng vé. Các trường `pricing_rules.scope_id`, `booking_seats.pricing_rule_id`, `bookings.payment_id`, `bookings.refund_id`, `bookings.notification_id` và `idempotency_keys.resource_id` là reference do service kiểm tra. Mỗi guest hold/booking có thể không có user; ownership dùng credential/guest token của contract TV4. Admin và Manager resolve scope qua booking → showtime → cinema → cluster; quyền sửa/hủy dùng cùng state machine như contract Booking.
 
 ### Payment DB
 
@@ -226,9 +226,9 @@ erDiagram
         uuid id PK
         uuid payment_id FK
     }
-    payment_transactions ||--o{ payment_events : transaction_id
-    payment_transactions ||--o{ payment_refunds : payment_id
-    payment_events ||--o{ webhook_deliveries : event_id
+    payment_transactions ||..o{ payment_events : transaction_id
+    payment_transactions ||..o{ payment_refunds : payment_id
+    payment_events ||..o{ webhook_deliveries : event_id
 ```
 
 ### Notification DB
@@ -246,8 +246,8 @@ erDiagram
         uuid id PK
         uuid notification_id FK
     }
-    notification_templates ||--o{ notification_messages : template_id
-    notification_messages ||--o{ notification_attempts : notification_id
+    notification_templates ||..o{ notification_messages : template_id
+    notification_messages ||..o{ notification_attempts : notification_id
 ```
 
 ### Liên kết logic qua API
