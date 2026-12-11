@@ -9,7 +9,7 @@
 
 ## Nguyên tắc dùng chung cho toàn bộ Use Case TV4
 
-- **Thứ tự khóa toàn cục (chống deadlock):** Mọi transaction DB đa bảng của TV4 phải khóa bản ghi theo đúng thứ tự: `bookings` → `seat_holds` → `showtime_seats` (`ORDER BY id ASC`) → `tickets`. (Riêng `POST /seat-holds` chỉ thao tác trên `seat_holds` của hold mới/thay thế và `showtime_seats`, không khóa ngược lên `bookings` cũ).
+- **Thứ tự khóa:** `rooms` → `showtimes` → `showtime_seats` (id ASC) → `seat_holds` → `bookings` → `tickets`. Chỉ lấy khóa cần thiết, đọc lại guard sau khóa. Không khóa booking rồi quay lại ghế. Nếu cần lấy lớp sớm hơn, rollback và retry hữu hạn.
 - **Đồng bộ thời gian:** Mọi phép so sánh hết hạn (`expires_at <= clock_timestamp()`) và cutoff hủy vé sau khi lấy row lock đều dùng **`clock_timestamp()`** của PostgreSQL (không dùng `NOW()` vì `NOW()` đóng băng tại lúc `BEGIN`).
 - **Quy ước lỗi sở hữu & phạm vi:** Sai chủ sở hữu / IDOR ở phía Customer hoặc Guest trả **`404 Not Found`**; Staff truy cập ngoài `cluster` được gán trả **`403 Forbidden`**.
 
@@ -24,7 +24,7 @@
 | `UC-TV4-03` | `03A`–`03C` | Tra cứu booking, xem vé QR, lịch sử & hủy vé         | Guest, Customer | TV1 (auth), TV5 (refund)                          |
 | `UC-TV4-04` | `04A`–`04B` | Danh sách khách theo suất & check-in vé QR           | Staff           | TV1 (cluster scope), TV3 (suất)                   |
 | `UC-TV4-05` | `—`         | Job nền (Sweeper dọn hạn, retry refund/email)        | Hệ thống (Core) | TV5 (Payment/Notify)                              |
-| `UC-TV4-06` | `—`         | Xem và quản lý đặt chỗ vận hành (M04 Proposed)       | Admin, Manager  | TV1 (role/scope), TV5 (refund)                    |
+| `UC-TV4-06` | `—`         | Xem và quản lý đặt chỗ vận hành (M04 đã chốt hướng)  | Admin, Manager  | TV1 (role/scope), TV5 (refund)                    |
 
 ---
 
@@ -55,7 +55,7 @@
 - **Luồng chính:**
   1. Client gửi `seatIds`, `idempotencyKey` (và tùy chọn `replaceHoldId`, `replaceHoldToken` nếu Guest đổi ghế) tới `POST /api/v1/showtimes/:showtimeId/seat-holds`.
   2. Server kiểm tra `idempotencyKey` theo phạm vi `(actor, operation)`: nếu trùng key + trùng payload thì trả lại thông tin hold cũ **kèm `status` hiện tại** (`ACTIVE`/`RELEASED`/`EXPIRED`, không gia hạn TTL 7 phút; với Guest tính lại `holdToken` HMAC tất định để replay an toàn); nếu trùng key + khác payload thì trả `409 Conflict`.
-  3. Server mở transaction, xác minh & khóa hold cũ cần thay thế (nếu có), sắp `seatIds` tăng dần để `INSERT ... ON CONFLICT (showtime_id, seat_id) DO NOTHING` (nếu ghế của suất chưa được khởi tạo trước đó), rồi `SELECT ... FOR UPDATE ORDER BY id ASC` trên `showtime_seats`.
+  3. Server khóa suất để kiểm lại khả năng bán. Xác định hợp ghế cũ/mới, khởi tạo ghế theo thứ tự seat ID nếu cần, khóa các hàng `showtime_seats` theo id tăng dần rồi khóa hold cũ. Đọc lại tình trạng hold/ghế sau khóa. Nếu tập ghế thay đổi thì rollback và retry hữu hạn.
   4. Server kiểm tra toàn bộ `seatIds` thuộc đúng `room_id` của suất chiếu, đang active (`BLOCKED`/inactive bị từ chối), và nếu có ghế đôi thì **toàn bộ các ghế thuộc cùng `seat_group_id` đều phải có mặt và đều khả dụng** (nếu 1 ghế trong cặp bị `BLOCKED`/inactive thì chặn cả cặp).
   5. Server kiểm tra từng ghế trên `showtime_seats` (sau khi đã lock, đối chiếu bằng `clock_timestamp()`): ghế phải ở trạng thái `AVAILABLE` hoặc đang `HELD` với `hold_expires_at <= clock_timestamp()`. Khi reclaim ghế quá hạn, chỉ **ghi đè trực tiếp `current_hold_id = newHoldId` và `hold_expires_at = newExpiresAt` trên `showtime_seats`**, **không khóa/cập nhật ngược lên `bookings` cũ** để tránh deadlock (`bookings` và `seat_holds` cũ tự chuyển `EXPIRED` qua sweeper hoặc khi tra cứu/webhook chạm tới).
   6. Server tạo bản ghi `seat_holds` mới (`ACTIVE`, **TTL 7 phút** theo `clock_timestamp()`), cập nhật `showtime_seats` sang `HELD`, commit và trả `holdId`, `expiresAt`.
@@ -74,7 +74,7 @@
 - **Luồng chính:**
   1. Khi người dùng bấm quay lại đổi suất/đổi ghế hoặc hủy thao tác chọn ghế, client gọi `DELETE /api/v1/seat-holds/:holdId` (Guest gửi kèm header `X-Hold-Token`).
   2. Server xác thực quyền sở hữu (`userId` trong JWT đối với Customer, hoặc đối chiếu `X-Hold-Token` đối với Guest).
-  3. Trong transaction theo thứ tự khóa `seat_holds` → `showtime_seats`, nếu hold đang `ACTIVE` server chuyển `seat_holds` sang `RELEASED` và giải phóng `showtime_seats` về `AVAILABLE` bằng điều kiện Compare-and-Swap (`WHERE status = 'HELD' AND current_hold_id = :holdId`, xóa `current_hold_id` & `hold_expires_at`); nếu hold đã `RELEASED` hoặc `EXPIRED` thì trả `204` idempotent (no-op).
+  3. Trong transaction theo thứ tự khóa `showtime_seats` (id ASC) → `seat_holds`, nếu hold đang `ACTIVE` server chuyển `seat_holds` sang `RELEASED` và giải phóng `showtime_seats` về `AVAILABLE` bằng điều kiện Compare-and-Swap (`WHERE status = 'HELD' AND current_hold_id = :holdId`, xóa `current_hold_id` & `hold_expires_at`); nếu hold đã `RELEASED` hoặc `EXPIRED` thì trả `204` idempotent (no-op).
 - **Luồng lỗi & ngoại lệ:**
   - Không phải chủ hold / sai `holdToken` / hold không tồn tại: `404 Not Found`.
   - Hold đã `CONVERTED` thành booking: từ chối `409 Conflict`.
@@ -99,8 +99,8 @@
      - _Cùng `Idempotency-Key` + cùng payload:_ trả về booking theo **trạng thái hiện tại** (có thể là `PENDING_PAYMENT`, `CONFIRMED` hoặc `EXPIRED`); nếu vẫn `PENDING_PAYMENT` và lần trước gọi TV5 bị timeout/5xx (chưa có `paymentId`) thì tiếp tục gọi lại TV5 bằng key tất định `payment:booking:<bookingId>`.
      - _Cùng `Idempotency-Key` + khác payload:_ từ chối `409 Conflict` (`IDEMPOTENCY_CONFLICT`).
      - _Khác `Idempotency-Key` nhưng `holdId` đã chuyển đổi:_ từ chối `409 Conflict` (bảo vệ bằng `UNIQUE(bookings.hold_id)`).
-  3. Server xác minh quyền sở hữu `holdId`, kiểm tra lại trạng thái `on_sale` của suất chiếu (TV3), lấy thời điểm tính giá từ server, truy vấn rule hiệu lực và combo hiện hành từ TV2 (**không tin giá client gửi**), tính `subtotalVnd`, `totalVnd` (integer VND). Nếu `totalVnd !== acceptedTotalVnd`, trả `409 PRICE_CHANGED` kèm tổng mới; khách phải xác nhận lại trước khi tạo booking/payment, không gia hạn hold. Nếu khớp, tiếp tục và lưu snapshot giá; đổi rule sau đó không làm đổi booking đã tạo.
-  4. Server mở transaction theo thứ tự khóa `seat_holds` → insert `bookings`: chuyển `seat_holds.status` từ `ACTIVE → CONVERTED`, tạo `bookings` (`PENDING_PAYMENT`, đặt `bookings.expires_at = seat_holds.expires_at`, lưu **snapshot `showtime_start_at`, `showtime_end_at`** từ TV3), lưu snapshot `booking_seats` và `booking_combos`, ghi `booking_events` rồi **commit DB trước khi gọi mạng**. (Nếu khách bỏ ngang không thanh toán ở trang Payment, giữ ghế tối đa hết TTL 7 phút rồi tự `EXPIRED`).
+  3. Trong transaction, khóa suất, ghế thuộc hold theo ID tăng dần, rồi hold. Kiểm lại scope, on_sale, giờ bắt đầu, trạng thái/TTL và quyền giữ từng ghế. Chọn rule/giá combo theo giờ server. Tổng 0 trả 422 CHECKOUT_TOTAL_ZERO, giữ hạn hold cũ. Tổng dương lệch giá trả 409 PRICE_CHANGED kèm breakdown và ruleId. Cả hai trường hợp không tạo booking/payment.
+  4. Trong transaction trên, sau các guard mới insert `bookings`: chuyển `seat_holds.status` từ `ACTIVE → CONVERTED`, tạo `bookings` (`PENDING_PAYMENT`, đặt `bookings.expires_at = seat_holds.expires_at`, lưu **snapshot `showtime_start_at`, `showtime_end_at`** từ TV3), lưu snapshot `booking_seats` và `booking_combos`, ghi `booking_events` rồi **commit DB trước khi gọi mạng**. (Nếu khách bỏ ngang không thanh toán ở trang Payment, giữ ghế tối đa hết TTL 7 phút rồi tự `EXPIRED`).
   5. Core gọi Payment Service (TV5) qua API nội bộ (API key + `Idempotency-Key: payment:booking:<bookingId>`) để tạo giao dịch `PENDING` với `bookingReference` và `amountVnd`, sau đó chạy `UPDATE bookings SET payment_id = COALESCE(payment_id, :pid), payment_url = COALESCE(payment_url, :purl) WHERE id = :id` và đối chiếu lại `payment_id === :pid` (nếu lệch do webhook bất thường thì ghi audit cảnh báo), rồi trả về cho client.
 - **Luồng lỗi & ngoại lệ:**
   - Sai `holdToken` / hold không phải của actor / không tồn tại: `404 Not Found`.
@@ -110,15 +110,15 @@
 - **Hậu điều kiện:** `seat_holds` chuyển `CONVERTED`, có đúng 1 `bookings` ở `PENDING_PAYMENT` lưu snapshot giá từ server và phiên thanh toán tương ứng bên TV5 (khi gọi TV5 thành công).
 - **Tiêu chí nghiệm thu:** Giá lưu DB khớp giá server từ TV2 dù client sửa payload; gửi 2 request với cùng `holdId` nhưng khác `idempotencyKey` chỉ tạo đúng 1 booking.
 
-**M03 · Proposed:** Giá thành phần 0 VND hợp lệ. Khi tổng server bằng 0, Core trả `422 CHECKOUT_TOTAL_ZERO` và giữ hạn hold cũ. Tổng dương khớp giá mới được snapshot/tạo payment. Input tổng sai kiểu/phạm vi trả `422 VALIDATION_ERROR`. Tổng server ngoài phạm vi hợp lệ trả 500 và không ghi booking. Xem [fixture M03](../api-contracts/examples/merge-readiness-examples.json).
+**M03 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** Giá thành phần 0 VND hợp lệ. Khi tổng server bằng 0, Core trả `422 CHECKOUT_TOTAL_ZERO` và giữ hạn hold cũ. Tổng dương khớp giá mới được snapshot/tạo payment. Input tổng sai kiểu/phạm vi trả `422 VALIDATION_ERROR`. Tổng server ngoài phạm vi hợp lệ trả 500 và không ghi booking. Xem [fixture M03](../api-contracts/examples/merge-readiness-examples.json).
 
 ### `UC-TV4-02B` – Xử lý Payment Webhook
 
 - **Actor:** Payment Service (TV5) gọi server-to-server (`POST /internal/payment-events`).
 - **Luồng chính:**
   1. Core xác minh chữ ký **HMAC trên raw body** (`X-Webhook-Event-Id === body.eventId`) và timestamp (lệch ≤ 5 phút; TV5 phải ký lại timestamp mới cho mỗi lần retry).
-  2. Core mở transaction theo thứ tự `bookings` → `seat_holds` → `showtime_seats` (`ORDER BY id ASC`) → `tickets`:
-     - Tìm và khóa `bookings` theo `bookingReference` trước.
+  2. Core mở transaction theo thứ tự `showtime_seats` (id ASC) → `seat_holds` → `bookings` → `tickets`:
+     - Đọc `bookingReference` để tìm ID ghế/hold/booking. Lấy khóa theo thứ tự trên rồi đọc lại booking/hold và guard.
      - Chèn `eventId` vào `payment_webhook_events` (`INSERT ... ON CONFLICT (event_id) DO NOTHING`) **ngay trong cùng transaction DB** (nếu chèn 0 dòng tức là trùng `eventId` → trả `200 OK` idempotent; nếu lỗi DB tạm thời trước khi commit, rollback và trả `5xx` để TV5 retry).
      - Kiểm tra `booking` tồn tại, đối soát `webhook.paymentId` (nếu `bookings.payment_id` đã có phải khớp; nếu rỗng thì gán bổ sung) và `amountVnd === bookings.totalVnd`.
   3. **Nếu payment `SUCCEEDED`, booking đang `PENDING_PAYMENT`, `expires_at > clock_timestamp()` và toàn bộ `showtime_seats` của đơn vẫn đang `status = 'HELD' AND current_hold_id = bookings.hold_id`:** chuyển booking sang `CONFIRMED` (`notification_status = NONE`, đặt `notification_next_retry_at = clock_timestamp() + INTERVAL '60 seconds'` để chống crash trước khi gửi email), ghế `showtime_seats` sang `BOOKED` (gán `current_booking_id = booking.id`, **xóa cả `current_hold_id = NULL` và `hold_expires_at = NULL`**), ghi `booking_events`, phát hành vé (`UC-TV4-02C`) và commit DB.
@@ -185,7 +185,7 @@
      - _Retry đối soát giao dịch timeout (Nhánh 2):_ `refund_status === 'PENDING'` **và** đã quá ngưỡng chờ ngắn 15–30 giây kể từ `refund_requested_at` (không áp lại cutoff 2h vì lệnh hủy đã hợp lệ từ trước). **Giữ nguyên `refund_attempt` và `refund_requested_at`**, chỉ dời `refund_next_retry_at = clock_timestamp() + INTERVAL '20 seconds'`.
   3. Core cập nhật nguyên tử `refund_status = PENDING` rồi **commit ngay** (khóa luồng hủy song song và chặn Staff check-in trong lúc chờ hoàn tiền).
   4. Core gọi Payment Service (TV5) thực hiện hoàn tiền toàn phần với `idempotencyKey` tất định `refund:booking:{bookingId}:attempt-{n}`.
-  5. Khi Payment xác nhận `REFUNDED`, Core mở transaction theo thứ tự khóa `bookings` → `showtime_seats` → `tickets`: chuyển `bookings.status = CANCELLED`, `refund_status = SUCCEEDED`, `refund_next_retry_at = NULL`, giải phóng `showtime_seats` về `AVAILABLE` bằng CAS (`WHERE status = 'BOOKED' AND current_booking_id = booking.id`, xóa `current_booking_id = NULL`), chuyển toàn bộ ticket sang `CANCELLED`, ghi `booking_events` và commit.
+  5. Khi Payment xác nhận `REFUNDED`, Core mở transaction theo thứ tự khóa `showtime_seats` (id ASC) → `bookings` → `tickets`: chuyển `bookings.status = CANCELLED`, `refund_status = SUCCEEDED`, `refund_next_retry_at = NULL`, giải phóng `showtime_seats` về `AVAILABLE` bằng CAS (`WHERE status = 'BOOKED' AND current_booking_id = booking.id`, xóa `current_booking_id = NULL`), chuyển toàn bộ ticket sang `CANCELLED`, ghi `booking_events` và commit.
 - **Luồng lỗi & ngoại lệ:**
   - **Guest sai `bookingCode`/`email` hoặc Customer hủy đơn người khác (IDOR):** `404 Not Found`.
   - **Quá cutoff 2 giờ, đơn đã hủy/hết hạn, hoặc đã có vé check-in:** từ chối **`409 Conflict`**.
@@ -236,11 +236,11 @@
 ## `UC-TV4-05` – Job nền (Sweeper dọn hạn, Retry Refund & Email)
 
 - **Actor:** Hệ thống Core Service (`setInterval` sweeper siêu nhẹ trong `core-service`).
-- **Quy tắc chung:** Mọi job quét lô nhỏ (`LIMIT 20–50`) dùng `FOR UPDATE SKIP LOCKED` để an toàn khi chạy nhiều instance và tuân thủ thứ tự khóa toàn cục.
+- **Quy tắc chung:** Quét ID ứng viên theo lô nhỏ. Với job chạm ghế, chỉ dùng `SKIP LOCKED` ở đúng lớp và bỏ cả mục nếu không lấy đủ khóa. Pha claim retry chỉ chạm booking có thể commit riêng trước HTTP.
 - **Các tác vụ định kỳ:**
   1. **Dọn hold & booking quá hạn:**
-     - Quét `bookings` có `status = 'PENDING_PAYMENT' AND expires_at <= clock_timestamp()` (khóa `bookings` → `seat_holds` → `showtime_seats`): chuyển `bookings` và `seat_holds` sang `EXPIRED`, nhả ghế bằng CAS `status = 'HELD' AND current_hold_id = :holdId` (xóa `current_hold_id = NULL`, `hold_expires_at = NULL`).
-     - Quét `seat_holds` có `status = 'ACTIVE' AND expires_at <= clock_timestamp()`: chuyển sang `EXPIRED` và nhả ghế tương ứng bằng CAS.
+     - Quét `bookings` có `status = 'PENDING_PAYMENT' AND expires_at <= clock_timestamp()` (khóa `showtime_seats` (id ASC) → `seat_holds` → `bookings`): chuyển `bookings` và `seat_holds` sang `EXPIRED`, nhả ghế bằng CAS `status = 'HELD' AND current_hold_id = :holdId` (xóa `current_hold_id = NULL`, `hold_expires_at = NULL`).
+     - Quét `seat_holds` có `status = 'ACTIVE' AND expires_at <= clock_timestamp()`: khóa ghế rồi hold, chuyển sang `EXPIRED` và nhả ghế tương ứng bằng CAS.
   2. **Sweeper Refund (`WHERE refund_next_retry_at IS NOT NULL AND refund_next_retry_at <= clock_timestamp()`):**
      - Với `refund_status = 'PENDING'`: gọi lại TV5 với đúng `refund:booking:{bookingId}:attempt-{n}`. Nếu `REFUNDED` → hoàn tất `CANCELLED` (nếu đơn đang `CONFIRMED`) hoặc giữ `EXPIRED`/`PAYMENT_FAILED`, đặt `refund_status = 'SUCCEEDED'`, `refund_next_retry_at = NULL`. Nếu vẫn timeout quá SLA (> 5 phút từ `refund_requested_at`) → chuyển `MANUAL_REVIEW` và đặt `refund_next_retry_at = NULL`.
      - Với `refund_status = 'FAILED'` của đơn `EXPIRED`/`PAYMENT_FAILED` (tuyệt đối **không** quét đơn `CONFIRMED + FAILED`): tăng `refund_attempt + 1`, reset `refund_requested_at = clock_timestamp()` và gọi lại TV5; quá `maxRetries` chuyển `MANUAL_REVIEW` (`refund_next_retry_at = NULL`).
@@ -254,7 +254,7 @@
 
 ## `UC-TV4-06` – Xem và quản lý đặt chỗ vận hành
 
-**M04 · Proposed.** TV4 triển khai theo [API vận hành](../api-contracts/tv4-booking-api.md). TV1 review role và phạm vi, TV5 review refund.
+**M04 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** TV4 triển khai theo [API vận hành](../api-contracts/tv4-booking-api.md). TV1 review role và phạm vi, TV5 review refund.
 
 1. Manager mở danh sách, lọc theo rạp/suất/trạng thái và mở chi tiết trong cụm được gán. Admin xem được toàn hệ thống. Core lọc scope trước count và chỉ trả DTO vận hành.
 2. Admin chọn lý do hủy cho đơn đã xác nhận, chưa check-in và còn trong cutoff 2 giờ. Core gọi lại cùng nghiệp vụ hủy/refund, ghi audit actor/lý do. Refund chờ hoặc lỗi thì vẫn giữ đơn, vé và ghế. Refund thành công mới hủy.

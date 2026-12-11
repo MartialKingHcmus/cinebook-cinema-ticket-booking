@@ -243,7 +243,7 @@ sequenceDiagram
   participant DB as core_db
   participant P as Payment/TV5
   U->>C: POST seat-holds (Idempotency-Key)
-  C->>DB: TX lock seat rows, hold 7m
+  C->>DB: TX lock showtime, seats by ID, then replaced hold if any; hold 7m
   DB-->>C: commit
   C-->>U: holdId/expiresAt
   U->>C: POST bookings (acceptedTotalVnd)
@@ -269,7 +269,7 @@ sequenceDiagram
   participant N as Notification/TV5
   P->>C: HMAC raw body + timestamp + eventId
   C->>C: verify HMAC/clock/id
-  C->>DB: TX lock booking/hold/seats; unique eventId
+  C->>DB: TX lock seats by ID, hold, booking, tickets if needed; unique eventId
   alt hold còn hạn, amount/ID khớp
     C->>DB: CONFIRMED + BOOKED + vé QR một lần
   else hold hết hoặc ghế bị chiếm

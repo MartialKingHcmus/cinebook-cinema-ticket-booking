@@ -189,9 +189,9 @@ Unique tên chuẩn hóa là **unique expression index**, không phải UNIQUE n
 | `format`            | `text`        | NN; không default               | CHECK trong `2D`, `3D`, `IMAX` là cách biểu diễn đề xuất; điều kiện tương thích phòng/DTO cần TV2/TV4 review.          |
 | `start_at`          | `timestamptz` | NN                              | Thời điểm bắt đầu; hữu hạn; server kiểm thời gian được phép lập/bán theo policy.                                       |
 | `end_at`            | `timestamptz` | NN                              | **Đề xuất D-04:** giờ phim kết thúc, server tính từ start + duration tại thời điểm lập/cập nhật hợp lệ; lớn hơn start. |
-| `buffer_minutes`    | `integer`     | NN; chưa tự đặt default         | **Cột bổ sung đề xuất D-04:** snapshot buffer của suất, CHECK ≥0. Bằng 0 chỉ khi nhóm đã duyệt không buffer.           |
+| `buffer_minutes`    | `integer`     | NN; do service gán              | D-04: snapshot 15 phút cho MVP, CHECK (= 15).                                                                          |
 | `occupied_until_at` | `timestamptz` | NN; server tính                 | **Cột bổ sung đề xuất D-04:** cuối khoảng chiếm phòng sau buffer; ≥end_at; nhất quán với buffer bằng CHECK mục 6.      |
-| `status`            | `text`        | NN; không default trước D-03    | Có `on_sale`, `started`, `completed`; trạng thái ban đầu, draft/cancelled nếu cần và CHECK đầy đủ sau review.          |
+| `status`            | `text`        | NN; service tạo draft           | CHECK IN (draft, on_sale, started, completed). Không có state cancelled trong MVP.                                     |
 | `created_by`        | `uuid`        | NN theo D-05                    | FK → `users.id`; lấy từ user được server xác thực, không cho client tự nhận người tạo.                                 |
 | `created_at`        | `timestamptz` | NN; `CURRENT_TIMESTAMP`         | Thời điểm tạo record.                                                                                                  |
 | `updated_at`        | `timestamptz` | NN; `CURRENT_TIMESTAMP` khi tạo | Service cập nhật khi sửa.                                                                                              |
@@ -237,7 +237,7 @@ FOREIGN KEY (room_id, cinema_id)
 
 FK ghép phải trỏ tới bộ cột có PK/UNIQUE phù hợp; không dùng CHECK đọc rooms để thay FK. Đây là cơ chế từ [PostgreSQL 17 – Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html), còn lựa chọn giữ cinema_id/FK ghép là đề xuất thiết kế TV3.
 
-TV3 không tự thêm UNIQUE vào bảng rooms. Nếu TV2 không duyệt D-06, phải chọn phương án chuẩn hóa bỏ cinema_id ở showtimes, derive qua room và cập nhật đồng bộ ERD/contract/query trước migration. Không âm thầm bỏ FK ghép mà vẫn tuyên bố DB bảo đảm room–cinema.
+TV3 không tự thêm UNIQUE vào bảng rooms. TV1 chọn giữ `cinema_id` và FK ghép D-06. TV2 và TV3 cần xác nhận DDL/thứ tự trước migration. Không âm thầm bỏ FK ghép mà vẫn tuyên bố DB bảo đảm room–cinema.
 
 ## 6. Ràng buộc thời gian, overlap và race condition
 
@@ -246,14 +246,14 @@ TV3 không tự thêm UNIQUE vào bảng rooms. Nếu TV2 không duyệt D-06, p
 - `end_at` được chốt thành giá trị của suất khi lập/cập nhật hợp lệ; không derive động mỗi lần đọc từ duration hiện tại trong movies.
 - `end_at - start_at` chính là thời lượng snapshot bằng khoảng thời gian; bản này chưa thêm cột snapshot duration thứ hai gây dư thừa.
 - `buffer_minutes` là snapshot khoảng dọn phòng của suất; `occupied_until_at` được service tính và lưu cùng transaction.
-- Đề xuất khoảng chiếm phòng nửa mở `[start_at, occupied_until_at)`. Suất bắt đầu đúng occupied_until của suất trước không overlap; số buffer vẫn cần nhóm duyệt, không tự gán bằng 0.
+- Đề xuất khoảng chiếm phòng nửa mở `[start_at, occupied_until_at)`. Suất bắt đầu đúng occupied_until của suất trước không overlap; buffer cố định 15 phút theo baseline TV1.
 - Sửa duration phim không tự kéo dài/thu ngắn suất cũ. Tác động lên suất tương lai/suất đã bán phải theo D-08 và O-09 của use cases; nếu cập nhật giờ suất thì kiểm tra overlap lại.
 
 | Constraint đề xuất                | Điều kiện                                                                 |
 | --------------------------------- | ------------------------------------------------------------------------- |
 | `ck_showtimes_time_finite`        | `isfinite(start_at) AND isfinite(end_at) AND isfinite(occupied_until_at)` |
 | `ck_showtimes_end_after_start`    | `end_at > start_at`                                                       |
-| `ck_showtimes_buffer_nonnegative` | `buffer_minutes >= 0`                                                     |
+| `ck_showtimes_buffer_mvp`         | `buffer_minutes = 15`                                                     |
 | `ck_showtimes_occupied_after_end` | `occupied_until_at >= end_at`                                             |
 | `ck_showtimes_buffer_consistent`  | `occupied_until_at - end_at = buffer_minutes * INTERVAL '1 minute'`       |
 
@@ -335,7 +335,7 @@ Search/autocomplete vẫn là truy vấn có binding, sort allowlist và paginat
 | Bất biến                                        | DB bảo vệ                                  | Service/contract phải làm thêm                                                                                             |
 | ----------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | Phim/genre/room/cinema/user tồn tại             | PK/FK, NN                                  | Kiểm quyền đọc/ghi, trạng thái active/hidden và thông báo an toàn.                                                         |
-| Room thuộc đúng cinema                          | FK ghép nếu D-06 được duyệt                | TV2 xác minh room có thể dùng/format tương thích; scope cinema → cluster → assignment TV1.                                 |
+| Room thuộc đúng cinema                          | FK ghép D-06, TV2/TV3 review DDL           | TV2 xác minh room có thể dùng/format tương thích; scope cinema → cluster → assignment TV1.                                 |
 | Manager chỉ quản lý cluster được gán            | FK chỉ bảo vệ tham chiếu, không biết actor | Auth/role/scope cả nguồn/đích khi đổi phòng, không dựa vào created_by/client cinemaId.                                     |
 | Duration dương, end sau start, buffer nhất quán | CHECK + NN                                 | Tính theo duration/policy server, tránh sửa lịch đã bán trái D-08.                                                         |
 | Không overlap cùng phòng                        | Exclusion nếu D-09 duyệt                   | Transaction, guard thay đổi, thông báo 409 và test concurrency. Nếu dùng fallback thì protocol khóa là điều kiện bắt buộc. |
@@ -351,7 +351,7 @@ Không tạo file migration trong task này. Tên cụ thể dùng timestamp/con
 
 | Bước | Owner               | Đầu ra / phụ thuộc                                                                                                                                   |
 | ---- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | TV2                 | cinema_clusters → cinemas → rooms; D-06 UNIQUE rooms(id, cinema_id) nếu duyệt.                                                                       |
+| 1    | TV2                 | cinema_clusters → cinemas → rooms; D-06 UNIQUE rooms(id, cinema_id) trước FK TV3.                                                                    |
 | 2    | TV1                 | users; user_cluster_assignments sau cinema_clusters. FK created_by chỉ phụ thuộc users, scope còn phụ thuộc assignment.                              |
 | 3    | TV3                 | movies, genres và constraint/index nội bộ; có thể làm độc lập bước 1/2 sau review phần này.                                                          |
 | 4    | TV3                 | movie_genres sau movies/genres, chỉ nếu D-01 được duyệt.                                                                                             |
@@ -369,9 +369,9 @@ Không tạo file migration trong task này. Tên cụ thể dùng timestamp/con
 | D-01 | Dùng movie_genres N–N, PK ghép; chưa ép phim tối thiểu một genre ở DB.                                                                    | O-01; TV3/TV1 xác nhận cardinality và required khi public.                         |
 | D-02 | Cột/type/nullability/default; slug unique toàn bảng, name genre unique chuẩn hóa; cast_names text[]; text + CHECK enum sau khi chốt.      | O-01/O-04/O-06; TV3 chuẩn bị, TV1 convention; TV4/TV5 review consumer nếu đổi DTO. |
 | D-03 | State ban đầu và full enum phim/suất, tập suất chiếm phòng; mở bán lặp, draft/cancelled nếu có. Không default draft hay on_sale tự động.  | O-02/O-07; TV3/TV4, TV1 review.                                                    |
-| D-04 | end_at = kết thúc phim; end_at lưu cố định cho suất; buffer_minutes snapshot + occupied_until_at; range nửa mở. Buffer chưa chọn con số.  | O-03/O-05/O-09; TV3/TV2/TV4.                                                       |
+| D-04 | end_at = kết thúc phim; end_at lưu cố định cho suất; buffer_minutes snapshot + occupied_until_at; range nửa mở. TV1 chốt 15 phút.         | O-03/O-05/O-09; TV3/TV2/TV4.                                                       |
 | D-05 | created_by NN, FK users RESTRICT; seed cần admin tồn tại; cơ chế giữ lịch sử user và cập nhật updated_at do service.                      | TV1/TV3 review; không tự thêm user hệ thống hoặc cho NULL.                         |
-| D-06 | Giữ cinema_id + FK ghép để DB bảo vệ room/cinema; TV2 thêm UNIQUE đích qua migration của TV2 nếu duyệt.                                   | O-01/O-08; TV2/TV3/TV1; consumer TV4 xác nhận ID/quan hệ.                          |
+| D-06 | Giữ cinema_id + FK ghép để DB bảo vệ room/cinema; TV2 thêm UNIQUE đích qua migration của TV2.                                             | O-01/O-08; TV2/TV3/TV1; consumer TV4 xác nhận ID/quan hệ.                          |
 | D-07 | RESTRICT mọi FK đề xuất; không cascade hoặc thêm soft-delete ngầm; policy xóa/archive, tái sử dụng slug/genre cần chốt.                   | O-04; TV3/TV4; TV1/TV2 khi liên quan.                                              |
 | D-08 | Sửa phim/duration/room/time/status có booking; protocol đồng thời với hold/booking và bảo vệ lịch sử.                                     | O-09; TV3/TV4, TV2/TV5 nếu ảnh hưởng.                                              |
 | D-09 | Ưu tiên EXCLUDE GiST + btree_gist trên mọi row lịch MVP; fallback row phòng lock chỉ sau review. Predicate thay đổi nếu state policy đổi. | O-02/O-03; TV1 môi trường, TV2 room lock, TV3/TV4 integration.                     |
@@ -385,21 +385,21 @@ Hủy suất có booking vẫn là mở rộng UC-TV3-14/O-10, không thêm bả
 
 Các dòng là kế hoạch, chưa phải test đã pass.
 
-| ID      | Kiểm chứng                                                                                             | Cơ chế cần chứng minh                                                   |
-| ------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| ERD-T01 | UUID trùng, PK/field NN rỗng, title/name trắng, duration ≤0.                                           | PK/NN/CHECK; schema service kiểm field theo contract.                   |
-| ERD-T02 | Slug trùng; genre trùng theo chuẩn hóa đã duyệt; phim cùng tên nhưng khác ID.                          | Unique đúng phạm vi, không UNIQUE title.                                |
-| ERD-T03 | Gán trùng genre/movie, FK không tồn tại, đổi nhiều genre gặp lỗi.                                      | PK ghép/FK và transaction không lưu dở dang.                            |
-| ERD-T04 | Cinema A + room của cinema B; xóa/di chuyển room đã có suất.                                           | FK ghép RESTRICT; không chỉ kiểm mỗi ID tồn tại.                        |
-| ERD-T05 | User tạo suất không tồn tại, xóa user đã tạo suất.                                                     | created_by FK/policy D-05; role thật kiểm ở service.                    |
-| ERD-T06 | end trước/bằng start; buffer âm; occupied_until sai buffer, timestamp vô hạn.                          | NN + CHECK thời gian, buffer nhất quán.                                 |
-| ERD-T07 | Suất cùng phòng overlap, cùng giờ khác phòng, update không tự trùng, biên liền nhau theo buffer duyệt. | Exclusion hoặc fallback duyệt, không dùng UNIQUE start để thay overlap. |
-| ERD-T08 | Hai transaction tạo suất overlap trong room chưa có suất; sửa suất đổi room đồng thời.                 | Test concurrency trên PostgreSQL test, không chỉ unit tính khoảng.      |
-| ERD-T09 | Sửa duration phim không tự đổi giờ suất cũ; update suất đã có booking và race với hold.                | Snapshot khoảng thời gian và protocol chung TV4 theo D-08.              |
-| ERD-T10 | Xóa phim/genre/suất đang được tham chiếu; lỗi giữa transaction.                                        | Không cascade mất lịch sử; rollback đúng, không thay bảng owner khác.   |
-| ERD-T11 | Manager A sửa suất/rạp/room B; state/format sai và mở bán sai thời điểm.                               | FK không thay authorization/transition; service chặn ở server.          |
-| ERD-T12 | Ngày Việt Nam/qua nửa đêm; query movie/cinema/genre, phân trang/sort, EXPLAIN.                         | UTC nhất quán, index phù hợp, tránh N+1; số đo thật với dataset demo.   |
-| ERD-T13 | Migrate DB trống, seed, down/up theo thứ tự không phá phụ thuộc.                                       | Owner/order FK/extension được review, không reset DB chung.             |
+| ID      | Kiểm chứng                                                                                                  | Cơ chế cần chứng minh                                                   |
+| ------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| ERD-T01 | UUID trùng, PK/field NN rỗng, title/name trắng, duration ≤0.                                                | PK/NN/CHECK; schema service kiểm field theo contract.                   |
+| ERD-T02 | Slug trùng; genre trùng theo chuẩn hóa đã duyệt; phim cùng tên nhưng khác ID.                               | Unique đúng phạm vi, không UNIQUE title.                                |
+| ERD-T03 | Gán trùng genre/movie, FK không tồn tại, đổi nhiều genre gặp lỗi.                                           | PK ghép/FK và transaction không lưu dở dang.                            |
+| ERD-T04 | Cinema A + room của cinema B; xóa/di chuyển room đã có suất.                                                | FK ghép RESTRICT; không chỉ kiểm mỗi ID tồn tại.                        |
+| ERD-T05 | User tạo suất không tồn tại, xóa user đã tạo suất.                                                          | created_by FK/policy D-05; role thật kiểm ở service.                    |
+| ERD-T06 | end trước/bằng start; buffer khác 15; occupied_until sai buffer, timestamp vô hạn.                          | NN + CHECK thời gian, buffer nhất quán.                                 |
+| ERD-T07 | Suất cùng phòng overlap, cùng giờ khác phòng, update không tự trùng, biên liền nhau đúng occupied_until_at. | Exclusion hoặc fallback duyệt, không dùng UNIQUE start để thay overlap. |
+| ERD-T08 | Hai transaction tạo suất overlap trong room chưa có suất; sửa suất đổi room đồng thời.                      | Test concurrency trên PostgreSQL test, không chỉ unit tính khoảng.      |
+| ERD-T09 | Sửa duration phim không tự đổi giờ suất cũ; update suất đã có booking và race với hold.                     | Snapshot khoảng thời gian và protocol chung TV4 theo D-08.              |
+| ERD-T10 | Xóa phim/genre/suất đang được tham chiếu; lỗi giữa transaction.                                             | Không cascade mất lịch sử; rollback đúng, không thay bảng owner khác.   |
+| ERD-T11 | Manager A sửa suất/rạp/room B; state/format sai và mở bán sai thời điểm.                                    | FK không thay authorization/transition; service chặn ở server.          |
+| ERD-T12 | Ngày Việt Nam/qua nửa đêm; query movie/cinema/genre, phân trang/sort, EXPLAIN.                              | UTC nhất quán, index phù hợp, tránh N+1; số đo thật với dataset demo.   |
+| ERD-T13 | Migrate DB trống, seed, down/up theo thứ tự không phá phụ thuộc.                                            | Owner/order FK/extension được review, không reset DB chung.             |
 
 ## 12. Review và điều kiện bàn giao
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "Cinebook Notification and Booking Operations Draft",
     "version": "0.1.0-draft",
-    "description": "Proposed / Needs Review. Design-only subset for M02 and M04."
+    "description": "TV1 decided the baseline. Provider and consumer review pending for M02 and M04. Design only."
   },
   "servers": [
     {

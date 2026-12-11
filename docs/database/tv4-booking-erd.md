@@ -114,7 +114,7 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 | `payment_url`                | `text`                | `NULL`                                  | URL trang thanh toán mock của TV5                                                                              |
 | `notification_id`            | `uuid`                | `NULL`                                  | Reference entity thông báo bên TV5; không có FK xuyên DB                                                       |
 | `subtotal_vnd`               | `integer`             | `NOT NULL`                              | Tổng tiền trước điều chỉnh (`>= 0`)                                                                            |
-| `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`> 0`, M03 Proposed). Từng thành phần giá vẫn có thể bằng 0.                             |
+| `total_vnd`                  | `integer`             | `NOT NULL`                              | Tổng tiền thanh toán (`> 0`, M03 TV1 đã chốt). Từng thành phần giá vẫn có thể bằng 0.                          |
 | `expires_at`                 | `timestamptz`         | `NOT NULL`                              | Gán bằng `seat_holds.expires_at` (7 phút)                                                                      |
 | `confirmed_at`               | `timestamptz`         | `NULL`                                  | Thời điểm xác nhận đơn                                                                                         |
 | `cancelled_at`               | `timestamptz`         | `NULL`                                  | Thời điểm hoàn tất hủy đơn                                                                                     |
@@ -132,6 +132,7 @@ Quy ước chung: toàn bộ tên bảng/cột dùng `snake_case`, khóa chính 
 | `seat_code_snapshot` | `varchar(16)` | `NOT NULL`                      | Mã ghế lúc đặt (vd `F05`)                                                             |
 | `seat_type_snapshot` | `varchar(32)` | `NOT NULL`                      | Loại ghế lúc đặt (`NORMAL`/`VIP`/`COUPLE`)                                            |
 | `price_vnd`          | `integer`     | `NOT NULL`                      | Giá ghế lúc đặt (`>= 0`)                                                              |
+| `pricing_rule_id`    | `uuid`        | NOT NULL                        | Snapshot rule ID từ TV2, reference logic giữ lịch sử.                                 |
 
 **`booking_combos`**
 
@@ -283,11 +284,11 @@ CREATE INDEX idx_bookings_notify_sweeper
 
 ## 5. Kỹ thuật xử lý DB chống Race Condition & Deadlock
 
-1. **Khởi tạo dòng `showtime_seats` an toàn (Lazy Upsert):** Khi suất chiếu mới mở bán mà chưa có dòng trong `showtime_seats`, trước khi khóa `SELECT ... FOR UPDATE ORDER BY id ASC` ở `POST /seat-holds`, service thực hiện `INSERT INTO showtime_seats (showtime_id, seat_id, status) ... ON CONFLICT (showtime_id, seat_id) DO NOTHING` cho các ghế hợp lệ của phòng để tránh phantom read ở request đầu tiên.
+1. **Khởi tạo dòng `showtime_seats`:** Luồng hold khóa suất rồi upsert ghế cần dùng theo seat ID ổn định, sau đó khóa hàng ghế theo showtime_seats.id tăng dần. Sắp thứ tự trong mỗi lớp cho cả nhóm ghế cũ/mới.
 2. **Reclaim hold hết hạn của chính user khi `CREATE_HOLD`:** Vì có `uq_seat_holds_user_showtime_active`, nếu Customer tạo hold mới trên cùng suất chiếu trong khi hold cũ vẫn mang `status = 'ACTIVE'` (kể cả đã quá hạn nhưng sweeper chưa quét), transaction `POST /seat-holds` khóa và chuyển hold cũ của `user_id` đó sang `EXPIRED`/`RELEASED` trước khi insert hold mới.
-3. **Thứ tự khóa toàn cục:** `bookings` → `seat_holds` → `showtime_seats` (`ORDER BY id ASC`) → `tickets`. Riêng `POST /seat-holds` chỉ thao tác `seat_holds` của hold mới/thay thế và `showtime_seats`, không khóa ngược lên `bookings` cũ.
+3. **Thứ tự khóa:** `rooms` → `showtimes` → `showtime_seats` (id ASC) → `seat_holds` → `bookings` → `tickets`. Chỉ lấy lớp cần, kiểm lại scope/state sau khóa. Không lấy khóa lớp sớm hơn khi đã có lớp sau. Nếu tập khóa thay đổi thì rollback, retry hữu hạn. Check-in và bước yêu cầu refund có thể chỉ khóa booking → ticket. Bước mở lại ghế khóa ghế trước booking.
 4. **Dùng `clock_timestamp()` sau khi lấy lock:** Mọi phép kiểm tra `expires_at` / cutoff 2h / cửa sổ check-in sau `FOR UPDATE` dùng `clock_timestamp()`, không dùng `NOW()`.
-5. **Sweeper dùng `FOR UPDATE SKIP LOCKED`:** Mỗi job quét đặt `LIMIT` lô nhỏ (ví dụ 20–50 bản ghi) với `FOR UPDATE SKIP LOCKED` để không đụng độ nếu chạy nhiều instance.
+5. **Sweeper:** Quét ID ứng viên theo lô. Nhánh expiry có ghế phải lấy khóa theo thứ tự trên. `SKIP LOCKED` chỉ dùng ở đúng lớp và phải bỏ mục nếu thiếu khóa. Claim retry có thể là transaction riêng chỉ chạm booking, không giữ qua HTTP.
 
 ---
 
@@ -502,6 +503,7 @@ Table booking_seats [headercolor: #059669] {
   seat_code_snapshot varchar(16) [not null]
   seat_type_snapshot varchar(32) [not null]
   price_vnd integer [not null]
+  pricing_rule_id uuid [not null]
 
   indexes {
     (id, booking_id) [unique, name: 'uq_booking_seats_id_booking']

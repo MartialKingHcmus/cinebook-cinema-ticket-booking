@@ -75,6 +75,7 @@
 - **Quy tắc chuyển cụm rạp / vô hiệu hóa cha**:
   - Không cho chuyển `status = INACTIVE` đối với `cinema_cluster`, `cinema` hoặc `room` nếu vẫn còn suất chiếu `draft`/`on_sale` tương lai (`409 CLUSTER_IN_USE` / `CINEMA_IN_USE` / `ROOM_IN_USE`).
   - Khi `PATCH /admin/cinemas/{cinemaId}` đổi `clusterId`: kiểm tra cluster đích tồn tại (`422 REFERENCE_INVALID`), không trùng tên rạp trong cluster đích (`409 CINEMA_NAME_CONFLICT`), và chặn nếu rạp đang có suất `draft`/`on_sale` tương lai (`409 CINEMA_IN_USE`).
+- Thay đổi room/format/layout ảnh hưởng suất phải lấy khóa room rồi showtime bị ảnh hưởng theo 06 §6.3, kiểm lại tham chiếu trước khi ghi. Không làm mất ghế đang bán hoặc làm format suất đã mở bán mất hợp lệ.
 - **Quy tắc tính giá phía server**:
   - Khoảng hiệu lực dùng nửa mở `[validFrom, validTo)`: `(validFrom IS NULL OR validFrom <= atTime) AND (validTo IS NULL OR atTime < validTo)`. `atTime` là thời điểm UTC do **server** lấy khi tính quote/checkout; request `/pricing/quote` không nhận `atTime` từ client. Response trả `atTime` để giải thích giá vừa tính. Nếu sau này có rule theo ngày/khung giờ chiếu, điều kiện đó dùng giờ Asia/Ho_Chi_Minh của `showtimes.start_at`, tách khỏi thời điểm hiệu lực phiên bản bảng giá.
   - Thứ tự ưu tiên chọn `pricing_rules` (`status = ACTIVE`, còn hiệu lực tại `atTime`):
@@ -88,7 +89,7 @@
     - `remainder = groupPriceVnd % 2` (0 hoặc 1)
     - Ghế đầu tiên trong cặp nhận `base + remainder`, ghế thứ hai nhận `base`. Tổng 2 ghế luôn bằng `groupPriceVnd`.
   - **Các ca contract test trước khi Accepted:** (1) rule hiệu lực trả giá và `ruleId` đúng; (2) giá đổi giữa quote và checkout → `409 PRICE_CHANGED`, chưa tạo payment; (3) `validTo == atTime` hoặc không còn rule → `PRICING_RULE_NOT_FOUND`; (4) hai rule cùng scope/format/priority/createdAt → chọn `id` tăng dần; (5) cặp giá lẻ 220001 VND → hai snapshot 110001 + 110000, tổng vẫn 220001. TV2 và TV4 cùng xác nhận fixture/mong đợi.
-  - **M03 · Proposed:** Giá từng thành phần/quote có thể bằng 0. Quote không quyết định đơn được thanh toán. TV4 kiểm tổng server dương trước khi tạo booking và gọi Payment, tổng 0 trả `422 CHECKOUT_TOTAL_ZERO` tại checkout. TV2/TV4/TV5 review [fixture M03](examples/merge-readiness-examples.json) trước khi nối luồng.
+  - **M03 · TV1 đã chốt, TV2/TV4/TV5 chờ xác nhận contract:** Giá từng thành phần/quote có thể bằng 0. Quote không quyết định đơn được thanh toán. TV4 kiểm tổng server dương trước khi tạo booking và gọi Payment, tổng 0 trả `422 CHECKOUT_TOTAL_ZERO` tại checkout. TV2/TV4/TV5 review [fixture M03](examples/merge-readiness-examples.json) trước khi nối luồng.
 - **Combo bắp nước**:
   - `items` trong `POST/PATCH` combo không được trùng `itemName` (không phân biệt hoa/thường sau trim → `422 VALIDATION_ERROR`).
 

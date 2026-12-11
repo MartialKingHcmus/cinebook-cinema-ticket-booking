@@ -1,5 +1,5 @@
 {
-  "status": "Proposed / Needs Review",
+  "status": "TV1 baseline decision / provider and consumer review pending",
   "M02": {
     "fixtureClockUtc": "2026-12-11T12:50:00.000Z",
     "verify": {
@@ -225,7 +225,12 @@
       "request": {
         "holdId": "01937651-8f2a-7c10-9a11-000000000004",
         "acceptedTotalVnd": 115000,
-        "comboItems": [{ "comboId": "01937651-8f2a-7c10-9a11-000000000005", "quantity": 1 }]
+        "comboItems": [
+          {
+            "comboId": "01937651-8f2a-7c10-9a11-000000000005",
+            "quantity": 1
+          }
+        ]
       },
       "server": {
         "seatPriceVnd": 115000,
@@ -332,7 +337,15 @@
             "message": "Price has changed",
             "details": {
               "previousAcceptedTotalVnd": 0,
-              "currentTotalVnd": 115000
+              "currentTotalVnd": 115000,
+              "seats": [
+                {
+                  "seatId": "01937640-4444-7000-8000-000000000101",
+                  "priceVnd": 115000,
+                  "ruleId": "60000000-0000-4000-8000-000000000002"
+                }
+              ],
+              "combos": []
             },
             "requestId": "req_step01_001"
           }
@@ -483,6 +496,24 @@
           }
         }
       }
+    }
+  },
+  "showtimeBuffer": {
+    "status": "TV1 baseline decision / provider and consumer review pending",
+    "showtime": {
+      "startAt": "2026-12-12T12:00:00.000Z",
+      "endAt": "2026-12-12T14:00:00.000Z",
+      "bufferMinutes": 15,
+      "occupiedUntilAt": "2026-12-12T14:15:00.000Z"
+    },
+    "sameRoomOverlap": {
+      "nextStartAt": "2026-12-12T14:14:59.000Z",
+      "status": 409,
+      "code": "SHOWTIME_OVERLAP"
+    },
+    "sameRoomBoundary": {
+      "nextStartAt": "2026-12-12T14:15:00.000Z",
+      "status": 201
     }
   }
 }

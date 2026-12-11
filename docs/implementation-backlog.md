@@ -73,3 +73,10 @@ Mục này chia nhỏ T1-01..04/RF-01..04 để TV1 code đúng dependency; khô
 | Payment facts batch có schema/OpenAPI và fixture | T5-01/02, T4-02, TV4 xác nhận booking reference và TV1 review service credential         | Trả fact thu/hoàn có ID và thời điểm, test giao dịch đã REFUNDED không làm mất khoản thu hoặc trừ hai lần. Mô tả ID không có fact, dữ liệu đối soát thiếu/tạm lỗi.                 |
 | Mẫu số occupancy theo lịch sử suất               | T2-02, T3-02, T4-01/04. TV2/TV3/TV4 xác nhận nguồn dữ liệu sức chứa có thể bán theo suất | Chốt snapshot hoặc nguồn lịch sử tương đương. Đổi layout/khóa ghế sau suất không đổi số liệu suất cũ. Loại ghế inactive/blocked tại mốc đã chốt, xử lý mẫu số 0 và quyền theo cụm. |
 | Fixture và test retry/refund đối soát            | IN-01, T5-01/02. TV4 cùng xác nhận                                                       | Callback trễ/lặp, refund timeout rồi thành công, replay cùng key chỉ có một fact hoàn tiền, refund thất bại chưa trừ doanh thu.                                                    |
+
+## Baseline TV1 đã chốt ngày 11/12/2026
+
+- **T2-01/T3-02:** TV2 tạo UNIQUE phòng/rạp trước FK TV3, giữ supportedFormats. TV3 kiểm room/cinema/format, dùng buffer 15 phút và chặn sửa lịch từ on_sale. Kiểm thử hai suất chạm biên và ghi đồng thời.
+- **T4-01/T4-02/IN-01:** Kiểm các ca tạo/nhả/đổi hold, checkout, webhook, sweeper, refund và check-in theo thứ tự khóa 06 §6.3. Kiểm polling 5 giây, refetch sau hold/release, tổng 0 không tạo đơn, PRICE_CHANGED có ruleId/breakdown và snapshot không đổi sau khi cập nhật bảng giá.
+- **T4-05/T5-03:** Contract vận hành và email đã có hướng TV1 chốt. Provider/consumer còn xác nhận trước triển khai. Giữ formal approval của PR riêng với trạng thái task.
+- **M06:** Foundation PR của TV1 sửa validation thành details[].issue và timeout tính cả lúc đọc body. M08 giữ tiêu chí ở trên; occupancy dựa vào sức chứa lịch sử theo suất.

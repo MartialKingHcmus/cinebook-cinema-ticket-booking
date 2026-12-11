@@ -19,19 +19,19 @@
 
 ## 2. Các bảng và ownership
 
-| Bảng                               | Owner | Vai trò trong ERD                                                                |
-| ---------------------------------- | ----- | -------------------------------------------------------------------------------- |
-| `cinema_clusters`                  | TV2   | Cụm rạp (nhóm nhiều rạp; là đối tượng phân quyền cluster của TV1).               |
-| `cinemas`                          | TV2   | Rạp chiếu cụ thể thuộc một cụm rạp.                                              |
-| `rooms`                            | TV2   | Phòng chiếu thuộc một rạp, lưu định dạng màn hình và `layout_version`.           |
-| `seat_types`                       | TV2   | Danh mục loại ghế (`NORMAL`, `VIP`, `COUPLE`).                                   |
-| `seats`                            | TV2   | Ghế vật lý trong phòng chiếu (tọa độ, mã ghế, nhóm ghế đôi, trạng thái bảo trì). |
-| `pricing_rules`                    | TV2   | Quy tắc giá vé theo phạm vi, loại ghế, định dạng và thời gian hiệu lực.          |
-| `combos`                           | TV2   | Combo bắp nước và đơn giá bán hiện hành.                                         |
-| `combo_items`                      | TV2   | Thành phần sản phẩm con thuộc mỗi combo.                                         |
-| `user_cluster_assignments`         | TV1   | Consumer tham chiếu `cinema_clusters(id)`.                                       |
-| `showtimes`                        | TV3   | Consumer tham chiếu `cinemas(id)` và `rooms(id)`.                                |
-| `showtime_seats`, `booking_combos` | TV4   | Consumer tham chiếu `seats(id)` và `combos(id)`.                                 |
+| Bảng                               | Owner | Vai trò trong ERD                                                                                                              |
+| ---------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `cinema_clusters`                  | TV2   | Cụm rạp (nhóm nhiều rạp; là đối tượng phân quyền cluster của TV1).                                                             |
+| `cinemas`                          | TV2   | Rạp chiếu cụ thể thuộc một cụm rạp.                                                                                            |
+| `rooms`                            | TV2   | Phòng chiếu thuộc một rạp, lưu định dạng màn hình và `layout_version`.                                                         |
+| `seat_types`                       | TV2   | Danh mục loại ghế (`NORMAL`, `VIP`, `COUPLE`).                                                                                 |
+| `seats`                            | TV2   | Ghế vật lý trong phòng chiếu (tọa độ, mã ghế, nhóm ghế đôi, trạng thái bảo trì).                                               |
+| `pricing_rules`                    | TV2   | Quy tắc giá vé theo phạm vi, loại ghế, định dạng và thời gian hiệu lực.                                                        |
+| `combos`                           | TV2   | Combo bắp nước và đơn giá bán hiện hành.                                                                                       |
+| `combo_items`                      | TV2   | Thành phần sản phẩm con thuộc mỗi combo.                                                                                       |
+| `user_cluster_assignments`         | TV1   | Consumer tham chiếu `cinema_clusters(id)`.                                                                                     |
+| `showtimes`                        | TV3   | Consumer tham chiếu `cinemas(id)` và khóa ghép `rooms(id, cinema_id)`. TV2 tạo UNIQUE (id, cinema_id) trước FK của TV3 (D-06). |
+| `showtime_seats`, `booking_combos` | TV4   | Consumer tham chiếu `seats(id)` và `combos(id)`.                                                                               |
 
 Tất cả các bảng trên đều nằm trong `core_db`. Không có FK xuyên sang `payment_db` hoặc `notification_db`.
 
@@ -188,7 +188,7 @@ Quy ước: `NN` = `NOT NULL`; `NULL` = cho phép rỗng. Mọi timestamp dùng 
 | Cột                 | Kiểu PostgreSQL | Null / Default          | Khóa / Ràng buộc / Ý nghĩa                                                                                                                                                                                                                                               |
 | ------------------- | --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `id`                | `uuid`          | NN                      | PK `pk_rooms`.                                                                                                                                                                                                                                                           |
-| `cinema_id`         | `uuid`          | NN                      | FK → `cinemas(id) ON DELETE RESTRICT`; đồng thời đề xuất UNIQUE `(id, cinema_id)` để TV3 tạo composite FK `(room_id, cinema_id)` nếu duyệt.                                                                                                                              |
+| `cinema_id`         | `uuid`          | NN                      | FK → `cinemas(id) ON DELETE RESTRICT`; thêm UNIQUE `(id, cinema_id)` trước composite FK `(room_id, cinema_id)` theo D-06. TV2/TV3 review DDL.                                                                                                                            |
 | `name`              | `text`          | NN                      | `CHECK (btrim(name) <> '')`; UNIQUE `(cinema_id, lower(btrim(name)))` (`uq_rooms_cinema_name`).                                                                                                                                                                          |
 | `screen_type`       | `text`          | NN                      | `CHECK (screen_type IN ('2D', '3D', 'IMAX'))`.                                                                                                                                                                                                                           |
 | `supported_formats` | `text[]`        | NN; `ARRAY['2D']`       | Tập định dạng phòng hỗ trợ (từ `{'2D','3D','IMAX'}`), không trùng phần tử; `CHECK (supported_formats <@ ARRAY['2D','3D','IMAX']::text[] AND cardinality(supported_formats) >= 1 AND screen_type = ANY(supported_formats))`, giúp TV3 kiểm tra `ROOM_FORMAT_UNSUPPORTED`. |
@@ -294,5 +294,5 @@ Quy ước: `NN` = `NOT NULL`; `NULL` = cho phép rỗng. Mọi timestamp dùng 
 3. **Migration 3 (TV2):** `pricing_rules`, `combos`, `combo_items`.
 4. **Sau các migration trên:**
    - TV1 tạo FK `user_cluster_assignments.cluster_id → cinema_clusters(id)`.
-   - TV3 tạo `showtimes` với FK → `cinemas(id)` và `rooms(id)`.
+   - TV3 tạo `showtimes` với FK → `cinemas(id)` và khóa ghép `rooms(id, cinema_id)`. TV2 tạo UNIQUE (id, cinema_id) trước FK của TV3 (D-06).
    - TV4 tạo `showtime_seats` với FK → `seats(id)` và `booking_combos` với FK → `combos(id)`.

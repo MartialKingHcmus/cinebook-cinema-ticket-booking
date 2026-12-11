@@ -73,7 +73,7 @@ Tên trạng thái nền đã chốt trong `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.m
 - Xử lý hai khách cùng giữ một ghế; chỉ một request được thành công.
 - Khi hết hạn, ghế được giải phóng hoặc được coi là có thể giữ lại bằng thao tác nguyên tử.
 - Không dựa vào trạng thái hiển thị ở trình duyệt để quyết định ghế còn trống.
-- Dùng polling định kỳ để cập nhật trạng thái ghế trong MVP; WebSocket là tính năng mở rộng theo đề. Khoảng polling cụ thể cần chốt trong UI/API contract.
+- Dùng polling định kỳ để cập nhật trạng thái ghế trong MVP; WebSocket là tính năng mở rộng theo đề. Polling 5 giây khi đang chọn ghế và tab hiển thị, refetch sau hold/release.
 
 ### 2.3. Booking và checkout
 
@@ -342,6 +342,6 @@ Trước khi demo/bảo vệ, đối chiếu phần TV4 trong `10_MA_TRAN_YEU_CA
 - **Có thể bắt đầu:** seat map/hold nguyên tử, test hai khách giữ cùng ghế và TTL bằng mock TV2/TV3. Checkout/payment, refund và email cần TV2/TV3/TV5 review contract; TV1 hỗ trợ khóa transaction/scope, không nhận ownership nghiệp vụ. UI checkout dùng Context+useReducer chỉ cho draft, server là nguồn giá/ghế.
 - **Acceptance/test:** price change 409 trước payment, hold retry không gia hạn, webhook trễ/lặp không cấp vé hai lần, refund lỗi giữ ghế/vé, check-in CAS một lần, QR không PII, auth/IDOR/cluster tests và E2E qua service boundary.
 
-### Bàn giao quản lý đặt chỗ vận hành (M04 Proposed)
+### Bàn giao quản lý đặt chỗ vận hành (M04, TV1 đã chốt; chờ review contract)
 
 TV4 sở hữu API/UI danh sách và chi tiết booking. Admin đọc toàn hệ thống và có thể yêu cầu hủy theo policy chung. Manager chỉ đọc trong cụm được gán. TV1 review Auth/RBAC/scope và TV5 review refund. Xem [UC-TV4-06](requirements/tv4-booking-use-cases.md), [API Draft](api-contracts/tv4-booking-api.md) và task T4-05 trong [backlog](implementation-backlog.md).

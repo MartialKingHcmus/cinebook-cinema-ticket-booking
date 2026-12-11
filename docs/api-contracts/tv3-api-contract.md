@@ -85,10 +85,10 @@ Movie status **đề xuất mới P-01**: `now_showing`, `coming_soon`, `hidden`
 
 ### 3.2. Field writable và điều kiện bán của suất
 
-- `ShowtimeCreate`: bắt buộc movieId, cinemaId, roomId, format (`2D|3D|IMAX`), startAt. Không nhận endAt/buffer/status/createdBy; server tính giờ từ duration/policy buffer được owner duyệt, lấy createdBy từ JWT đã xác minh.
+- `ShowtimeCreate`: bắt buộc movieId, cinemaId, roomId, format (`2D|3D|IMAX`), startAt. Không nhận endAt/buffer/status/createdBy; server tính endAt từ duration và occupiedUntilAt từ endAt + 15 phút, lấy createdBy từ JWT đã xác minh.
 - `ShowtimePatch`: ít nhất một field trong năm field trên; chỉ áp dụng draft chưa có hold/booking/tham chiếu TV4 theo policy P-05. Không đưa giá, held seat hoặc audit vào body.
 - `PublishRequest`: `{}`; không nhận field khác. Đề xuất tạo suất ở `draft`, publish `draft → on_sale`; `started/completed` do cơ chế server còn cần TV1/TV3/TV4 review, không thêm endpoint ghi trạng thái tùy ý.
-- Buffer không được ấn định trong contract thành 0 hay 15 phút; server dùng policy D-04 đã duyệt trước khi tích hợp. Các fixture có 15 phút chỉ để minh họa phép tính ở một scenario giả định.
+- TV1 chốt buffer MVP 15 phút. endAt là lúc phim kết thúc, occupiedUntilAt là lúc phòng trống. Kiểm overlap theo khoảng nửa mở [startAt, occupiedUntilAt), không cộng buffer vào endAt. Provider/consumer review schema.
 - Đề xuất `isBookable = movie public AND status == on_sale AND serverNow < startAt`. Nó chỉ nói được phép bắt đầu đặt, **không bảo đảm còn ghế, có giá đã chốt, hold TTL hoặc booking**. TV4 phải refetch/kiểm lại ở hold/checkout.
 - `unavailableReason`: null khi isBookable=true; `CATALOG_UNAVAILABLE` khi movie không public (chỉ có thể trả ở admin); `COMPLETED` khi state completed hoặc serverNow ≥endAt; `STARTED` khi state started hoặc serverNow ≥startAt; `NOT_ON_SALE` cho trường hợp còn lại. Áp dụng theo thứ tự này sau trường hợp catalog; thời gian không tự ghi status mới vào DB chỉ vì GET.
 - Public không lộ draft hoặc suất của movie hidden; GET theo ID của chúng trả 404 như không tồn tại. Started/completed được đọc public để giải thích link cũ, với isBookable=false; ticket/booking lịch sử của TV4 có DTO riêng, không phụ thuộc quyền public của phim.
@@ -147,7 +147,7 @@ Mọi operation khai báo lỗi hạ tầng 429/500/503 trong OpenAPI; protected
 - Chỉ sửa suất ở draft và chưa có hold/booking/tham chiếu TV4; còn lại 409 `SHOWTIME_LOCKED`, kể cả admin. Sửa phòng kiểm cả scope cũ/mới; cập nhật có khóa/constraint và transaction chung, giữ ID. `roomId` thuộc rạp khác trong phạm vi actor →422 `ROOM_CINEMA_MISMATCH`; phòng/rạp ngoài scope/nonexistent →404 trước khi lộ quan hệ.
 - Tạo/sửa/publish đều phải bảo vệ overlap từ DB, cả hai request khi phòng chưa có suất; lỗi constraint overlap map 409 `SHOWTIME_OVERLAP`. Không trả ID suất xung đột chưa được actor phép xem. End/buffer/occupiedUntil snapshot theo ERD; sửa duration phim không tự cập nhật lịch hiện có.
 - Publish kiểm startAt >serverNow, movie public, room hợp lệ/format tương thích và điều kiện bán được TV2/TV4 duyệt. Đã on_sale và vẫn đủ điều kiện →200 trả cùng tài nguyên (đề xuất publish idempotent về effect); started/completed/quá giờ →409 `SHOWTIME_NOT_SELLABLE`. Hidden movie ở publish →409 `MOVIE_NOT_PUBLIC`. Không coi publish là đã tạo hold/booking.
-- Quy tắc sửa suất/đổi hidden phải có protocol đồng thời với TV4 tạo hold/booking; không chỉ SELECT rồi UPDATE rời rạc. Cơ chế lifecycle server, phòng inactive và điều kiện giá trước publish là các mục P-04/P-05 còn phải xác nhận; không tự quyết contract TV2 hay đọc Payment DB.
+- Tạo/sửa/publish khóa phòng cần dùng, rồi suất hiện có (theo ID với nhiều hàng), theo mục 6.3 của quy tắc 06. Cùng lúc TV4 lấy/kiểm lại trạng thái dưới khóa suất khi tạo hold/checkout. Từ on_sale không sửa movieId/cinemaId/roomId/startAt/format. Cơ chế lifecycle server, phòng inactive và điều kiện giá trước publish là các mục P-04/P-05 còn phải xác nhận; không tự quyết contract TV2 hay đọc Payment DB.
 - Timeout client **đề xuất 10 giây** qua client chung TV1 (client skeleton hiện chưa có timeout/refresh hoàn chỉnh). GET có thể retry tối đa 1 lần cho lỗi mạng/503, không retry 400/401/403/404; 429 tôn trọng Retry-After nếu có. Không tự retry POST tạo/PATCH/DELETE khi timeout vì chưa có contract idempotency key/ledger. Đọc lại tài nguyên/lịch để đối soát, không suy timeout nghĩa là server rollback.
 - Không thêm Idempotency-Key bắt buộc hay bảng dedup ngoài ERD trong bản Draft này. Publish chỉ retry có chủ đích sau refetch trạng thái. DELETE lặp có thể 404 sau lần đầu 204; effect xóa vẫn không bị lặp thành thao tác khác.
 
@@ -155,7 +155,7 @@ Mọi operation khai báo lỗi hạ tầng 429/500/503 trong OpenAPI; protected
 
 21 operation dưới đây là phạm vi review MVP. **7 operation bổ sung** so với 14 gợi ý MVP trong file 03: GET admin movies/list/detail, DELETE movie, PATCH/DELETE genre, GET manager showtimes/list/detail; cần reviewer chấp nhận P-09. Chúng bổ sung hành vi đọc quản trị/CRUD đã được phân công, không trao manager quyền catalog.
 
-Ví dụ là các scenario độc lập, không phải chạy theo thứ tự sẽ tạo trùng ID. Đồng hồ fixture cố định `2026-12-02T00:00:00.000Z`; buffer 15 phút và dữ liệu demo đều là giả định của fixture. Public/role/scope thực tế theo contract sau duyệt. `<ACCESS_TOKEN_DO_TV1_CAP>` chỉ là placeholder, không phải JWT dùng được.
+Ví dụ là các scenario độc lập, không phải chạy theo thứ tự sẽ tạo trùng ID. Đồng hồ fixture cố định `2026-12-02T00:00:00.000Z`; buffer 15 phút theo baseline MVP, dữ liệu demo theo fixture. Public/role/scope thực tế theo contract sau duyệt. `<ACCESS_TOKEN_DO_TV1_CAP>` chỉ là placeholder, không phải JWT dùng được.
 
 <!-- BEGIN OPERATIONS -->
 
@@ -1836,7 +1836,7 @@ Response không có body; xem bodyAbsent trong JSON fixture.
 - **Use cases:** UC-TV3-10. **Response:** 201 `ShowtimeAdminResponse`.
 - **Body request:** `ShowtimeCreate` theo mục 3/OpenAPI; strict field.
 - **Lỗi áp dụng:** 400 `INVALID_REQUEST`, 429 `RATE_LIMITED`, 500 `INTERNAL_ERROR`, 503 `DEPENDENCY_UNAVAILABLE`, 401 `UNAUTHENTICATED`, 403 `FORBIDDEN`, 413 `PAYLOAD_TOO_LARGE`, 422 `VALIDATION_ERROR`, 404 `RESOURCE_NOT_FOUND`, 422 `REFERENCE_INVALID`, 422 `ROOM_CINEMA_MISMATCH`, 422 `ROOM_FORMAT_UNSUPPORTED`, 409 `SHOWTIME_OVERLAP`.
-- **Quy tắc riêng:** Mock buffer=15 chỉ minh họa policy scenario, không là default. Movie/cinema/room/format phải hợp lệ, time ở tương lai theo policy Draft.
+- **Quy tắc riêng:** Buffer MVP là 15 phút, do server tính và lưu. Movie/cinema/room/format phải hợp lệ, time ở tương lai theo policy Draft.
 
 **Request success mẫu** (path đã thay UUID, query là các giá trị sẽ URL-encode):
 
@@ -2124,18 +2124,18 @@ Consumer dùng UUID làm khóa ổn định; không dùng title/slug làm FK. Cl
 
 ## 10. Danh sách đề xuất cần owner/consumer review
 
-| ID   | Đề xuất cụ thể / liên hệ tài liệu trước                                                                                                                     | Reviewer cần xác nhận                           |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| P-01 | Movie now_showing/coming_soon/hidden; showtime thêm draft, tạo draft rồi publish; tập public và logic eligibility. ERD D-02/D-03, use cases O-02/O-08.      | TV3, TV1, TV4; TV5 khi dùng state/time.         |
-| P-02 | Field/required/nullability, giới hạn độ dài, castNames/genres, slug, unique và N–N; field public vs admin. D-01/D-02/D-07, O-01/O-04.                       | TV3/TV1, TV4/TV5 consumer.                      |
-| P-03 | Date/khung giờ nửa mở, start-day Việt Nam, literal q, page cap reject, sort/tie-breaker, suggestions limit. D-10/O-05/O-06.                                 | TV3, TV4 biên ngày, TV1 query/UI/client.        |
-| P-04 | Server tính end/buffer, mẫu buffer không là default; room/format/giá trước publish; lifecycle started/completed vẫn cần cơ chế riêng. D-04/D-09, O-03/O-07. | TV2/TV3/TV4, TV1 nền tảng.                      |
-| P-05 | Chỉ sửa draft không tham chiếu, khóa cạnh tranh với hold/booking, publish idempotent về effect và guard thời gian. D-08/O-09.                               | TV3/TV4, TV1 concurrency/scope.                 |
-| P-06 | Ẩn/xóa phim có suất tương lai/tham chiếu, DELETE hidden/unreferenced, RESTRICT genre; không auto cascade/hủy/refund. D-07/O-04.                             | TV3/TV4, TV1/TV2/TV5 nếu ảnh hưởng.             |
-| P-07 | Strict unknown fields, PATCH null/array/empty, giới hạn body theo baseline TV1, quy tắc cache no-store.                                                     | TV3/TV1, consumer UI.                           |
-| P-08 | Error code catalog, 400 vs 422, 404 ngoài scope, details path/issue, request ID; không lấy lỗi nền hiện tại làm nghiệp vụ đã implement.                     | TV1 + TV3 và consumer trực tiếp.                |
-| P-09 | 7 operation bổ sung để đọc quản trị và đủ CRUD; chưa đổi route production; DTO/schema mới chỉ Draft.                                                        | TV1 root integration + TV3; TV4 route consumer. |
-| P-10 | Timeout 10s/retry đọc tối đa 1, không mutation auto-retry, chưa Idempotency-Key; version/breaking-change và cách áp dụng Zod/OpenAPI sau review.            | TV1/TV3 và consumer trực tiếp.                  |
+| ID   | Đề xuất cụ thể / liên hệ tài liệu trước                                                                                                                | Reviewer cần xác nhận                           |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| P-01 | Movie now_showing/coming_soon/hidden; showtime thêm draft, tạo draft rồi publish; tập public và logic eligibility. ERD D-02/D-03, use cases O-02/O-08. | TV3, TV1, TV4; TV5 khi dùng state/time.         |
+| P-02 | Field/required/nullability, giới hạn độ dài, castNames/genres, slug, unique và N–N; field public vs admin. D-01/D-02/D-07, O-01/O-04.                  | TV3/TV1, TV4/TV5 consumer.                      |
+| P-03 | Date/khung giờ nửa mở, start-day Việt Nam, literal q, page cap reject, sort/tie-breaker, suggestions limit. D-10/O-05/O-06.                            | TV3, TV4 biên ngày, TV1 query/UI/client.        |
+| P-04 | Server tính end/buffer, buffer MVP 15 phút; room/format/giá trước publish; lifecycle started/completed vẫn cần cơ chế riêng. D-04/D-09, O-03/O-07.     | TV2/TV3/TV4, TV1 nền tảng.                      |
+| P-05 | Chỉ sửa draft không tham chiếu, khóa cạnh tranh với hold/booking, publish idempotent về effect và guard thời gian. D-08/O-09.                          | TV3/TV4, TV1 concurrency/scope.                 |
+| P-06 | Ẩn/xóa phim có suất tương lai/tham chiếu, DELETE hidden/unreferenced, RESTRICT genre; không auto cascade/hủy/refund. D-07/O-04.                        | TV3/TV4, TV1/TV2/TV5 nếu ảnh hưởng.             |
+| P-07 | Strict unknown fields, PATCH null/array/empty, giới hạn body theo baseline TV1, quy tắc cache no-store.                                                | TV3/TV1, consumer UI.                           |
+| P-08 | Error code catalog, 400 vs 422, 404 ngoài scope, details path/issue, request ID; không lấy lỗi nền hiện tại làm nghiệp vụ đã implement.                | TV1 + TV3 và consumer trực tiếp.                |
+| P-09 | 7 operation bổ sung để đọc quản trị và đủ CRUD; chưa đổi route production; DTO/schema mới chỉ Draft.                                                   | TV1 root integration + TV3; TV4 route consumer. |
+| P-10 | Timeout 10s/retry đọc tối đa 1, không mutation auto-retry, chưa Idempotency-Key; version/breaking-change và cách áp dụng Zod/OpenAPI sau review.       | TV1/TV3 và consumer trực tiếp.                  |
 
 Không thay lựa chọn đã chốt UUID/UTC/ownership/envelope/pageSize. Nếu reviewer không duyệt một P-*, sửa đồng bộ Markdown/OpenAPI/examples và ERD/use cases liên quan; không âm thầm coi mock là nguồn quyết định. Mọi review hiện **chờ**, chưa có tên người approve/PR/minh chứng được điền thay họ.
 

@@ -261,12 +261,14 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
         "seatId": "01937640-4444-7000-8000-000000000101",
         "seatCode": "F05",
         "seatType": "VIP",
+        "ruleId": "60000000-0000-4000-8000-000000000002",
         "priceVnd": 115000
       },
       {
         "seatId": "01937640-4444-7000-8000-000000000103",
         "seatCode": "F06",
         "seatType": "VIP",
+        "ruleId": "60000000-0000-4000-8000-000000000002",
         "priceVnd": 115000
       }
     ],
@@ -303,15 +305,33 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **M03 · Proposed:** `acceptedTotalVnd` là số nguyên từ 0 đến 2.147.483.647. Số âm, số lẻ hoặc vượt giới hạn PostgreSQL `integer` trả `422 VALIDATION_ERROR`. Khi tạo booking mới sau các guard hold/ownership, Core tính lại giá ghế/combo bằng thời điểm server. Tổng server bằng 0 trả `422 CHECKOUT_TOTAL_ZERO` (kiểm trước so sánh giá), không tạo booking/payment và không gia hạn hold. Tổng server âm, lẻ hoặc vượt giới hạn là lỗi dữ liệu/nội bộ, trả `500 INTERNAL_ERROR`, ghi cảnh báo nội bộ và không ghi booking/gọi Payment.
-- **Giá thay đổi trước checkout:** Với tổng server hợp lệ và dương, nếu khác `acceptedTotalVnd` trả `409 PRICE_CHANGED`. Không tạo booking/payment và không gia hạn hold. UI hiện tổng mới để khách xác nhận và gửi request mới với key mới. Khi cùng key/payload đã tạo booking, replay dùng snapshot đã ghi. Cùng key khác payload giữ quy tắc `409 IDEMPOTENCY_CONFLICT`. Xem [fixture M03](examples/merge-readiness-examples.json). TV2/TV4/TV5 cùng review trước khi triển khai.
+- **M03 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** `acceptedTotalVnd` là số nguyên từ 0 đến 2.147.483.647. Số âm, số lẻ hoặc vượt giới hạn PostgreSQL `integer` trả `422 VALIDATION_ERROR`. Khi tạo booking mới sau các guard hold/ownership, Core tính lại giá ghế/combo bằng thời điểm server. Tổng server bằng 0 trả `422 CHECKOUT_TOTAL_ZERO` (kiểm trước so sánh giá), không tạo booking/payment và không gia hạn hold. Tổng server âm, lẻ hoặc vượt giới hạn là lỗi dữ liệu/nội bộ, trả `500 INTERNAL_ERROR`, ghi cảnh báo nội bộ và không ghi booking/gọi Payment.
+- **Giá thay đổi trước checkout:** Với tổng server hợp lệ và dương, nếu khác `acceptedTotalVnd` trả `409 PRICE_CHANGED`. Không tạo booking/payment và không gia hạn hold. Response tạo booking trả breakdown ghế/combo và ruleId cho từng ghế. Khi PRICE_CHANGED, details trả previousAcceptedTotalVnd, currentTotalVnd và breakdown ghế/combo hiện tại có ruleId. Số tiền phân bổ cho ghế đôi cộng lại đúng giá nhóm. Lưu pricing_rule_id cùng giá từng ghế. UI hiện tổng/breakdown mới, chờ khách xác nhận rồi gửi request mới với key mới. Khi cùng key/payload đã tạo booking, replay dùng snapshot đã ghi. Cùng key khác payload giữ quy tắc `409 IDEMPOTENCY_CONFLICT`. Xem [fixture M03](examples/merge-readiness-examples.json). TV2/TV4/TV5 cùng review trước khi triển khai.
 
 ```json
 {
   "error": {
     "code": "PRICE_CHANGED",
     "message": "Price has changed; please confirm the new total",
-    "details": { "previousAcceptedTotalVnd": 295000, "currentTotalVnd": 305000 },
+    "details": {
+      "previousAcceptedTotalVnd": 295000,
+      "currentTotalVnd": 305000,
+      "seats": [
+        {
+          "seatId": "01937640-4444-7000-8000-000000000101",
+          "priceVnd": 120000,
+          "ruleId": "60000000-0000-4000-8000-000000000002"
+        },
+        {
+          "seatId": "01937640-4444-7000-8000-000000000103",
+          "priceVnd": 120000,
+          "ruleId": "60000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "combos": [
+        { "comboId": "01937640-6666-7000-8000-000000000005", "quantity": 1, "unitPriceVnd": 65000 }
+      ]
+    },
     "requestId": "req_book_price_01"
   }
 }
@@ -617,7 +637,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 
 ### 2.12. Danh sách, chi tiết và hủy đặt chỗ qua màn hình vận hành
 
-**M04 · Proposed / Needs Review.** TV4 sở hữu API/UI, TV1 review xác thực, role và scope, TV5 xác nhận tái sử dụng refund. Tham chiếu quyền admin/manager trong [yêu cầu gốc §2.1](../00_YEU_CAU_DO_AN_GOC_DAY_DU.md).
+**M04 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** TV4 sở hữu API/UI, TV1 review xác thực, role và scope, TV5 xác nhận tái sử dụng refund. Tham chiếu quyền admin/manager trong [yêu cầu gốc §2.1](../00_YEU_CAU_DO_AN_GOC_DAY_DU.md).
 
 | Endpoint                                         | Quyền và kết quả                                                                                                               |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -635,11 +655,11 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 
 ## 3. Hợp đồng phụ thuộc cần TV1, TV2, TV3 xác nhận
 
-| Provider                     | Dữ liệu / Middleware TV4 cần dùng                                        | Yêu cầu cụ thể                                                                                                                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **TV1 (Auth/RBAC)**          | Middleware `authenticate`, `optionalAuth`, `authorize`, `scopeToCluster` | Chuẩn `req.user = { id, role, clusterIds }` và lỗi `401`/`403` thống nhất.                                                                                                                                    |
-| **TV2 (Seat/Pricing/Combo)** | Bảng/Repository `seats`, `pricing_rules`, `combos`                       | Trường `seats.seat_group_id` (ghế đôi), `seats.status` (`ACTIVE`/`INACTIVE`), hàm/lookup tính giá ghế theo `room`/`cinema`/`format`/`seatType` (integer VND), và `combos.price_vnd` + `status`.               |
-| **TV3 (Showtime)**           | Bảng/Repository `showtimes`                                              | Trường `room_id`, `cinema_id`, `movie_id`, `start_at`, `end_at`, `format`, `status` (`on_sale`). Ràng buộc MVP: TV3 không hủy/xóa hoặc dời giờ suất chiếu đang có booking `CONFIRMED` hoặc `PENDING_PAYMENT`. |
+| Provider                     | Dữ liệu / Middleware TV4 cần dùng                                        | Yêu cầu cụ thể                                                                                                                                                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **TV1 (Auth/RBAC)**          | Middleware `authenticate`, `optionalAuth`, `authorize`, `scopeToCluster` | Chuẩn `req.user = { id, role, clusterIds }` và lỗi `401`/`403` thống nhất.                                                                                                                                                                                                           |
+| **TV2 (Seat/Pricing/Combo)** | Bảng/Repository `seats`, `pricing_rules`, `combos`                       | Trường `seats.seat_group_id` (ghế đôi), `seats.status` (`ACTIVE`/`INACTIVE`), hàm/lookup tính giá ghế theo `room`/`cinema`/`format`/`seatType` (integer VND), và `combos.price_vnd` + `status`.                                                                                      |
+| **TV3 (Showtime)**           | Bảng/Repository `showtimes`                                              | Trường `room_id`, `cinema_id`, `movie_id`, `start_at`, `end_at`, `format`, `status` (`on_sale`). Ràng buộc MVP: Sau on_sale, TV3 không đổi phim, phòng/rạp, giờ hoặc format dù chưa có booking. end_at là hết phim. TV4 không cộng buffer 15 phút vào check-in, hold hay cutoff hủy. |
 
 ---
 

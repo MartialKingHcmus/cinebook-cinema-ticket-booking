@@ -364,6 +364,8 @@ Lỗi:
 
 Đây là format đã chốt trong quyết định Giai đoạn 1. Owner API phải mô tả response/error cụ thể của endpoint trong OpenAPI trước khi Front-end tích hợp.
 
+Chi tiết field validation dùng `details: [{ path, issue }]` theo Draft TV2/TV3. Error nghiệp vụ vẫn có thể mô tả details dạng object theo schema từng mã lỗi. TV1 đồng bộ runtime và timeout đọc body trong Foundation PR (M06).
+
 ### 5.3. HTTP status thống nhất
 
 | Status | Ý nghĩa |
@@ -426,6 +428,8 @@ TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint
 - Migration có FK liên module phải chạy sau migration bảng đích; cụ thể TV1 `user_cluster_assignments.cluster_id` tham chiếu `cinema_clusters.id` do TV2 tạo. Owner bảng liên kết tạo migration sau khi bảng đích tồn tại. Không dùng migration của module khác để lách thứ tự.
 
 ### 6.3. Transaction
+
+Baseline TV1 ngày 11/12/2026: khóa theo rooms → showtimes → showtime_seats (id ASC) → seat_holds → bookings → tickets khi các tài nguyên cùng tham gia. Khóa nhiều hàng cùng lớp theo ID tăng dần. Bỏ qua lớp không cần. Đọc ID trước nếu cần để lập tập khóa, đọc lại/kiểm guard dưới lock. Nếu phát hiện phải lấy lại lớp sớm hơn, rollback và thử lại hữu hạn. Quét ứng viên không được giữ khóa booking rồi mới lấy khóa ghế. Chi tiết từng flow ở [contract TV4–TV5](api-contracts/tv4-tv5-booking-payment-notification.md).
 
 - Transaction phải được mở trong service layer.
 - Repository nhận transaction (`trx`) khi cần để các thao tác nằm cùng transaction.

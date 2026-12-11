@@ -41,7 +41,7 @@ Tất cả path dưới đây ghép với `/api/v1`. Response thành công luôn
 
 ### TV1 → TV5: email xác thực và reset
 
-Core dùng [contract gửi email chung của TV5](tv4-tv5-booking-payment-notification.md). Hai template Auth là `VERIFY_EMAIL` và `PASSWORD_RESET`. Request dùng `{ templateCode, recipientEmail, recipientName, payload: { actionUrl, expiresAt } }`. Core tạo URL từ `WEB_ORIGIN` đã cấu hình và dùng key theo UUID bản ghi token, không dùng token thô. Timeout hoặc lỗi email không làm tài khoản pending thành ACTIVE. Forgot-password và resend-verification vẫn trả phản hồi chung, không để lộ tài khoản. Resend chủ động phát hành token mới sau rate limit. TTL của token và contract email còn chờ TV5 review.
+Core dùng [contract gửi email chung của TV5](tv4-tv5-booking-payment-notification.md). Hai template Auth là `VERIFY_EMAIL` và `PASSWORD_RESET`. TV1 đã chốt cấu trúc M02, TV4/TV5 còn review contract. Request dùng `{ templateCode, recipientEmail, recipientName, payload: { actionUrl, expiresAt } }`. Core tạo URL từ `WEB_ORIGIN` đã cấu hình và dùng key theo UUID bản ghi token, không dùng token thô. Timeout hoặc lỗi email không làm tài khoản pending thành ACTIVE. Forgot-password và resend-verification vẫn trả phản hồi chung, không để lộ tài khoản. Resend chủ động phát hành token mới sau rate limit. TTL cụ thể của token và contract email còn chờ TV5 review.
 
 ## 3. Middleware interface để module khác dùng
 
