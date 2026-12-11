@@ -120,6 +120,7 @@
 ### 2.2. `POST /api/v1/showtimes/:showtimeId/seat-holds` — Giữ ghế nguyên tử
 
 - **Auth & Scope:** Guest hoặc Customer (`Authorization: Bearer <JWT>` tùy chọn). Rate limit theo IP (và `userId` nếu đăng nhập).
+- **Guard dưới khóa:** Kiểm lại suất `on_sale`, `start_at` còn ở tương lai và ghế thuộc tập đã publish, còn khả dụng cho actor theo guard hiện tại. Kiểm nguyên cặp COUPLE và áp cùng thứ tự khóa khi replace/reclaim.
 - **Headers:** `Idempotency-Key: <uuidv4>` (bắt buộc).
 - **Request Body (Zod):**
   - `seatIds`: `array(uuid).min(1).max(8)` (không trùng lặp).
@@ -305,7 +306,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **M03 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** `acceptedTotalVnd` là số nguyên từ 0 đến 2.147.483.647. Số âm, số lẻ hoặc vượt giới hạn PostgreSQL `integer` trả `422 VALIDATION_ERROR`. Khi tạo booking mới sau các guard hold/ownership, Core tính lại giá ghế/combo bằng thời điểm server. Tổng server bằng 0 trả `422 CHECKOUT_TOTAL_ZERO` (kiểm trước so sánh giá), không tạo booking/payment và không gia hạn hold. Tổng server âm, lẻ hoặc vượt giới hạn là lỗi dữ liệu/nội bộ, trả `500 INTERNAL_ERROR`, ghi cảnh báo nội bộ và không ghi booking/gọi Payment.
+- **M03 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** `acceptedTotalVnd` là số nguyên từ 0 đến 2.147.483.647. Số âm, số lẻ hoặc vượt giới hạn PostgreSQL `integer` trả `422 VALIDATION_ERROR`. Khi tạo booking mới, Core kiểm lại dưới khóa rằng suất còn mở bán và chưa đến giờ, actor sở hữu hold, hold còn ACTIVE và chưa hết hạn, các ghế vẫn do hold đó giữ. Sau đó tính lại giá ghế/combo bằng thời điểm server. Replay của booking đã tạo theo snapshot và cùng idempotency contract. Tổng server bằng 0 trả `422 CHECKOUT_TOTAL_ZERO` (kiểm trước so sánh giá), không tạo booking/payment và không gia hạn hold. Tổng server âm, lẻ hoặc vượt giới hạn là lỗi dữ liệu/nội bộ, trả `500 INTERNAL_ERROR`, ghi cảnh báo nội bộ và không ghi booking/gọi Payment.
 - **Giá thay đổi trước checkout:** Với tổng server hợp lệ và dương, nếu khác `acceptedTotalVnd` trả `409 PRICE_CHANGED`. Không tạo booking/payment và không gia hạn hold. Response tạo booking trả breakdown ghế/combo và ruleId cho từng ghế. Khi PRICE_CHANGED, details trả previousAcceptedTotalVnd, currentTotalVnd và breakdown ghế/combo hiện tại có ruleId. Số tiền phân bổ cho ghế đôi cộng lại đúng giá nhóm. Lưu pricing_rule_id cùng giá từng ghế. UI hiện tổng/breakdown mới, chờ khách xác nhận rồi gửi request mới với key mới. Khi cùng key/payload đã tạo booking, replay dùng snapshot đã ghi. Cùng key khác payload giữ quy tắc `409 IDEMPOTENCY_CONFLICT`. Xem [fixture M03](examples/merge-readiness-examples.json). TV2/TV4/TV5 cùng review trước khi triển khai.
 
 ```json

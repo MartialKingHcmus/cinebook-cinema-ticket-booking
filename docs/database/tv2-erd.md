@@ -275,6 +275,8 @@ erDiagram
 | `item_name` | `text`          | NN             | `CHECK (btrim(item_name) <> '')`.    |
 | `quantity`  | `integer`       | NN             | `CHECK (quantity > 0)`.              |
 
+TV2 khóa phòng rồi các suất bị ảnh hưởng trước khi đổi layout. Từ khi mở bán đến lúc suất kết thúc, giữ nguyên cấu trúc ảnh hưởng tập ghế của suất. Giữ FK bảo vệ ghế đã được tham chiếu. Với draft, TV3 kiểm lại tương thích phòng, format và layout trong transaction publish theo contract.
+
 ## 5. Unique và index đúng đắn
 
 - Unique expression cho `lower(btrim(code))` của cụm, tên rạp chuẩn hóa trong cụm, tên phòng chuẩn hóa trong rạp và tên combo chuẩn hóa toàn hệ thống.

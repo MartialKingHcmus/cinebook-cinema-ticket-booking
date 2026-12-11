@@ -76,7 +76,7 @@
 - **Quy tắc chuyển cụm rạp / vô hiệu hóa cha**:
   - Không cho chuyển `status = INACTIVE` đối với `cinema_cluster`, `cinema` hoặc `room` nếu vẫn còn suất chiếu `draft`/`on_sale` tương lai (`409 CLUSTER_IN_USE` / `CINEMA_IN_USE` / `ROOM_IN_USE`).
   - Khi `PATCH /admin/cinemas/{cinemaId}` đổi `clusterId`: kiểm tra cluster đích tồn tại (`422 REFERENCE_INVALID`), không trùng tên rạp trong cluster đích (`409 CINEMA_NAME_CONFLICT`), và chặn nếu rạp đang có suất `draft`/`on_sale` tương lai (`409 CINEMA_IN_USE`).
-- Thay đổi room/format/layout ảnh hưởng suất phải lấy khóa room rồi showtime bị ảnh hưởng theo 06 §6.3, kiểm lại tham chiếu trước khi ghi. Không làm mất ghế đang bán hoặc làm format suất đã mở bán mất hợp lệ.
+- Thay đổi room/format/layout ảnh hưởng suất phải lấy khóa room rồi showtime bị ảnh hưởng theo 06 §6.3, kiểm lại tham chiếu trước khi ghi. Không đổi cấu trúc layout ảnh hưởng đến suất đã mở bán và chưa kết thúc, kể cả suất đã started. Dùng `409 SEAT_IN_USE` cho thay đổi ghế/layout ảnh hưởng tập đã publish và `409 ROOM_IN_USE` cho thay đổi phòng/format làm suất mất hợp lệ. Suất draft kiểm lại layout, phòng và format khi publish.
 - **Quy tắc tính giá phía server**:
   - Khoảng hiệu lực dùng nửa mở `[validFrom, validTo)`: `(validFrom IS NULL OR validFrom <= atTime) AND (validTo IS NULL OR atTime < validTo)`. `atTime` là thời điểm UTC do **server** lấy khi tính quote/checkout; request `/pricing/quote` không nhận `atTime` từ client. Response trả `atTime` để giải thích giá vừa tính. Nếu sau này có rule theo ngày/khung giờ chiếu, điều kiện đó dùng giờ Asia/Ho_Chi_Minh của `showtimes.start_at`, tách khỏi thời điểm hiệu lực phiên bản bảng giá.
   - Thứ tự ưu tiên chọn `pricing_rules` (`status = ACTIVE`, còn hiệu lực tại `atTime`):
@@ -96,25 +96,25 @@
 
 ## 4. Danh mục mã lỗi chuẩn hóa
 
-| HTTP | `error.code`             | Khi dùng                                                                           |
-| ---- | ------------------------ | ---------------------------------------------------------------------------------- |
-| 400  | `INVALID_REQUEST`        | JSON lỗi cú pháp, UUID/query param sai, `pageSize > 100`.                          |
-| 401  | `UNAUTHENTICATED`        | Thiếu hoặc JWT không hợp lệ/hết hạn.                                               |
-| 403  | `FORBIDDEN`              | Đã xác thực nhưng không phải role được phép.                                       |
-| 404  | `RESOURCE_NOT_FOUND`     | Không tìm thấy hoặc tài nguyên nằm ngoài cluster scope của manager.                |
-| 409  | `CLUSTER_CODE_CONFLICT`  | Trùng mã cụm rạp.                                                                  |
-| 409  | `CLUSTER_IN_USE`         | Không thể vô hiệu hóa cụm rạp khi còn suất chiếu hoạt động/chờ mở bán.             |
-| 409  | `CINEMA_NAME_CONFLICT`   | Trùng tên rạp trong cùng cụm.                                                      |
-| 409  | `CINEMA_IN_USE`          | Không thể vô hiệu hóa hoặc chuyển cụm rạp khi còn suất chiếu hoạt động/chờ mở bán. |
-| 409  | `ROOM_NAME_CONFLICT`     | Trùng tên phòng trong cùng rạp.                                                    |
-| 409  | `ROOM_IN_USE`            | Không thể xóa/vô hiệu hóa phòng đang có suất chiếu hoạt động.                      |
-| 409  | `SEAT_CODE_CONFLICT`     | Trùng mã ghế hoặc tọa độ trong cùng phòng.                                         |
-| 409  | `SEAT_IN_USE`            | Không thể xóa ghế đã có dữ liệu `showtime_seats` tham chiếu.                       |
-| 409  | `COMBO_NAME_CONFLICT`    | Trùng tên combo.                                                                   |
-| 422  | `VALIDATION_ERROR`       | Dữ liệu body không thỏa Zod schema (giá âm, rỗng, `validTo <= validFrom`,...).     |
-| 422  | `REFERENCE_INVALID`      | `clusterId` / `cinemaId` / `seatTypeCode` không tồn tại.                           |
-| 422  | `INVALID_COUPLE_GROUP`   | Ghế đôi không đủ đúng 2 ghế cùng hàng/trạng thái hoặc ghế đơn gán `seatGroupId`.   |
-| 422  | `PRICING_RULE_NOT_FOUND` | Không tìm thấy quy tắc giá hiệu lực cho tổ hợp phòng/định dạng/loại ghế.           |
-| 429  | `RATE_LIMITED`           | Vượt giới hạn request.                                                             |
-| 500  | `INTERNAL_ERROR`         | Lỗi hệ thống nội bộ.                                                               |
-| 503  | `DEPENDENCY_UNAVAILABLE` | Dịch vụ phụ thuộc tạm thời gián đoạn.                                              |
+| HTTP | `error.code`             | Khi dùng                                                                                          |
+| ---- | ------------------------ | ------------------------------------------------------------------------------------------------- |
+| 400  | `INVALID_REQUEST`        | JSON lỗi cú pháp, UUID/query param sai, `pageSize > 100`.                                         |
+| 401  | `UNAUTHENTICATED`        | Thiếu hoặc JWT không hợp lệ/hết hạn.                                                              |
+| 403  | `FORBIDDEN`              | Đã xác thực nhưng không phải role được phép.                                                      |
+| 404  | `RESOURCE_NOT_FOUND`     | Không tìm thấy hoặc tài nguyên nằm ngoài cluster scope của manager.                               |
+| 409  | `CLUSTER_CODE_CONFLICT`  | Trùng mã cụm rạp.                                                                                 |
+| 409  | `CLUSTER_IN_USE`         | Không thể vô hiệu hóa cụm rạp khi còn suất chiếu hoạt động/chờ mở bán.                            |
+| 409  | `CINEMA_NAME_CONFLICT`   | Trùng tên rạp trong cùng cụm.                                                                     |
+| 409  | `CINEMA_IN_USE`          | Không thể vô hiệu hóa hoặc chuyển cụm rạp khi còn suất chiếu hoạt động/chờ mở bán.                |
+| 409  | `ROOM_NAME_CONFLICT`     | Trùng tên phòng trong cùng rạp.                                                                   |
+| 409  | `ROOM_IN_USE`            | Không thể xóa/vô hiệu hóa phòng đang có suất chiếu hoạt động.                                     |
+| 409  | `SEAT_CODE_CONFLICT`     | Trùng mã ghế hoặc tọa độ trong cùng phòng.                                                        |
+| 409  | `SEAT_IN_USE`            | Thay đổi ghế/layout vướng suất chưa kết thúc hoặc xóa ghế có dữ liệu `showtime_seats` tham chiếu. |
+| 409  | `COMBO_NAME_CONFLICT`    | Trùng tên combo.                                                                                  |
+| 422  | `VALIDATION_ERROR`       | Dữ liệu body không thỏa Zod schema (giá âm, rỗng, `validTo <= validFrom`,...).                    |
+| 422  | `REFERENCE_INVALID`      | `clusterId` / `cinemaId` / `seatTypeCode` không tồn tại.                                          |
+| 422  | `INVALID_COUPLE_GROUP`   | Ghế đôi không đủ đúng 2 ghế cùng hàng/trạng thái hoặc ghế đơn gán `seatGroupId`.                  |
+| 422  | `PRICING_RULE_NOT_FOUND` | Không tìm thấy quy tắc giá hiệu lực cho tổ hợp phòng/định dạng/loại ghế.                          |
+| 429  | `RATE_LIMITED`           | Vượt giới hạn request.                                                                            |
+| 500  | `INTERNAL_ERROR`         | Lỗi hệ thống nội bộ.                                                                              |
+| 503  | `DEPENDENCY_UNAVAILABLE` | Dịch vụ phụ thuộc tạm thời gián đoạn.                                                             |

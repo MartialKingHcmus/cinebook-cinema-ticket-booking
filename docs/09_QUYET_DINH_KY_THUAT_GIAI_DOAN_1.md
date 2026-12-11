@@ -59,6 +59,13 @@ TV1 đã chốt phương án kỹ thuật dưới đây. Provider/consumer vẫn
 - Chi tiết màu/font có thể tinh chỉnh sau khi TV1 tạo token/mẫu đầu tiên; không chặn backend.
 - Không cần triển khai WebSocket, thanh toán thật, Google login hoặc LLM trong MVP.
 
+### Điểm giao cuối trước khi triển khai song song
+
+- **TV2 → TV3/TV4:** Từ khi suất mở bán đến khi kết thúc, khóa thay đổi layout ảnh hưởng suất, gồm kích thước, mã/vị trí ghế, loại/cặp ghế và tập ghế có thể bán. TV2 khóa phòng rồi suất liên quan, dùng mã xung đột hiện có. Suất draft kiểm lại layout, phòng và format lúc publish.
+- **TV3 → TV4:** Publish đọc lại phim công khai, phòng/rạp/format hợp lệ, giờ và overlap, layout và rule giá hiệu lực cho các loại ghế có thể bán. TV3 gọi logic TV4 khởi tạo tập ghế theo suất và ghi snapshot sức chứa trong cùng transaction. Publish lặp giữ nguyên snapshot. Giá được kiểm lại khi checkout.
+- **TV4 → TV2/TV3/TV5:** Hold kiểm lại suất đang mở bán, chưa đến giờ, ghế thuộc tập đã publish và còn khả dụng. Checkout mới kiểm lại suất, chủ hold, TTL, quyền chiếm ghế và giá server trước khi ghi hoặc gọi Payment. Retry trả kết quả đã ghi theo idempotency contract. Giữ thứ tự khóa và protocol trong [quy tắc 06](06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md).
+- **Phạm vi triển khai:** TV1 chốt các guard này. Cặp provider/consumer xác nhận cách dùng contract trước khi nối thật. Ownership 37 bảng, chính sách DBA/AI, M08, DB-PERF-01 và Auth theo baseline và backlog hiện có.
+
 ### Database Design Baseline v1
 
 TV1 chọn [Database Design Baseline v1](database/system-erd-and-order.md): Core 30 bảng, Payment 4 bảng và Notification 3 bảng. Owner triển khai các migration độc lập theo thứ tự Core C01–C16, Payment P01–P03 và Notification N01–N03. Các thay đổi schema liên module cần PR cập nhật ERD, contract ảnh hưởng và migration. Mọi owner xác nhận khóa đích, enum và dữ liệu bàn giao. TV1 theo dõi formal approval, migration thực tế và kiểm chứng PostgreSQL riêng.
