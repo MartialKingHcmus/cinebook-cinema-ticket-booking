@@ -32,6 +32,10 @@ Bạn chịu trách nhiệm xây dựng nền móng kỹ thuật để các modu
 
 Thành viên 1 xây middleware dùng chung, nhưng không tự ý viết thay nghiệp vụ của các module khác.
 
+### Trách nhiệm DBA
+
+TV1 quản trị role, credential, ACL, migration shared, backup và restore của cả ba PostgreSQL database. TV1 thiết kế bảng Core Auth/User và review migration của các owner theo [chính sách quản trị database và AI](database/database-governance-and-security.md).
+
 ### Hỗ trợ TV4 mà không chồng quyền sở hữu
 
 - **TV4 vẫn sở hữu** `seat-reservations`, `bookings`, `tickets`, `check-ins`, schema/migration của các bảng này, API nghiệp vụ và UI booking.
@@ -115,7 +119,7 @@ Các bảng thuộc quyền sở hữu TV1 trong Core DB:
 
 | Bảng | Mục đích | Trường chính gợi ý |
 |---|---|---|
-| `users` | Tài khoản | `id`, `email`, `password_hash`, `full_name`, `phone`, `email_verified_at`, `status`, `created_at`, `updated_at` |
+| `users` | Tài khoản | `id`, `email`, `password_hash` (bắt buộc), `full_name`, `phone`, `email_verified_at`, `status`, `created_at`, `updated_at` |
 | `roles` | Danh mục vai trò | `id`, `code`, `name` |
 | `user_roles` | Gán role | `user_id`, `role_id` |
 | `user_cluster_assignments` | Gán staff/manager vào cụm rạp | `user_id`, `cluster_id`, `assignment_role`, `active` |
@@ -140,6 +144,7 @@ Prefix: `/api/v1`.
 |---|---|---|---|
 | `POST` | `/auth/register` | Đăng ký customer | Public |
 | `POST` | `/auth/verify-email` | Xác thực email | Public + token |
+| `POST` | `/auth/resend-verification` | Gửi lại email xác thực với phản hồi không lộ tài khoản | Public |
 | `POST` | `/auth/login` | Đăng nhập | Public |
 | `POST` | `/auth/refresh` | Rotate refresh token | Cookie refresh |
 | `POST` | `/auth/logout` | Thu hồi phiên | Cookie/đăng nhập |
@@ -152,8 +157,10 @@ Prefix: `/api/v1`.
 | `GET` | `/admin/users/:userId` | Chi tiết người dùng | Admin |
 | `PATCH` | `/admin/users/:userId/status` | Khóa/mở tài khoản | Admin |
 | `PUT` | `/admin/users/:userId/roles` | Cập nhật role | Admin |
+| `GET` | `/admin/users/:userId/clusters` | Xem gán cụm rạp | Admin |
+| `PUT` | `/admin/users/:userId/clusters` | Thay tập gán cụm rạp | Admin |
 
-Đây là endpoint gợi ý; trước khi code phải chốt API contract ở file chung.
+Đây là danh sách phạm vi. DTO/claim/cookie/role/scope/response và 17 operation cụ thể nằm ở [TV1 Auth contract Proposed](api-contracts/tv1-auth-api.md), [OpenAPI Draft](api-contracts/tv1-openapi.draft.json), [mock](api-contracts/examples/tv1-examples.json) và [permission registry](api-contracts/endpoint-registry.md); provider/consumer phải duyệt trước code tích hợp. Nhân sự tự đăng ký/xác thực email, sau đó admin gán role và cluster; không có luồng mời nhân sự trong MVP. `users`/role/cluster/refresh bảng TV1 và migration order ở [ERD tổng](database/system-erd-and-order.md).
 
 ## 5. Bảo mật bắt buộc cần hoàn thành
 

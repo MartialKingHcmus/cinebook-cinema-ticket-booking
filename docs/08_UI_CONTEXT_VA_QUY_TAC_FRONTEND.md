@@ -37,7 +37,7 @@ Tài liệu này là hợp đồng làm UI chung cho người và AI. Đọc cù
 
 - Page lắp feature components và quản lý route data; component nghiệp vụ không import sâu sang feature khác. Khi cần dùng dữ liệu/khả năng chung, tạo public export hoặc contract nhỏ và được hai owner review.
 - Mỗi trang dữ liệu có loading, error có cách thử lại, empty state có hướng dẫn, success/feedback. Không để màn hình trắng hoặc hiển thị giá cũ khi request mới đang chạy.
-- Với SeatMap: hiển thị sơ đồ từ TV2 và trạng thái từ TV4, phân biệt `selected` ở client với `HELD` ở server; tự cập nhật bằng polling theo quyết định ADR; hiển thị thời hạn giữ ghế và xử lý mất hold. Test cả trường hợp hai người chọn một ghế.
+- Với SeatMap: hiển thị sơ đồ từ TV2 và trạng thái từ TV4, phân biệt `selected` ở client với `HELD` ở server; poll mỗi 5 giây khi đang chọn ghế và tab hiển thị, refetch sau hold/release; hiển thị thời hạn giữ ghế và xử lý mất hold. Test cả trường hợp hai người chọn một ghế.
 - Với dashboard/bảng: số liệu ghi rõ khoảng thời gian, đơn vị VND/% và trạng thái không có dữ liệu; dùng Recharts theo component chung, bảng phân trang/lọc theo contract.
 - Với form và thông báo quan trọng: xác nhận trước hủy vé/đổi trạng thái không hoàn tác; toast không thay lỗi gần trường nhập; thông báo kết quả check-in rõ “hợp lệ/đã dùng/sai suất/đã hủy”.
 
@@ -55,3 +55,26 @@ Tài liệu này là hợp đồng làm UI chung cho người và AI. Đọc cù
 - Cấu trúc route/URL thực tế, Query key factory và response envelope sau khi API contract được duyệt.
 
 Cho đến khi chốt, agent dùng token và component chung đã có trong repo; nếu chưa có, triển khai tối thiểu trong phạm vi feature và nêu rõ giả định trong PR, không tạo theme toàn cục riêng.
+
+## 7. Bản thiết kế điểm cắm UI chung của TV1 (Proposed; owner UI review)
+
+Code hiện có: `apps/web/src/app/router.jsx` chỉ mount home, `providers.jsx` mới giữ access token trong memory, `lib/api-client.js` mới có fetch/error cơ bản. Các dòng dưới là **interface cần triển khai**, không mô tả tính năng đã chạy. TV1 giữ root route và token; TV2–TV5 export route fragment, không tự sửa `router.jsx` đồng thời.
+
+| Route dự kiến | Layout/owner | Guard UX | Dữ liệu/công việc |
+| --- | --- | --- | --- |
+| `/`, `/movies`, `/movies/:movieId`, `/showtimes`, `/cinemas` | Customer/Public shell; TV3/TV2 | Public | Search/filter trong URL; TanStack Query |
+| `/showtimes/:showtimeId/seats`, `/checkout`, `/bookings/:bookingCode`, `/tickets/:ticketCode` | Customer shell; TV4 | Guest hoặc customer, owner proof trên API | BookingContext + `useReducer` chỉ draft; refetch ghế/giá/hold |
+| `/payment/mock`, `/payment/result` | Customer shell; TV5 | Public theo booking code, Core API là nguồn status | Redirect không xác nhận vé |
+| `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/profile` | Auth/Customer shell; TV1 | Profile cần auth | Auth provider memory, RHF/Zod; nhân sự dùng register/verify như customer rồi admin gán quyền; xóa one-time token khỏi URL/history sau khi dùng |
+| `/admin/*` | Admin layout; TV1 shell, TV2/TV3/TV1 feature | admin | Config cinema/room/pricing/movie/user; API vẫn authorize |
+| `/manager/showtimes`, `/manager/reports` | Manager layout; TV3/TV5 | manager/admin | Chọn cụm/rạp trong scope; URL filter |
+| `/admin/bookings`, `/manager/bookings` | Admin/Manager layout; TV4 | admin toàn hệ thống, manager chỉ đọc trong cụm | M04 TV1 đã chốt, contract chờ review. Lọc theo URL, DTO giới hạn, admin xác nhận trước hủy. |
+| `/staff/check-ins`, `/staff/showtimes/:showtimeId/attendees` | Staff layout; TV4 | staff/manager/admin | Check-in QR; API kiểm cluster/time/ticket |
+
+**Route fragment:** mỗi `features/<module>/index.js` export `routes` (route objects) và public component/hook cần dùng; TV1 import một lần ở root router. Fragment chỉ khai báo relative path dưới layout đã giao, có `ErrorBoundary` hoặc dùng boundary chung, lazy load page. Không import file sâu qua feature khác. `admin`, `manager`, `staff` dùng layout và fallback 403 riêng; không coi guard là server authorization.
+
+**API client mục tiêu:** `apiRequest(path, {method, body, signal, accessToken, idempotencyKey})` trả `data`/`meta`; chuẩn hóa lỗi `{status, code, details, requestId}`. Timeout bằng AbortController (đọc tối đa một lần retry nếu an toàn; mutation không tự retry trừ contract có idempotency). Một refresh promise dùng chung khi 401 để chống hai tab/component rotate cùng cookie; request replay tối đa một lần, logout/clear Query cache khi refresh thất bại. Refresh/logout gửi `credentials: include` và Origin do browser cấp; token access chỉ memory. TV1 triển khai trong `lib/api-client.js` và AuthProvider, TV khác chỉ dùng public API.
+
+**Query key factory:** `['movies', {q, genreId, page}]`, `['showtimes', {cinemaId, date, format}]`, `['showtimeSeats', showtimeId]`, `['booking', bookingCode]`, `['myBookings', filters]`, `['reports', kind, filters]`; object params được normalize/sort để cùng URL cho cùng key. Mutation hold/booking/payment/check-in invalidates đúng seat map, booking, tickets, reports liên quan; không cache QR token trong persistent storage. Không polling toàn app: seat map chỉ polling khi trang mở, interval 5 giây khi ở màn hình chọn ghế và tab hiển thị, refetch sau hold/release. TV4/TV1 review cách tích hợp.
+
+**Token tối thiểu đã có trong `styles/index.css`:** `background`, `foreground`, `surface`, `muted`, `primary`, `destructive`, `border`, `focus`, `seat-available/selected/held/booked/blocked`. Dùng token hiện có; chưa thêm theme/font/breakpoint mới. Shared UI đang có Button, AsyncState và RouteError; chỉ đưa component mới vào `components/ui` sau khi ≥2 feature dùng thật. React Hook Form + Zod cho form, lỗi gần input, label, trạng thái submit; mọi trang dữ liệu cần loading/error/empty. TV1 và owner UI review route tree, query keys, interval và layout trước khi coi đây là contract Accepted.

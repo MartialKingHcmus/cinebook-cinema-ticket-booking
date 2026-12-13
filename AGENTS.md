@@ -1,6 +1,6 @@
 # Hướng dẫn cho agent/AI trong dự án Cinebook
 
-Áp dụng cho toàn bộ repository. Trước khi sửa code, đọc `docs/README.md`, `docs/00_YEU_CAU_DO_AN_GOC_DAY_DU.md`, `docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`, `docs/06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md`, `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` và file phân công của module liên quan. Tài liệu yêu cầu gốc là nguồn yêu cầu; file `09` là quyết định kỹ thuật đã chốt, các endpoint/DTO cụ thể còn phải theo API contract được owner duyệt. Không sửa tài liệu gốc chỉ để hợp thức hóa code.
+Áp dụng cho toàn bộ repository. Trước khi sửa code, đọc `docs/README.md`, `docs/00_YEU_CAU_DO_AN_GOC_DAY_DU.md`, `docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`, `docs/06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md`, `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` và file phân công của module liên quan. Với API/database dùng chung, đọc thêm `docs/api-contracts/endpoint-registry.md`, `docs/api-contracts/tv1-auth-api.md`, `docs/database/system-erd-and-order.md` và `docs/database/database-governance-and-security.md`. Tài liệu yêu cầu gốc là nguồn yêu cầu; file `09` là quyết định kỹ thuật đã chốt, các endpoint/DTO cụ thể còn phải theo API contract được owner duyệt. Các file mới này là **Proposed/Needs Review**, không thay thế formal approval. Không sửa tài liệu gốc chỉ để hợp thức hóa code.
 
 ## Quy tắc làm việc
 
@@ -11,5 +11,7 @@
 5. Mỗi API được bảo vệ phải xác minh auth, role, phạm vi rạp và quyền sở hữu ở server. Dữ liệu nhập kiểm tra bằng Zod; truy vấn tham số hóa; giá và trạng thái ghế do server quyết định. Không commit secret hoặc dữ liệu cá nhân thật.
 6. Chạy lint, build và test phù hợp với phần đã sửa; cập nhật OpenAPI/README/test khi đổi hành vi. Báo cáo chính xác lệnh đã chạy, kết quả và việc chưa kiểm chứng. Không tuyên bố đã hoàn thành khi chỉ mới có tài liệu, mock hoặc UI.
 7. Không chạy lệnh xóa/reset dữ liệu, force push, sửa lịch sử nhánh dùng chung, triển khai hoặc ghi vào dịch vụ ngoài nếu task không cho phép. Không đè thay đổi chưa commit của người khác.
+
+8. AI dùng DB local/CI cách ly với dữ liệu giả khi viết và kiểm thử migration. Trên shared dev/production, chỉ gọi thao tác API/tool được cấp. Không dùng raw SQL, Database MCP, credential DBA/migrator, secret quản trị hoặc Docker/host đặc quyền để kết nối hay thay đổi DB dùng chung. Owner viết migration; TV1 hoặc job TV1 duyệt mới áp lên shared. Không gửi SQL tùy ý qua công cụ trung gian.
 
 Nếu repo hiện chỉ có tài liệu, không tự tạo skeleton hoặc code khi task chỉ yêu cầu rà soát tài liệu. Những đầu ra Giai đoạn 1 chưa hoàn thành được liệt kê ở `docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`; quyết định nền ở file đó đã có hiệu lực, không tự chọn lại.

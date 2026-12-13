@@ -11,6 +11,7 @@
 | Customer tìm/lọc phim, chọn ghế/combo, thanh toán, nhận vé | TV3 tìm/lọc; TV4 checkout/vé; TV2 ghế/giá; TV5 payment/email | E2E trên Compose, email QR ở Mailpit, test giá server và tranh ghế | Trạng thái ghế theo suất, 7 phút hold, transaction, idempotency, nguồn giá và thời điểm cấp vé. |
 | Guest checkout không cần tài khoản, tra cứu/hủy theo mã | TV4; TV5 payment/refund/email; TV1 review bảo mật | E2E guest; mã đặt chỗ; DTO che PII; thử sai mã/email, rate limit, hủy trước/sau cutoff | Vì sao guest không cần JWT, cách chống đoán mã/IDOR, hoàn tiền và mở ghế lại. |
 | Manager tạo/mở bán suất; staff xem khách và check-in | TV3 lịch; TV4 check-in; TV1 scope | E2E manager/staff đúng và sai cluster; quét QR lần hai bị từ chối | Role và cluster scope, trạng thái `on_sale → started → completed`, check-in nguyên tử. |
+| Admin quản lý đặt chỗ toàn hệ thống, manager xem theo cụm (00 §2.1) | TV4 triển khai; TV1 review role/scope; TV5 refund | UC-TV4-06/T4-05, API list/detail/cancel, test 403/404, count theo cụm, cutoff/refund và DTO không lộ PII | Vì sao scope áp trước phân trang, cách ngăn IDOR và tái sử dụng hủy/refund |
 | Báo cáo doanh thu, vé bán, lấp đầy theo phim/rạp/thời gian | TV5; TV4 booking/ticket; TV2 ghế; TV3 phim/suất | Dashboard, API + test số liệu mẫu, ảnh biểu đồ, case refund/0 ghế | Công thức KPI, vì sao Core lấy payment facts qua API, cách lọc cluster và đối soát. |
 
 ## 2. Kiến trúc API/tài liệu — 15%; Front-end — 10%
