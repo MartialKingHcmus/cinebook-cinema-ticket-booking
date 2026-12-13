@@ -282,5 +282,245 @@
         }
       }
     }
+  },
+  "roomFormatValidation": {
+    "createMismatch": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/cinemas/30000000-0000-4000-8000-000000000001/rooms",
+        "body": {
+          "name": "Phòng A",
+          "screenType": "IMAX",
+          "supportedFormats": ["2D"]
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "supportedFormats phải chứa screenType.",
+            "details": [
+              {
+                "path": "supportedFormats",
+                "issue": "must contain screenType"
+              }
+            ],
+            "requestId": "req_room_create_mismatch"
+          }
+        }
+      },
+      "expected": {
+        "dbWrites": 0
+      }
+    },
+    "createDefault": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/cinemas/30000000-0000-4000-8000-000000000001/rooms",
+        "body": {
+          "name": "Phòng A",
+          "screenType": "IMAX"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "data": {
+            "id": "40000000-0000-4000-8000-000000000001",
+            "cinemaId": "30000000-0000-4000-8000-000000000001",
+            "name": "Phòng A",
+            "screenType": "IMAX",
+            "supportedFormats": ["IMAX"],
+            "totalRows": 0,
+            "totalCols": 0,
+            "layoutVersion": 1,
+            "status": "ACTIVE"
+          },
+          "meta": {
+            "requestId": "req_room_create_default"
+          }
+        }
+      }
+    },
+    "createExplicit": {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/cinemas/30000000-0000-4000-8000-000000000001/rooms",
+        "body": {
+          "name": "Phòng A",
+          "screenType": "3D",
+          "supportedFormats": ["2D", "3D"]
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "data": {
+            "id": "40000000-0000-4000-8000-000000000001",
+            "cinemaId": "30000000-0000-4000-8000-000000000001",
+            "name": "Phòng A",
+            "screenType": "3D",
+            "supportedFormats": ["2D", "3D"],
+            "totalRows": 0,
+            "totalCols": 0,
+            "layoutVersion": 1,
+            "status": "ACTIVE"
+          },
+          "meta": {
+            "requestId": "req_room_create_explicit"
+          }
+        }
+      }
+    },
+    "patchScreenTypeOnly": {
+      "given": {
+        "room": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "name": "Phòng A",
+          "screenType": "3D",
+          "supportedFormats": ["2D", "3D"],
+          "totalRows": 8,
+          "totalCols": 10,
+          "layoutVersion": 1,
+          "status": "ACTIVE"
+        },
+        "noActiveShowtimes": true
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/rooms/40000000-0000-4000-8000-000000000001",
+        "body": {
+          "screenType": "IMAX"
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "supportedFormats phải chứa screenType.",
+            "details": [
+              {
+                "path": "supportedFormats",
+                "issue": "must contain screenType"
+              }
+            ],
+            "requestId": "req_room_patch_type"
+          }
+        }
+      },
+      "expected": {
+        "dbWrites": 0,
+        "room": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "name": "Phòng A",
+          "screenType": "3D",
+          "supportedFormats": ["2D", "3D"],
+          "totalRows": 8,
+          "totalCols": 10,
+          "layoutVersion": 1,
+          "status": "ACTIVE"
+        }
+      }
+    },
+    "patchFormatsOnly": {
+      "given": {
+        "room": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "name": "Phòng A",
+          "screenType": "3D",
+          "supportedFormats": ["2D", "3D"],
+          "totalRows": 8,
+          "totalCols": 10,
+          "layoutVersion": 1,
+          "status": "ACTIVE"
+        },
+        "noActiveShowtimes": true
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/rooms/40000000-0000-4000-8000-000000000001",
+        "body": {
+          "supportedFormats": ["2D"]
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "supportedFormats phải chứa screenType.",
+            "details": [
+              {
+                "path": "supportedFormats",
+                "issue": "must contain screenType"
+              }
+            ],
+            "requestId": "req_room_patch_formats"
+          }
+        }
+      },
+      "expected": {
+        "dbWrites": 0,
+        "room": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "name": "Phòng A",
+          "screenType": "3D",
+          "supportedFormats": ["2D", "3D"],
+          "totalRows": 8,
+          "totalCols": 10,
+          "layoutVersion": 1,
+          "status": "ACTIVE"
+        }
+      }
+    },
+    "patchBoth": {
+      "given": {
+        "room": {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cinemaId": "30000000-0000-4000-8000-000000000001",
+          "name": "Phòng A",
+          "screenType": "3D",
+          "supportedFormats": ["2D", "3D"],
+          "totalRows": 8,
+          "totalCols": 10,
+          "layoutVersion": 1,
+          "status": "ACTIVE"
+        },
+        "noActiveShowtimes": true
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/admin/rooms/40000000-0000-4000-8000-000000000001",
+        "body": {
+          "screenType": "IMAX",
+          "supportedFormats": ["2D", "IMAX"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": "40000000-0000-4000-8000-000000000001",
+            "cinemaId": "30000000-0000-4000-8000-000000000001",
+            "name": "Phòng A",
+            "screenType": "IMAX",
+            "supportedFormats": ["2D", "IMAX"],
+            "totalRows": 8,
+            "totalCols": 10,
+            "layoutVersion": 1,
+            "status": "ACTIVE"
+          },
+          "meta": {
+            "requestId": "req_room_patch_both"
+          }
+        }
+      }
+    }
   }
 }

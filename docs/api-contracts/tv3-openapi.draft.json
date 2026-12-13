@@ -12122,7 +12122,7 @@
         "operationId": "publishShowtime",
         "tags": ["Showtimes"],
         "summary": "Mở bán draft hợp lệ",
-        "description": "DRAFT, chưa approve. Quyền: Manager trong cluster / Admin. draft →on_sale; on_sale hợp lệ gọi lặp trả 200 cùng ID; không nhận status trong body.",
+        "description": "DRAFT, chưa approve. Quyền: Manager trong cluster / Admin. draft →on_sale; on_sale hợp lệ gọi lặp trả 200 cùng ID; không nhận status trong body. Scope được kiểm trước lỗi quan hệ hoặc format. Recheck phòng/rạp/format dưới khóa. Publish thất bại giữ draft và không ghi ghế theo suất hoặc snapshot.",
         "security": [
           {
             "BearerAuth": []
@@ -12615,7 +12615,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_ERROR",
+            "description": "VALIDATION_ERROR, ROOM_FORMAT_UNSUPPORTED, ROOM_CINEMA_MISMATCH",
             "headers": {
               "X-Request-Id": {
                 "schema": {
@@ -12645,7 +12645,11 @@
                       "properties": {
                         "code": {
                           "type": "string",
-                          "enum": ["VALIDATION_ERROR"]
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "ROOM_FORMAT_UNSUPPORTED",
+                            "ROOM_CINEMA_MISMATCH"
+                          ]
                         },
                         "message": {
                           "type": "string",
@@ -12677,6 +12681,26 @@
                         "message": "Dữ liệu nhập không hợp lệ.",
                         "details": [],
                         "requestId": "req_tv3_example_error"
+                      }
+                    }
+                  },
+                  "ROOM_FORMAT_UNSUPPORTED": {
+                    "value": {
+                      "error": {
+                        "code": "ROOM_FORMAT_UNSUPPORTED",
+                        "message": "Phòng không còn hỗ trợ format của suất chiếu.",
+                        "details": [],
+                        "requestId": "req_tv3_publish_room_format_unsupported"
+                      }
+                    }
+                  },
+                  "ROOM_CINEMA_MISMATCH": {
+                    "value": {
+                      "error": {
+                        "code": "ROOM_CINEMA_MISMATCH",
+                        "message": "Phòng không thuộc rạp của suất chiếu.",
+                        "details": [],
+                        "requestId": "req_tv3_publish_room_cinema_mismatch"
                       }
                     }
                   }
@@ -12910,7 +12934,9 @@
           "VALIDATION_ERROR",
           "SHOWTIME_NOT_SELLABLE",
           "MOVIE_NOT_PUBLIC",
-          "SHOWTIME_OVERLAP"
+          "SHOWTIME_OVERLAP",
+          "ROOM_FORMAT_UNSUPPORTED",
+          "ROOM_CINEMA_MISMATCH"
         ],
         "x-use-cases": ["UC-TV3-12"],
         "requestBody": {

@@ -2022,8 +2022,8 @@ Response không có body; xem bodyAbsent trong JSON fixture.
 - **operationId:** `publishShowtime`. **Quyền:** Manager trong cluster / Admin.
 - **Use cases:** UC-TV3-12. **Response:** 200 `ShowtimeAdminResponse`.
 - **Body request:** `PublishRequest` theo mục 3/OpenAPI; strict field.
-- **Lỗi áp dụng:** 400 `INVALID_REQUEST`, 429 `RATE_LIMITED`, 500 `INTERNAL_ERROR`, 503 `DEPENDENCY_UNAVAILABLE`, 401 `UNAUTHENTICATED`, 403 `FORBIDDEN`, 404 `RESOURCE_NOT_FOUND`, 413 `PAYLOAD_TOO_LARGE`, 422 `VALIDATION_ERROR`, 409 `SHOWTIME_NOT_SELLABLE`, 409 `MOVIE_NOT_PUBLIC`, 409 `SHOWTIME_OVERLAP`.
-- **Quy tắc riêng:** draft →on_sale; on_sale hợp lệ gọi lặp trả 200 cùng ID; không nhận status trong body.
+- **Lỗi áp dụng:** 400 `INVALID_REQUEST`, 429 `RATE_LIMITED`, 500 `INTERNAL_ERROR`, 503 `DEPENDENCY_UNAVAILABLE`, 401 `UNAUTHENTICATED`, 403 `FORBIDDEN`, 404 `RESOURCE_NOT_FOUND`, 413 `PAYLOAD_TOO_LARGE`, 422 `VALIDATION_ERROR`, 422 `ROOM_FORMAT_UNSUPPORTED`, 422 `ROOM_CINEMA_MISMATCH`, 409 `SHOWTIME_NOT_SELLABLE`, 409 `MOVIE_NOT_PUBLIC`, 409 `SHOWTIME_OVERLAP`.
+- **Quy tắc riêng:** draft →on_sale; on_sale hợp lệ gọi lặp trả 200 cùng ID; không nhận status trong body. Xác thực role và scope của suất/rạp/phòng trước khi trả lỗi quan hệ hoặc format. Tài nguyên thiếu hoặc ngoài scope trả 404. Trong transaction publish lấy khóa phòng → suất → ghế theo suất và kiểm lại dữ liệu hiện hành. Với phòng/rạp trong scope nhưng sai quan hệ trả 422 ROOM_CINEMA_MISMATCH. Nếu phòng không còn hỗ trợ format của suất trả 422 ROOM_FORMAT_UNSUPPORTED. Publish thất bại giữ draft, không tạo ghế theo suất, không chụp sức chứa và không phát sinh side effect. [Ca nghiệm thu OP-21](examples/tv3-examples.json).
 
 | Tham số      | Vị trí | Type / tập giá trị | Required / default |
 | ------------ | ------ | ------------------ | ------------------ |

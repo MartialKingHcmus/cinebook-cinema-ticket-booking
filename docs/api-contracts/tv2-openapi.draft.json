@@ -1913,7 +1913,8 @@
               "type": "string",
               "enum": ["2D", "3D", "IMAX"]
             },
-            "uniqueItems": true
+            "uniqueItems": true,
+            "minItems": 1
           },
           "totalRows": {
             "type": "integer",
@@ -1931,7 +1932,67 @@
             "type": "string",
             "enum": ["ACTIVE", "INACTIVE"]
           }
-        }
+        },
+        "description": "screenType luôn thuộc supportedFormats.",
+        "allOf": [
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "2D"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "2D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "3D"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "3D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "IMAX"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "IMAX"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "RoomCreate": {
         "type": "object",
@@ -1973,7 +2034,67 @@
             "enum": ["ACTIVE", "INACTIVE"],
             "default": "ACTIVE"
           }
-        }
+        },
+        "description": "Service mặc định supportedFormats = [screenType] khi thiếu. Nếu gửi cả hai trường, supportedFormats phải chứa screenType.",
+        "allOf": [
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "2D"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "2D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "3D"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "3D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "IMAX"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "IMAX"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "RoomPatch": {
         "type": "object",
@@ -2012,7 +2133,67 @@
             "type": "string",
             "enum": ["ACTIVE", "INACTIVE"]
           }
-        }
+        },
+        "description": "Nếu gửi cả hai trường, supportedFormats phải chứa screenType. Service hợp nhất patch với bản ghi hiện tại dưới khóa rồi kiểm tổ hợp cuối cùng trước khi ghi. Tổ hợp sai trả 422 VALIDATION_ERROR.",
+        "allOf": [
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "2D"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "2D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "3D"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "3D"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["screenType"],
+              "properties": {
+                "screenType": {
+                  "const": "IMAX"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "supportedFormats": {
+                  "contains": {
+                    "const": "IMAX"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "Seat": {
         "type": "object",

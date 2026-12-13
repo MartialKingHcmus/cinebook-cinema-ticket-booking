@@ -515,5 +515,496 @@
       "nextStartAt": "2026-12-12T14:15:00.000Z",
       "status": 201
     }
+  },
+  "STEP03B_REFUND": {
+    "success": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+        "headers": {
+          "X-Api-Key": "<TEST_API_KEY>",
+          "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000100"
+        },
+        "body": {
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+            "refundId": "01937653-1122-4344-8a55-667788990011",
+            "bookingReference": "CBK9F4K2M8",
+            "amountVnd": 295000,
+            "status": "REFUNDED",
+            "refundedAt": "2026-12-13T09:30:00.000Z"
+          },
+          "meta": {
+            "requestId": "01937651-8f2a-7c10-9a11-000000000100"
+          }
+        }
+      },
+      "expected": {
+        "coreRefundStatus": "SUCCEEDED",
+        "bookingStatus": "CANCELLED",
+        "ticketStatus": "CANCELLED",
+        "seatStatus": "AVAILABLE",
+        "checkInAllowed": false,
+        "refundsCommitted": 1
+      }
+    },
+    "commitThenLostResponse": {
+      "first": {
+        "request": {
+          "method": "POST",
+          "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+          "headers": {
+            "X-Api-Key": "<TEST_API_KEY>",
+            "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+            "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000101"
+          },
+          "body": {
+            "bookingReference": "CBK9F4K2M8",
+            "amountVnd": 295000,
+            "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+          }
+        },
+        "response": null,
+        "transport": "TIMEOUT",
+        "paymentCommitted": {
+          "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+          "refundId": "01937653-1122-4344-8a55-667788990011",
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "status": "REFUNDED",
+          "refundedAt": "2026-12-13T09:30:00.000Z"
+        },
+        "expected": {
+          "coreRefundStatus": "PENDING",
+          "bookingStatus": "CONFIRMED",
+          "ticketStatus": "VALID",
+          "seatStatus": "BOOKED",
+          "checkInAllowed": false,
+          "attempt": 1
+        }
+      },
+      "replay": {
+        "request": {
+          "method": "POST",
+          "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+          "headers": {
+            "X-Api-Key": "<TEST_API_KEY>",
+            "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+            "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000102"
+          },
+          "body": {
+            "bookingReference": "CBK9F4K2M8",
+            "amountVnd": 295000,
+            "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+              "refundId": "01937653-1122-4344-8a55-667788990011",
+              "bookingReference": "CBK9F4K2M8",
+              "amountVnd": 295000,
+              "status": "REFUNDED",
+              "refundedAt": "2026-12-13T09:30:00.000Z"
+            },
+            "meta": {
+              "requestId": "01937651-8f2a-7c10-9a11-000000000102"
+            }
+          }
+        },
+        "expected": {
+          "coreRefundStatus": "SUCCEEDED",
+          "bookingStatus": "CANCELLED",
+          "ticketStatus": "CANCELLED",
+          "seatStatus": "AVAILABLE",
+          "checkInAllowed": false,
+          "refundsCommitted": 1,
+          "newRefunds": 0,
+          "coreCancellationTransitions": 1
+        }
+      },
+      "repeatedReplay": {
+        "request": {
+          "method": "POST",
+          "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+          "headers": {
+            "X-Api-Key": "<TEST_API_KEY>",
+            "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+            "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000103"
+          },
+          "body": {
+            "bookingReference": "CBK9F4K2M8",
+            "amountVnd": 295000,
+            "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+              "refundId": "01937653-1122-4344-8a55-667788990011",
+              "bookingReference": "CBK9F4K2M8",
+              "amountVnd": 295000,
+              "status": "REFUNDED",
+              "refundedAt": "2026-12-13T09:30:00.000Z"
+            },
+            "meta": {
+              "requestId": "01937651-8f2a-7c10-9a11-000000000103"
+            }
+          }
+        },
+        "expected": {
+          "coreRefundStatus": "SUCCEEDED",
+          "bookingStatus": "CANCELLED",
+          "ticketStatus": "CANCELLED",
+          "seatStatus": "AVAILABLE",
+          "checkInAllowed": false,
+          "refundsCommitted": 1,
+          "newRefunds": 0,
+          "coreCancellationTransitions": 0
+        }
+      }
+    },
+    "sameKeyDifferentPayload": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+        "headers": {
+          "X-Api-Key": "<TEST_API_KEY>",
+          "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000104"
+        },
+        "body": {
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 230000,
+          "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "IDEMPOTENCY_CONFLICT",
+            "message": "Key đã dùng cho payload khác.",
+            "details": {},
+            "requestId": "01937651-8f2a-7c10-9a11-000000000104"
+          }
+        }
+      },
+      "expected": {
+        "coreRefundStatus": "PENDING",
+        "bookingStatus": "CONFIRMED",
+        "ticketStatus": "VALID",
+        "seatStatus": "BOOKED",
+        "checkInAllowed": false,
+        "attempt": 1,
+        "originalRefundUnchanged": true,
+        "rotateKey": false
+      }
+    },
+    "ambiguous409": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+        "headers": {
+          "X-Api-Key": "<TEST_API_KEY>",
+          "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000105"
+        },
+        "body": {
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": null
+      },
+      "expected": {
+        "coreRefundStatus": "PENDING",
+        "bookingStatus": "CONFIRMED",
+        "ticketStatus": "VALID",
+        "seatStatus": "BOOKED",
+        "checkInAllowed": false,
+        "attempt": 1,
+        "newRefunds": 0,
+        "rotateKey": false
+      }
+    },
+    "ambiguous422": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+        "headers": {
+          "X-Api-Key": "<TEST_API_KEY>",
+          "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000106"
+        },
+        "body": {
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Kết quả refund chưa xác định.",
+            "details": [],
+            "requestId": "01937651-8f2a-7c10-9a11-000000000106"
+          }
+        }
+      },
+      "expected": {
+        "coreRefundStatus": "PENDING",
+        "bookingStatus": "CONFIRMED",
+        "ticketStatus": "VALID",
+        "seatStatus": "BOOKED",
+        "checkInAllowed": false,
+        "attempt": 1,
+        "newRefunds": 0,
+        "rotateKey": false
+      }
+    },
+    "definiteRejection": {
+      "given": {
+        "paymentStatus": "PENDING",
+        "noPendingOrSuccessfulRefund": true,
+        "durableRejectionForThisAttempt": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/internal/payments/01937651-9100-7b3a-9d22-112233445566/refund",
+        "headers": {
+          "X-Api-Key": "<TEST_API_KEY>",
+          "Idempotency-Key": "refund:booking:01937651-8f2a-7c10-9a11-445566778899:attempt-1",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000107"
+        },
+        "body": {
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "reason": "CUSTOMER_CANCELLED_BEFORE_CUTOFF"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "REFUND_REJECTED",
+            "message": "Payment chưa đủ điều kiện hoàn tiền.",
+            "details": {
+              "paymentStatus": "PENDING"
+            },
+            "requestId": "01937651-8f2a-7c10-9a11-000000000107"
+          }
+        }
+      },
+      "expected": {
+        "coreRefundStatus": "FAILED",
+        "bookingStatus": "CONFIRMED",
+        "ticketStatus": "VALID",
+        "seatStatus": "BOOKED",
+        "checkInAllowed": true,
+        "attempt": 1,
+        "refundNextRetryAt": null
+      }
+    },
+    "exhausted": {
+      "given": {
+        "coreRefundStatus": "PENDING",
+        "bookingStatus": "CONFIRMED",
+        "ticketStatus": "VALID",
+        "seatStatus": "BOOKED",
+        "checkInAllowed": false,
+        "attempt": 1,
+        "retryBudgetExhausted": true
+      },
+      "expected": {
+        "coreRefundStatus": "MANUAL_REVIEW",
+        "bookingStatus": "CONFIRMED",
+        "ticketStatus": "VALID",
+        "seatStatus": "BOOKED",
+        "checkInAllowed": false,
+        "attempt": 1,
+        "refundNextRetryAt": null,
+        "rotateKey": false
+      }
+    },
+    "checkInRace": {
+      "refundLocksBookingFirst": {
+        "expected": {
+          "coreRefundStatus": "PENDING",
+          "bookingStatus": "CONFIRMED",
+          "ticketStatus": "VALID",
+          "seatStatus": "BOOKED",
+          "checkInAllowed": false,
+          "attempt": 1,
+          "checkInHttpStatus": 409,
+          "checkInCode": "REFUND_IN_PROGRESS",
+          "seatsReleased": 0
+        }
+      },
+      "checkInLocksBookingFirst": {
+        "expected": {
+          "ticketStatus": "CHECKED_IN",
+          "cancelHttpStatus": 409,
+          "cancelCode": "TICKET_ALREADY_CHECKED_IN",
+          "refundCalls": 0,
+          "seatsReleased": 0
+        }
+      }
+    }
+  },
+  "STEP03B_WEBHOOK_429": {
+    "given": {
+      "bookingStatus": "PENDING_PAYMENT",
+      "holdValid": true,
+      "selectedSeatCount": 2
+    },
+    "first": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payment-events",
+        "headers": {
+          "X-Webhook-Event-Id": "01937651-9123-7b3a-9d22-112233445566",
+          "X-Webhook-Timestamp": "1797153600",
+          "X-Webhook-Signature": "<SIGNATURE_FOR_FIRST_TIMESTAMP>",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000108"
+        },
+        "body": {
+          "eventId": "01937651-9123-7b3a-9d22-112233445566",
+          "eventType": "PAYMENT_SUCCEEDED",
+          "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "status": "SUCCEEDED",
+          "occurredAt": "2026-12-13T09:20:00.000Z",
+          "providerReference": "MOCK_GW_987654"
+        }
+      },
+      "response": {
+        "status": 429,
+        "body": {
+          "error": {
+            "code": "RATE_LIMITED",
+            "message": "Too many requests",
+            "requestId": "01937651-8f2a-7c10-9a11-000000000108"
+          }
+        },
+        "headers": {
+          "Retry-After": "30"
+        }
+      },
+      "expected": {
+        "bookingTransitions": 0,
+        "ticketsCreated": 0
+      },
+      "given": {
+        "limiterWindowEndsAt": "2026-12-13T09:20:30.000Z"
+      }
+    },
+    "retry": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payment-events",
+        "headers": {
+          "X-Webhook-Event-Id": "01937651-9123-7b3a-9d22-112233445566",
+          "X-Webhook-Timestamp": "1797153630",
+          "X-Webhook-Signature": "<SIGNATURE_FOR_RETRY_TIMESTAMP>",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000109"
+        },
+        "body": {
+          "eventId": "01937651-9123-7b3a-9d22-112233445566",
+          "eventType": "PAYMENT_SUCCEEDED",
+          "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "status": "SUCCEEDED",
+          "occurredAt": "2026-12-13T09:20:00.000Z",
+          "providerReference": "MOCK_GW_987654"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "eventId": "01937651-9123-7b3a-9d22-112233445566",
+            "received": true,
+            "bookingStatus": "CONFIRMED",
+            "duplicate": false
+          },
+          "meta": {
+            "requestId": "01937651-8f2a-7c10-9a11-000000000109"
+          }
+        }
+      },
+      "expected": {
+        "minDelaySeconds": 30,
+        "bookingTransitions": 1,
+        "ticketsCreated": 2
+      }
+    },
+    "replayAfterAckLost": {
+      "request": {
+        "method": "POST",
+        "path": "/internal/payment-events",
+        "headers": {
+          "X-Webhook-Event-Id": "01937651-9123-7b3a-9d22-112233445566",
+          "X-Webhook-Timestamp": "1797153640",
+          "X-Webhook-Signature": "<SIGNATURE_FOR_REPLAY_TIMESTAMP>",
+          "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000110"
+        },
+        "body": {
+          "eventId": "01937651-9123-7b3a-9d22-112233445566",
+          "eventType": "PAYMENT_SUCCEEDED",
+          "paymentId": "01937651-9100-7b3a-9d22-112233445566",
+          "bookingReference": "CBK9F4K2M8",
+          "amountVnd": 295000,
+          "status": "SUCCEEDED",
+          "occurredAt": "2026-12-13T09:20:00.000Z",
+          "providerReference": "MOCK_GW_987654"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "eventId": "01937651-9123-7b3a-9d22-112233445566",
+            "received": true,
+            "bookingStatus": "CONFIRMED",
+            "duplicate": true
+          },
+          "meta": {
+            "requestId": "01937651-8f2a-7c10-9a11-000000000110"
+          }
+        }
+      },
+      "expected": {
+        "bookingTransitions": 0,
+        "ticketsCreated": 0
+      }
+    },
+    "budgetExhausted": {
+      "expected": {
+        "deliveryStatus": "FAILED",
+        "reconcile": true,
+        "sendBeforeRetryAfter": false
+      }
+    }
   }
 }

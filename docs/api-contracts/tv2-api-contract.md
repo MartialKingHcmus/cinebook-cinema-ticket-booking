@@ -59,6 +59,7 @@
 ### 3.1. Điểm giao TV2 ↔ TV3 (Showtimes)
 
 - Khi tạo phòng, thiếu `supportedFormats` thì service lưu `[screenType]`. Danh sách gồm định dạng phòng hỗ trợ, không lặp mục.
+- `screenType` phải nằm trong `supportedFormats`. Create thiếu danh sách thì service dùng `[screenType]`. Patch hợp nhất hai trường với bản ghi đã đọc dưới khóa rồi kiểm trạng thái cuối. Tổ hợp sai trả `422 VALIDATION_ERROR` trước khi ghi DB. Khi cả hai trường hiện diện, OpenAPI mô tả được quan hệ này. Patch một trường vẫn cần so với dữ liệu lưu trong service. Giữ CHECK và guard với suất đang mở bán. [Ca nghiệm thu create/patch](examples/tv2-examples.json).
 - `Room` trả về `id`, `cinemaId`, `name`, `screenType` (`2D | 3D | IMAX`), `supportedFormats` (`["2D", ...]`), `status` (`ACTIVE | INACTIVE`), `layoutVersion`.
 - Khi TV3 tạo/publish suất chiếu:
   - Kiểm tra `room.cinemaId === cinemaId` (sai → `422 ROOM_CINEMA_MISMATCH`).

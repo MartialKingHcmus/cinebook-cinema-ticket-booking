@@ -296,7 +296,7 @@ sequenceDiagram
   DB-->>C: commit; giữ vé/ghế
   C->>P: POST refund API key + idempotency
   alt refund xác nhận thành công
-    P-->>C: refundId SUCCEEDED
+    P-->>C: refundId + data.status REFUNDED
     C->>DB: TX CANCELLED, hủy vé, mở ghế CAS
   else refund timeout/lỗi
     P-->>C: timeout/error

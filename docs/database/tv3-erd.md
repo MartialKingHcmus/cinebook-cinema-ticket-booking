@@ -235,7 +235,7 @@ UNIQUE (id, cinema_id)
 -- Bảng showtimes thuộc TV3: tạo sau khi khóa đích tồn tại.
 FOREIGN KEY (room_id, cinema_id)
   REFERENCES rooms (id, cinema_id)
-  ON DELETE RESTRICT ON UPDATE RESTRICT
+  ON DELETE RESTRICT ON UPDATE NO ACTION
 ```
 
 FK ghép phải trỏ tới bộ cột có PK/UNIQUE phù hợp; không dùng CHECK đọc rooms để thay FK. Đây là cơ chế từ [PostgreSQL 17 – Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html), còn lựa chọn giữ cinema_id/FK ghép là đề xuất thiết kế TV3.

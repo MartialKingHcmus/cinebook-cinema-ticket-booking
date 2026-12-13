@@ -236,6 +236,8 @@ TV1 thu phản hồi theo ID ở PR technical alignment. Provider và consumer x
 - **Hoàng:** review snapshot/check tổng M03, scope/DTO và hủy M04. Xác nhận key, retry và payload vé QR M02 cùng An.
 - **An:** review ba template, credential, ACK/replay và timeout M02. Xác nhận guard tổng dương M03, reuse refund cho admin M04 và đầu ra Reports M08.
 
+**Step 03B:** TV1 đã cập nhật chính sách refund theo mã lỗi và webhook 429, cùng lỗi publish và kiểm tra format phòng. [Fixture TV4–TV5](../api-contracts/examples/merge-readiness-examples.json), [TV3](../api-contracts/examples/tv3-examples.json) và [TV2](../api-contracts/examples/tv2-examples.json) là ca nghiệm thu thiết kế. An/Hoàng review lại refund/webhook, Nam/Bảo review lại publish/Room. Formal approval và CI của head mới tiếp tục theo merge gate.
+
 ## 9. Điểm còn mở sau quyết định TV1 (11/12/2026)
 
 Các mục đã chốt hướng theo 09 §1.1: M02–M04, O-TV2-01/03/04, O-03/05/08/09/10, D-04/05/06/08 và phần liên quan trong P-01/03/04/05/08. Thứ tự khóa đã thay trong TV3/TV4. Bảng dưới liệt kê phần thực sự còn phải chọn hoặc xác nhận ở biên. Các quyết định nội bộ có thể ghi lại trong PR triển khai của owner.

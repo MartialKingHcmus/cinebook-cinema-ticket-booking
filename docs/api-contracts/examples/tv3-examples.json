@@ -4,7 +4,7 @@
   "fixtureClockUtc": "2026-12-02T00:00:00.000Z",
   "notes": [
     "Scenario độc lập, không chạy liên tiếp để tạo trùng ID.",
-    "Buffer 15 phút chỉ là giả định fixture, cần owner duyệt policy.",
+    "Buffer 15 phút theo quyết định 09. endAt là giờ hết phim, occupiedUntilAt gồm buffer.",
     "Token placeholder không phải JWT thật.",
     "204 bodyAbsent=true chỉ metadata fixture, không gửi JSON null."
   ],
@@ -1651,6 +1651,143 @@
               "details": [],
               "requestId": "req_tv3_example_error"
             }
+          }
+        }
+      },
+      "reviewCases": {
+        "formatRemoved": {
+          "given": {
+            "showtime": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "status": "draft",
+              "format": "3D",
+              "sellableSeatCount": null
+            },
+            "roomFormatsAtDraft": ["2D", "3D"],
+            "roomFormatsAtPublish": ["2D"],
+            "sameCinema": true,
+            "inScope": true
+          },
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001/publish",
+            "headers": {
+              "Accept": "application/json",
+              "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+              "Content-Type": "application/json"
+            },
+            "body": {}
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": {
+                "code": "ROOM_FORMAT_UNSUPPORTED",
+                "message": "Phòng không còn hỗ trợ format của suất.",
+                "details": [],
+                "requestId": "req_publish_format_removed"
+              }
+            },
+            "headers": {
+              "X-Request-Id": "req_publish_format_removed",
+              "Cache-Control": "no-store",
+              "Content-Type": "application/json"
+            }
+          },
+          "expected": {
+            "showtimeStatus": "draft",
+            "showtimeSeatsCreated": 0,
+            "sellableSeatCount": null,
+            "sideEffects": 0
+          }
+        },
+        "cinemaMismatch": {
+          "given": {
+            "showtime": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "status": "draft",
+              "format": "3D",
+              "sellableSeatCount": null
+            },
+            "roomCinemaMatchesShowtime": false,
+            "inScope": true,
+            "setup": "Service guard fixture, không tạo row vi phạm FK ghép."
+          },
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001/publish",
+            "headers": {
+              "Accept": "application/json",
+              "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+              "Content-Type": "application/json"
+            },
+            "body": {}
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": {
+                "code": "ROOM_CINEMA_MISMATCH",
+                "message": "Phòng không thuộc rạp của suất.",
+                "details": [],
+                "requestId": "req_publish_room_cinema"
+              }
+            },
+            "headers": {
+              "X-Request-Id": "req_publish_room_cinema",
+              "Cache-Control": "no-store",
+              "Content-Type": "application/json"
+            }
+          },
+          "expected": {
+            "showtimeStatus": "draft",
+            "showtimeSeatsCreated": 0,
+            "sellableSeatCount": null,
+            "sideEffects": 0
+          }
+        },
+        "outsideScope": {
+          "given": {
+            "showtime": {
+              "id": "50000000-0000-4000-8000-000000000001",
+              "status": "draft",
+              "format": "3D",
+              "sellableSeatCount": null
+            },
+            "inScope": false,
+            "roomAlsoHasUnsupportedFormat": true
+          },
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/manager/showtimes/50000000-0000-4000-8000-000000000001/publish",
+            "headers": {
+              "Accept": "application/json",
+              "Authorization": "Bearer <ACCESS_TOKEN_DO_TV1_CAP>",
+              "Content-Type": "application/json"
+            },
+            "body": {}
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": {
+                "code": "RESOURCE_NOT_FOUND",
+                "message": "Không tìm thấy tài nguyên.",
+                "details": [],
+                "requestId": "req_publish_scope"
+              }
+            },
+            "headers": {
+              "X-Request-Id": "req_publish_scope",
+              "Cache-Control": "no-store",
+              "Content-Type": "application/json"
+            }
+          },
+          "expected": {
+            "showtimeStatus": "draft",
+            "showtimeSeatsCreated": 0,
+            "sellableSeatCount": null,
+            "sideEffects": 0
           }
         }
       }
