@@ -1,0 +1,405 @@
+import { randomUUID } from 'node:crypto';
+import { computeGuestAdvisoryLockKey } from './tokens.js';
+
+const HOLD_TTL_MS = 7 * 60 * 1000;
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+function toIso(value) {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+export function createPostgresSeatReservationStore(db) {
+  async function initializeShowtimeSeatsForPublish(trx, { showtimeId, roomId }) {
+    const seats = await trx('seats')
+      .select('id', 'status')
+      .where({ room_id: roomId })
+      .orderBy('id', 'asc')
+      .forShare();
+
+    if (seats.length === 0) {
+      return { totalSeats: 0, sellableSeatCount: 0 };
+    }
+
+    const rows = seats.map((seat) => ({
+      showtime_id: showtimeId,
+      seat_id: seat.id,
+      status: seat.status === 'ACTIVE' ? 'AVAILABLE' : 'BLOCKED',
+    }));
+
+    await trx('showtime_seats').insert(rows).onConflict(['showtime_id', 'seat_id']).ignore();
+
+    const sellableSeatCount = seats.filter((seat) => seat.status === 'ACTIVE').length;
+    return { totalSeats: seats.length, sellableSeatCount };
+  }
+
+  async function readShowtimeSummary(runner, showtimeId) {
+    const row = await runner('showtimes as st')
+      .join('rooms as r', 'r.id', 'st.room_id')
+      .join('cinemas as c', 'c.id', 'st.cinema_id')
+      .select(
+        'st.id',
+        'st.cinema_id as cinemaId',
+        'st.room_id as roomId',
+        'st.format',
+        'st.start_at as startAt',
+        'st.end_at as endAt',
+        'st.status',
+        'r.name as roomName',
+        'c.name as cinemaName',
+      )
+      .where('st.id', showtimeId)
+      .first();
+
+    if (!row) return null;
+    return {
+      ...row,
+      startAt: toIso(row.startAt),
+      endAt: toIso(row.endAt),
+    };
+  }
+
+  async function getSeatMapData(showtimeId) {
+    const clockRow = await db.raw('SELECT clock_timestamp() AS server_now');
+    const serverNow = new Date(clockRow.rows[0].server_now);
+    const showtime = await readShowtimeSummary(db, showtimeId);
+    if (!showtime) return null;
+
+    const rows = await db('showtime_seats as ss')
+      .join('seats as s', 's.id', 'ss.seat_id')
+      .join('seat_types as stype', 'stype.id', 's.seat_type_id')
+      .select(
+        'ss.id as showtimeSeatId',
+        'ss.seat_id as seatId',
+        's.seat_code as seatCode',
+        's.row_label as rowLabel',
+        's.seat_number as seatNumber',
+        's.display_order as displayOrder',
+        's.position_x as positionX',
+        's.position_y as positionY',
+        'stype.code as seatType',
+        's.seat_group_id as seatGroupId',
+        's.status as physicalStatus',
+        'ss.status as rawStatus',
+        'ss.current_hold_id as currentHoldId',
+        'ss.hold_expires_at as holdExpiresAt',
+      )
+      .where('ss.showtime_id', showtimeId)
+      .orderBy([
+        { column: 's.display_order', order: 'asc' },
+        { column: 's.seat_number', order: 'asc' },
+        { column: 's.id', order: 'asc' },
+      ]);
+
+    const seats = rows.map((row) => {
+      const expiresAt = row.holdExpiresAt ? new Date(row.holdExpiresAt) : null;
+      const isExpiredHold =
+        row.rawStatus === 'HELD' &&
+        expiresAt !== null &&
+        expiresAt.getTime() <= serverNow.getTime();
+      const effectiveStatus = isExpiredHold ? 'AVAILABLE' : row.rawStatus;
+
+      return {
+        showtimeSeatId: row.showtimeSeatId,
+        seatId: row.seatId,
+        seatCode: row.seatCode,
+        rowLabel: row.rowLabel,
+        seatNumber: row.seatNumber,
+        displayOrder: row.displayOrder,
+        positionX: row.positionX,
+        positionY: row.positionY,
+        seatType: row.seatType,
+        seatGroupId: row.seatGroupId,
+        physicalStatus: row.physicalStatus,
+        status: effectiveStatus,
+        holdExpiresAt: effectiveStatus === 'HELD' ? toIso(expiresAt) : null,
+      };
+    });
+
+    return { serverNow: serverNow.toISOString(), showtime, seats };
+  }
+
+  function createTxHandle(trx) {
+    return {
+      async getClock() {
+        const res = await trx.raw('SELECT clock_timestamp() AS now');
+        return new Date(res.rows[0].now);
+      },
+
+      async acquireGuestIpAdvisoryLock(clientIpHash) {
+        const { namespace, key } = computeGuestAdvisoryLockKey(clientIpHash);
+        await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [namespace, key]);
+      },
+
+      async findIdempotencyRecord(actorKey, operation, idempotencyKey) {
+        return trx('idempotency_keys')
+          .select(
+            'request_hash as requestHash',
+            'resource_id as resourceId',
+            'status_code as statusCode',
+          )
+          .where({ actor_key: actorKey, operation, idempotency_key: idempotencyKey })
+          .first();
+      },
+
+      async readHoldSummaryUnlocked(holdId) {
+        const hold = await trx('seat_holds').where({ id: holdId }).first();
+        if (!hold) return null;
+        const items = await trx('seat_hold_items')
+          .select('seat_id as seatId')
+          .where({ hold_id: hold.id })
+          .orderBy('seat_id', 'asc');
+        return {
+          id: hold.id,
+          showtimeId: hold.showtime_id,
+          actorType: hold.actor_type,
+          userId: hold.user_id,
+          clientIpHash: hold.client_ip_hash,
+          holdKeyVersion: hold.hold_key_version,
+          status: hold.status,
+          expiresAt: toIso(hold.expires_at),
+          seatIds: items.map((item) => item.seatId),
+        };
+      },
+
+      async findCustomerActiveHoldUnlocked(userId, showtimeId) {
+        const hold = await trx('seat_holds')
+          .where({ user_id: userId, showtime_id: showtimeId, status: 'ACTIVE' })
+          .first();
+        if (!hold) return null;
+        const items = await trx('seat_hold_items')
+          .select('seat_id as seatId')
+          .where({ hold_id: hold.id })
+          .orderBy('seat_id', 'asc');
+        return {
+          id: hold.id,
+          showtimeId: hold.showtime_id,
+          actorType: hold.actor_type,
+          userId: hold.user_id,
+          holdKeyVersion: hold.hold_key_version,
+          status: hold.status,
+          expiresAt: toIso(hold.expires_at),
+          seatIds: items.map((item) => item.seatId),
+        };
+      },
+
+      async lockShowtimeScopeForHold(showtimeId) {
+        const showtime = await trx('showtimes')
+          .select(
+            'id',
+            'room_id as roomId',
+            'cinema_id as cinemaId',
+            'format',
+            'start_at as startAt',
+            'status',
+          )
+          .where({ id: showtimeId })
+          .first();
+        if (!showtime) return null;
+
+        await trx('rooms').select('id').where({ id: showtime.roomId }).forShare();
+        const lockedShowtime = await trx('showtimes')
+          .select(
+            'id',
+            'room_id as roomId',
+            'cinema_id as cinemaId',
+            'format',
+            'start_at as startAt',
+            'status',
+          )
+          .where({ id: showtimeId })
+          .forShare()
+          .first();
+        return lockedShowtime
+          ? { ...lockedShowtime, startAt: toIso(lockedShowtime.startAt) }
+          : null;
+      },
+
+      async lockShowtimeSeats(showtimeId, seatIdsToLock) {
+        if (seatIdsToLock.length > 0) {
+          await trx('showtime_seats')
+            .select('id')
+            .where({ showtime_id: showtimeId })
+            .whereIn('seat_id', seatIdsToLock)
+            .orderBy('id', 'asc')
+            .forUpdate();
+        }
+
+        const allSeats = await trx('showtime_seats as ss')
+          .join('seats as s', 's.id', 'ss.seat_id')
+          .join('seat_types as stype', 'stype.id', 's.seat_type_id')
+          .select(
+            'ss.id',
+            'ss.showtime_id as showtimeId',
+            'ss.seat_id as seatId',
+            'ss.status',
+            'ss.current_hold_id as currentHoldId',
+            'ss.hold_expires_at as holdExpiresAt',
+            'ss.current_booking_id as currentBookingId',
+            's.seat_code as seatCode',
+            's.seat_number as seatNumber',
+            's.display_order as displayOrder',
+            's.seat_group_id as seatGroupId',
+            's.status as physicalStatus',
+            'stype.code as seatType',
+          )
+          .where('ss.showtime_id', showtimeId)
+          .orderBy('ss.id', 'asc');
+
+        return allSeats.map((row) => ({
+          ...row,
+          holdExpiresAt: toIso(row.holdExpiresAt),
+        }));
+      },
+
+      async lockHoldForUpdate(holdId) {
+        const hold = await trx('seat_holds').where({ id: holdId }).forUpdate().first();
+        if (!hold) return null;
+        const items = await trx('seat_hold_items')
+          .select('seat_id as seatId')
+          .where({ hold_id: hold.id })
+          .orderBy('seat_id', 'asc');
+        return {
+          id: hold.id,
+          showtimeId: hold.showtime_id,
+          actorType: hold.actor_type,
+          userId: hold.user_id,
+          clientIpHash: hold.client_ip_hash,
+          holdKeyVersion: hold.hold_key_version,
+          status: hold.status,
+          expiresAt: toIso(hold.expires_at),
+          seatIds: items.map((item) => item.seatId),
+        };
+      },
+
+      async countActiveUnexpiredGuestHolds(clientIpHash, now, excludeHoldId = null) {
+        const query = trx('seat_holds')
+          .where({ actor_type: 'GUEST', client_ip_hash: clientIpHash, status: 'ACTIVE' })
+          .andWhere('expires_at', '>', now);
+        if (excludeHoldId) {
+          query.whereNot({ id: excludeHoldId });
+        }
+        const [{ count }] = await query.count('* as count');
+        return Number(count);
+      },
+
+      async releaseHoldAndSeatsCas({ showtimeId, holdId, releaseSeatIds, nextHoldStatus, now }) {
+        await trx('seat_holds')
+          .where({ id: holdId, status: 'ACTIVE' })
+          .update({ status: nextHoldStatus, updated_at: now });
+
+        if (releaseSeatIds.length > 0) {
+          await trx('showtime_seats')
+            .where({ showtime_id: showtimeId, status: 'HELD', current_hold_id: holdId })
+            .whereIn('seat_id', releaseSeatIds)
+            .update({
+              status: 'AVAILABLE',
+              current_hold_id: null,
+              hold_expires_at: null,
+              updated_at: now,
+            });
+        }
+      },
+
+      async insertHoldWithSeats({
+        showtimeId,
+        actorType,
+        userId,
+        clientIpHash,
+        holdKeyVersion,
+        seatIds,
+        now,
+        actorKey,
+        idempotencyKey,
+        requestHash,
+      }) {
+        const holdId = randomUUID();
+        const expiresAt = new Date(now.getTime() + HOLD_TTL_MS);
+
+        await trx('seat_holds').insert({
+          id: holdId,
+          showtime_id: showtimeId,
+          actor_type: actorType,
+          user_id: userId,
+          client_ip_hash: clientIpHash,
+          hold_key_version: holdKeyVersion,
+          status: 'ACTIVE',
+          created_at: now,
+          expires_at: expiresAt,
+          updated_at: now,
+        });
+
+        await trx('seat_hold_items').insert(
+          seatIds.map((seatId) => ({
+            hold_id: holdId,
+            showtime_id: showtimeId,
+            seat_id: seatId,
+          })),
+        );
+
+        await trx('showtime_seats')
+          .where({ showtime_id: showtimeId })
+          .whereIn('seat_id', seatIds)
+          .update({
+            status: 'HELD',
+            current_hold_id: holdId,
+            hold_expires_at: expiresAt,
+            updated_at: now,
+          });
+
+        await trx('idempotency_keys').insert({
+          actor_key: actorKey,
+          operation: 'CREATE_HOLD',
+          idempotency_key: idempotencyKey,
+          request_hash: requestHash,
+          resource_id: holdId,
+          status_code: 201,
+          created_at: now,
+          expires_at: new Date(now.getTime() + IDEMPOTENCY_TTL_MS),
+        });
+
+        await trx('booking_events').insert({
+          booking_id: null,
+          ticket_id: null,
+          event_type: 'SEAT_HOLD_CREATED',
+          payload: JSON.stringify({
+            holdId,
+            showtimeId,
+            actorType,
+            seatCount: seatIds.length,
+          }),
+          created_at: now,
+        });
+
+        return {
+          id: holdId,
+          showtimeId,
+          actorType,
+          userId,
+          holdKeyVersion,
+          status: 'ACTIVE',
+          expiresAt: expiresAt.toISOString(),
+          seatIds,
+        };
+      },
+
+      async recordHoldReleasedEvent({ holdId, showtimeId, actorType, now }) {
+        await trx('booking_events').insert({
+          booking_id: null,
+          ticket_id: null,
+          event_type: 'SEAT_HOLD_RELEASED',
+          payload: JSON.stringify({ holdId, showtimeId, actorType }),
+          created_at: now,
+        });
+      },
+    };
+  }
+
+  return {
+    initializeShowtimeSeatsForPublish,
+    getSeatMapData,
+    withTransaction(callback) {
+      return db.transaction((trx) => callback(createTxHandle(trx)));
+    },
+  };
+}

@@ -1,0 +1,437 @@
+import { DomainError } from './errors.js';
+import { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
+import {
+  computeSeatMapEtag,
+  deriveHoldToken,
+  hashClientIp,
+  hashCreateHoldRequest,
+  verifyHoldToken,
+} from './tokens.js';
+
+const MAX_LOCK_SET_RETRIES = 2;
+
+class RetryLockSetChangedError extends Error {
+  constructor() {
+    super('Lock set changed before acquisition');
+  }
+}
+
+function sameIdSet(left, right) {
+  if (left.length !== right.length) return false;
+  const setLeft = new Set(left);
+  return right.every((id) => setLeft.has(id));
+}
+
+function buildSeatPrices(seats, quoteMap) {
+  const coupleGroups = new Map();
+  for (const seat of seats) {
+    if (seat.seatType === 'COUPLE' && seat.seatGroupId) {
+      const group = coupleGroups.get(seat.seatGroupId) ?? [];
+      group.push(seat);
+      coupleGroups.set(seat.seatGroupId, group);
+    }
+  }
+
+  const couplePriceLookup = new Map();
+  for (const [groupId, pair] of coupleGroups.entries()) {
+    const sampleQuote = quoteMap.get(pair[0].seatId) ?? quoteMap.get(pair[0].seatType);
+    if (!sampleQuote) continue;
+    const groupPriceVnd = sampleQuote.groupPriceVnd ?? sampleQuote.priceVnd;
+    if (pair.length === 2) {
+      const allocated = allocateCoupleSeatPrices(pair, groupPriceVnd);
+      for (const item of allocated) {
+        couplePriceLookup.set(item.seatId, {
+          priceVnd: item.allocatedPriceVnd,
+          groupPriceVnd,
+        });
+      }
+    } else {
+      for (const member of pair) {
+        couplePriceLookup.set(member.seatId, {
+          priceVnd: Math.floor(groupPriceVnd / 2),
+          groupPriceVnd,
+        });
+      }
+    }
+    coupleGroups.set(groupId, pair);
+  }
+
+  return seats.map((seat) => {
+    const couplePricing = couplePriceLookup.get(seat.seatId);
+    const quote = quoteMap.get(seat.seatId) ?? quoteMap.get(seat.seatType) ?? {};
+    const priceVnd = couplePricing ? couplePricing.priceVnd : (quote.priceVnd ?? 0);
+    const mapped = {
+      seatId: seat.seatId,
+      seatCode: seat.seatCode,
+      rowLabel: seat.rowLabel,
+      seatNumber: seat.seatNumber,
+      positionX: seat.positionX,
+      positionY: seat.positionY,
+      seatType: seat.seatType,
+      seatGroupId: seat.seatGroupId ?? null,
+      physicalStatus: seat.physicalStatus,
+      priceVnd,
+      ...(seat.seatType === 'COUPLE'
+        ? { groupPriceVnd: couplePricing?.groupPriceVnd ?? quote.groupPriceVnd ?? priceVnd * 2 }
+        : {}),
+      status: seat.status,
+      holdExpiresAt: seat.holdExpiresAt ?? null,
+    };
+    return mapped;
+  });
+}
+
+function assertActorOwnsHold(hold, actor, holdSecret) {
+  if (!hold) {
+    throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+  }
+  if (hold.actorType === 'CUSTOMER') {
+    if (!actor.userId || actor.userId !== hold.userId) {
+      throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+    }
+    return;
+  }
+  if (actor.userId) {
+    throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+  }
+  if (!verifyHoldToken(actor.holdToken, hold.id, hold.holdKeyVersion, holdSecret)) {
+    throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+  }
+}
+
+export function createSeatReservationsService({
+  store,
+  pricingProvider,
+  holdSecret,
+  ipHashPepper,
+  holdKeyVersion = 1,
+  guestMaxActiveHolds = 3,
+}) {
+  async function getSeatMap({ showtimeId, ifNoneMatch }) {
+    const seatMap = await store.getSeatMapData(showtimeId);
+    if (!seatMap || seatMap.showtime.status === 'draft') {
+      throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
+    }
+
+    const quotes = pricingProvider
+      ? await pricingProvider.quoteShowtimeSeats(seatMap.showtime, seatMap.seats)
+      : [];
+    const quoteMap = new Map(quotes.map((item) => [item.seatId ?? item.seatType, item]));
+    const pricedSeats = buildSeatPrices(seatMap.seats, quoteMap);
+    const etag = computeSeatMapEtag(showtimeId, pricedSeats);
+
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return { notModified: true, etag };
+    }
+
+    return {
+      notModified: false,
+      etag,
+      data: {
+        showtime: {
+          id: seatMap.showtime.id,
+          movieTitle: seatMap.showtime.movieTitle ?? null,
+          cinemaId: seatMap.showtime.cinemaId,
+          cinemaName: seatMap.showtime.cinemaName ?? null,
+          roomId: seatMap.showtime.roomId,
+          roomName: seatMap.showtime.roomName ?? null,
+          format: seatMap.showtime.format,
+          startAt: seatMap.showtime.startAt,
+          endAt: seatMap.showtime.endAt,
+          status: seatMap.showtime.status,
+        },
+        seatMap: {
+          serverTime: seatMap.serverNow,
+          seats: pricedSeats,
+        },
+      },
+    };
+  }
+
+  async function runCreateHoldAttempt({
+    showtimeId,
+    seatIds,
+    replaceHoldId,
+    replaceHoldToken,
+    idempotencyKey,
+    userId,
+    clientIp,
+  }) {
+    const actorType = userId ? 'CUSTOMER' : 'GUEST';
+    const actorKey = userId ? `customer:${userId}` : `guest:${clientIpHashFor(clientIp)}`;
+    const clientIpHash = actorType === 'GUEST' ? hashClientIp(clientIp, ipHashPepper) : null;
+    const requestHash = hashCreateHoldRequest({ showtimeId, seatIds, replaceHoldId });
+
+    return store.withTransaction(async (tx) => {
+      if (actorType === 'GUEST') {
+        await tx.acquireGuestIpAdvisoryLock(clientIpHash);
+      }
+
+      const existingIdemp = await tx.findIdempotencyRecord(actorKey, 'CREATE_HOLD', idempotencyKey);
+      if (existingIdemp) {
+        if (existingIdemp.requestHash !== requestHash) {
+          throw new DomainError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            'Idempotency-Key already used with a different payload',
+          );
+        }
+        const replayedHold = await tx.readHoldSummaryUnlocked(existingIdemp.resourceId);
+        if (!replayedHold) {
+          throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+        }
+        return {
+          replayed: true,
+          hold: formatHoldResponse(replayedHold, holdSecret),
+        };
+      }
+
+      let candidateOldHold = null;
+      if (actorType === 'CUSTOMER') {
+        candidateOldHold = await tx.findCustomerActiveHoldUnlocked(userId, showtimeId);
+      } else if (replaceHoldId) {
+        candidateOldHold = await tx.readHoldSummaryUnlocked(replaceHoldId);
+        assertActorOwnsHold(
+          candidateOldHold,
+          { userId: null, holdToken: replaceHoldToken },
+          holdSecret,
+        );
+      }
+
+      const showtime = await tx.lockShowtimeScopeForHold(showtimeId);
+      if (!showtime) {
+        throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
+      }
+
+      const seatsToLock = Array.from(
+        new Set([...(candidateOldHold?.seatIds ?? []), ...seatIds]),
+      ).sort();
+      const allShowtimeSeats = await tx.lockShowtimeSeats(showtimeId, seatsToLock);
+
+      let lockedOldHold = null;
+      if (candidateOldHold) {
+        lockedOldHold = await tx.lockHoldForUpdate(candidateOldHold.id);
+        if (!lockedOldHold) throw new RetryLockSetChangedError();
+        if (actorType === 'GUEST' && replaceHoldId) {
+          assertActorOwnsHold(
+            lockedOldHold,
+            { userId: null, holdToken: replaceHoldToken },
+            holdSecret,
+          );
+          if (lockedOldHold.showtimeId !== showtimeId) {
+            throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+          }
+          if (lockedOldHold.status === 'CONVERTED') {
+            throw new DomainError(
+              409,
+              'HOLD_ALREADY_CONVERTED',
+              'Seat hold has already been converted to a booking',
+            );
+          }
+        }
+        if (
+          lockedOldHold.status === 'ACTIVE' &&
+          !sameIdSet(lockedOldHold.seatIds, candidateOldHold.seatIds)
+        ) {
+          throw new RetryLockSetChangedError();
+        }
+      } else if (actorType === 'CUSTOMER') {
+        const lateAppeared = await tx.findCustomerActiveHoldUnlocked(userId, showtimeId);
+        if (lateAppeared) throw new RetryLockSetChangedError();
+      }
+
+      const now = await tx.getClock();
+      if (showtime.status !== 'on_sale' || new Date(showtime.startAt).getTime() <= now.getTime()) {
+        throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
+      }
+
+      if (actorType === 'GUEST') {
+        const excludeId = lockedOldHold?.status === 'ACTIVE' ? lockedOldHold.id : null;
+        const activeCount = await tx.countActiveUnexpiredGuestHolds(clientIpHash, now, excludeId);
+        if (activeCount >= guestMaxActiveHolds) {
+          throw new DomainError(
+            429,
+            'GUEST_HOLD_LIMIT_REACHED',
+            'Too many active seat holds from this IP address',
+            { maxActiveHolds: guestMaxActiveHolds },
+          );
+        }
+      }
+
+      validateSeatSelection(seatIds, allShowtimeSeats);
+
+      const seatStateById = new Map(allShowtimeSeats.map((s) => [s.seatId, s]));
+      const replaceableHoldId = lockedOldHold?.status === 'ACTIVE' ? lockedOldHold.id : null;
+      const conflictSeatIds = [];
+
+      for (const seatId of seatIds) {
+        const seatState = seatStateById.get(seatId);
+        if (!seatState || seatState.status === 'BLOCKED' || seatState.status === 'BOOKED') {
+          conflictSeatIds.push(seatId);
+          continue;
+        }
+        if (seatState.status === 'HELD') {
+          const isOwnedByReplacedHold =
+            replaceableHoldId !== null && seatState.currentHoldId === replaceableHoldId;
+          const isExpired =
+            seatState.holdExpiresAt !== null &&
+            new Date(seatState.holdExpiresAt).getTime() <= now.getTime();
+          if (!isOwnedByReplacedHold && !isExpired) {
+            conflictSeatIds.push(seatId);
+          }
+        }
+      }
+
+      if (conflictSeatIds.length > 0) {
+        throw new DomainError(409, 'SEAT_CONFLICT', 'One or more seats are no longer available', {
+          conflictSeatIds,
+        });
+      }
+
+      if (lockedOldHold && lockedOldHold.status === 'ACTIVE') {
+        const isExpiredOld = new Date(lockedOldHold.expiresAt).getTime() <= now.getTime();
+        const nextOldStatus = isExpiredOld ? 'EXPIRED' : 'RELEASED';
+        const requestedSet = new Set(seatIds);
+        const seatsToRelease = lockedOldHold.seatIds.filter((id) => !requestedSet.has(id));
+        await tx.releaseHoldAndSeatsCas({
+          showtimeId,
+          holdId: lockedOldHold.id,
+          releaseSeatIds: seatsToRelease,
+          nextHoldStatus: nextOldStatus,
+          now,
+        });
+      }
+
+      const createdHold = await tx.insertHoldWithSeats({
+        showtimeId,
+        actorType,
+        userId: actorType === 'CUSTOMER' ? userId : null,
+        clientIpHash,
+        holdKeyVersion,
+        seatIds,
+        now,
+        actorKey,
+        idempotencyKey,
+        requestHash,
+      });
+
+      return {
+        replayed: false,
+        hold: formatHoldResponse(createdHold, holdSecret),
+      };
+    });
+
+    function clientIpHashFor(ip) {
+      return hashClientIp(ip, ipHashPepper);
+    }
+  }
+
+  async function createSeatHold(params) {
+    for (let attempt = 0; attempt <= MAX_LOCK_SET_RETRIES; attempt += 1) {
+      try {
+        return await runCreateHoldAttempt(params);
+      } catch (error) {
+        if (error instanceof RetryLockSetChangedError && attempt < MAX_LOCK_SET_RETRIES) {
+          continue;
+        }
+        if (error instanceof RetryLockSetChangedError) {
+          throw new DomainError(
+            409,
+            'SEAT_CONFLICT',
+            'Seat state changed concurrently, please retry',
+          );
+        }
+        throw error;
+      }
+    }
+  }
+
+  async function releaseSeatHold({ holdId, userId, holdToken }) {
+    for (let attempt = 0; attempt <= MAX_LOCK_SET_RETRIES; attempt += 1) {
+      try {
+        return await store.withTransaction(async (tx) => {
+          const unlockedHold = await tx.readHoldSummaryUnlocked(holdId);
+          assertActorOwnsHold(unlockedHold, { userId, holdToken }, holdSecret);
+
+          if (unlockedHold.status === 'CONVERTED') {
+            throw new DomainError(
+              409,
+              'HOLD_ALREADY_CONVERTED',
+              'Seat hold has already been converted to a booking',
+            );
+          }
+          if (unlockedHold.status === 'RELEASED' || unlockedHold.status === 'EXPIRED') {
+            return { released: false, status: unlockedHold.status };
+          }
+
+          const lockedSeats = [...unlockedHold.seatIds].sort();
+          await tx.lockShowtimeSeats(unlockedHold.showtimeId, lockedSeats);
+          const lockedHold = await tx.lockHoldForUpdate(holdId);
+          assertActorOwnsHold(lockedHold, { userId, holdToken }, holdSecret);
+
+          if (!sameIdSet(lockedHold.seatIds, unlockedHold.seatIds)) {
+            throw new RetryLockSetChangedError();
+          }
+          if (lockedHold.status === 'CONVERTED') {
+            throw new DomainError(
+              409,
+              'HOLD_ALREADY_CONVERTED',
+              'Seat hold has already been converted to a booking',
+            );
+          }
+          if (lockedHold.status === 'RELEASED' || lockedHold.status === 'EXPIRED') {
+            return { released: false, status: lockedHold.status };
+          }
+
+          const now = await tx.getClock();
+          await tx.releaseHoldAndSeatsCas({
+            showtimeId: lockedHold.showtimeId,
+            holdId: lockedHold.id,
+            releaseSeatIds: lockedHold.seatIds,
+            nextHoldStatus: 'RELEASED',
+            now,
+          });
+          await tx.recordHoldReleasedEvent({
+            holdId: lockedHold.id,
+            showtimeId: lockedHold.showtimeId,
+            actorType: lockedHold.actorType,
+            now,
+          });
+
+          return { released: true, status: 'RELEASED' };
+        });
+      } catch (error) {
+        if (error instanceof RetryLockSetChangedError && attempt < MAX_LOCK_SET_RETRIES) {
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  async function initializeShowtimeSeats(trx, params) {
+    return store.initializeShowtimeSeatsForPublish(trx, params);
+  }
+
+  return {
+    getSeatMap,
+    createSeatHold,
+    releaseSeatHold,
+    initializeShowtimeSeats,
+  };
+}
+
+function formatHoldResponse(hold, holdSecret) {
+  return {
+    holdId: hold.id,
+    showtimeId: hold.showtimeId,
+    seatIds: hold.seatIds,
+    actorType: hold.actorType,
+    status: hold.status,
+    expiresAt: hold.expiresAt,
+    holdToken:
+      hold.actorType === 'GUEST'
+        ? deriveHoldToken(hold.id, hold.holdKeyVersion ?? 1, holdSecret)
+        : null,
+  };
+}
