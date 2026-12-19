@@ -84,6 +84,8 @@ npm run docs:build
 npm run docs:check
 ```
 
+PostgreSQL integration suites dùng URL test riêng: CORE_TEST_DATABASE_URL cho Core/TV2/TV3; Payment và Notification có database test riêng. Chúng chỉ chấp nhận loopback, PostgreSQL 17, database đúng tên và schema public sạch; không fallback sang runtime URL. Hướng dẫn chạy PostgreSQL local không cần Docker, skip/fail-fast và owner handoff nằm trong docs/database/test-infrastructure.md.
+
 OpenAPI 3.1 sinh từ Zod trong từng service; schema nghiệp vụ phải do provider viết và consumer review. CI gồm unit/API test, coverage report, build, OpenAPI lint, npm audit và Compose smoke. Job `CI / checks` trên GitHub kiểm 8 service bằng dữ liệu giả, gồm sentinel build context, SQL kiểm kết nối 3 DB, health/readiness, Web và Mailpit. Gate Core coverage tối thiểu 60% theo quyết định tạm thời trong docs/09; cần hỏi giảng viên cách diễn giải path `services/api` của đề. Kết quả E2E 5 luồng, component test theo đề và cloud deployment là công việc các giai đoạn sau; không được báo là đã hoàn thành từ skeleton này.
 
 ## Cách làm việc
