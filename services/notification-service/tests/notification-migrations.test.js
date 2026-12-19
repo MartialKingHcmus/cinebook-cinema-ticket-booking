@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import * as templates from '../src/db/migrations/202612140001_create_notification_templates_table.js';
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
+import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 
 const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_notification_test';
@@ -145,6 +146,60 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
   async function rejects(table, row, code = '23514') {
     await expect(trx.transaction((tx) => tx(table).insert(row))).rejects.toMatchObject({ code });
   }
+
+  it('seeds exactly three active templates and preserves every row on replay', async () => {
+    const read = () => trx('notification_templates').orderBy('code');
+    await seed(trx);
+    const rows = await read();
+    expect(rows.map((row) => row.code)).toEqual([
+      'BOOKING_TICKETS_QR',
+      'PASSWORD_RESET',
+      'VERIFY_EMAIL',
+    ]);
+    for (const row of rows) {
+      expect(row).toMatchObject({ active: true, version: 1 });
+      expect(row.subject_template.trim()).not.toBe('');
+      expect(row.body_template).toContain('{{recipientName}}');
+      const fields =
+        row.code === 'BOOKING_TICKETS_QR'
+          ? [
+              'bookingCode',
+              'movieTitle',
+              'cinemaName',
+              'roomName',
+              'showtimeStartIso',
+              'seats',
+              'combos',
+              'totalVnd',
+              'tickets',
+            ]
+          : ['actionUrl', 'expiresAt'];
+      for (const field of fields) expect(row.body_template).toContain(`{{${field}}}`);
+      expect(row.body_template).not.toContain('qrToken');
+    }
+    await seed(trx);
+    expect(await read()).toEqual(rows);
+  });
+
+  it('keeps a referenced version and a newer active version when seeding missing codes', async () => {
+    const historical = { ...template(), active: false };
+    const current = { ...template(), version: 2, active: true };
+    await trx('notification_templates').insert([historical, current]);
+    await trx('notification_messages').insert(message(historical.id));
+    await seed(trx);
+    const versions = await trx('notification_templates')
+      .where({ code: historical.code })
+      .orderBy('version');
+    expect(versions).toMatchObject([historical, current]);
+    expect(await trx('notification_templates').where({ active: true })).toHaveLength(3);
+  });
+
+  it('rolls back the seed if a disabled version cannot be inserted as active', async () => {
+    const disabled = { ...template(), active: false };
+    await trx('notification_templates').insert(disabled);
+    await expect(seed(trx)).rejects.toThrow('No active template for VERIFY_EMAIL');
+    expect(await trx('notification_templates')).toMatchObject([disabled]);
+  });
 
   it('allows historical versions but only one active template per code', async () => {
     const table = 'notification_templates';
