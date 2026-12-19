@@ -8,6 +8,8 @@ import { rateLimit } from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
+import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
+import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
 
@@ -59,15 +61,40 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
+  // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
+  app.use('/api/v1/movies', createPublicMoviesRouter({ database }));
+  app.use('/api/v1/genres', createPublicGenresRouter({ database }));
   app.use((req, res) =>
     res
       .status(404)
       .json({ error: { code: 'NOT_FOUND', message: 'Resource not found', requestId: req.id } }),
   );
   app.use((error, req, res, _next) => {
+    if (error?.isAppError) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(error.status).json({
+        error: {
+          code: error.code,
+          message: error.message,
+          details: error.details ?? [],
+          requestId: req.id,
+        },
+      });
+    }
     req.log.error({ err: error }, 'request failed');
+    res.setHeader('Cache-Control', 'no-store');
+    if (error?.type === 'entity.too.large') {
+      return res.status(413).json({
+        error: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'Payload too large',
+          details: [],
+          requestId: req.id,
+        },
+      });
+    }
     const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
-    res.status(status).json({
+    return res.status(status).json({
       error: {
         code: status === 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
         message: status === 500 ? 'Internal server error' : 'Invalid request',

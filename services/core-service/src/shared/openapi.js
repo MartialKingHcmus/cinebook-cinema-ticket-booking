@@ -4,6 +4,8 @@ import {
   errorResponseSchema,
 } from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+import { registerPublicGenreOpenApi } from '../modules/genres/genres.schema.js';
+import { registerPublicMovieOpenApi } from '../modules/movies/movies.schema.js';
 
 export function createOpenApi() {
   const registry = new OpenAPIRegistry();
@@ -39,6 +41,8 @@ export function createOpenApi() {
       429: { description: 'Rate limit', content: { 'application/json': { schema: error } } },
     },
   });
+  registerPublicGenreOpenApi(registry);
+  registerPublicMovieOpenApi(registry);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
     openapi: '3.1.0',
     info: {
