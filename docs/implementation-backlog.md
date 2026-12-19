@@ -90,6 +90,19 @@ Nguồn chi tiết là [chính sách quản trị database và AI](database/data
 | DB-GOV-01 | TV1 Võ Minh Khoa | Provision role/owner, CONNECT và ACL theo bảng/cột, tách credential/runner, Knex metadata, PUBLIC/default ACL, agent/network và kế hoạch backup | Owner review matrix, môi trường PostgreSQL thử; M06 có PR Foundation riêng cùng phạm vi tích hợp | Ba runtime, migrator và dev tách quyền. Privilege tối thiểu cho object hiện hữu; bảng mới mặc định từ chối. Runner protected do TV1 duyệt | Bootstrap đã review, role/owner/ACL dump đã lọc, CI/provisioning log theo SHA | P0 Foundation, trước khi cấp shared credentials · Todo    |
 | DB-SEC-01 | TV1 Võ Minh Khoa | Test positive/negative, kết nối chéo DB, metadata, cột nhạy cảm, ACL tương lai, giới hạn AI/OS/Docker, backup/restore                           | DB-GOV-01 và PostgreSQL 17 cách ly                                                               | Các case mục 8 chạy với đúng login và thu được kết quả mong đợi. Restore thử thành công, kiểm ACL và không có đường AI đến DB dùng chung  | Report theo identity, SHA, SQLSTATE, logs đã lọc và checklist hạ tầng         | P0 Foundation, trước khi cấp shared credentials · NOT RUN |
 
+## Follow-up: Database CI Standardization
+
+**In progress · Owner TV1 Võ Minh Khoa.** Mục tiêu là chạy bộ PostgreSQL integration trong CI đúng một lần, fail-fast nếu thiếu URL, dùng ba PostgreSQL 17 service/database độc lập và giữ các suite cách ly bằng schema riêng. Work item hiện tại:
+
+- Tạo CORE_TEST_DATABASE_URL, PAYMENT_TEST_DATABASE_URL, NOTIFICATION_TEST_DATABASE_URL dành riêng cho database test; không fallback sang runtime URL.
+- Preflight xác thực loopback, đúng database, PostgreSQL 17, schema public sạch và btree_gist ở Core trước bất kỳ migration/test DDL nào.
+- Chạy TV1/TV2/TV3 trên Core test DB; TV4 chỉ bật khi chuỗi migration C01–C16 và test tương ứng đã có. Payment/Notification chạy khi test files của PR #8/#11 đã vào nhánh tích hợp.
+- Chỉ chạy npm run test:coverage trong CI để test suite không bị lặp; giữ Core line threshold 60%, lint/build/OpenAPI/docs/Compose smoke/audit và artifact coverage.
+- Dọn schema test riêng trong finally; không đổi migration, seed hoặc business assertions.
+- Database CI Standardization không đồng nghĩa hoàn thành DB-GOV-01 hoặc DB-SEC-01. Hai task đó vẫn Todo/NOT RUN cho tới khi có bằng chứng provisioning, ACL, identity-specific negative tests và restore.
+
+**Acceptance:** CI thiếu bất kỳ URL bắt buộc nào thì fail trước test; toàn bộ test có mặt trên SHA được chạy không skip; PostgreSQL suite không dùng shared/runtime DB; coverage giữ ngưỡng hiện tại; logs không chứa URL/password. PR #8/#11 cần owner TV5 review env contract và harness trước khi tích hợp; PR #10 cần TV4 bổ sung full-chain C01–C16 test cho milestone sau.
+
 ## Database Performance Optimization (DB-PERF-01)
 
 **Todo · Owner TV1 Võ Minh Khoa, phối hợp owner từng module.** Bắt đầu khi đã có Repository, SQL thực tế và dữ liệu kiểm thử đại diện. Công việc này không chặn ERD baseline hoặc PR technical alignment.
