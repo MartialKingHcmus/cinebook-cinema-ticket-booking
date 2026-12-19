@@ -28,3 +28,32 @@ docker compose exec notification-service npm run migrate:latest -w @cinebook/not
 ```
 
 Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>` sau khi owner thêm seed. Compose hiện tại tự chạy migration khi khởi động, chỉ dùng cho môi trường local cách ly. Môi trường dùng chung cần runner riêng và test quyền theo policy trước khi cấp quyền truy cập. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ. Thay đổi schema qua migration mới, cập nhật ERD/contract/test và yêu cầu owner liên quan review.
+
+## TV1 Auth DB Foundation
+
+C01 tạo users và roles. C02 tạo user_roles, refresh_token_families và hai bảng token xác minh/đặt lại mật khẩu. C03 tạo refresh_tokens. C05 chạy sau C04 của TV2 và tham chiếu cinema_clusters. Slot và schema theo [ERD Auth](tv1-auth-erd.md) và [thứ tự Core](system-erd-and-order.md).
+
+**Core 01 và 03.** Seed 01 tạo bốn role cố định. Với `NODE_ENV=development` hoặc `test`, đặt `CORE_SEED_DEMO_PASSWORD` qua môi trường riêng rồi chạy seed. TV1 dùng bcrypt cost 12 và mỗi tài khoản có salt riêng. Seed 01 tạo admin và customer, seed 02 của TV2 tạo hai cụm HCM/HN, seed 03 gán manager/staff vào HCM. HN là cụm ngoài phạm vi của hai tài khoản này. Admin ID khớp `createdBy` trong ví dụ TV3. Customer ID/email khớp fixture tài khoản TV1. Seed 04/05 của TV2/TV3 chạy theo thứ tự hiện tại. Khi phát hiện UUID/email xung đột, seed rollback transaction và báo lỗi. Production seed TV1 chỉ tạo role, gồm cả khi biến demo password được cấp nhầm.
+
+**Truyền password demo khi chạy Compose.** Seed demo chỉ tạo tài khoản trong development/test; password phải dài ít nhất 12 ký tự và không quá 72 byte UTF-8. Nạp CORE_SEED_DEMO_PASSWORD từ local secret store hoặc môi trường shell, không hardcode vào Compose, .env.example hay repository. Compose local dùng NODE_ENV=development. Lệnh dưới đây kiểm tra biến và truyền tường minh vào container Core Service. Production chỉ tạo role, không tạo demo account kể cả khi password bị cấp nhầm.
+
+```powershell
+if ([string]::IsNullOrWhiteSpace($env:CORE_SEED_DEMO_PASSWORD)) { throw 'Load CORE_SEED_DEMO_PASSWORD from your local secret store first.' }
+docker compose exec -e "CORE_SEED_DEMO_PASSWORD=$env:CORE_SEED_DEMO_PASSWORD" core-service npm run seed:run -w @cinebook/core-service
+```
+
+**Provisioning trước C11.** Compose Core dùng [bootstrap SQL](../../infra/postgres/core/010_btree_gist.sql) khi khởi tạo volume trống. Với volume đã tồn tại hoặc PostgreSQL riêng, DBA chạy cùng file trên Core DB qua kênh đã được cấp quyền. Ví dụ chạy trên database thử riêng.
+
+```bash
+psql --dbname=cinebook_core_test --set=ON_ERROR_STOP=1 --file=infra/postgres/core/010_btree_gist.sql
+```
+
+TV3 xác nhận `pg_extension` có `btree_gist` và schema extension nằm trong search path của migration trước khi thêm GiST exclusion. Extension do DBA provision, rollback C11 chỉ gỡ đối tượng của C11. TV4 nối migration sau C11 theo ERD. [PostgreSQL 17 btree_gist](https://www.postgresql.org/docs/17/btree-gist.html)
+
+**Database đã migrate.** Knex áp dụng các slot TV1 còn thiếu trong một batch mới khi C04/C06–C10 đã chạy, giữ nguyên ledger cũ. C05 vẫn có C04 làm bảng đích. Khi cần rollback sau này, rollback C11 và các migration phụ thuộc trước. Nếu đã chạy migration Auth thử từ nhánh Foundation cũ, kiểm schema và ledger để có phương án chuyển đổi đã review trước khi áp batch mới. Các migration này được test với schema sạch và trạng thái TV2/TV3 đã migrate.
+
+**Kiểm thử PostgreSQL.** `CORE_TEST_DATABASE_URL` phải trỏ vào PostgreSQL 17 qua loopback, database dành riêng tên `cinebook_core_test` và schema public không có bảng. DBA provision extension trước khi chạy. Bộ test tạo schema tạm, dùng migration ledger và cleanup schema sau khi chạy. CI tạo PostgreSQL riêng, chuẩn bị extension rồi yêu cầu chạy test TV1. Máy không dùng Docker có thể chạy PostgreSQL 17 riêng và đặt biến trên, hoặc xem kết quả CI.
+
+```bash
+npm run test -w @cinebook/core-service -- tests/tv1-auth-db.test.js
+```
