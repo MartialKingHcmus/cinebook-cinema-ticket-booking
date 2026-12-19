@@ -120,10 +120,12 @@ services:
         POSTGRES_DB: core_db,
       }
     ports: ['127.0.0.1:5433:5432']
-    volumes: [core-data:/var/lib/postgresql/data]
+    volumes:
+      - core-data:/var/lib/postgresql/data
+      - ./infra/postgres/core/010_btree_gist.sql:/docker-entrypoint-initdb.d/010_btree_gist.sql:ro
     networks: [core-private]
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U core -d core_db']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U core -d core_db']
       interval: 5s
       timeout: 3s
       retries: 10

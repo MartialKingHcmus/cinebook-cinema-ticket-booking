@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 import * as catalog from '../src/db/migrations/202612140009_create_movies_and_genres.js';
 import * as links from '../src/db/migrations/202612140010_create_movie_genres.js';
 import { seed } from '../src/db/seeds/05_tv3_movie_genre.js';
-import { shouldRunTv3DbTests, startEphemeralPostgres } from './helpers/pg-container.js';
 
 const movie = {
   id: randomUUID(),
@@ -14,19 +14,27 @@ const movie = {
 };
 const genre = { id: randomUUID(), name: 'Hành động', slug: 'hanh-dong' };
 const pair = { movie_id: movie.id, genre_id: genre.id };
+const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
 
-describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/C10)', () => {
-  let pg, db, trx;
+describe.skipIf(!databaseConfigured && !process.env.CI)('TV3 PostgreSQL 17', () => {
+  let context;
+  let db;
+  let trx;
 
   beforeAll(async () => {
-    pg = await startEphemeralPostgres();
-    db = pg.db;
+    context = await openIsolatedTestDatabase({
+      envName: 'CORE_TEST_DATABASE_URL',
+      expectedDatabase: 'cinebook_core_test',
+      schemaPrefix: 'tv3_test_',
+      requiredExtension: 'btree_gist',
+    });
+    ({ db } = await context.createSchema());
     await catalog.up(db);
     await links.up(db);
   }, 180000);
 
   afterAll(async () => {
-    await pg?.stop();
+    await context?.close();
   }, 30000);
 
   it('seeds, rolls back C10 then C09 and rebuilds from empty', async () => {
@@ -83,7 +91,6 @@ describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/
         constraint,
       });
     });
-
     it.each([
       'id',
       'title',
@@ -99,7 +106,6 @@ describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/
         column,
       });
     });
-
     it.each([
       [{ name: '  ' }, 'ck_genres_name'],
       [{ slug: 'Upper' }, 'ck_genres_slug'],
@@ -110,7 +116,6 @@ describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/
         constraint,
       });
     });
-
     it.each([
       ['movies', movie, { slug: 'khac' }, 'pk_movies'],
       ['movies', movie, { id: randomUUID() }, 'uq_movies_slug'],
@@ -139,7 +144,6 @@ describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/
         constraint: 'pk_movie_genres',
       });
     });
-
     it.each([
       ['movies', 'movie'],
       ['genres', 'genre'],
@@ -157,7 +161,6 @@ describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/
       await trx('movie_genres').insert(pair);
       await expect(trx(table).del()).rejects.toMatchObject(error);
     });
-
     it('seeds twice without replacing unrelated rows or duplicating links', async () => {
       await trx('movies').insert(movie);
       await seed(trx);
@@ -174,7 +177,6 @@ describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/
       for (const row of rows)
         expect([1, 2, 3]).toContain(assignments.filter((a) => a.movie_id === row.id).length);
     });
-
     it('rolls back the whole seed on a reused fixture UUID', async () => {
       await trx('movies').insert({ ...movie, id: '10000000-0000-4000-8000-000000000001' });
       await expect(seed(trx)).rejects.toThrow('TV3 fixture ID conflict in movies');

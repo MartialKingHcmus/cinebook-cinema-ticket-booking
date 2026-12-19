@@ -1,8 +1,19 @@
 export async function up(knex) {
-  const { rows } = await knex.raw("SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'");
+  const { rows } = await knex.raw(`
+    SELECT e.extname,
+           n.nspname = ANY(current_schemas(true)) AS on_search_path
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'btree_gist'
+  `);
   if (rows.length === 0) {
     throw new Error(
       'Missing PostgreSQL extension btree_gist. TV1 must provision btree_gist on Core DB before running C11.',
+    );
+  }
+  if (!rows[0].on_search_path) {
+    throw new Error(
+      'PostgreSQL extension btree_gist is not available on the connection search_path.',
     );
   }
 
