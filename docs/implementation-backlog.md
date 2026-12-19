@@ -90,6 +90,10 @@ Nguồn chi tiết là [chính sách quản trị database và AI](database/data
 | DB-GOV-01 | TV1 Võ Minh Khoa | Provision role/owner, CONNECT và ACL theo bảng/cột, tách credential/runner, Knex metadata, PUBLIC/default ACL, agent/network và kế hoạch backup | Owner review matrix, môi trường PostgreSQL thử; M06 có PR Foundation riêng cùng phạm vi tích hợp | Ba runtime, migrator và dev tách quyền. Privilege tối thiểu cho object hiện hữu; bảng mới mặc định từ chối. Runner protected do TV1 duyệt | Bootstrap đã review, role/owner/ACL dump đã lọc, CI/provisioning log theo SHA | P0 Foundation, trước khi cấp shared credentials · Todo    |
 | DB-SEC-01 | TV1 Võ Minh Khoa | Test positive/negative, kết nối chéo DB, metadata, cột nhạy cảm, ACL tương lai, giới hạn AI/OS/Docker, backup/restore                           | DB-GOV-01 và PostgreSQL 17 cách ly                                                               | Các case mục 8 chạy với đúng login và thu được kết quả mong đợi. Restore thử thành công, kiểm ACL và không có đường AI đến DB dùng chung  | Report theo identity, SHA, SQLSTATE, logs đã lọc và checklist hạ tầng         | P0 Foundation, trước khi cấp shared credentials · NOT RUN |
 
+## Follow-up: Database CI Standardization
+
+**Todo · Owner TV1.** Workflow hiện chạy toàn bộ Vitest bằng cả npm run test và npm run test:coverage, nên test PostgreSQL có thể chạy hai lần. Ghi nhận việc này cho một PR riêng mang tên Database CI Standardization: tách lượt chạy test thường khỏi thu thập coverage để bộ test PostgreSQL 17 bắt buộc chỉ chạy một lần trong mỗi job CI. Giữ database cách ly, bước provision btree_gist, kiểm tra bắt buộc CORE_TEST_DATABASE_URL và coverage threshold hiện tại. PR Auth Database này chỉ ghi follow-up, không refactor CI.
+
 ## Database Performance Optimization (DB-PERF-01)
 
 **Todo · Owner TV1 Võ Minh Khoa, phối hợp owner từng module.** Bắt đầu khi đã có Repository, SQL thực tế và dữ liệu kiểm thử đại diện. Công việc này không chặn ERD baseline hoặc PR technical alignment.
