@@ -201,6 +201,17 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
     expect(await trx('notification_templates')).toMatchObject([disabled]);
   });
 
+  it('restricts deletion of a seeded template referenced by a message', async () => {
+    await seed(trx);
+    const { id } = await trx('notification_templates')
+      .where({ code: 'BOOKING_TICKETS_QR' })
+      .first();
+    await trx('notification_messages').insert(message(id));
+    await expect(
+      trx.transaction((tx) => tx('notification_templates').where({ id }).del()),
+    ).rejects.toMatchObject({ code: '23503' });
+  });
+
   it('allows historical versions but only one active template per code', async () => {
     const table = 'notification_templates';
     await rejects(table, template('UNKNOWN'));
