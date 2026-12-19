@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import knex from 'knex';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 import * as catalog from '../src/db/migrations/202612140009_create_movies_and_genres.js';
 import * as links from '../src/db/migrations/202612140010_create_movie_genres.js';
 import { seed } from '../src/db/seeds/05_tv3_movie_genre.js';
@@ -16,60 +14,27 @@ const movie = {
 };
 const genre = { id: randomUUID(), name: 'Hành động', slug: 'hanh-dong' };
 const pair = { movie_id: movie.id, genre_id: genre.id };
-const docker = (...args) =>
-  execFileSync('docker', args, { encoding: 'utf8', windowsHide: true }).trim();
+const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
 
-describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 PostgreSQL 17', () => {
-  let container, db, trx;
+describe.skipIf(!databaseConfigured && !process.env.CI)('TV3 PostgreSQL 17', () => {
+  let context;
+  let db;
+  let trx;
+
   beforeAll(async () => {
-    const password = randomUUID();
-    container = execFileSync(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '-d',
-        '--tmpfs',
-        '/var/lib/postgresql/data',
-        '-e',
-        'POSTGRES_PASSWORD',
-        '-p',
-        '127.0.0.1::5432',
-        'postgres:17-alpine',
-      ],
-      { encoding: 'utf8', windowsHide: true, env: { ...process.env, POSTGRES_PASSWORD: password } },
-    ).trim();
-    const port = Number(docker('port', container, '5432/tcp').split(':').pop());
-    if (!port) throw new Error('Missing local PostgreSQL port');
-    db = knex({
-      client: 'pg',
-      connection: {
-        host: '127.0.0.1',
-        port,
-        user: 'postgres',
-        password,
-        database: 'postgres',
-        connectionTimeoutMillis: 2000,
-      },
+    context = await openIsolatedTestDatabase({
+      envName: 'CORE_TEST_DATABASE_URL',
+      expectedDatabase: 'cinebook_core_test',
+      schemaPrefix: 'tv3_test_',
+      requiredExtension: 'btree_gist',
     });
-    for (let i = 0; ; i++) {
-      try {
-        await db.raw('select 1');
-        break;
-      } catch (err) {
-        if (i >= 40) throw err;
-        await delay(500);
-      }
-    }
+    ({ db } = await context.createSchema());
     await catalog.up(db);
     await links.up(db);
   }, 180000);
+
   afterAll(async () => {
-    try {
-      await db?.destroy();
-    } finally {
-      if (container) docker('stop', '-t', '2', container);
-    }
+    await context?.close();
   }, 30000);
 
   it('seeds, rolls back C10 then C09 and rebuilds from empty', async () => {

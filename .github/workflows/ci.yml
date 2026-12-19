@@ -17,12 +17,38 @@ jobs:
         image: postgres:17-alpine
         env:
           POSTGRES_DB: cinebook_core_test
-          POSTGRES_USER: cinebook_test
-          POSTGRES_PASSWORD: cinebook_ci_fixture_only
+          POSTGRES_USER: cinebook_core_test_user
+          POSTGRES_PASSWORD: cinebook_ci_core_fixture_only
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U cinebook_test -d cinebook_core_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U cinebook_core_test_user -d cinebook_core_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      payment-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cinebook_payment_test
+          POSTGRES_USER: cinebook_payment_test_user
+          POSTGRES_PASSWORD: cinebook_ci_payment_fixture_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cinebook_payment_test_user -d cinebook_payment_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      notification-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cinebook_notification_test
+          POSTGRES_USER: cinebook_notification_test_user
+          POSTGRES_PASSWORD: cinebook_ci_notification_fixture_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cinebook_notification_test_user -d cinebook_notification_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
@@ -39,16 +65,30 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
-      - name: Provision extension in isolated Core test DB
+      - name: Provision extension and configure isolated test URLs
         env:
           CORE_TEST_CONTAINER: ${{ job.services.core-test-db.id }}
           CORE_TEST_PORT: ${{ job.services.core-test-db.ports[5432] }}
+          PAYMENT_TEST_PORT: ${{ job.services.payment-test-db.ports[5432] }}
+          NOTIFICATION_TEST_PORT: ${{ job.services.notification-test-db.ports[5432] }}
+          CORE_TEST_DB_USER: cinebook_core_test_user
+          CORE_TEST_DB_PASSWORD: cinebook_ci_core_fixture_only
+          PAYMENT_TEST_DB_USER: cinebook_payment_test_user
+          PAYMENT_TEST_DB_PASSWORD: cinebook_ci_payment_fixture_only
+          NOTIFICATION_TEST_DB_USER: cinebook_notification_test_user
+          NOTIFICATION_TEST_DB_PASSWORD: cinebook_ci_notification_fixture_only
         run: |
+          echo "::add-mask::$CORE_TEST_DB_PASSWORD"
+          echo "::add-mask::$PAYMENT_TEST_DB_PASSWORD"
+          echo "::add-mask::$NOTIFICATION_TEST_DB_PASSWORD"
           docker exec -i "$CORE_TEST_CONTAINER" \
-            psql -X -U cinebook_test -d cinebook_core_test -v ON_ERROR_STOP=1 \
+            psql -X -U "$CORE_TEST_DB_USER" -d cinebook_core_test -v ON_ERROR_STOP=1 \
             < infra/postgres/core/010_btree_gist.sql
-          echo "CORE_TEST_DATABASE_URL=postgresql://cinebook_test:cinebook_ci_fixture_only@127.0.0.1:$CORE_TEST_PORT/cinebook_core_test" >> "$GITHUB_ENV"
-      - run: npm run test
+          printf 'CORE_TEST_DATABASE_URL=postgresql://%s:%s@127.0.0.1:%s/cinebook_core_test\n' "$CORE_TEST_DB_USER" "$CORE_TEST_DB_PASSWORD" "$CORE_TEST_PORT" >> "$GITHUB_ENV"
+          printf 'PAYMENT_TEST_DATABASE_URL=postgresql://%s:%s@127.0.0.1:%s/cinebook_payment_test\n' "$PAYMENT_TEST_DB_USER" "$PAYMENT_TEST_DB_PASSWORD" "$PAYMENT_TEST_PORT" >> "$GITHUB_ENV"
+          printf 'NOTIFICATION_TEST_DATABASE_URL=postgresql://%s:%s@127.0.0.1:%s/cinebook_notification_test\n' "$NOTIFICATION_TEST_DB_USER" "$NOTIFICATION_TEST_DB_PASSWORD" "$NOTIFICATION_TEST_PORT" >> "$GITHUB_ENV"
+      - name: Validate isolated PostgreSQL test targets
+        run: npm run test:db:validate
       - run: npm run test:coverage
       - run: npm run build
       - run: npm run openapi:check

@@ -29,6 +29,10 @@ docker compose exec notification-service npm run migrate:latest -w @cinebook/not
 
 Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>` sau khi owner thêm seed. Compose hiện tại tự chạy migration khi khởi động, chỉ dùng cho môi trường local cách ly. Môi trường dùng chung cần runner riêng và test quyền theo policy trước khi cấp quyền truy cập. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ. Thay đổi schema qua migration mới, cập nhật ERD/contract/test và yêu cầu owner liên quan review.
 
+## Test database infrastructure
+
+Ba suite PostgreSQL dùng URL riêng, PostgreSQL 17, loopback và schema riêng theo suite. Xem [hướng dẫn test database](test-infrastructure.md) để tạo database local không cần Docker, kiểm tra an toàn và hiểu phạm vi CI.
+
 ## TV1 Auth DB Foundation
 
 C01 tạo users và roles. C02 tạo user_roles, refresh_token_families và hai bảng token xác minh/đặt lại mật khẩu. C03 tạo refresh_tokens. C05 chạy sau C04 của TV2 và tham chiếu cinema_clusters. Slot và schema theo [ERD Auth](tv1-auth-erd.md) và [thứ tự Core](system-erd-and-order.md).
@@ -52,7 +56,7 @@ TV3 xác nhận `pg_extension` có `btree_gist` và schema extension nằm trong
 
 **Database đã migrate.** Knex áp dụng các slot TV1 còn thiếu trong một batch mới khi C04/C06–C10 đã chạy, giữ nguyên ledger cũ. C05 vẫn có C04 làm bảng đích. Khi cần rollback sau này, rollback C11 và các migration phụ thuộc trước. Nếu đã chạy migration Auth thử từ nhánh Foundation cũ, kiểm schema và ledger để có phương án chuyển đổi đã review trước khi áp batch mới. Các migration này được test với schema sạch và trạng thái TV2/TV3 đã migrate.
 
-**Kiểm thử PostgreSQL.** `CORE_TEST_DATABASE_URL` phải trỏ vào PostgreSQL 17 qua loopback, database dành riêng tên `cinebook_core_test` và schema public không có bảng. DBA provision extension trước khi chạy. Bộ test tạo schema tạm, dùng migration ledger và cleanup schema sau khi chạy. CI tạo PostgreSQL riêng, chuẩn bị extension rồi yêu cầu chạy test TV1. Máy không dùng Docker có thể chạy PostgreSQL 17 riêng và đặt biến trên, hoặc xem kết quả CI.
+**Kiểm thử PostgreSQL.** CORE_TEST_DATABASE_URL phải trỏ PostgreSQL 17 qua loopback, database cinebook_core_test và schema public không có bảng. CI provision btree_gist trên Core test DB trước preflight. TV1/TV2/TV3 tạo schema riêng có prefix ngẫu nhiên, chạy migration/seed trong schema đó rồi cleanup. Máy không dùng Docker có thể dùng PostgreSQL 17 local; không dùng URL runtime làm fallback. Hướng dẫn đầy đủ nằm trong [test-infrastructure.md](test-infrastructure.md).
 
 ```bash
 npm run test -w @cinebook/core-service -- tests/tv1-auth-db.test.js

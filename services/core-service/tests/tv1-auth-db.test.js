@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
-import knex from 'knex';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEMO_USERS, ROLE_IDS } from '../src/db/fixtures/auth-demo.js';
 import { seed as seedRoles } from '../src/db/seeds/01_tv1_roles_and_demo_users.js';
 import { CLUSTER_IDS, seed as seedCatalog } from '../src/db/seeds/02_tv2_cinema_room_seat.js';
 import { seed as seedAssignments } from '../src/db/seeds/03_tv1_demo_cluster_assignments.js';
+import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
-const url = process.env.CORE_TEST_DATABASE_URL;
 const demoPassword = randomUUID();
 const expiresAt = '2026-12-20T00:00:00Z';
 const migrations = new Map(
@@ -20,7 +19,7 @@ const slots = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
 const allMigrations = [...migrations.keys()];
 const tv1Slots = new Set(['01', '02', '03', '05']);
 const existingMigrations = allMigrations.filter((name) => !tv1Slots.has(name.slice(10, 12)));
-let admin;
+let context;
 
 function options(schema, names = allMigrations) {
   return {
@@ -34,23 +33,7 @@ function options(schema, names = allMigrations) {
 }
 
 async function createTestSchema() {
-  const name = 'tv1_test_' + randomUUID().replaceAll('-', '');
-  await admin.schema.createSchema(name);
-  const db = knex({
-    client: 'pg',
-    connection: { connectionString: url, connectionTimeoutMillis: 5000 },
-    searchPath: [name, 'public'],
-    pool: { min: 0, max: 4 },
-  });
-  return { db, name };
-}
-
-async function dropTestSchema({ db, name }) {
-  try {
-    await db.destroy();
-  } finally {
-    await admin.raw('DROP SCHEMA ?? CASCADE', [name]);
-  }
+  return context.createSchema('tv1_test_');
 }
 
 async function withSchema(run) {
@@ -58,7 +41,7 @@ async function withSchema(run) {
   try {
     await run(schema);
   } finally {
-    await dropTestSchema(schema);
+    await schema.close();
   }
 }
 
@@ -98,49 +81,27 @@ function rejectDb(trx, statement, code, constraint) {
   return expect(trx.transaction(statement)).rejects.toMatchObject({ code, constraint });
 }
 
-describe.skipIf(!url && !process.env.CI)('TV1 PostgreSQL 17 database foundation', () => {
+const describeDatabaseSuite = describe.skipIf(
+  !process.env.CORE_TEST_DATABASE_URL && !process.env.CI,
+);
+
+describeDatabaseSuite('TV1 PostgreSQL 17 database foundation', () => {
   let schema;
 
   beforeAll(async () => {
-    if (!url) throw new Error('CI requires CORE_TEST_DATABASE_URL for TV1 PostgreSQL tests');
-    const endpoint = new URL(url);
-    if (
-      !['postgresql:', 'postgres:'].includes(endpoint.protocol) ||
-      !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) ||
-      endpoint.pathname !== '/cinebook_core_test' ||
-      endpoint.search
-    ) {
-      throw new Error('CORE_TEST_DATABASE_URL must target a loopback cinebook_core_test database');
-    }
-    admin = knex({
-      client: 'pg',
-      connection: { connectionString: url, connectionTimeoutMillis: 5000 },
+    context = await openIsolatedTestDatabase({
+      envName: 'CORE_TEST_DATABASE_URL',
+      expectedDatabase: 'cinebook_core_test',
+      schemaPrefix: 'tv1_test_',
+      requiredExtension: 'btree_gist',
     });
-    const {
-      rows: [server],
-    } = await admin.raw(
-      "select current_database() as db, current_setting('server_version_num')::integer as version",
-    );
-    expect(server.db).toBe('cinebook_core_test');
-    expect(Math.floor(server.version / 10000)).toBe(17);
-    const {
-      rows: [publicTables],
-    } = await admin.raw(
-      "select count(*)::integer as total from pg_tables where schemaname = 'public'",
-    );
-    expect(publicTables.total).toBe(0);
-
     schema = await createTestSchema();
     expect(allMigrations.map((name) => name.slice(10, 12))).toEqual(slots);
     await schema.db.migrate.latest(options(schema.name));
   });
 
   afterAll(async () => {
-    try {
-      if (schema) await dropTestSchema(schema);
-    } finally {
-      await admin?.destroy();
-    }
+    await context?.close();
   });
 
   it('migrates a blank schema in slot order and persists its Knex ledger', async () => {
@@ -616,7 +577,7 @@ describe.skipIf(!url && !process.env.CI)('TV1 PostgreSQL 17 database foundation'
   });
 
   it('requires btree_gist provisioning before C11 and exercises a GiST exclusion', async () => {
-    expect(await admin('pg_extension').where({ extname: 'btree_gist' }).first()).toBeDefined();
+    expect(await schema.db('pg_extension').where({ extname: 'btree_gist' }).first()).toBeDefined();
     await withRows(schema.db, async (trx) => {
       await trx.raw(`
         CREATE TABLE provision_probe (
