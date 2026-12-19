@@ -1,11 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import knex from 'knex';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as catalog from '../src/db/migrations/202612140009_create_movies_and_genres.js';
 import * as links from '../src/db/migrations/202612140010_create_movie_genres.js';
 import { seed } from '../src/db/seeds/05_tv3_movie_genre.js';
+import { shouldRunTv3DbTests, startEphemeralPostgres } from './helpers/pg-container.js';
 
 const movie = {
   id: randomUUID(),
@@ -16,60 +14,19 @@ const movie = {
 };
 const genre = { id: randomUUID(), name: 'Hành động', slug: 'hanh-dong' };
 const pair = { movie_id: movie.id, genre_id: genre.id };
-const docker = (...args) =>
-  execFileSync('docker', args, { encoding: 'utf8', windowsHide: true }).trim();
 
-describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 PostgreSQL 17', () => {
-  let container, db, trx;
+describe.skipIf(!shouldRunTv3DbTests)('TV3 PostgreSQL 17 – Movie & Genre (C09/C10)', () => {
+  let pg, db, trx;
+
   beforeAll(async () => {
-    const password = randomUUID();
-    container = execFileSync(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '-d',
-        '--tmpfs',
-        '/var/lib/postgresql/data',
-        '-e',
-        'POSTGRES_PASSWORD',
-        '-p',
-        '127.0.0.1::5432',
-        'postgres:17-alpine',
-      ],
-      { encoding: 'utf8', windowsHide: true, env: { ...process.env, POSTGRES_PASSWORD: password } },
-    ).trim();
-    const port = Number(docker('port', container, '5432/tcp').split(':').pop());
-    if (!port) throw new Error('Missing local PostgreSQL port');
-    db = knex({
-      client: 'pg',
-      connection: {
-        host: '127.0.0.1',
-        port,
-        user: 'postgres',
-        password,
-        database: 'postgres',
-        connectionTimeoutMillis: 2000,
-      },
-    });
-    for (let i = 0; ; i++) {
-      try {
-        await db.raw('select 1');
-        break;
-      } catch (err) {
-        if (i >= 40) throw err;
-        await delay(500);
-      }
-    }
+    pg = await startEphemeralPostgres();
+    db = pg.db;
     await catalog.up(db);
     await links.up(db);
   }, 180000);
+
   afterAll(async () => {
-    try {
-      await db?.destroy();
-    } finally {
-      if (container) docker('stop', '-t', '2', container);
-    }
+    await pg?.stop();
   }, 30000);
 
   it('seeds, rolls back C10 then C09 and rebuilds from empty', async () => {
@@ -126,6 +83,7 @@ describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 Postgre
         constraint,
       });
     });
+
     it.each([
       'id',
       'title',
@@ -141,6 +99,7 @@ describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 Postgre
         column,
       });
     });
+
     it.each([
       [{ name: '  ' }, 'ck_genres_name'],
       [{ slug: 'Upper' }, 'ck_genres_slug'],
@@ -151,6 +110,7 @@ describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 Postgre
         constraint,
       });
     });
+
     it.each([
       ['movies', movie, { slug: 'khac' }, 'pk_movies'],
       ['movies', movie, { id: randomUUID() }, 'uq_movies_slug'],
@@ -179,6 +139,7 @@ describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 Postgre
         constraint: 'pk_movie_genres',
       });
     });
+
     it.each([
       ['movies', 'movie'],
       ['genres', 'genre'],
@@ -196,6 +157,7 @@ describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 Postgre
       await trx('movie_genres').insert(pair);
       await expect(trx(table).del()).rejects.toMatchObject(error);
     });
+
     it('seeds twice without replacing unrelated rows or duplicating links', async () => {
       await trx('movies').insert(movie);
       await seed(trx);
@@ -212,6 +174,7 @@ describe.skipIf(!process.env.CI && process.env.TV3_DB_TEST !== '1')('TV3 Postgre
       for (const row of rows)
         expect([1, 2, 3]).toContain(assignments.filter((a) => a.movie_id === row.id).length);
     });
+
     it('rolls back the whole seed on a reused fixture UUID', async () => {
       await trx('movies').insert({ ...movie, id: '10000000-0000-4000-8000-000000000001' });
       await expect(seed(trx)).rejects.toThrow('TV3 fixture ID conflict in movies');
