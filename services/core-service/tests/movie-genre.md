@@ -6,6 +6,12 @@ C09 tạo `movies`, `genres`. C10 tạo `movie_genres` với khóa chính ghép 
 
 Cần Node.js 22+, dependency đã cài và một PostgreSQL 17 local cách ly. Docker không bắt buộc. Trong PowerShell, đặt CORE_TEST_DATABASE_URL trỏ tới database cinebook_core_test trên loopback; schema public phải không có bảng. TV1/TV2/TV3 mỗi suite tạo schema tạm riêng và tự cleanup.
 
+Trước khi chạy lần đầu trên database `cinebook_core_test` mới tạo, provision extension `btree_gist` bằng quyền local DBA của PostgreSQL local (helper dùng chung kiểm tra `btree_gist` trên `search_path`; không chạy trên shared/runtime database):
+
+```powershell
+psql -h 127.0.0.1 -p 5432 -U <local_dba_user> -d cinebook_core_test -v ON_ERROR_STOP=1 -f infra/postgres/core/010_btree_gist.sql
+```
+
 ```powershell
 $env:CORE_TEST_DATABASE_URL = 'postgresql://<user>:<password>@127.0.0.1:5432/cinebook_core_test'
 npm run test -w @cinebook/core-service -- tests/movie-genre.db.test.js
@@ -21,6 +27,8 @@ Không đưa URL thật vào shell history, log hoặc repository. Khi thiếu U
 ## Migration scope của bộ test
 
 Bộ test TV3 tiếp tục dùng CORE_TEST_DATABASE_URL và chỉ chạy C09/C10 cùng seed TV3 trong schema tạm. Không chạy Knex CLI hoặc seed thủ công trong quy trình test này; thao tác migration thủ công thuộc quy trình vận hành riêng và không được trỏ vào shared/runtime database.
+
+Seed Core 05 gồm 8 thể loại, 12 phim (6 đang chiếu, 4 sắp chiếu, 2 ẩn) và 22 liên kết với UUID và slug cố định. Khi chạy lại, seed giữ bản ghi đã có cùng ID và slug và bổ sung liên kết còn thiếu; nếu ID trùng nhưng slug khác, slug đã thuộc ID khác hoặc tên thể loại chuẩn hóa bị trùng thì giao dịch được rollback. Không dùng seed này trên production.
 
 ## Kết quả local ngày 14/12/2026
 

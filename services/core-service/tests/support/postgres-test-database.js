@@ -155,9 +155,16 @@ export async function openIsolatedTestDatabase({
     requiredExtension,
   });
   const schemas = new Map();
+  const pendingCreates = new Set();
   let closeStarted = false;
   let closed = false;
   let closePromise;
+
+  async function waitForPendingCreates() {
+    while (pendingCreates.size > 0) {
+      await Promise.allSettled([...pendingCreates]);
+    }
+  }
 
   async function cleanupSchema(schemaName) {
     const entry = schemas.get(schemaName);
@@ -192,6 +199,8 @@ export async function openIsolatedTestDatabase({
   }
 
   async function closeContext() {
+    await waitForPendingCreates();
+
     const failures = [];
     for (const schemaName of [...schemas.keys()]) {
       try {
@@ -209,49 +218,63 @@ export async function openIsolatedTestDatabase({
     closed = true;
   }
 
-  async function createSchema() {
+  function createSchema() {
     if (closeStarted || closed) {
-      throw new Error('Test database context is closing or already closed');
+      return Promise.reject(new Error('Test database context is closing or already closed'));
     }
 
     const schemaName = schemaPrefix + randomUUID().replaceAll('-', '');
-    let created = false;
-    try {
-      await admin.schema.createSchema(schemaName);
-      created = true;
-      const entry = { db: null, dbDestroyed: false, cleanupPromise: undefined };
-      schemas.set(schemaName, entry);
+    const operation = (async () => {
+      let created = false;
+      try {
+        await admin.schema.createSchema(schemaName);
+        created = true;
+        const entry = { db: null, dbDestroyed: false, cleanupPromise: undefined };
+        schemas.set(schemaName, entry);
 
-      const db = knex({
-        client: 'pg',
-        connection: { connectionString, connectionTimeoutMillis: 5000 },
-        searchPath: [schemaName, 'public'],
-        pool: { min: 0, max: 4 },
-      });
-      entry.db = db;
-      await verifyExtensionOnSearchPath(db, envName, requiredExtension);
+        const db = knex({
+          client: 'pg',
+          connection: { connectionString, connectionTimeoutMillis: 5000 },
+          searchPath: [schemaName, 'public'],
+          pool: { min: 0, max: 4 },
+        });
+        entry.db = db;
+        await verifyExtensionOnSearchPath(db, envName, requiredExtension);
 
-      return {
-        db,
-        name: schemaName,
-        close: () => cleanupSchema(schemaName),
-      };
-    } catch (error) {
-      const primaryMessage = safeFailure(
-        envName,
-        created ? 'could not initialize isolated schema' : 'could not create isolated schema',
-        error,
-      ).message;
+        return {
+          db,
+          name: schemaName,
+          close: () => cleanupSchema(schemaName),
+        };
+      } catch (error) {
+        const primaryMessage = safeFailure(
+          envName,
+          created ? 'could not initialize isolated schema' : 'could not create isolated schema',
+          error,
+        ).message;
 
-      if (created) {
-        try {
-          await cleanupSchema(schemaName);
-        } catch (cleanupError) {
-          throw new Error(primaryMessage + '; ' + cleanupError.message);
+        if (created) {
+          try {
+            await cleanupSchema(schemaName);
+          } catch (cleanupError) {
+            throw new Error(primaryMessage + '; ' + cleanupError.message);
+          }
         }
+        throw new Error(primaryMessage);
       }
-      throw new Error(primaryMessage);
-    }
+    })();
+
+    const tracked = operation
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        pendingCreates.delete(tracked);
+      });
+    pendingCreates.add(tracked);
+
+    return operation;
   }
 
   return {
