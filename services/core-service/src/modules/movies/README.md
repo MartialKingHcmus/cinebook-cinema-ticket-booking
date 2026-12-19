@@ -22,7 +22,7 @@ Quản lý catalog phim (`movies`, `movie_genres`), tìm kiếm literal theo tê
 - `movies` (C09)
 - `genres` (C09)
 - `movie_genres` (C10, FK `ON DELETE RESTRICT`)
-- Đọc tham chiếu từ `showtimes` (C11, khi bảng tồn tại) để thực thi guard `MOVIE_IN_USE` khi đổi `durationMinutes`/`slug`, ẩn phim còn suất tương lai hoặc xóa phim.
+- Đọc tham chiếu từ `showtimes` (C11) trên `search_path` hiện hành để thực thi guard `MOVIE_IN_USE` khi đổi `durationMinutes`/`slug`, ẩn phim còn suất tương lai hoặc xóa phim.
 
 ## Kiểm thử
 
@@ -30,8 +30,8 @@ Quản lý catalog phim (`movies`, `movie_genres`), tìm kiếm literal theo tê
 # Unit tests
 npm run test -w @cinebook/core-service -- src/modules/movies/movies.test.js
 
-# Integration tests với PostgreSQL 17 (cần Docker)
-$env:TV3_DB_TEST = '1'
-npm run test -w @cinebook/core-service -- tests/movie-genre.api.test.js
-Remove-Item Env:TV3_DB_TEST
+# Integration tests với PostgreSQL 17 (xem docs/database/test-infrastructure.md)
+$env:CORE_TEST_DATABASE_URL = 'postgresql://<user>:<password>@127.0.0.1:5432/cinebook_core_test'
+npm run test -w @cinebook/core-service -- tests/movie-genre.api.db.test.js
+Remove-Item Env:CORE_TEST_DATABASE_URL
 ```

@@ -163,19 +163,12 @@ export async function hasMovieGenres(trx, movieId) {
   return Boolean(row);
 }
 
-async function hasShowtimesTable(trx) {
-  const { rows } = await trx.raw("SELECT to_regclass('public.showtimes') AS reg");
-  return Boolean(rows?.[0]?.reg);
-}
-
 export async function hasAnyShowtimes(trx, movieId) {
-  if (!(await hasShowtimesTable(trx))) return false;
   const row = await trx('showtimes').select('id').where({ movie_id: movieId }).first();
   return Boolean(row);
 }
 
 export async function hasFutureActiveShowtimes(trx, movieId) {
-  if (!(await hasShowtimesTable(trx))) return false;
   const row = await trx('showtimes')
     .select('id')
     .where({ movie_id: movieId })
