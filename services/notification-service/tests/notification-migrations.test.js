@@ -5,8 +5,47 @@ import * as templates from '../src/db/migrations/202612140001_create_notificatio
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
 
-const connection = process.env.NOTIFICATION_TEST_DATABASE_URL;
+const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
+const EXPECTED_DATABASE = 'cinebook_notification_test';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const connection = process.env[ENV_NAME];
 const migrations = [templates, messages, attempts];
+
+function validateConnectionUrl(value) {
+  if (!value) {
+    throw new Error(`${ENV_NAME} is required to run PostgreSQL integration tests`);
+  }
+
+  let endpoint;
+  try {
+    endpoint = new URL(value);
+  } catch {
+    throw new Error(`${ENV_NAME} must be a valid PostgreSQL URL`);
+  }
+
+  if (
+    !['postgres:', 'postgresql:'].includes(endpoint.protocol) ||
+    !LOOPBACK_HOSTS.has(endpoint.hostname) ||
+    !endpoint.port ||
+    endpoint.pathname !== `/${EXPECTED_DATABASE}` ||
+    !endpoint.username ||
+    !endpoint.password ||
+    endpoint.search ||
+    endpoint.hash
+  ) {
+    throw new Error(
+      `${ENV_NAME} must use explicit credentials and port on loopback, target /${EXPECTED_DATABASE}, and have no query or fragment`,
+    );
+  }
+
+  return value;
+}
+
+function safeCode(error) {
+  return typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code)
+    ? ` (${error.code})`
+    : '';
+}
 
 function template(code = 'VERIFY_EMAIL') {
   return {
@@ -32,17 +71,47 @@ function message(templateId) {
   };
 }
 
-describe.skipIf(!connection)('Notification migrations on PostgreSQL', () => {
+describe.skipIf(!connection && !process.env.CI)('Notification migrations on PostgreSQL', () => {
   let db;
   let trx;
   const ticketTemplate = template('BOOKING_TICKETS_QR');
 
   beforeAll(async () => {
-    const url = new URL(connection);
-    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.search) {
-      throw new Error('Use a dedicated local PostgreSQL test URL without query parameters');
+    const connectionString = validateConnectionUrl(connection);
+    db = knex({
+      client: 'pg',
+      connection: { connectionString, connectionTimeoutMillis: 5000 },
+      pool: { min: 0, max: 2 },
+    });
+
+    try {
+      const {
+        rows: [server],
+      } = await db.raw(
+        "select current_database() as db, current_setting('server_version_num')::integer as version",
+      );
+      if (server.db !== EXPECTED_DATABASE) {
+        throw new Error(`${ENV_NAME} resolved to a different database than expected`);
+      }
+      if (Math.floor(server.version / 10000) !== 17) {
+        throw new Error(`${ENV_NAME} must connect to PostgreSQL 17`);
+      }
+      const {
+        rows: [publicTables],
+      } = await db.raw(
+        "select count(*)::integer as total from pg_tables where schemaname = 'public'",
+      );
+      if (publicTables.total !== 0) {
+        throw new Error(`${ENV_NAME} public schema must not contain tables`);
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message.startsWith(ENV_NAME)
+          ? error.message
+          : `${ENV_NAME} connection or safety validation failed${safeCode(error)}`;
+      throw new Error(message);
     }
-    db = knex({ client: 'pg', connection });
+
     trx = await db.transaction();
     const schema = 'notification_test_' + randomUUID().replaceAll('-', '');
     await trx.schema.createSchema(schema);
@@ -55,8 +124,11 @@ describe.skipIf(!connection)('Notification migrations on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    await trx?.rollback();
-    await db?.destroy();
+    try {
+      await trx?.rollback();
+    } finally {
+      await db?.destroy();
+    }
   });
 
   // Roll back each expected violation to a savepoint so the outer transaction stays usable.
