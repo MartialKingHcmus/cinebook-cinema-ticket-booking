@@ -25,9 +25,18 @@ const tv4Migrations = [...allDiscoveredMigrations.keys()].filter((name) =>
 );
 const hasC11 = preTv4Migrations.some((name) => slotOf(name) === '11');
 
-const SHOWTIME_START = '2026-12-25T12:00:00.000Z';
-const SHOWTIME_END = '2026-12-25T14:00:00.000Z';
-const SHOWTIME_OCCUPIED_UNTIL = '2026-12-25T14:15:00.000Z';
+const FIRST_SHOWTIME_WINDOW = {
+  startAt: '2026-12-25T12:00:00.000Z',
+  endAt: '2026-12-25T14:00:00.000Z',
+  bufferMinutes: 15,
+  occupiedUntilAt: '2026-12-25T14:15:00.000Z',
+};
+const SECOND_SHOWTIME_WINDOW = {
+  startAt: '2026-12-25T14:30:00.000Z',
+  endAt: '2026-12-25T16:30:00.000Z',
+  bufferMinutes: 15,
+  occupiedUntilAt: '2026-12-25T16:45:00.000Z',
+};
 const HOLD_CREATED_AT = '2026-12-20T10:00:00.000Z';
 const HOLD_EXPIRES_AT = '2026-12-20T10:07:00.000Z';
 const RETRY_AT = '2026-12-20T10:01:00.000Z';
@@ -105,7 +114,29 @@ async function preparePrerequisites(db, schemaName) {
     // Ephemeral test-only table when verifying C12-C16 locally prior to C11 merge.
     await db.schema.createTable('showtimes', (table) => {
       table.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
+      table.uuid('room_id').notNullable();
+      table.timestamp('start_at', { useTz: true }).notNullable();
+      table.timestamp('end_at', { useTz: true }).notNullable();
+      table.integer('buffer_minutes').notNullable();
+      table.timestamp('occupied_until_at', { useTz: true }).notNullable();
     });
+    await db.raw(`
+      ALTER TABLE showtimes
+      ADD CONSTRAINT ck_ephemeral_showtimes_buffer
+      CHECK (
+        end_at > start_at
+        AND buffer_minutes = 15
+        AND occupied_until_at - end_at = buffer_minutes * INTERVAL '1 minute'
+      )
+    `);
+    await db.raw(`
+      ALTER TABLE showtimes
+      ADD CONSTRAINT ex_ephemeral_showtimes_room_occupied
+      EXCLUDE USING gist (
+        room_id WITH =,
+        tstzrange(start_at, occupied_until_at, '[)') WITH &&
+      )
+    `);
   }
 
   return [...prerequisiteNames, ...tv4Migrations];
@@ -205,7 +236,7 @@ async function createBaseFixtures(trx) {
     });
   }
 
-  const insertShowtime = async () => {
+  const insertShowtime = async (window) => {
     const id = randomUUID();
     const candidate = {
       id,
@@ -213,10 +244,10 @@ async function createBaseFixtures(trx) {
       cinema_id: cinemaId,
       room_id: roomId,
       format: '2D',
-      start_at: SHOWTIME_START,
-      end_at: SHOWTIME_END,
-      buffer_minutes: 15,
-      occupied_until_at: SHOWTIME_OCCUPIED_UNTIL,
+      start_at: window.startAt,
+      end_at: window.endAt,
+      buffer_minutes: window.bufferMinutes,
+      occupied_until_at: window.occupiedUntilAt,
       sellable_seat_count: 2,
       status: 'on_sale',
       created_by: userId,
@@ -228,8 +259,8 @@ async function createBaseFixtures(trx) {
     return id;
   };
 
-  const showtimeId = await insertShowtime();
-  const secondShowtimeId = await insertShowtime();
+  const showtimeId = await insertShowtime(FIRST_SHOWTIME_WINDOW);
+  const secondShowtimeId = await insertShowtime(SECOND_SHOWTIME_WINDOW);
 
   return {
     userId,
@@ -240,6 +271,10 @@ async function createBaseFixtures(trx) {
     pricingRuleId: randomUUID(),
     showtimeId,
     secondShowtimeId,
+    showtimeWindows: {
+      [showtimeId]: FIRST_SHOWTIME_WINDOW,
+      [secondShowtimeId]: SECOND_SHOWTIME_WINDOW,
+    },
   };
 }
 
@@ -258,6 +293,9 @@ function buildHoldRow(fixtures, overrides = {}) {
 }
 
 function buildBookingRow(fixtures, holdId, overrides = {}) {
+  const targetShowtimeId = overrides.showtime_id ?? fixtures.showtimeId;
+  const window = fixtures.showtimeWindows?.[targetShowtimeId] ?? FIRST_SHOWTIME_WINDOW;
+
   return {
     id: randomUUID(),
     booking_code: `CBK${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`,
@@ -266,9 +304,9 @@ function buildBookingRow(fixtures, holdId, overrides = {}) {
     guest_name: null,
     guest_email: null,
     guest_phone: null,
-    showtime_id: fixtures.showtimeId,
-    showtime_start_at: SHOWTIME_START,
-    showtime_end_at: SHOWTIME_END,
+    showtime_id: targetShowtimeId,
+    showtime_start_at: window.startAt,
+    showtime_end_at: window.endAt,
     subtotal_vnd: 115000,
     total_vnd: 115000,
     expires_at: HOLD_EXPIRES_AT,
@@ -298,6 +336,20 @@ describe('TV4 booking migrations C12-C16 contract & ledger order (unit)', () => 
     expect(c13Source).toContain('guest_name IS NOT NULL');
     expect(c13Source).toContain('guest_email IS NOT NULL');
     expect(c13Source).toContain('guest_phone IS NOT NULL');
+  });
+
+  it('keeps test showtime fixture windows non-overlapping with 15-minute room buffers', () => {
+    for (const window of [FIRST_SHOWTIME_WINDOW, SECOND_SHOWTIME_WINDOW]) {
+      const startMs = Date.parse(window.startAt);
+      const endMs = Date.parse(window.endAt);
+      const occupiedUntilMs = Date.parse(window.occupiedUntilAt);
+      expect(endMs).toBeGreaterThan(startMs);
+      expect(window.bufferMinutes).toBe(15);
+      expect(occupiedUntilMs - endMs).toBe(15 * 60_000);
+    }
+    expect(Date.parse(SECOND_SHOWTIME_WINDOW.startAt)).toBeGreaterThanOrEqual(
+      Date.parse(FIRST_SHOWTIME_WINDOW.occupiedUntilAt),
+    );
   });
 });
 
@@ -740,7 +792,9 @@ describe.skipIf(!url && !process.env.CI)('TV4 PostgreSQL 17 booking database', (
         trx,
         (tx) =>
           tx('bookings').insert(
-            buildBookingRow(fixtures, holdA.id, { showtime_end_at: SHOWTIME_START }),
+            buildBookingRow(fixtures, holdA.id, {
+              showtime_end_at: FIRST_SHOWTIME_WINDOW.startAt,
+            }),
           ),
         '23514',
         'chk_bookings_showtime_window',
@@ -1096,6 +1150,22 @@ describe.skipIf(!url && !process.env.CI)('TV4 PostgreSQL 17 booking database', (
         (tx) => tx('bookings').where({ id: bookingShowtime1.id }).del(),
         '23503',
         'fk_showtime_seats_current_booking',
+      );
+
+      // Valid booking on the second non-overlapping showtime preserves its own window snapshot.
+      await trx('seat_holds').where({ id: holdShowtime2.id }).update({ status: 'CONVERTED' });
+      const bookingShowtime2 = buildBookingRow(fixtures, holdShowtime2.id, {
+        showtime_id: fixtures.secondShowtimeId,
+      });
+      const [insertedSecondBooking] = await trx('bookings')
+        .insert(bookingShowtime2)
+        .returning(['showtime_id', 'showtime_start_at', 'showtime_end_at']);
+      expect(insertedSecondBooking.showtime_id).toBe(fixtures.secondShowtimeId);
+      expect(insertedSecondBooking.showtime_start_at.toISOString()).toBe(
+        SECOND_SHOWTIME_WINDOW.startAt,
+      );
+      expect(insertedSecondBooking.showtime_end_at.toISOString()).toBe(
+        SECOND_SHOWTIME_WINDOW.endAt,
       );
     });
   });
