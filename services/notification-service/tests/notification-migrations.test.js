@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import knex from 'knex';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as templates from '../src/db/migrations/202612140001_create_notification_templates_table.js';
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
@@ -73,6 +73,7 @@ function message(templateId) {
 
 describe.skipIf(!connection && !process.env.CI)('Notification migrations on PostgreSQL', () => {
   let db;
+  let schemaTrx;
   let trx;
   const ticketTemplate = template('BOOKING_TICKETS_QR');
 
@@ -112,20 +113,29 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
       throw new Error(message);
     }
 
-    trx = await db.transaction();
+    schemaTrx = await db.transaction();
     const schema = 'notification_test_' + randomUUID().replaceAll('-', '');
-    await trx.schema.createSchema(schema);
-    await trx.raw('SET LOCAL search_path TO ??', [schema]);
-    for (const migration of migrations) await migration.up(trx);
-    for (const migration of [...migrations].reverse()) await migration.down(trx);
-    expect(await trx('information_schema.tables').where({ table_schema: schema })).toHaveLength(0);
-    for (const migration of migrations) await migration.up(trx);
-    await trx('notification_templates').insert(ticketTemplate);
+    await schemaTrx.schema.createSchema(schema);
+    await schemaTrx.raw('SET LOCAL search_path TO ??', [schema]);
+    for (const migration of migrations) await migration.up(schemaTrx);
+    for (const migration of [...migrations].reverse()) await migration.down(schemaTrx);
+    expect(
+      await schemaTrx('information_schema.tables').where({ table_schema: schema }),
+    ).toHaveLength(0);
+    for (const migration of migrations) await migration.up(schemaTrx);
+  });
+
+  beforeEach(async () => {
+    trx = await schemaTrx.transaction();
+  });
+
+  afterEach(async () => {
+    await trx?.rollback();
   });
 
   afterAll(async () => {
     try {
-      await trx?.rollback();
+      await schemaTrx?.rollback();
     } finally {
       await db?.destroy();
     }
@@ -152,6 +162,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
 
   it('requires a template, a unique idempotency key and a complete queued payload', async () => {
     const table = 'notification_messages';
+    await trx('notification_templates').insert(ticketTemplate);
     const row = message(ticketTemplate.id);
     await rejects(table, message(randomUUID()), '23503');
     for (const invalid of [
@@ -184,6 +195,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
     'requires payload cleanup on %s and retains the replay key',
     async (status) => {
       const table = 'notification_messages';
+      await trx('notification_templates').insert(ticketTemplate);
       const row = message(ticketTemplate.id);
       const outcome = {
         status,
@@ -209,6 +221,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
 
   it('records a failed attempt and a successful retry for the same message', async () => {
     const table = 'notification_attempts';
+    await trx('notification_templates').insert(ticketTemplate);
     const row = message(ticketTemplate.id);
     const attempt = { id: randomUUID(), notification_id: row.id, attempt_number: 1 };
     await rejects(table, attempt, '23503');
