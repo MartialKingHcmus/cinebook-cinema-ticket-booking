@@ -1,3 +1,7 @@
+import {
+  errorResponseSchema,
+  catalogValidationErrorResponseSchema,
+} from './catalog-error.schema.js';
 import { z } from 'zod';
 import { genreDtoSchema } from '../genres/genres.schema.js';
 import {
@@ -232,6 +236,11 @@ export function registerPublicMovieOpenApi(registry) {
   const movieDetailResponse = registry.register('MovieDetailResponse', movieDetailResponseSchema);
   const suggestionsResponse = registry.register('SuggestionsResponse', suggestionsResponseSchema);
   const tv3Error = registry.register('CatalogErrorResponse', tv3ErrorResponseSchema);
+  const genericError = registry.register('ErrorResponse', errorResponseSchema);
+  const validationError = registry.register(
+    'CatalogValidationErrorResponse',
+    catalogValidationErrorResponseSchema,
+  );
 
   registry.registerPath({
     method: 'get',
@@ -252,21 +261,25 @@ export function registerPublicMovieOpenApi(registry) {
       }),
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated public movies',
         content: { 'application/json': { schema: moviePage } },
       },
       400: {
         description: 'Invalid query parameters',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -291,21 +304,25 @@ export function registerPublicMovieOpenApi(registry) {
       }),
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Matching movie suggestions',
         content: { 'application/json': { schema: suggestionsResponse } },
       },
       400: {
         description: 'Invalid query parameters',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -321,13 +338,17 @@ export function registerPublicMovieOpenApi(registry) {
       params: movieIdParamsSchema,
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Movie details',
         content: { 'application/json': { schema: movieDetailResponse } },
       },
       400: {
         description: 'Invalid movieId',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       404: {
         description: 'Movie not found or hidden',
@@ -335,11 +356,11 @@ export function registerPublicMovieOpenApi(registry) {
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -351,6 +372,11 @@ export function registerAdminMovieOpenApi(registry) {
   const movieCreate = registry.register('MovieCreate', createMovieBodySchema);
   const moviePatch = registry.register('MoviePatch', patchMovieBodySchema);
   const tv3Error = registry.register('CatalogErrorResponse', tv3ErrorResponseSchema);
+  const genericError = registry.register('ErrorResponse', errorResponseSchema);
+  const validationError = registry.register(
+    'CatalogValidationErrorResponse',
+    catalogValidationErrorResponseSchema,
+  );
 
   registry.registerPath({
     method: 'get',
@@ -371,16 +397,31 @@ export function registerAdminMovieOpenApi(registry) {
       }),
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated admin movies',
         content: { 'application/json': { schema: movieAdminPage } },
       },
-      400: { description: 'Invalid query', content: { 'application/json': { schema: tv3Error } } },
+      400: {
+        description: 'Invalid query',
+        content: { 'application/json': { schema: validationError } },
+      },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
     },
   });
 
@@ -398,16 +439,35 @@ export function registerAdminMovieOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       201: {
         description: 'Movie created',
         content: { 'application/json': { schema: movieAdminResponse } },
       },
-      400: { description: 'Invalid JSON', content: { 'application/json': { schema: tv3Error } } },
+      400: {
+        description: 'Invalid JSON',
+        content: { 'application/json': { schema: validationError } },
+      },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       409: { description: 'Slug conflict', content: { 'application/json': { schema: tv3Error } } },
       422: {
         description: 'Validation or invalid genre reference',
@@ -427,19 +487,31 @@ export function registerAdminMovieOpenApi(registry) {
       params: movieIdParamsSchema,
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Admin movie details',
         content: { 'application/json': { schema: movieAdminResponse } },
       },
       400: {
         description: 'Invalid movieId',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Movie not found',
         content: { 'application/json': { schema: tv3Error } },
@@ -462,19 +534,35 @@ export function registerAdminMovieOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Movie updated',
         content: { 'application/json': { schema: movieAdminResponse } },
       },
       400: {
         description: 'Invalid request',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Movie not found',
         content: { 'application/json': { schema: tv3Error } },
@@ -501,16 +589,28 @@ export function registerAdminMovieOpenApi(registry) {
       params: movieIdParamsSchema,
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       204: { description: 'Movie deleted' },
       400: {
         description: 'Invalid movieId',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Movie not found',
         content: { 'application/json': { schema: tv3Error } },

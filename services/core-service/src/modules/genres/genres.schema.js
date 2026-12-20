@@ -1,3 +1,7 @@
+import {
+  errorResponseSchema,
+  catalogValidationErrorResponseSchema,
+} from '../movies/catalog-error.schema.js';
 import { z } from 'zod';
 import {
   SLUG_REGEX,
@@ -73,7 +77,11 @@ export const genrePageSchema = z.object({
 
 export function registerPublicGenreOpenApi(registry) {
   const genrePage = registry.register('GenrePage', genrePageSchema);
-  const tv3Error = registry.register('CatalogErrorResponse', tv3ErrorResponseSchema);
+  const genericError = registry.register('ErrorResponse', errorResponseSchema);
+  const validationError = registry.register(
+    'CatalogValidationErrorResponse',
+    catalogValidationErrorResponseSchema,
+  );
 
   registry.registerPath({
     method: 'get',
@@ -91,21 +99,25 @@ export function registerPublicGenreOpenApi(registry) {
       }),
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated list of genres',
         content: { 'application/json': { schema: genrePage } },
       },
       400: {
         description: 'Invalid query parameters',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -116,6 +128,11 @@ export function registerAdminGenreOpenApi(registry) {
   const genreCreate = registry.register('GenreCreate', createGenreBodySchema);
   const genrePatch = registry.register('GenrePatch', patchGenreBodySchema);
   const tv3Error = registry.register('CatalogErrorResponse', tv3ErrorResponseSchema);
+  const genericError = registry.register('ErrorResponse', errorResponseSchema);
+  const validationError = registry.register(
+    'CatalogValidationErrorResponse',
+    catalogValidationErrorResponseSchema,
+  );
 
   registry.registerPath({
     method: 'post',
@@ -131,16 +148,35 @@ export function registerAdminGenreOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       201: {
         description: 'Genre created',
         content: { 'application/json': { schema: genreResponse } },
       },
-      400: { description: 'Invalid JSON', content: { 'application/json': { schema: tv3Error } } },
+      400: {
+        description: 'Invalid JSON',
+        content: { 'application/json': { schema: validationError } },
+      },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       409: {
         description: 'Slug or name conflict',
         content: { 'application/json': { schema: tv3Error } },
@@ -167,19 +203,35 @@ export function registerAdminGenreOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Genre updated',
         content: { 'application/json': { schema: genreResponse } },
       },
       400: {
         description: 'Invalid request',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Genre not found',
         content: { 'application/json': { schema: tv3Error } },
@@ -206,16 +258,28 @@ export function registerAdminGenreOpenApi(registry) {
       params: genreIdParamsSchema,
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       204: { description: 'Genre deleted' },
       400: {
         description: 'Invalid genreId',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: tv3Error } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: tv3Error } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Genre not found',
         content: { 'application/json': { schema: tv3Error } },

@@ -40,12 +40,21 @@ Remove-Item Env:CORE_TEST_DATABASE_URL
 
 C11, showtimes DB tests và README đã merge qua #18. PR #16 chỉ triển khai Movie/Genre API và test catalog. Tám admin operations chưa mount, chờ Auth/RBAC runtime của TV1. catalog-http.js giữ phạm vi hiện có; AppError, validation, pagination, response helpers và error mapping sẽ đồng bộ với M06. JSON sai cú pháp được map thành INVALID_REQUEST tại app.js.
 
-Đề xuất sau cần TV2/TV1 review trước khi tích hợp Showtime API. PR #16 không triển khai create/publish.
+Đề xuất sau cần TV1/TV2/TV4 xác nhận tại #16/#17/#22 trước khi tích hợp Showtime API. PR #16 không triển khai create/publish hoặc thay đổi trạng thái nghiệp vụ.
 
-- Nếu cần khóa hierarchy, lấy cinema_clusters → cinemas → rooms → showtimes; nhiều hàng cùng lớp theo ID tăng dần. Không lấy khóa cinema/cluster sau khi đã giữ room lock.
-- Create/publish giữ room lock rồi đọc lại hierarchy, trạng thái, format, layout và pricing sau khi chờ khóa. TV2 giữ cùng room locks trước khi đổi hierarchy. Publish khóa tiếp showtimes theo docs/06 §6.3.
-- Nếu tập hierarchy/room thay đổi, rollback và thử lại hữu hạn theo thứ tự chuẩn. Không tiếp tục bằng dữ liệu đọc trước khóa.
-- Regression test PostgreSQL phải khởi chạy request thứ hai và xác nhận đã tới bước tranh khóa trước khi nhả transaction thứ nhất; kiểm cả hai thứ tự và trạng thái cuối.
-- Cần thống nhất riêng vị trí movie lock giữa catalog mutation và Showtime API tương lai. Test MOVIE_IN_USE hiện tại kiểm guard C11, chưa chứng minh an toàn toàn bộ luồng tạo/publish đồng thời.
+- Thứ tự đề xuất là movies → cinema_clusters → cinemas → rooms → showtimes → showtime_seats → seat_holds → bookings → tickets. Các ID cùng lớp tăng dần. Khóa cả source/target khi thay đổi movie, room hoặc hierarchy. Không lấy khóa lớp trước sau khi đã giữ khóa lớp sau.
+- patchMovie/deleteMovie giữ movie row lock rồi đọc tham chiếu trong cùng transaction. Showtime create/publish phải lấy cùng movie lock trước hierarchy, đọc lại duration/status và các điều kiện liên quan sau khi chờ khóa, sau đó mới tính thời gian/chấp nhận publish.
+- Create/publish đọc lại hierarchy, scope, trạng thái, supportedFormats, layout và pricing dưới khóa tương ứng. Không dùng dữ liệu peek trước khóa làm dữ liệu quyết định.
+- Khi source/target thay đổi so với peek, rollback toàn transaction và thử lại hữu hạn từ lớp đầu. Không bổ sung room/movie lock ngược thứ tự sau showtime lock. Khi tạo/sửa suất, movie tồn tại nhưng hidden có được phép tạo draft hay không vẫn theo contract; publish bắt buộc movie public.
+- Regression thuộc PR #22 cần kiểm cả hai thứ tự movie mutation vs create/publish và hierarchy/layout mutation. Xác định chính xác blocker PID, waiter PID và quan hệ pg_blocking_pids(waiter). Mọi barrier/request/transaction phải được thu hồi trong finally kể cả readiness/query/assertion thất bại.
+- Danh sách lock paths của Seat Reservations #23 cần TV4 đối chiếu trước khi coi protocol là đã được duyệt. Test guard MOVIE_IN_USE của PR #16 không thay thế regression xuyên module tại #22.
 
-Đề xuất được gửi TV2/TV1 tại PR #17, chưa được coi là quyết định đã duyệt.
+Policy Movie hiện tại để Hoàng xác nhận: duration/slug mutation bị chặn khi có bất kỳ showtime tham chiếu; hidden bị chặn khi còn draft/on_sale tương lai; DELETE chỉ cho movie hidden không còn liên kết thể loại hoặc showtime, kể cả completed vẫn giữ lịch sử. Không cascade booking, seat holds, vé hoặc tự hủy/refund.
+
+## OpenAPI errors
+
+Generic errors từ shared errorResponseSchema dùng cho 401/403/413/429/500/503, cho phép details vắng mặt theo middleware nền. INVALID_REQUEST dùng CatalogValidationErrorResponse với details bắt buộc, mỗi phần tử strict path/issue. Domain errors 404/409/422 giữ CatalogErrorResponse của TV3, gồm details array.
+
+Catalog validation schema là schema wire cục bộ, không có runtime middleware. Khi TV1 tích hợp M06.1 vào develop sẽ đồng bộ với validation export dùng chung. Không thay error handling tổng thể, catalog-http.js, suggestions meta.limit hoặc response DELETE 204 không có body.
+
+Các registrar public/admin đều khai báo 429/500/503; POST/PATCH thêm 413. 503 là infrastructure failure được TV3 contract cho phép, không khẳng định mọi lỗi DB hiện được runtime phân loại thành 503. tests/catalog-openapi.test.js kiểm declarations, schema và actual JSON/413/500 responses.
