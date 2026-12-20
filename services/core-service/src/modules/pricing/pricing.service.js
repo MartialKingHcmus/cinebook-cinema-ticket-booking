@@ -95,85 +95,103 @@ export function createPricingService({ repository, now = () => new Date() }) {
     },
 
     async updatePricingRule(ruleId, body) {
-      const existing = await repository.findPricingRuleById(ruleId);
-      if (!existing) {
-        throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Pricing rule not found');
-      }
-
-      const finalValidFrom = body.validFrom !== undefined ? body.validFrom : existing.validFrom;
-      const finalValidTo = body.validTo !== undefined ? body.validTo : existing.validTo;
-      if (finalValidFrom && finalValidTo) {
-        if (new Date(finalValidTo).getTime() <= new Date(finalValidFrom).getTime()) {
-          throw new AppError(422, 'VALIDATION_ERROR', 'validTo must be greater than validFrom', [
-            { path: 'validTo', issue: 'validTo must be strictly greater than validFrom' },
-          ]);
+      const runUpdate = async (trx) => {
+        const existing = trx
+          ? await repository.findPricingRuleByIdForUpdate(ruleId, trx)
+          : await repository.findPricingRuleById(ruleId);
+        if (!existing) {
+          throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Pricing rule not found');
         }
+
+        const finalValidFrom = body.validFrom !== undefined ? body.validFrom : existing.validFrom;
+        const finalValidTo = body.validTo !== undefined ? body.validTo : existing.validTo;
+        if (finalValidFrom && finalValidTo) {
+          if (new Date(finalValidTo).getTime() <= new Date(finalValidFrom).getTime()) {
+            throw new AppError(422, 'VALIDATION_ERROR', 'validTo must be greater than validFrom', [
+              { path: 'validTo', issue: 'validTo must be strictly greater than validFrom' },
+            ]);
+          }
+        }
+
+        const patch = {};
+        if (body.name !== undefined) patch.name = body.name;
+        if (body.priceVnd !== undefined) patch.price_vnd = body.priceVnd;
+        if (body.validFrom !== undefined) patch.valid_from = body.validFrom;
+        if (body.validTo !== undefined) patch.valid_to = body.validTo;
+        if (body.priority !== undefined) patch.priority = body.priority;
+        if (body.status !== undefined) patch.status = body.status;
+
+        return repository.updatePricingRule(ruleId, patch, existing.seatTypeCode, trx);
+      };
+
+      if (typeof repository.transaction === 'function') {
+        return repository.transaction(runUpdate);
       }
-
-      const patch = {};
-      if (body.name !== undefined) patch.name = body.name;
-      if (body.priceVnd !== undefined) patch.price_vnd = body.priceVnd;
-      if (body.validFrom !== undefined) patch.valid_from = body.validFrom;
-      if (body.validTo !== undefined) patch.valid_to = body.validTo;
-      if (body.priority !== undefined) patch.priority = body.priority;
-      if (body.status !== undefined) patch.status = body.status;
-
-      return repository.updatePricingRule(ruleId, patch, existing.seatTypeCode);
+      return runUpdate();
     },
 
     async quoteSeatPrices(body) {
-      const cinema = await repository.findCinemaScope(body.cinemaId);
-      if (!cinema) {
-        throw new AppError(422, 'REFERENCE_INVALID', 'Referenced cinema does not exist', [
-          { path: 'cinemaId', issue: 'Cinema does not exist' },
-        ]);
-      }
-
-      const atTime = now().toISOString();
-      const requestedSeatTypes = body.seatTypeCodes ?? DEFAULT_SEAT_TYPES;
-      const candidates = await repository.findCandidateQuoteRules({
-        cinemaId: cinema.id,
-        clusterId: cinema.clusterId,
-        format: body.format,
-        seatTypeCodes: requestedSeatTypes,
-        atTime,
-      });
-
-      const pricesBySeatType = {};
-      for (const seatTypeCode of requestedSeatTypes) {
-        const matching = candidates.filter((rule) => rule.seatTypeCode === seatTypeCode);
-        const winner = selectBestPricingRule(matching, { format: body.format, atTime });
-        if (!winner) {
-          throw new AppError(
-            422,
-            'PRICING_RULE_NOT_FOUND',
-            `No active valid pricing rule found for seat type ${seatTypeCode}`,
-            [{ path: 'seatTypeCodes', issue: `Missing pricing rule for ${seatTypeCode}` }],
-          );
+      const runQuote = async (trx) => {
+        const cinema = await repository.findCinemaScope(body.cinemaId, trx);
+        if (!cinema) {
+          throw new AppError(422, 'REFERENCE_INVALID', 'Referenced cinema does not exist', [
+            { path: 'cinemaId', issue: 'Cinema does not exist' },
+          ]);
         }
 
-        if (seatTypeCode === 'COUPLE') {
-          pricesBySeatType[seatTypeCode] = {
-            ruleId: winner.id,
-            priceVnd: Math.floor(winner.priceVnd / 2),
-            groupPriceVnd: winner.priceVnd,
-          };
-        } else {
-          pricesBySeatType[seatTypeCode] = {
-            ruleId: winner.id,
-            priceVnd: winner.priceVnd,
-            groupPriceVnd: null,
-          };
-        }
-      }
+        const atTime = now().toISOString();
+        const requestedSeatTypes = body.seatTypeCodes ?? DEFAULT_SEAT_TYPES;
+        const candidates = await repository.findCandidateQuoteRules(
+          {
+            cinemaId: cinema.id,
+            clusterId: cinema.clusterId,
+            format: body.format,
+            seatTypeCodes: requestedSeatTypes,
+            atTime,
+          },
+          trx,
+        );
 
-      return {
-        cinemaId: cinema.id,
-        format: body.format,
-        atTime,
-        pricesBySeatType,
+        const pricesBySeatType = {};
+        for (const seatTypeCode of requestedSeatTypes) {
+          const matching = candidates.filter((rule) => rule.seatTypeCode === seatTypeCode);
+          const winner = selectBestPricingRule(matching, { format: body.format, atTime });
+          if (!winner) {
+            throw new AppError(
+              422,
+              'PRICING_RULE_NOT_FOUND',
+              `No active valid pricing rule found for seat type ${seatTypeCode}`,
+              [{ path: 'seatTypeCodes', issue: `Missing pricing rule for ${seatTypeCode}` }],
+            );
+          }
+
+          if (seatTypeCode === 'COUPLE') {
+            pricesBySeatType[seatTypeCode] = {
+              ruleId: winner.id,
+              priceVnd: Math.floor(winner.priceVnd / 2),
+              groupPriceVnd: winner.priceVnd,
+            };
+          } else {
+            pricesBySeatType[seatTypeCode] = {
+              ruleId: winner.id,
+              priceVnd: winner.priceVnd,
+              groupPriceVnd: null,
+            };
+          }
+        }
+
+        return {
+          cinemaId: cinema.id,
+          format: body.format,
+          atTime,
+          pricesBySeatType,
+        };
       };
+
+      if (typeof repository.readSnapshot === 'function') {
+        return repository.readSnapshot(runQuote);
+      }
+      return runQuote();
     },
   };
 }
-

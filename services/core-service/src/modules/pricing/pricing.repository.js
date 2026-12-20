@@ -73,6 +73,13 @@ export function createPricingRepository(database) {
       return row ? toPricingRuleDto(row) : null;
     },
 
+    async findPricingRuleByIdForUpdate(ruleId, trx) {
+      const row = await trx('pricing_rules').where({ id: ruleId }).forUpdate().first();
+      if (!row) return null;
+      const seatType = await trx('seat_types').where({ id: row.seat_type_id }).first('code');
+      return toPricingRuleDto({ ...row, seat_type_code: seatType?.code });
+    },
+
     async findSeatTypeIdByCode(code, db = database) {
       const row = await db('seat_types').where({ code }).first('id');
       return row ? row.id : null;
@@ -101,8 +108,11 @@ export function createPricingRepository(database) {
       return row ? toPricingRuleDto({ ...row, seat_type_code: seatTypeCode }) : null;
     },
 
-    async findCandidateQuoteRules({ cinemaId, clusterId, format, seatTypeCodes, atTime }) {
-      const rows = await database('pricing_rules as pr')
+    async findCandidateQuoteRules(
+      { cinemaId, clusterId, format, seatTypeCodes, atTime },
+      db = database,
+    ) {
+      const rows = await db('pricing_rules as pr')
         .join('seat_types as st', 'st.id', 'pr.seat_type_id')
         .select('pr.*', 'st.code as seat_type_code')
         .where('pr.status', 'ACTIVE')
@@ -126,6 +136,16 @@ export function createPricingRepository(database) {
 
       return rows.map(toPricingRuleDto);
     },
+
+    transaction(callback) {
+      return database.transaction(callback);
+    },
+
+    readSnapshot(callback) {
+      return database.transaction(async (trx) => {
+        await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        return callback(trx);
+      });
+    },
   };
 }
-

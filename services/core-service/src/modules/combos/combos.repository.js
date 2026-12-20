@@ -57,19 +57,25 @@ export function createCombosRepository(database) {
         }
       };
 
-      const [{ count }] = await database('combos').modify(applyFilters).count({ count: '*' });
-      const rows = await database('combos')
-        .modify(applyFilters)
-        .orderBy(sortColumn, order)
-        .orderBy('id', 'asc')
-        .limit(pageSize)
-        .offset((page - 1) * pageSize);
+      return database.transaction(async (trx) => {
+        await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const [{ count }] = await trx('combos').modify(applyFilters).count({ count: '*' });
+        const rows = await trx('combos')
+          .modify(applyFilters)
+          .orderBy(sortColumn, order)
+          .orderBy('id', 'asc')
+          .limit(pageSize)
+          .offset((page - 1) * pageSize);
 
-      const itemsMap = await loadItemsByComboIds(rows.map((r) => r.id));
-      return {
-        items: rows.map((row) => toComboDto(row, itemsMap.get(row.id) ?? [])),
-        totalItems: Number(count),
-      };
+        const itemsMap = await loadItemsByComboIds(
+          rows.map((r) => r.id),
+          trx,
+        );
+        return {
+          items: rows.map((row) => toComboDto(row, itemsMap.get(row.id) ?? [])),
+          totalItems: Number(count),
+        };
+      });
     },
 
     async findComboById(comboId, db = database) {
@@ -90,11 +96,16 @@ export function createCombosRepository(database) {
 
     async updateComboWithItems(comboId, patch, itemRecords = null) {
       return database.transaction(async (trx) => {
-        const [row] = await trx('combos')
-          .where({ id: comboId })
-          .update({ ...patch, updated_at: trx.fn.now() })
-          .returning('*');
-        if (!row) return null;
+        const existing = await trx('combos').where({ id: comboId }).forUpdate().first();
+        if (!existing) return null;
+
+        let row = existing;
+        if (Object.keys(patch).length > 0) {
+          [row] = await trx('combos')
+            .where({ id: comboId })
+            .update({ ...patch, updated_at: trx.fn.now() })
+            .returning('*');
+        }
 
         let items;
         if (Array.isArray(itemRecords)) {

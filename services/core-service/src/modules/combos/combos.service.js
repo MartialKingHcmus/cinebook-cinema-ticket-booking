@@ -52,11 +52,6 @@ export function createCombosService({ repository }) {
     },
 
     async updateCombo(comboId, body) {
-      const existing = await repository.findComboById(comboId);
-      if (!existing) {
-        throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Combo not found');
-      }
-
       const patch = {};
       if (body.name !== undefined) patch.name = body.name;
       if (body.description !== undefined) patch.description = body.description;
@@ -74,11 +69,14 @@ export function createCombosService({ repository }) {
         : null;
 
       try {
-        return await repository.updateComboWithItems(comboId, patch, itemRecords);
+        const updated = await repository.updateComboWithItems(comboId, patch, itemRecords);
+        if (!updated) {
+          throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Combo not found');
+        }
+        return updated;
       } catch (error) {
-        return mapComboPgError(error, body.name ?? existing.name);
+        return mapComboPgError(error, body.name ?? '');
       }
     },
   };
 }
-

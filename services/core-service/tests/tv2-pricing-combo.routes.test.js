@@ -275,5 +275,13 @@ describe('TV2 Pricing & Combo routes (Supertest)', () => {
     });
     expect(adminDoc.paths).toHaveProperty('/api/v1/admin/pricing-rules');
     expect(adminDoc.paths).toHaveProperty('/api/v1/admin/combos');
+
+    const malformedJsonRes = await request(app)
+      .post('/api/v1/pricing/quote')
+      .set('Content-Type', 'application/json')
+      .send('{"broken":');
+    expect(malformedJsonRes.status).toBe(400);
+    expect(malformedJsonRes.body.error.code).toBe('INVALID_REQUEST');
+    expect(malformedJsonRes.headers['cache-control']).toBe('no-store');
   });
 });

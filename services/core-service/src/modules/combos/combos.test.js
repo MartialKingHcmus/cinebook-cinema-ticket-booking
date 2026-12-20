@@ -145,7 +145,7 @@ describe('combos module unit tests', () => {
   });
 
   it('throws 404 RESOURCE_NOT_FOUND when updating missing combo', async () => {
-    const repo = makeMockRepo({ findComboById: vi.fn().mockResolvedValue(null) });
+    const repo = makeMockRepo({ updateComboWithItems: vi.fn().mockResolvedValue(null) });
     const service = createCombosService({ repository: repo });
 
     await expect(service.updateCombo(COMBO_ID, { priceVnd: 70000 })).rejects.toMatchObject({
