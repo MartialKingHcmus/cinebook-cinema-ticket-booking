@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { createApp as createCoreApp } from '../src/app.js';
 import {
+  createSeatReservationsModule,
   createSeatReservationsRouter,
   createSeatReservationsService,
+  createTv2PricingProvider,
 } from '../src/modules/seat-reservations/index.js';
 
 const HOLD_SECRET = 'test-hold-secret-at-least-16-chars';
@@ -310,16 +313,22 @@ function createInMemoryStore(initialNow = '2026-12-14T10:00:00.000Z') {
   };
 }
 
-function createTestApp(store) {
-  const pricingProvider = {
-    async quoteShowtimeSeats(_showtime, seats) {
-      return seats.map((seat) => ({
-        seatId: seat.seatId,
-        priceVnd: seat.seatType === 'VIP' ? 115000 : 110000,
-        ...(seat.seatType === 'COUPLE' ? { groupPriceVnd: 220001 } : {}),
-      }));
-    },
-  };
+function createTestApp(
+  store,
+  { pricingProvider: customPricingProvider, optionalAuthenticate: customAuth, trustProxy } = {},
+) {
+  const pricingProvider =
+    customPricingProvider === undefined
+      ? {
+          async quoteShowtimeSeats(_showtime, seats) {
+            return seats.map((seat) => ({
+              seatId: seat.seatId,
+              priceVnd: seat.seatType === 'VIP' ? 115000 : 110000,
+              ...(seat.seatType === 'COUPLE' ? { groupPriceVnd: 220001 } : {}),
+            }));
+          },
+        }
+      : customPricingProvider;
   const service = createSeatReservationsService({
     store,
     pricingProvider,
@@ -328,19 +337,24 @@ function createTestApp(store) {
   });
 
   const app = express();
+  if (trustProxy !== undefined) {
+    app.set('trust proxy', trustProxy);
+  }
   app.use(express.json());
   app.use((req, _res, next) => {
     req.id = 'req_test_01';
     next();
   });
 
-  const optionalAuthenticate = (req, _res, next) => {
-    const auth = req.get('Authorization');
-    if (auth?.startsWith('Bearer user:')) {
-      req.user = { id: auth.slice('Bearer user:'.length) };
-    }
-    next();
-  };
+  const optionalAuthenticate =
+    customAuth ??
+    ((req, _res, next) => {
+      const auth = req.get('Authorization');
+      if (auth?.startsWith('Bearer user:')) {
+        req.user = { id: auth.slice('Bearer user:'.length) };
+      }
+      next();
+    });
 
   app.use('/api/v1', createSeatReservationsRouter({ service, optionalAuthenticate }));
   return { app, service };
@@ -582,5 +596,253 @@ describe('seat-reservations API & concurrency scenarios', () => {
     expect(first).toEqual({ totalSeats: 3, sellableSeatCount: 2 });
     expect(second).toEqual({ totalSeats: 3, sellableSeatCount: 2 });
     expect(fakePublishTx.published.get(`${SHOWTIME_ID}:${SEAT_BAD}`).status).toBe('BLOCKED');
+  });
+
+  it('ignores spoofed X-Forwarded-For when trust proxy is off and respects trusted proxy when enabled', async () => {
+    const store = createInMemoryStore();
+    const { app } = createTestApp(store);
+
+    const h1 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('X-Forwarded-For', '198.51.100.1')
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    const h2 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('X-Forwarded-For', '198.51.100.2')
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F06] });
+    const h3 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('X-Forwarded-For', '198.51.100.3')
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_J01, SEAT_J02] });
+    expect([h1.status, h2.status, h3.status]).toEqual([201, 201, 201]);
+
+    store.state.roomSeats.push({
+      seatId: '01937640-4444-7000-8000-000000000998',
+      seatCode: 'G02',
+      rowLabel: 'G',
+      seatNumber: 2,
+      displayOrder: 7,
+      positionX: 2,
+      positionY: 7,
+      seatType: 'NORMAL',
+      seatGroupId: null,
+      physicalStatus: 'ACTIVE',
+    });
+    store.state.showtimeSeats.set('01937640-4444-7000-8000-000000000998', {
+      id: randomUUID(),
+      showtimeId: SHOWTIME_ID,
+      seatId: '01937640-4444-7000-8000-000000000998',
+      seatCode: 'G02',
+      rowLabel: 'G',
+      seatNumber: 2,
+      displayOrder: 7,
+      positionX: 2,
+      positionY: 7,
+      seatType: 'NORMAL',
+      seatGroupId: null,
+      physicalStatus: 'ACTIVE',
+      status: 'AVAILABLE',
+      currentHoldId: null,
+      holdExpiresAt: null,
+      currentBookingId: null,
+    });
+
+    const fourthSpoofed = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('X-Forwarded-For', '198.51.100.4')
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: ['01937640-4444-7000-8000-000000000998'] });
+    expect(fourthSpoofed.status).toBe(429);
+    expect(fourthSpoofed.body.error.code).toBe('GUEST_HOLD_LIMIT_REACHED');
+
+    // Trusted proxy enabled isolates client IPs forwarded by loopback proxy.
+    const trustedStore = createInMemoryStore();
+    trustedStore.state.roomSeats.push(store.state.roomSeats.at(-1));
+    trustedStore.state.showtimeSeats.set('01937640-4444-7000-8000-000000000998', {
+      ...store.state.showtimeSeats.get('01937640-4444-7000-8000-000000000998'),
+      id: randomUUID(),
+    });
+    const { app: trustedApp } = createTestApp(trustedStore, { trustProxy: 'loopback' });
+    for (const [idx, sId] of [
+      SEAT_F05,
+      SEAT_F06,
+      '01937640-4444-7000-8000-000000000998',
+    ].entries()) {
+      const r = await request(trustedApp)
+        .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+        .set('X-Forwarded-For', '203.0.113.10')
+        .set('Idempotency-Key', randomUUID())
+        .send({ seatIds: [sId] });
+      expect(r.status, `seat ${idx}`).toBe(201);
+    }
+    const diffTrustedClient = await request(trustedApp)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('X-Forwarded-For', '203.0.113.11')
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_J01, SEAT_J02] });
+    expect(diffTrustedClient.status).toBe(201);
+  });
+
+  it('rejects guest replacement idempotency replay when replaceHoldToken is invalid', async () => {
+    const store = createInMemoryStore();
+    const { app } = createTestApp(store);
+
+    const firstHold = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(firstHold.status).toBe(201);
+
+    const replaceKey = randomUUID();
+    const replaced = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', replaceKey)
+      .send({
+        seatIds: [SEAT_F06],
+        replaceHoldId: firstHold.body.data.holdId,
+        replaceHoldToken: firstHold.body.data.holdToken,
+      });
+    expect(replaced.status).toBe(201);
+
+    const replayInvalidToken = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', replaceKey)
+      .send({
+        seatIds: [SEAT_F06],
+        replaceHoldId: firstHold.body.data.holdId,
+        replaceHoldToken: 'hld_v1.wrongtoken0000000000000000000000',
+      });
+    expect(replayInvalidToken.status).toBe(404);
+    expect(replayInvalidToken.body.data).toBeUndefined();
+
+    const replayValidToken = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', replaceKey)
+      .send({
+        seatIds: [SEAT_F06],
+        replaceHoldId: firstHold.body.data.holdId,
+        replaceHoldToken: firstHold.body.data.holdToken,
+      });
+    expect(replayValidToken.status).toBe(200);
+    expect(replayValidToken.body.data.holdId).toBe(replaced.body.data.holdId);
+    expect(replayValidToken.body.data.holdToken).toBe(replaced.body.data.holdToken);
+  });
+
+  it('fails closed when pricingProvider/quote/groupPriceVnd is missing and invalidates ETag on price changes', async () => {
+    const store = createInMemoryStore();
+    const { app: noPricingApp } = createTestApp(store, { pricingProvider: null });
+    const missingProviderRes = await request(noPricingApp).get(
+      `/api/v1/showtimes/${SHOWTIME_ID}/seats`,
+    );
+    expect(missingProviderRes.status).toBe(503);
+    expect(missingProviderRes.body.error.code).toBe('PRICING_UNAVAILABLE');
+
+    const incompleteProvider = {
+      async quoteShowtimeSeats() {
+        return [{ seatType: 'VIP', priceVnd: 115000 }];
+      },
+    };
+    const { app: incompleteApp } = createTestApp(store, { pricingProvider: incompleteProvider });
+    const incompleteRes = await request(incompleteApp).get(
+      `/api/v1/showtimes/${SHOWTIME_ID}/seats`,
+    );
+    expect(incompleteRes.status).toBe(503);
+    expect(incompleteRes.body.error.code).toBe('PRICING_UNAVAILABLE');
+
+    // COUPLE quote missing groupPriceVnd must never derive priceVnd * 2.
+    const coupleNoGroupProvider = createTv2PricingProvider({
+      pricingService: {
+        async quoteSeatPrices() {
+          return {
+            pricesBySeatType: {
+              NORMAL: { ruleId: 'rule-normal', priceVnd: 90000, groupPriceVnd: null },
+              VIP: { ruleId: 'rule-vip', priceVnd: 115000, groupPriceVnd: null },
+              COUPLE: { ruleId: 'rule-couple', priceVnd: 110000, groupPriceVnd: null },
+            },
+          };
+        },
+      },
+    });
+    const { app: coupleBadApp } = createTestApp(store, { pricingProvider: coupleNoGroupProvider });
+    const coupleBadRes = await request(coupleBadApp).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`);
+    expect(coupleBadRes.status).toBe(503);
+
+    // Dynamic pricing change must bust ETag even when seat statuses remain unchanged.
+    let currentVipPrice = 115000;
+    const dynamicProvider = createTv2PricingProvider({
+      pricingService: {
+        async quoteSeatPrices() {
+          return {
+            pricesBySeatType: {
+              NORMAL: { ruleId: 'rule-normal', priceVnd: 90000, groupPriceVnd: null },
+              VIP: { ruleId: 'rule-vip', priceVnd: currentVipPrice, groupPriceVnd: null },
+              COUPLE: { ruleId: 'rule-couple', priceVnd: 110000, groupPriceVnd: 220001 },
+            },
+          };
+        },
+      },
+    });
+    const { app: dynamicApp } = createTestApp(store, { pricingProvider: dynamicProvider });
+    const firstMap = await request(dynamicApp).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`);
+    expect(firstMap.status).toBe(200);
+    expect(firstMap.headers['cache-control']).toBe('no-cache');
+
+    currentVipPrice = 140000;
+    const changedPriceRes = await request(dynamicApp)
+      .get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`)
+      .set('If-None-Match', firstMap.headers.etag);
+    expect(changedPriceRes.status).toBe(200);
+    expect(changedPriceRes.headers.etag).not.toBe(firstMap.headers.etag);
+    expect(
+      changedPriceRes.body.data.seatMap.seats.find((s) => s.seatId === SEAT_F05).priceVnd,
+    ).toBe(140000);
+  });
+
+  it('requires optionalAuthenticate, fails closed on unverified Authorization headers, and keeps core app unmounted', async () => {
+    const store = createInMemoryStore();
+    const { service, app } = createTestApp(store, {
+      optionalAuthenticate: (_req, _res, next) => next(),
+    });
+
+    expect(() => createSeatReservationsRouter({ service })).toThrow(/optionalAuthenticate/);
+    expect(() =>
+      createSeatReservationsModule({
+        database: {},
+        pricingProvider: { quoteShowtimeSeats: async () => [] },
+        holdSecret: HOLD_SECRET,
+        ipHashPepper: IP_PEPPER,
+      }),
+    ).toThrow(/optionalAuthenticate/);
+
+    const spoofedAuthPost = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', 'Bearer tampered.jwt.token')
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(spoofedAuthPost.status).toBe(401);
+    expect(spoofedAuthPost.body.error.code).toBe('UNAUTHORIZED');
+    expect(spoofedAuthPost.headers['cache-control']).toBe('no-store');
+
+    const spoofedAuthDelete = await request(app)
+      .delete(`/api/v1/seat-holds/${randomUUID()}`)
+      .set('Authorization', 'Bearer tampered.jwt.token');
+    expect(spoofedAuthDelete.status).toBe(401);
+
+    // Core app must NOT mount seat-reservations routes until TV1 shared Auth/RBAC runtime is ready.
+    const coreApp = createCoreApp({
+      database: { raw: async () => ({ rows: [{ '?column?': 1 }] }) },
+      settings: {
+        nodeEnv: 'test',
+        port: 3001,
+        databaseUrl: 'postgresql://localhost/cinebook_test',
+        webOrigin: 'http://localhost:5173',
+      },
+    });
+    const unmountedRes = await request(coreApp).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`);
+    expect(unmountedRes.status).toBe(404);
+    expect(unmountedRes.body.error.code).toBe('NOT_FOUND');
   });
 });

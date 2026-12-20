@@ -64,12 +64,15 @@ export function hashCreateHoldRequest({ showtimeId, seatIds, replaceHoldId = nul
   return createHash('sha256').update(canonical).digest('hex');
 }
 
-export function computeSeatMapEtag(showtimeId, seats) {
+export function computeSeatMapEtag(showtimeId, seats, showtimeStatus = '') {
   const canonical = seats
-    .map((seat) => `${seat.seatId}:${seat.status}:${seat.holdExpiresAt ?? ''}`)
+    .map(
+      (seat) =>
+        `${seat.seatId}:${seat.status}:${seat.holdExpiresAt ?? ''}:${seat.physicalStatus ?? ''}:${seat.priceVnd ?? ''}:${seat.groupPriceVnd ?? ''}`,
+    )
     .join('|');
   const digest = createHash('sha256')
-    .update(`${showtimeId}|${canonical}`)
+    .update(`${showtimeId}|${showtimeStatus}|${canonical}`)
     .digest('base64url')
     .slice(0, 22);
   return `"${digest}"`;

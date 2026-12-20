@@ -22,6 +22,22 @@ function sameIdSet(left, right) {
   return right.every((id) => setLeft.has(id));
 }
 
+function getSeatQuoteOrThrow(seat, quoteMap) {
+  const quote = quoteMap.get(seat.seatId) ?? quoteMap.get(seat.seatType);
+  if (!quote || typeof quote !== 'object') {
+    throw new DomainError(
+      503,
+      'PRICING_UNAVAILABLE',
+      `Missing pricing quote for seat ${seat.seatCode}`,
+      {
+        seatId: seat.seatId,
+        seatType: seat.seatType,
+      },
+    );
+  }
+  return quote;
+}
+
 function buildSeatPrices(seats, quoteMap) {
   const coupleGroups = new Map();
   for (const seat of seats) {
@@ -33,10 +49,29 @@ function buildSeatPrices(seats, quoteMap) {
   }
 
   const couplePriceLookup = new Map();
-  for (const [groupId, pair] of coupleGroups.entries()) {
-    const sampleQuote = quoteMap.get(pair[0].seatId) ?? quoteMap.get(pair[0].seatType);
-    if (!sampleQuote) continue;
-    const groupPriceVnd = sampleQuote.groupPriceVnd ?? sampleQuote.priceVnd;
+  for (const pair of coupleGroups.values()) {
+    const firstQuote = getSeatQuoteOrThrow(pair[0], quoteMap);
+    const groupPriceVnd = firstQuote.groupPriceVnd;
+    if (!Number.isInteger(groupPriceVnd) || groupPriceVnd < 0) {
+      throw new DomainError(
+        503,
+        'PRICING_UNAVAILABLE',
+        `Missing COUPLE groupPriceVnd for seat group ${pair[0].seatGroupId}`,
+        { seatGroupId: pair[0].seatGroupId },
+      );
+    }
+    for (const member of pair) {
+      const memberQuote = getSeatQuoteOrThrow(member, quoteMap);
+      if (memberQuote.groupPriceVnd !== groupPriceVnd) {
+        throw new DomainError(
+          503,
+          'PRICING_UNAVAILABLE',
+          `Inconsistent COUPLE groupPriceVnd for seat group ${pair[0].seatGroupId}`,
+          { seatGroupId: pair[0].seatGroupId },
+        );
+      }
+    }
+
     if (pair.length === 2) {
       const allocated = allocateCoupleSeatPrices(pair, groupPriceVnd);
       for (const item of allocated) {
@@ -46,20 +81,42 @@ function buildSeatPrices(seats, quoteMap) {
         });
       }
     } else {
-      for (const member of pair) {
-        couplePriceLookup.set(member.seatId, {
-          priceVnd: Math.floor(groupPriceVnd / 2),
-          groupPriceVnd,
-        });
-      }
+      throw new DomainError(
+        422,
+        'INVALID_COUPLE_GROUP',
+        `Couple seat group ${pair[0].seatGroupId} does not contain a complete pair`,
+        { seatGroupId: pair[0].seatGroupId },
+      );
     }
-    coupleGroups.set(groupId, pair);
   }
 
   return seats.map((seat) => {
     const couplePricing = couplePriceLookup.get(seat.seatId);
-    const quote = quoteMap.get(seat.seatId) ?? quoteMap.get(seat.seatType) ?? {};
-    const priceVnd = couplePricing ? couplePricing.priceVnd : (quote.priceVnd ?? 0);
+    const quote = getSeatQuoteOrThrow(seat, quoteMap);
+
+    let priceVnd;
+    if (seat.seatType === 'COUPLE') {
+      if (!couplePricing) {
+        throw new DomainError(
+          422,
+          'INVALID_COUPLE_GROUP',
+          `Couple seat ${seat.seatCode} is missing a seatGroupId pair`,
+          { seatId: seat.seatId },
+        );
+      }
+      priceVnd = couplePricing.priceVnd;
+    } else {
+      if (!Number.isInteger(quote.priceVnd) || quote.priceVnd < 0) {
+        throw new DomainError(
+          503,
+          'PRICING_UNAVAILABLE',
+          `Invalid priceVnd quote for seat ${seat.seatCode}`,
+          { seatId: seat.seatId, seatType: seat.seatType },
+        );
+      }
+      priceVnd = quote.priceVnd;
+    }
+
     const mapped = {
       seatId: seat.seatId,
       seatCode: seat.seatCode,
@@ -71,9 +128,7 @@ function buildSeatPrices(seats, quoteMap) {
       seatGroupId: seat.seatGroupId ?? null,
       physicalStatus: seat.physicalStatus,
       priceVnd,
-      ...(seat.seatType === 'COUPLE'
-        ? { groupPriceVnd: couplePricing?.groupPriceVnd ?? quote.groupPriceVnd ?? priceVnd * 2 }
-        : {}),
+      ...(seat.seatType === 'COUPLE' ? { groupPriceVnd: couplePricing.groupPriceVnd } : {}),
       status: seat.status,
       holdExpiresAt: seat.holdExpiresAt ?? null,
     };
@@ -108,17 +163,26 @@ export function createSeatReservationsService({
   guestMaxActiveHolds = 3,
 }) {
   async function getSeatMap({ showtimeId, ifNoneMatch }) {
+    if (!pricingProvider || typeof pricingProvider.quoteShowtimeSeats !== 'function') {
+      throw new DomainError(503, 'PRICING_UNAVAILABLE', 'Seat pricing provider is unavailable');
+    }
+
     const seatMap = await store.getSeatMapData(showtimeId);
     if (!seatMap || seatMap.showtime.status === 'draft') {
       throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
     }
 
-    const quotes = pricingProvider
-      ? await pricingProvider.quoteShowtimeSeats(seatMap.showtime, seatMap.seats)
-      : [];
-    const quoteMap = new Map(quotes.map((item) => [item.seatId ?? item.seatType, item]));
+    const quotes = await pricingProvider.quoteShowtimeSeats(seatMap.showtime, seatMap.seats);
+    if (!Array.isArray(quotes)) {
+      throw new DomainError(503, 'PRICING_UNAVAILABLE', 'Invalid pricing quote response');
+    }
+    const quoteMap = new Map(
+      quotes
+        .filter((item) => item && typeof item === 'object' && (item.seatId || item.seatType))
+        .map((item) => [item.seatId ?? item.seatType, item]),
+    );
     const pricedSeats = buildSeatPrices(seatMap.seats, quoteMap);
-    const etag = computeSeatMapEtag(showtimeId, pricedSeats);
+    const etag = computeSeatMapEtag(showtimeId, pricedSeats, seatMap.showtime.status);
 
     if (ifNoneMatch && ifNoneMatch === etag) {
       return { notModified: true, etag };
@@ -169,6 +233,16 @@ export function createSeatReservationsService({
         await tx.acquireCustomerShowtimeAdvisoryLock(userId, showtimeId);
       }
 
+      let candidateOldHold = null;
+      if (actorType === 'GUEST' && replaceHoldId) {
+        candidateOldHold = await tx.readHoldSummaryUnlocked(replaceHoldId);
+        assertActorOwnsHold(
+          candidateOldHold,
+          { userId: null, holdToken: replaceHoldToken },
+          holdSecret,
+        );
+      }
+
       const existingIdemp = await tx.findIdempotencyRecord(actorKey, 'CREATE_HOLD', idempotencyKey);
       if (existingIdemp) {
         if (existingIdemp.requestHash !== requestHash) {
@@ -182,22 +256,20 @@ export function createSeatReservationsService({
         if (!replayedHold) {
           throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
         }
+        if (
+          actorType === 'CUSTOMER' &&
+          (replayedHold.actorType !== 'CUSTOMER' || replayedHold.userId !== userId)
+        ) {
+          throw new DomainError(404, 'HOLD_NOT_FOUND', 'Seat hold not found');
+        }
         return {
           replayed: true,
           hold: formatHoldResponse(replayedHold, holdSecret),
         };
       }
 
-      let candidateOldHold = null;
       if (actorType === 'CUSTOMER') {
         candidateOldHold = await tx.findCustomerActiveHoldUnlocked(userId, showtimeId);
-      } else if (replaceHoldId) {
-        candidateOldHold = await tx.readHoldSummaryUnlocked(replaceHoldId);
-        assertActorOwnsHold(
-          candidateOldHold,
-          { userId: null, holdToken: replaceHoldToken },
-          holdSecret,
-        );
       }
 
       const showtime = await tx.lockShowtimeScopeForHold(showtimeId);

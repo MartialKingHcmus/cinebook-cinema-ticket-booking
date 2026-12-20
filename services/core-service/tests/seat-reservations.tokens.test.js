@@ -52,13 +52,47 @@ describe('seat-reservations token and hash helpers', () => {
     expect(hash1).not.toBe(hash3);
   });
 
-  it('produces distinct ETags when seat effective state or expiry changes', () => {
-    const etag1 = computeSeatMapEtag(SHOWTIME_ID, [
-      { seatId: SEAT_A, status: 'AVAILABLE', holdExpiresAt: null },
-    ]);
-    const etag2 = computeSeatMapEtag(SHOWTIME_ID, [
-      { seatId: SEAT_A, status: 'HELD', holdExpiresAt: '2026-12-14T10:00:00.000Z' },
-    ]);
+  it('produces distinct ETags when seat effective state, expiry, or price changes', () => {
+    const etag1 = computeSeatMapEtag(
+      SHOWTIME_ID,
+      [
+        {
+          seatId: SEAT_A,
+          physicalStatus: 'ACTIVE',
+          status: 'AVAILABLE',
+          holdExpiresAt: null,
+          priceVnd: 115000,
+        },
+      ],
+      'on_sale',
+    );
+    const etag2 = computeSeatMapEtag(
+      SHOWTIME_ID,
+      [
+        {
+          seatId: SEAT_A,
+          physicalStatus: 'ACTIVE',
+          status: 'HELD',
+          holdExpiresAt: '2026-12-14T10:00:00.000Z',
+          priceVnd: 115000,
+        },
+      ],
+      'on_sale',
+    );
+    const etag3 = computeSeatMapEtag(
+      SHOWTIME_ID,
+      [
+        {
+          seatId: SEAT_A,
+          physicalStatus: 'ACTIVE',
+          status: 'AVAILABLE',
+          holdExpiresAt: null,
+          priceVnd: 135000,
+        },
+      ],
+      'on_sale',
+    );
     expect(etag1).not.toBe(etag2);
+    expect(etag1).not.toBe(etag3);
   });
 });

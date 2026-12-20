@@ -1,5 +1,5 @@
 export class DomainError extends Error {
-  constructor(status, code, message, details = {}) {
+  constructor(status, code, message, details = undefined) {
     super(message);
     this.name = 'DomainError';
     this.status = status;
@@ -15,13 +15,19 @@ export function formatZodValidationDetails(zodError) {
   }));
 }
 
-export function sendErrorResponse(res, req, status, code, message, details = {}) {
-  return res.status(status).json({
-    error: {
-      code,
-      message,
-      details,
-      requestId: req.id ?? null,
-    },
-  });
+export function resolveRequestId(req) {
+  return typeof req?.id === 'string' && req.id.length > 0 ? req.id : 'req_unknown';
+}
+
+export function sendErrorResponse(res, req, status, code, message, details = undefined) {
+  res.setHeader('Cache-Control', 'no-store');
+  const errorPayload = {
+    code,
+    message,
+    requestId: resolveRequestId(req),
+  };
+  if (details !== undefined) {
+    errorPayload.details = details;
+  }
+  return res.status(status).json({ error: errorPayload });
 }

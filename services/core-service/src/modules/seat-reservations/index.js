@@ -4,6 +4,7 @@ import { createSeatReservationsService } from './service.js';
 
 export { DomainError, formatZodValidationDetails } from './errors.js';
 export { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
+export { createTv2PricingProvider } from './pricing-adapter.js';
 export { createPostgresSeatReservationStore } from './repository.js';
 export { createSeatReservationsRouter } from './router.js';
 export { createSeatReservationsService } from './service.js';
@@ -18,6 +19,14 @@ export function createSeatReservationsModule({
   holdKeyVersion = 1,
   guestMaxActiveHolds = 3,
 }) {
+  if (typeof optionalAuthenticate !== 'function') {
+    throw new TypeError('createSeatReservationsModule requires an optionalAuthenticate middleware');
+  }
+  if (!pricingProvider || typeof pricingProvider.quoteShowtimeSeats !== 'function') {
+    throw new TypeError(
+      'createSeatReservationsModule requires a pricingProvider with quoteShowtimeSeats()',
+    );
+  }
   const store = createPostgresSeatReservationStore(database);
   const service = createSeatReservationsService({
     store,

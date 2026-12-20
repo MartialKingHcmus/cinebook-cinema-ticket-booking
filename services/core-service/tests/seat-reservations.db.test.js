@@ -460,26 +460,39 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             .set('X-Hold-Token', 'hld_v1.invalidtokenvalue123456');
           expect(badDel.status).toBe(404);
 
-          // Second hold from same IP exceeds guestMaxActiveHolds = 1 -> 429.
+          // Spoofed X-Forwarded-For must NOT bypass guestMaxActiveHolds = 1 when trust proxy is off.
           const overQuota = await request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
-            .set('X-Forwarded-For', '203.0.113.10')
+            .set('X-Forwarded-For', '198.51.100.99')
             .set('Idempotency-Key', randomUUID())
             .send({ seatIds: [fixtures.seatA2Id] });
           expect(overQuota.status).toBe(429);
           expect(overQuota.body.error.code).toBe('GUEST_HOLD_LIMIT_REACHED');
 
           // Replacing own hold succeeds without tripping quota.
+          const replaceKey = randomUUID();
           const replaced = await request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
             .set('X-Forwarded-For', '203.0.113.10')
-            .set('Idempotency-Key', randomUUID())
+            .set('Idempotency-Key', replaceKey)
             .send({
               seatIds: [fixtures.seatA2Id],
               replaceHoldId: guestHold1.body.data.holdId,
               replaceHoldToken: guestHold1.body.data.holdToken,
             });
           expect(replaced.status).toBe(201);
+
+          // Replaying replace Idempotency-Key with wrong replaceHoldToken must NOT leak new holdToken.
+          const badReplay = await request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Idempotency-Key', replaceKey)
+            .send({
+              seatIds: [fixtures.seatA2Id],
+              replaceHoldId: guestHold1.body.data.holdId,
+              replaceHoldToken: 'hld_v1.invalidreplaytoken000000000000',
+            });
+          expect(badReplay.status).toBe(404);
+          expect(badReplay.body.data).toBeUndefined();
 
           // Backdate hold & seat expiration by 8 minutes -> seat map projects AVAILABLE & another user reclaims it.
           const expiredCreatedAt = new Date(Date.now() - 10 * 60 * 1000);
