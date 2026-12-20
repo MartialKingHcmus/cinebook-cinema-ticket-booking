@@ -99,13 +99,10 @@ export function createCombosRepository(database) {
         const existing = await trx('combos').where({ id: comboId }).forUpdate().first();
         if (!existing) return null;
 
-        let row = existing;
-        if (Object.keys(patch).length > 0) {
-          [row] = await trx('combos')
-            .where({ id: comboId })
-            .update({ ...patch, updated_at: trx.fn.now() })
-            .returning('*');
-        }
+        const [row] = await trx('combos')
+          .where({ id: comboId })
+          .update({ ...patch, updated_at: trx.fn.now() })
+          .returning('*');
 
         let items;
         if (Array.isArray(itemRecords)) {

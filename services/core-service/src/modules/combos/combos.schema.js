@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
-import { errorResponseSchema } from '@cinebook/contracts';
+import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
 import {
+  PG_INT32_MAX,
   entityStatusSchema,
   itemMetaSchema,
   pageMetaSchema,
@@ -35,7 +36,11 @@ export const comboIdParamsSchema = z.object({
 export const comboItemInputSchema = z
   .object({
     itemName: trimmedNonEmpty(150),
-    quantity: z.number().int().min(1, 'quantity must be greater than 0'),
+    quantity: z
+      .number()
+      .int()
+      .min(1, 'quantity must be greater than 0')
+      .max(PG_INT32_MAX, `quantity must be less than or equal to ${PG_INT32_MAX}`),
   })
   .strict();
 
@@ -70,7 +75,11 @@ export const createComboBodySchema = z
   .object({
     name: trimmedNonEmpty(200),
     description: optionalNullableTrimmed(500),
-    priceVnd: z.number().int().min(0, 'Number must be greater than or equal to 0'),
+    priceVnd: z
+      .number()
+      .int()
+      .min(0, 'Number must be greater than or equal to 0')
+      .max(PG_INT32_MAX, `Number must be less than or equal to ${PG_INT32_MAX}`),
     imageUrl: optionalNullableTrimmed(500),
     status: entityStatusSchema.optional().default('ACTIVE'),
     items: z.array(comboItemInputSchema).min(1, 'items must contain at least 1 item'),
@@ -84,7 +93,12 @@ export const updateComboBodySchema = z
   .object({
     name: trimmedNonEmpty(200).optional(),
     description: optionalNullableTrimmed(500),
-    priceVnd: z.number().int().min(0, 'Number must be greater than or equal to 0').optional(),
+    priceVnd: z
+      .number()
+      .int()
+      .min(0, 'Number must be greater than or equal to 0')
+      .max(PG_INT32_MAX, `Number must be less than or equal to ${PG_INT32_MAX}`)
+      .optional(),
     imageUrl: optionalNullableTrimmed(500),
     status: entityStatusSchema.optional(),
     items: z.array(comboItemInputSchema).min(1, 'items must contain at least 1 item').optional(),
@@ -145,10 +159,14 @@ export function registerPublicComboOpenApi(registry) {
       },
       400: {
         description: 'Invalid query parameters',
-        content: { 'application/json': { schema: errorResponseSchema } },
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
       429: {
         description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -173,12 +191,36 @@ export function registerAdminComboOpenApi(registry) {
         description: 'Combo created',
         content: { 'application/json': { schema: comboItemResponse } },
       },
+      400: {
+        description: 'Malformed JSON or invalid request',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      401: {
+        description: 'Unauthenticated',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      403: {
+        description: 'Forbidden',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       409: {
         description: 'Combo name conflict',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       422: {
         description: 'Validation error',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -199,6 +241,18 @@ export function registerAdminComboOpenApi(registry) {
         description: 'Combo updated',
         content: { 'application/json': { schema: comboItemResponse } },
       },
+      400: {
+        description: 'Invalid path parameter or malformed JSON',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      401: {
+        description: 'Unauthenticated',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      403: {
+        description: 'Forbidden',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Combo not found',
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -207,8 +261,20 @@ export function registerAdminComboOpenApi(registry) {
         description: 'Combo name conflict',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       422: {
         description: 'Validation error',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },

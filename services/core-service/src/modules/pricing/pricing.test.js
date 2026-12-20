@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  PG_INT32_MAX,
+  PG_INT32_MIN,
+  createPricingRuleBodySchema,
+  quoteSeatPricesDataSchema,
+  updatePricingRuleBodySchema,
+} from './pricing.schema.js';
+import {
   allocateCoupleSeatPrices,
   createPricingService,
   selectBestPricingRule,
@@ -226,5 +233,69 @@ describe('pricing module unit tests', () => {
       order: 'desc',
     });
     expect(list.totalItems).toBe(1);
+  });
+
+  it('validates quoteSeatPricesDataSchema for single seat types, subsets, full 3 types, and rejects invalid keys', () => {
+    const entry = { ruleId: RULE_A, priceVnd: 85000, groupPriceVnd: null };
+    const coupleEntry = { ruleId: RULE_C, priceVnd: 110000, groupPriceVnd: 220000 };
+    const makePayload = (pricesBySeatType) => ({
+      cinemaId: CINEMA_ID,
+      format: '2D',
+      atTime: '2026-12-03T12:00:00.000Z',
+      pricesBySeatType,
+    });
+
+    expect(quoteSeatPricesDataSchema.safeParse(makePayload({ NORMAL: entry })).success).toBe(true);
+    expect(quoteSeatPricesDataSchema.safeParse(makePayload({ VIP: entry })).success).toBe(true);
+    expect(quoteSeatPricesDataSchema.safeParse(makePayload({ COUPLE: coupleEntry })).success).toBe(
+      true,
+    );
+    expect(
+      quoteSeatPricesDataSchema.safeParse(makePayload({ VIP: entry, COUPLE: coupleEntry })).success,
+    ).toBe(true);
+    expect(
+      quoteSeatPricesDataSchema.safeParse(
+        makePayload({ NORMAL: entry, VIP: entry, COUPLE: coupleEntry }),
+      ).success,
+    ).toBe(true);
+
+    expect(quoteSeatPricesDataSchema.safeParse(makePayload({})).success).toBe(false);
+    expect(quoteSeatPricesDataSchema.safeParse(makePayload({ UNKNOWN: entry })).success).toBe(
+      false,
+    );
+  });
+
+  it('enforces PostgreSQL 32-bit integer bounds on priceVnd and priority', () => {
+    expect(
+      createPricingRuleBodySchema.safeParse({
+        name: 'Overflow Price',
+        scopeType: 'GLOBAL',
+        scopeId: null,
+        seatTypeCode: 'NORMAL',
+        priceVnd: PG_INT32_MAX + 1,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      updatePricingRuleBodySchema.safeParse({
+        priority: PG_INT32_MIN - 1,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('reuses caller trx and atTime when provided internally to quoteSeatPrices', async () => {
+    const readSnapshot = vi.fn();
+    const repo = makeMockRepo({ readSnapshot });
+    const service = createPricingService({ repository: repo });
+    const callerTrx = { id: 'trx_checkout' };
+
+    const quote = await service.quoteSeatPrices(
+      { cinemaId: CINEMA_ID, format: '2D', seatTypeCodes: ['NORMAL'] },
+      { trx: callerTrx, atTime: '2026-12-03T15:00:00.000Z' },
+    );
+    expect(readSnapshot).not.toHaveBeenCalled();
+    expect(repo.findCinemaScope).toHaveBeenCalledWith(CINEMA_ID, callerTrx);
+    expect(quote.atTime).toBe('2026-12-03T15:00:00.000Z');
+    expect(quoteSeatPricesDataSchema.safeParse(quote).success).toBe(true);
   });
 });

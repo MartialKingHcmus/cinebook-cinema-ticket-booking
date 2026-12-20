@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
-import { errorResponseSchema } from '@cinebook/contracts';
+import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
 
 extendZodWithOpenApi(z);
+
+export const PG_INT32_MIN = -2_147_483_648;
+export const PG_INT32_MAX = 2_147_483_647;
 
 export const uuidSchema = z.string().uuid();
 export const entityStatusSchema = z.enum(['ACTIVE', 'INACTIVE']);
@@ -46,10 +49,14 @@ export const createPricingRuleBodySchema = z
     scopeId: uuidSchema.nullable().optional().default(null),
     seatTypeCode: seatTypeCodeSchema,
     format: formatSchema.nullable().optional().default(null),
-    priceVnd: z.number().int().min(0, 'Number must be greater than or equal to 0'),
+    priceVnd: z
+      .number()
+      .int()
+      .min(0, 'Number must be greater than or equal to 0')
+      .max(PG_INT32_MAX, `Number must be less than or equal to ${PG_INT32_MAX}`),
     validFrom: isoDateTimeNullable.default(null),
     validTo: isoDateTimeNullable.default(null),
-    priority: z.number().int().optional().default(0),
+    priority: z.number().int().min(PG_INT32_MIN).max(PG_INT32_MAX).optional().default(0),
     status: entityStatusSchema.optional().default('ACTIVE'),
   })
   .strict()
@@ -82,10 +89,15 @@ export const createPricingRuleBodySchema = z
 export const updatePricingRuleBodySchema = z
   .object({
     name: trimmedName(200).optional(),
-    priceVnd: z.number().int().min(0, 'Number must be greater than or equal to 0').optional(),
+    priceVnd: z
+      .number()
+      .int()
+      .min(0, 'Number must be greater than or equal to 0')
+      .max(PG_INT32_MAX, `Number must be less than or equal to ${PG_INT32_MAX}`)
+      .optional(),
     validFrom: isoDateTimeNullable,
     validTo: isoDateTimeNullable,
-    priority: z.number().int().optional(),
+    priority: z.number().int().min(PG_INT32_MIN).max(PG_INT32_MAX).optional(),
     status: entityStatusSchema.optional(),
   })
   .strict()
@@ -129,11 +141,26 @@ export const seatPriceQuoteEntrySchema = z.object({
   groupPriceVnd: z.number().int().min(0).nullable(),
 });
 
+export const pricesBySeatTypeSchema = z
+  .object({
+    NORMAL: seatPriceQuoteEntrySchema.optional(),
+    VIP: seatPriceQuoteEntrySchema.optional(),
+    COUPLE: seatPriceQuoteEntrySchema.optional(),
+  })
+  .strict()
+  .refine((obj) => Object.keys(obj).length > 0, {
+    message: 'pricesBySeatType must contain at least one seat type entry',
+  })
+  .openapi({
+    description:
+      'Map of requested seatTypeCodes to their winning server pricing rule entry. Only requested seat types are included.',
+  });
+
 export const quoteSeatPricesDataSchema = z.object({
   cinemaId: uuidSchema,
   format: formatSchema,
   atTime: z.string(),
-  pricesBySeatType: z.record(seatTypeCodeSchema, seatPriceQuoteEntrySchema),
+  pricesBySeatType: pricesBySeatTypeSchema,
 });
 
 export const itemMetaSchema = z.object({
@@ -172,12 +199,24 @@ export function registerPublicPricingOpenApi(registry) {
         description: 'Resolved seat prices with winning ruleId',
         content: { 'application/json': { schema: quoteResponse } },
       },
+      400: {
+        description: 'Malformed JSON or invalid request',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       422: {
         description: 'Validation error, invalid reference, or pricing rule not found',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       429: {
         description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -208,7 +247,7 @@ export function registerAdminPricingOpenApi(registry) {
       },
       400: {
         description: 'Invalid query',
-        content: { 'application/json': { schema: errorResponseSchema } },
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
       401: {
         description: 'Unauthenticated',
@@ -216,6 +255,14 @@ export function registerAdminPricingOpenApi(registry) {
       },
       403: {
         description: 'Forbidden',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -233,8 +280,32 @@ export function registerAdminPricingOpenApi(registry) {
         description: 'Pricing rule created',
         content: { 'application/json': { schema: ruleItemResponse } },
       },
+      400: {
+        description: 'Malformed JSON or invalid request',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      401: {
+        description: 'Unauthenticated',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      403: {
+        description: 'Forbidden',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       422: {
         description: 'Validation or reference error',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -255,12 +326,36 @@ export function registerAdminPricingOpenApi(registry) {
         description: 'Pricing rule updated',
         content: { 'application/json': { schema: ruleItemResponse } },
       },
+      400: {
+        description: 'Invalid path parameter or malformed JSON',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      401: {
+        description: 'Unauthenticated',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      403: {
+        description: 'Forbidden',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Pricing rule not found',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       422: {
         description: 'Validation error',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      500: {
+        description: 'Internal server error',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },

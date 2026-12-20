@@ -238,6 +238,20 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(updated.body.data.priceVnd).toBe(140000);
       expect(updated.body.data.items).toHaveLength(1);
 
+      // Items-only PATCH must still refresh combos.updated_at
+      const olderTs = '2026-01-01T00:00:00.000Z';
+      await db('combos').where({ id: created.body.data.id }).update({ updated_at: olderTs });
+      const itemsOnlyPatch = await request(adminApp)
+        .patch(`/api/v1/admin/combos/${created.body.data.id}`)
+        .send({
+          items: [{ itemName: 'Bắp phô mai lớn', quantity: 2 }],
+        });
+      expect(itemsOnlyPatch.status).toBe(200);
+      expect(itemsOnlyPatch.body.data.items[0].itemName).toBe('Bắp phô mai lớn');
+      expect(new Date(itemsOnlyPatch.body.data.updatedAt).getTime()).toBeGreaterThan(
+        new Date(olderTs).getTime(),
+      );
+
       const missingUpdate = await request(adminApp)
         .patch('/api/v1/admin/combos/71000000-0000-4000-8000-000000009999')
         .send({ priceVnd: 50000 });

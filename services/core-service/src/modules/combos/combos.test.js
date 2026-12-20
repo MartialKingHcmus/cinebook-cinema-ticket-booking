@@ -167,4 +167,20 @@ describe('combos module unit tests', () => {
     expect(updated.priceVnd).toBe(75000);
     expect(updated.items[0].itemName).toBe('Bắp caramel');
   });
+
+  it('rejects priceVnd or item quantity exceeding PostgreSQL 32-bit integer max', () => {
+    expect(
+      createComboBodySchema.safeParse({
+        name: 'Overflow Combo',
+        priceVnd: 2_147_483_648,
+        items: [{ itemName: 'Popcorn', quantity: 1 }],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      updateComboBodySchema.safeParse({
+        items: [{ itemName: 'Popcorn', quantity: 2_147_483_648 }],
+      }).success,
+    ).toBe(false);
+  });
 });

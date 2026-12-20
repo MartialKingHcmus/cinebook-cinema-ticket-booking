@@ -130,7 +130,7 @@ export function createPricingService({ repository, now = () => new Date() }) {
       return runUpdate();
     },
 
-    async quoteSeatPrices(body) {
+    async quoteSeatPrices(body, { trx: externalTrx, atTime: externalAtTime } = {}) {
       const runQuote = async (trx) => {
         const cinema = await repository.findCinemaScope(body.cinemaId, trx);
         if (!cinema) {
@@ -139,7 +139,11 @@ export function createPricingService({ repository, now = () => new Date() }) {
           ]);
         }
 
-        const atTime = now().toISOString();
+        const atTime = externalAtTime
+          ? externalAtTime instanceof Date
+            ? externalAtTime.toISOString()
+            : new Date(externalAtTime).toISOString()
+          : now().toISOString();
         const requestedSeatTypes = body.seatTypeCodes ?? DEFAULT_SEAT_TYPES;
         const candidates = await repository.findCandidateQuoteRules(
           {
@@ -188,6 +192,9 @@ export function createPricingService({ repository, now = () => new Date() }) {
         };
       };
 
+      if (externalTrx) {
+        return runQuote(externalTrx);
+      }
       if (typeof repository.readSnapshot === 'function') {
         return repository.readSnapshot(runQuote);
       }

@@ -13,7 +13,10 @@ import {
   createAdminPricingRouter,
   createPublicPricingRouter,
 } from '../src/modules/pricing/pricing.routes.js';
-import { registerAdminPricingOpenApi } from '../src/modules/pricing/pricing.schema.js';
+import {
+  quoteSeatPricesDataSchema,
+  registerAdminPricingOpenApi,
+} from '../src/modules/pricing/pricing.schema.js';
 import { createPricingService } from '../src/modules/pricing/pricing.service.js';
 
 const CLUSTER_ID = '20000000-0000-4000-8000-000000000001';
@@ -185,6 +188,14 @@ describe('TV2 Pricing & Combo routes (Supertest)', () => {
       priceVnd: 110000,
       groupPriceVnd: 220000,
     });
+    expect(quoteSeatPricesDataSchema.safeParse(ok.body.data).success).toBe(true);
+
+    const subsetOk = await request(app)
+      .post('/api/v1/pricing/quote')
+      .send({ cinemaId: CINEMA_ID, format: '2D', seatTypeCodes: ['NORMAL'] });
+    expect(subsetOk.status).toBe(200);
+    expect(Object.keys(subsetOk.body.data.pricesBySeatType)).toEqual(['NORMAL']);
+    expect(quoteSeatPricesDataSchema.safeParse(subsetOk.body.data).success).toBe(true);
 
     const withClientAtTime = await request(app).post('/api/v1/pricing/quote').send({
       cinemaId: CINEMA_ID,
@@ -264,7 +275,10 @@ describe('TV2 Pricing & Combo routes (Supertest)', () => {
     const res = await request(app).get('/openapi.json');
     expect(res.status).toBe(200);
     expect(res.body.paths).toHaveProperty('/api/v1/pricing/quote');
+    expect(res.body.paths['/api/v1/pricing/quote'].post.responses).toHaveProperty('400');
+    expect(res.body.paths['/api/v1/pricing/quote'].post.responses).toHaveProperty('413');
     expect(res.body.paths).toHaveProperty('/api/v1/combos');
+    expect(res.body.paths['/api/v1/combos'].get.responses).toHaveProperty('400');
 
     const adminRegistry = new OpenAPIRegistry();
     registerAdminPricingOpenApi(adminRegistry);
