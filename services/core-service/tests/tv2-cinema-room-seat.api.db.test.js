@@ -516,13 +516,18 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         repository: {
           ...baseCinemaRepo,
           transaction(callback) {
-            return baseCinemaRepo.transaction(async (trx) => {
-              const {
-                rows: [{ pid }],
-              } = await trx.raw('SELECT pg_backend_pid()::integer AS pid');
-              cinemaWaiterPidDeferred.resolve(pid);
-              return callback(trx);
-            });
+            return baseCinemaRepo
+              .transaction(async (trx) => {
+                const {
+                  rows: [{ pid }],
+                } = await trx.raw('SELECT pg_backend_pid()::integer AS pid');
+                cinemaWaiterPidDeferred.resolve(pid);
+                return callback(trx);
+              })
+              .catch((err) => {
+                cinemaWaiterPidDeferred.reject(err);
+                throw err;
+              });
           },
         },
       });
@@ -580,16 +585,26 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
       let cinemaSettled = false;
       let updateCinemaPromise;
-      let cinemaRes;
+      let tv3CreateResult;
+      let cinemaResult;
       try {
         await createLockAcquired.promise;
         updateCinemaPromise = request(cinemaTestApp)
           .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}`)
           .send({ status: 'INACTIVE' })
-          .then((res) => {
-            cinemaSettled = true;
-            return res;
-          });
+          .then(
+            (res) => {
+              cinemaSettled = true;
+              cinemaWaiterPidDeferred.reject(
+                new Error('updateCinema finished before acquiring DB lock'),
+              );
+              return res;
+            },
+            (err) => {
+              cinemaWaiterPidDeferred.reject(err);
+              throw err;
+            },
+          );
 
         const cinemaWaiterPid = await cinemaWaiterPidDeferred.promise;
         const cinemaLockBlocked = await waitForBlockedPair(db, createBlockerPid, cinemaWaiterPid);
@@ -597,14 +612,14 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(cinemaSettled).toBe(false);
       } finally {
         releaseCreateLock.resolve();
-        const [, cinemaSettledResult] = await Promise.allSettled([
+        [tv3CreateResult, cinemaResult] = await Promise.allSettled([
           tv3CreateTx,
-          updateCinemaPromise,
+          updateCinemaPromise ?? Promise.resolve(null),
         ]);
-        if (cinemaSettledResult?.status === 'fulfilled') {
-          cinemaRes = cinemaSettledResult.value;
-        }
       }
+      expect(tv3CreateResult.status).toBe('fulfilled');
+      expect(cinemaResult.status).toBe('fulfilled');
+      const cinemaRes = cinemaResult.value;
       expect(cinemaRes.status).toBe(409);
       expect(cinemaRes.body.error.code).toBe('CINEMA_IN_USE');
 
@@ -625,13 +640,18 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         repository: {
           ...baseSeatRepo,
           transaction(callback) {
-            return baseSeatRepo.transaction(async (trx) => {
-              const {
-                rows: [{ pid }],
-              } = await trx.raw('SELECT pg_backend_pid()::integer AS pid');
-              seatWaiterPidDeferred.resolve(pid);
-              return callback(trx);
-            });
+            return baseSeatRepo
+              .transaction(async (trx) => {
+                const {
+                  rows: [{ pid }],
+                } = await trx.raw('SELECT pg_backend_pid()::integer AS pid');
+                seatWaiterPidDeferred.resolve(pid);
+                return callback(trx);
+              })
+              .catch((err) => {
+                seatWaiterPidDeferred.reject(err);
+                throw err;
+              });
           },
         },
       });
@@ -678,7 +698,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
       let replaceSettled = false;
       let replacePromise;
-      let replaceRes;
+      let tv3PublishResult;
+      let replaceResult;
       try {
         await publishLockAcquired.promise;
         replacePromise = request(seatTestApp)
@@ -688,10 +709,19 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             totalCols: beforeLayout.body.data.totalCols,
             seats: beforeLayout.body.data.seats,
           })
-          .then((res) => {
-            replaceSettled = true;
-            return res;
-          });
+          .then(
+            (res) => {
+              replaceSettled = true;
+              seatWaiterPidDeferred.reject(
+                new Error('replaceRoomSeats finished before acquiring DB lock'),
+              );
+              return res;
+            },
+            (err) => {
+              seatWaiterPidDeferred.reject(err);
+              throw err;
+            },
+          );
 
         const seatWaiterPid = await seatWaiterPidDeferred.promise;
         const replaceLockBlocked = await waitForBlockedPair(db, publishBlockerPid, seatWaiterPid);
@@ -699,11 +729,14 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(replaceSettled).toBe(false);
       } finally {
         releasePublishLock.resolve();
-        const [, replaceSettledResult] = await Promise.allSettled([tv3PublishTx, replacePromise]);
-        if (replaceSettledResult?.status === 'fulfilled') {
-          replaceRes = replaceSettledResult.value;
-        }
+        [tv3PublishResult, replaceResult] = await Promise.allSettled([
+          tv3PublishTx,
+          replacePromise ?? Promise.resolve(null),
+        ]);
       }
+      expect(tv3PublishResult.status).toBe('fulfilled');
+      expect(replaceResult.status).toBe('fulfilled');
+      const replaceRes = replaceResult.value;
       expect(replaceRes.status).toBe(409);
       expect(replaceRes.body.error.code).toBe('SEAT_IN_USE');
 
@@ -746,10 +779,15 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         repository: {
           ...baseSeatRepo,
           async findRoomWithHierarchy(roomId, trx) {
-            const room = await baseSeatRepo.findRoomWithHierarchy(roomId, trx);
-            metadataReadEntered.resolve();
-            await releaseListSeats.promise;
-            return room;
+            try {
+              const room = await baseSeatRepo.findRoomWithHierarchy(roomId, trx);
+              metadataReadEntered.resolve();
+              await releaseListSeats.promise;
+              return room;
+            } catch (err) {
+              metadataReadEntered.reject(err);
+              throw err;
+            }
           },
         },
       });
@@ -765,11 +803,22 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       );
 
       let readPromise;
-      let midReadRes;
+      let readResult;
       try {
         readPromise = request(instrumentedApp)
           .get(`/api/v1/rooms/${snapRoomId}/seats`)
-          .then((res) => res);
+          .then(
+            (res) => {
+              metadataReadEntered.reject(
+                new Error('getRoomSeats finished before entering mid-read barrier'),
+              );
+              return res;
+            },
+            (err) => {
+              metadataReadEntered.reject(err);
+              throw err;
+            },
+          );
 
         await metadataReadEntered.promise;
 
@@ -808,12 +857,12 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       } finally {
         releaseListSeats.resolve();
         if (readPromise) {
-          const [readSettled] = await Promise.allSettled([readPromise]);
-          if (readSettled.status === 'fulfilled') {
-            midReadRes = readSettled.value;
-          }
+          [readResult] = await Promise.allSettled([readPromise]);
         }
       }
+
+      expect(readResult?.status).toBe('fulfilled');
+      const midReadRes = readResult.value;
 
       expect(midReadRes.status).toBe(200);
       expect(midReadRes.body.data.layoutVersion).toBe(2);
