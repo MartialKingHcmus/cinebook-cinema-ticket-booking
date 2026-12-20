@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import knex from 'knex';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 import * as mC04 from '../src/db/migrations/202612140004_tv2_create_clusters_seat_types_combos.js';
 import * as mC06 from '../src/db/migrations/202612140006_tv2_create_cinemas_and_combo_items.js';
 import * as mC07 from '../src/db/migrations/202612140007_tv2_create_rooms_and_pricing_rules.js';
@@ -130,51 +128,24 @@ describe('TV2 migrations & seed invariants (unit)', () => {
   });
 });
 
-const docker = (...args) =>
-  execFileSync('docker', args, { encoding: 'utf8', windowsHide: true }).trim();
+const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
 
-describe.skipIf(!process.env.CI && process.env.TV2_DB_TEST !== '1')('TV2 PostgreSQL 17', () => {
-  let container;
+describe.skipIf(!databaseConfigured && !process.env.CI)('TV2 PostgreSQL 17', () => {
+  let context;
   let db;
 
   beforeAll(async () => {
-    const password = randomUUID();
-    container = execFileSync(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '-d',
-        '--tmpfs',
-        '/var/lib/postgresql/data',
-        '-e',
-        'POSTGRES_PASSWORD',
-        '-p',
-        '127.0.0.1::5432',
-        'postgres:17-alpine',
-      ],
-      { encoding: 'utf8', windowsHide: true, env: { ...process.env, POSTGRES_PASSWORD: password } },
-    ).trim();
-
-    const port = Number(docker('port', container, '5432/tcp').split(':').pop());
-    db = knex({
-      client: 'pg',
-      connection: { host: '127.0.0.1', port, user: 'postgres', password, database: 'postgres' },
+    context = await openIsolatedTestDatabase({
+      envName: 'CORE_TEST_DATABASE_URL',
+      expectedDatabase: 'cinebook_core_test',
+      schemaPrefix: 'tv2_test_',
+      requiredExtension: 'btree_gist',
     });
-
-    for (let i = 0; i < 40; i += 1) {
-      try {
-        await db.raw('SELECT 1');
-        break;
-      } catch {
-        await delay(250);
-      }
-    }
-  }, 60_000);
+    ({ db } = await context.createSchema());
+  });
 
   afterAll(async () => {
-    if (db) await db.destroy();
-    if (container) docker('rm', '-f', container);
+    await context?.close();
   });
 
   it('runs C04 -> C06 -> C07 -> C08 up, down, up cleanly and seeds idempotently', async () => {

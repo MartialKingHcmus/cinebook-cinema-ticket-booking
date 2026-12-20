@@ -2,33 +2,33 @@
 
 C09 tạo `movies`, `genres`. C10 tạo `movie_genres` với khóa chính ghép và hai FK RESTRICT. Tham chiếu [ERD TV3 §4 và §10](../../../docs/database/tv3-erd.md) và [thứ tự migration Core](../../../docs/database/system-erd-and-order.md).
 
-## Chạy từ thư mục gốc
+## Chạy test PostgreSQL
 
-Cần Node.js 22+, dependency đã cài và Docker đang chạy Linux containers. Trong PowerShell:
+Cần Node.js 22+, dependency đã cài và một PostgreSQL 17 local cách ly. Docker không bắt buộc. Trong PowerShell, đặt CORE_TEST_DATABASE_URL trỏ tới database cinebook_core_test trên loopback; schema public phải không có bảng. TV1/TV2/TV3 mỗi suite tạo schema tạm riêng và tự cleanup.
+
+Trước khi chạy lần đầu trên database `cinebook_core_test` mới tạo, provision extension `btree_gist` bằng quyền local DBA của PostgreSQL local (helper dùng chung kiểm tra `btree_gist` trên `search_path`; không chạy trên shared/runtime database):
 
 ```powershell
-$env:TV3_DB_TEST = '1'
-npm run test -w @cinebook/core-service -- tests/movie-genre.db.test.js
-npm run test:coverage -w @cinebook/core-service
-Remove-Item Env:TV3_DB_TEST
+psql -h 127.0.0.1 -p 5432 -U <local_dba_user> -d cinebook_core_test -v ON_ERROR_STOP=1 -f infra/postgres/core/010_btree_gist.sql
 ```
 
-CI tự bật bộ test. Khi chạy local thiếu cờ trên, Vitest bỏ qua bộ test DB. Mỗi lần chạy dùng một container PostgreSQL 17 mới, mật khẩu ngẫu nhiên, cổng loopback động và dữ liệu trong tmpfs. Test không dùng `CORE_DATABASE_URL`. Container tự xóa khi dừng.
+```powershell
+$env:CORE_TEST_DATABASE_URL = 'postgresql://<user>:<password>@127.0.0.1:5432/cinebook_core_test'
+npm run test -w @cinebook/core-service -- tests/movie-genre.db.test.js
+Remove-Item Env:CORE_TEST_DATABASE_URL
+```
+
+Không đưa URL thật vào shell history, log hoặc repository. Khi thiếu URL ở local, suite PostgreSQL được skip; trong CI, thiếu URL làm preflight thất bại trước khi chạy test. Không đặt CI thủ công để bỏ qua chính sách này. TV2 và TV3 test harness dùng schema riêng trong Core test database, không tự tạo Docker container. Chi tiết ba database, preflight và handoff xem docs/database/test-infrastructure.md.
 
 - ERD-T01/T02 kiểm UUID, trường bắt buộc, default, thời lượng, trạng thái, slug và tên thể loại chuẩn hóa. Cho phép phim trùng tên.
 - ERD-T03 kiểm cặp phim–thể loại, FK, chặn xóa và rollback khi gán lỗi.
 - ERD-T13 kiểm up → seed → down C10/C09 → up → seed, chạy seed lặp và xung đột UUID.
 
-## Chạy Knex thủ công
+## Migration scope của bộ test
 
-Chỉ dùng Core DB local trống, cách ly, với `CORE_DATABASE_URL` trỏ đúng sandbox. Lệnh đầu chạy mọi migration Core đang có trên nhánh. Lệnh sau chỉ chạy seed TV03.
+Bộ test TV3 tiếp tục dùng CORE_TEST_DATABASE_URL và chỉ chạy C09/C10 cùng seed TV3 trong schema tạm. Không chạy Knex CLI hoặc seed thủ công trong quy trình test này; thao tác migration thủ công thuộc quy trình vận hành riêng và không được trỏ vào shared/runtime database.
 
-```powershell
-npm run migrate:latest -w @cinebook/core-service
-npm run seed:run -w @cinebook/core-service -- --specific=05_tv3_movie_genre.js
-```
-
-Seed Core 05 có 8 thể loại, 12 phim (6 đang chiếu, 4 sắp chiếu, 2 ẩn) và 22 liên kết. UUID và slug cố định. Khi chạy lại, giữ bản ghi đã có cùng ID và slug, bổ sung liên kết còn thiếu. ID trùng nhưng slug khác, slug đã thuộc ID khác hoặc tên thể loại chuẩn hóa bị trùng sẽ làm rollback giao dịch. Không dùng seed này trên production.
+Seed Core 05 gồm 8 thể loại, 12 phim (6 đang chiếu, 4 sắp chiếu, 2 ẩn) và 22 liên kết với UUID và slug cố định. Khi chạy lại, seed giữ bản ghi đã có cùng ID và slug và bổ sung liên kết còn thiếu; nếu ID trùng nhưng slug khác, slug đã thuộc ID khác hoặc tên thể loại chuẩn hóa bị trùng thì giao dịch được rollback. Không dùng seed này trên production.
 
 ## Kết quả local ngày 14/12/2026
 
