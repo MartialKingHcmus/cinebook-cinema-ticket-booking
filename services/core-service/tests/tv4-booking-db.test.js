@@ -77,6 +77,81 @@ function rejectDb(trx, statement, code, constraint) {
   return expect(trx.transaction(statement)).rejects.toMatchObject({ code, constraint });
 }
 
+async function runConcurrentUniqueRace(db, insertFirst, insertSecond) {
+  let resolveFirstInserted;
+  const firstInserted = new Promise((resolve) => {
+    resolveFirstInserted = resolve;
+  });
+  let resolveSecondStarted;
+  const secondStarted = new Promise((resolve) => {
+    resolveSecondStarted = resolve;
+  });
+  let resolveAllowFirstCommit;
+  const allowFirstCommit = new Promise((resolve) => {
+    resolveAllowFirstCommit = resolve;
+  });
+
+  let firstPid;
+  let secondPid;
+  let secondSettled = false;
+
+  const tx1 = db.transaction(async (trx) => {
+    const {
+      rows: [{ pid }],
+    } = await trx.raw('SELECT pg_backend_pid() AS pid');
+    firstPid = pid;
+    await insertFirst(trx);
+    resolveFirstInserted();
+    await allowFirstCommit;
+  });
+
+  const tx2 = db
+    .transaction(async (trx) => {
+      await firstInserted;
+      const {
+        rows: [{ pid }],
+      } = await trx.raw('SELECT pg_backend_pid() AS pid');
+      secondPid = pid;
+      resolveSecondStarted();
+      await insertSecond(trx);
+    })
+    .finally(() => {
+      secondSettled = true;
+    });
+
+  try {
+    await secondStarted;
+    expect(secondPid).not.toBe(firstPid);
+
+    // Wait until PostgreSQL lock manager confirms tx2 is blocked by tx1 before tx1 commits.
+    const deadline = Date.now() + 5000;
+    let blockedByFirst = false;
+    while (Date.now() < deadline && !secondSettled) {
+      const { rows } = await db.raw(
+        `
+          SELECT 1
+          FROM pg_locks
+          WHERE pid = ?
+            AND granted = false
+            AND ? = ANY(pg_blocking_pids(pid))
+          LIMIT 1
+        `,
+        [secondPid, firstPid],
+      );
+      if (rows.length > 0) {
+        blockedByFirst = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(blockedByFirst).toBe(true);
+  } finally {
+    resolveAllowFirstCommit();
+  }
+
+  return Promise.allSettled([tx1, tx2]);
+}
+
 async function createBaseFixtures(trx) {
   const userId = randomUUID();
   const secondUserId = randomUUID();
@@ -319,6 +394,51 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       ]) {
         expect(await schema.db.schema.withSchema(schema.name).hasTable(table)).toBe(true);
       }
+    });
+
+    it('migrates full Core chain C01-C16 up, rolls back C16-C01 without dropping btree_gist, and rebuilds', async () => {
+      await withSchema(async ({ db, name }) => {
+        const [, applied] = await db.migrate.latest(migrationOptions(name, allRunMigrations));
+        expect(applied.map(slotOf)).toEqual([...c01ToC11Slots, ...tv4Slots]);
+        for (const table of [
+          'users',
+          'cinemas',
+          'rooms',
+          'movies',
+          'genres',
+          'showtimes',
+          'showtime_seats',
+          'seat_holds',
+          'bookings',
+          'tickets',
+          'booking_events',
+        ]) {
+          expect(await db.schema.withSchema(name).hasTable(table)).toBe(true);
+        }
+
+        const [, reverted] = await db.migrate.rollback(
+          migrationOptions(name, allRunMigrations),
+          true,
+        );
+        expect(reverted.map(slotOf)).toEqual([...c01ToC11Slots, ...tv4Slots].reverse());
+        for (const table of [
+          'booking_events',
+          'tickets',
+          'bookings',
+          'seat_holds',
+          'showtime_seats',
+          'showtimes',
+          'users',
+        ]) {
+          expect(await db.schema.withSchema(name).hasTable(table)).toBe(false);
+        }
+
+        const { rows } = await db.raw("SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'");
+        expect(rows).toHaveLength(1);
+
+        const [, rebuilt] = await db.migrate.latest(migrationOptions(name, allRunMigrations));
+        expect(rebuilt.map(slotOf)).toEqual([...c01ToC11Slots, ...tv4Slots]);
+      });
     });
 
     it('rolls back C16 -> C12 cleanly including circular showtime_seats FKs and rebuilds', async () => {
@@ -1076,6 +1196,78 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(insertedSecondBooking.showtime_end_at.toISOString()).toBe(
           SECOND_SHOWTIME_WINDOW.endAt,
         );
+      });
+    });
+
+    it('enforces uq_seat_holds_user_showtime_active across overlapping concurrent transactions', async () => {
+      await withSchema(async ({ db, name }) => {
+        await db.migrate.latest(migrationOptions(name, allRunMigrations));
+        const fixtures = await createBaseFixtures(db);
+
+        const holdFirst = buildHoldRow(fixtures, { status: 'ACTIVE' });
+        const holdCompeting = buildHoldRow(fixtures, { status: 'ACTIVE' });
+
+        const [firstResult, secondResult] = await runConcurrentUniqueRace(
+          db,
+          (tx) => tx('seat_holds').insert(holdFirst),
+          (tx) => tx('seat_holds').insert(holdCompeting),
+        );
+
+        expect(firstResult.status).toBe('fulfilled');
+        expect(secondResult.status).toBe('rejected');
+        expect(secondResult.reason).toMatchObject({
+          code: '23505',
+          constraint: 'uq_seat_holds_user_showtime_active',
+        });
+
+        const activeHolds = await db('seat_holds').where({
+          user_id: fixtures.userId,
+          showtime_id: fixtures.showtimeId,
+          status: 'ACTIVE',
+        });
+        expect(activeHolds).toHaveLength(1);
+        expect(activeHolds[0].id).toBe(holdFirst.id);
+      });
+    });
+
+    it('enforces uq_bookings_payment_id across overlapping concurrent transactions', async () => {
+      await withSchema(async ({ db, name }) => {
+        await db.migrate.latest(migrationOptions(name, allRunMigrations));
+        const fixtures = await createBaseFixtures(db);
+
+        const holdA = buildHoldRow(fixtures, { status: 'CONVERTED' });
+        const holdB = buildHoldRow(fixtures, {
+          status: 'CONVERTED',
+          user_id: fixtures.secondUserId,
+        });
+        await db('seat_holds').insert([holdA, holdB]);
+
+        const sharedPaymentId = randomUUID();
+        const bookingFirst = buildBookingRow(fixtures, holdA.id, {
+          user_id: fixtures.userId,
+          payment_id: sharedPaymentId,
+        });
+        const bookingCompeting = buildBookingRow(fixtures, holdB.id, {
+          user_id: fixtures.secondUserId,
+          payment_id: sharedPaymentId,
+        });
+
+        const [firstResult, secondResult] = await runConcurrentUniqueRace(
+          db,
+          (tx) => tx('bookings').insert(bookingFirst),
+          (tx) => tx('bookings').insert(bookingCompeting),
+        );
+
+        expect(firstResult.status).toBe('fulfilled');
+        expect(secondResult.status).toBe('rejected');
+        expect(secondResult.reason).toMatchObject({
+          code: '23505',
+          constraint: 'uq_bookings_payment_id',
+        });
+
+        const paymentBookings = await db('bookings').where({ payment_id: sharedPaymentId });
+        expect(paymentBookings).toHaveLength(1);
+        expect(paymentBookings[0].id).toBe(bookingFirst.id);
       });
     });
   },
