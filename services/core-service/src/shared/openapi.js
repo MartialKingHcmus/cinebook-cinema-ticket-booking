@@ -1,3 +1,6 @@
+import { registerPublicCinemaOpenApi } from '../modules/cinemas/cinemas.schema.js';
+import { registerPublicRoomOpenApi } from '../modules/rooms/rooms.schema.js';
+import { registerPublicSeatOpenApi } from '../modules/seats/seats.schema.js';
 import { registerPublicShowtimeOpenApi } from '../modules/showtimes/showtimes.schema.js';
 import {
   healthResponseSchema,
@@ -42,6 +45,9 @@ export function createOpenApi() {
       429: { description: 'Rate limit', content: { 'application/json': { schema: error } } },
     },
   });
+  registerPublicCinemaOpenApi(registry);
+  registerPublicRoomOpenApi(registry);
+  registerPublicSeatOpenApi(registry);
   registerPublicShowtimeOpenApi(registry);
   registerPublicGenreOpenApi(registry);
   registerPublicMovieOpenApi(registry);

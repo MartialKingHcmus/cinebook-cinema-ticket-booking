@@ -1,3 +1,6 @@
+import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
+import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
+import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import helmet from 'helmet';
@@ -61,6 +64,9 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   const openapi = createOpenApi();
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  app.use('/api/v1/cinemas', createPublicCinemasRouter({ database }));
+  app.use('/api/v1', createPublicRoomsRouter({ database }));
+  app.use('/api/v1', createPublicSeatsRouter({ database }));
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
   app.use('/api/v1', createPublicShowtimesRouter({ database }));
   // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
