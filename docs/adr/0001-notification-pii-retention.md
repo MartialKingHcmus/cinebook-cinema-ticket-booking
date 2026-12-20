@@ -39,12 +39,30 @@ Trước khi dùng dữ liệu thật, cần chốt bốn quyết định kỹ t
 
 Trong khoảng ngày 7 đến ngày 30 sau terminal, `recipient_email`/`recipient_name` đã được ẩn danh nhưng `idempotency_key` và `payload_fingerprint` vẫn còn, nên Core gửi lại trong cửa sổ 30 ngày vẫn nhận đúng `202 QUEUED` (cùng `notificationId`) hoặc `409 IDEMPOTENCY_CONFLICT`, và `GET /internal/notifications/:id` vẫn đối soát được trạng thái.
 
+### Căn cứ cho mốc 7 và 30 ngày
+
+Hai mốc là **đề xuất cho MVP**, chưa phải thời hạn đã duyệt. Bảy ngày là khoảng hỗ trợ ngắn sau khi worker kết thúc để đối chiếu một báo cáo nhận thư. Cần xác nhận với TV1/TV4 có cần giữ email/tên trong khoảng này hay có thể ẩn danh sớm hơn. Sau đó, tình trạng gửi và lỗi chuẩn hóa đủ để đối soát thông thường. Ba mươi ngày giữ attempt và dữ liệu idempotency là khoảng dự phòng để đối soát sau sự cố và kiểm tra bàn giao booking. Retry tự động theo §4.4 phải kết thúc sớm hơn nhiều. Với email Auth, luôn dừng ở mốc hết hạn của liên kết khi mốc này tới trước.
+
+- Trong thời hạn lưu, cùng key và payload được ACK với cùng ID kể cả sau khi ẩn danh. Đổi payload với key cũ gây conflict.
+- Sau purge, GET trả `404 NOTIFICATION_NOT_FOUND`. Đề xuất Core ghi nhận lịch sử đã hết hạn khi có xác nhận từ mốc lưu/bàn giao của nó. Một mã 404 đơn lẻ chưa đủ để kết luận thư chưa từng được tiếp nhận. Core không tự enqueue lại từ 404.
+- Resend vé cần một yêu cầu mới, có quyền phù hợp, kiểm tra booking/vé hiện tại và dùng key theo lần resend trong §4.4. Email Auth cần liên kết còn hiệu lực do Auth phát hành.
+- Nếu Core gửi lại key cũ sau khi xóa hàng, khi không còn dấu vết, Notification có thể xem đây là enqueue mới. Auth đã hết hạn bị chặn bởi guard thời hạn. Booking có nguy cơ gửi trùng nếu Core chạy lại tác vụ cũ. TV4 cần xác nhận giới hạn tuổi của tác vụ, khi nào một yêu cầu được xem là resend và cách ngăn retry sau purge.
+- Phương án bổ sung nếu giới hạn phía Core chưa đủ là tombstone tối giản trong Notification DB, gồm phạm vi/key kỹ thuật hoặc dấu vân tay có khóa của key và mốc hết hạn. Không lưu PII, nội dung thư hay token. Tombstone có thời hạn rõ ràng và được ghi cùng transaction purge. Trước khi chọn phải thống nhất thời gian lưu, phản hồi khi gặp tombstone, ranh giới quyền và tác động schema với TV1/TV4. Đề xuất chưa chốt tombstone hay nới cửa sổ lưu.
+
+### Dấu vân tay và replay sau ẩn danh
+
+- Sau xác thực và kiểm schema, chuẩn hóa thông điệp theo một phiên bản cố định. Dùng thứ tự key ổn định cho object, giữ thứ tự mảng và giữ nguyên các giá trị có ý nghĩa như token, mã ghế và URL. Chỉ chuẩn hóa email theo quy tắc liên service đã duyệt. Loại header truy vết và metadata giao nhận khỏi đầu vào. Không dựa trên PII ở cột người nhận sau khi ẩn danh.
+- Đề xuất dùng HMAC-SHA-256 qua thư viện chuẩn với khóa riêng cho fingerprint, tách khỏi khóa mã hóa payload và khóa ký liên service. Đối chiếu bằng cùng phiên bản chuẩn hóa/khóa ban đầu. TV1 chốt cách ghi nhận phiên bản và xoay khóa. Giữ khóa cũ đến hết thời hạn đối soát của các bản ghi còn dùng khóa đó. Nếu không đối chiếu được vì lỗi cấu hình, trả lỗi tạm thời an toàn và giữ dữ liệu cũ. Không xem là key mới.
+- Không log đầu vào đã chuẩn hóa, fingerprint, token, URL hành động, QR hay dữ liệu người nhận.
+
 ### Phương án schema
 
 - **Phương án A (Khuyến nghị) — Thêm migration tiếp nối `N04` (không sửa N01–N03):**
   - Thêm vào `notification_messages`:
     - `terminal_at timestamptz` với `CHECK ((terminal_at IS NOT NULL) = (status IN ('SENT', 'FAILED')))`.
     - `pii_anonymized_at timestamptz` với `CHECK (pii_anonymized_at IS NULL OR terminal_at IS NOT NULL)`.
+  - Triển khai theo pha nếu có dữ liệu cũ. Ban đầu cho phép mốc terminal chưa biết. Backfill `SENT` từ `sent_at` khi đó là mốc gửi thành công đáng tin cậy. Với `FAILED`, chỉ backfill từ bằng chứng chuyển trạng thái cuối được xác minh. Không lấy `updated_at`, thời điểm chạy migration hoặc mốc một lần SMTP thất bại làm mốc terminal. Các dòng chưa biết mốc bị loại khỏi job tự động và đưa vào đối soát thủ công có thời hạn do TV1 chốt. Chỉ bật CHECK bắt buộc mốc terminal cho toàn bảng sau khi xử lý hết dòng cũ và writer đã ghi mốc cho chuyển trạng thái mới. Rollback schema đi theo thứ tự ngược và cần phối hợp với worker.
+  - SMTP lỗi còn lượt và còn hạn giữ `QUEUED`, ghi attempt phù hợp và cập nhật lịch. Chỉ ghi `FAILED` khi hết lượt, lỗi không thể retry hoặc email Auth hết hạn. Auth hết hạn trước lần gửi đầu tiên có thể có 0 attempt, giữ `sent_at = NULL` và dùng thời điểm thực sự chuyển trạng thái làm `terminal_at`.
   - Ưu điểm: có mốc terminal chính xác cho cả `SENT` lẫn `FAILED` (kể cả `FAILED` 0 attempt), job ẩn danh chạy idempotent mà không bị lệch khi `updated_at` thay đổi, bảo vệ invariant ở mức DB.
   - Chi phí: thêm 1 migration nhỏ trước khi triển khai worker và retention job; cần cập nhật worker đặt `terminal_at` khi chuyển trạng thái cuối.
 - **Phương án B — Không thêm migration:**
@@ -54,18 +72,16 @@ Trong khoảng ngày 7 đến ngày 30 sau terminal, `recipient_email`/`recipien
 ### Phương án quyền PostgreSQL
 
 - **Phương án 1 (Khuyến nghị) — Tách role kỹ thuật `cb_notification_retention`:**
-  - Chạy qua scheduled job/worker retention riêng, chỉ cấp quyền tối thiểu:
-    - `notification_messages`: `SELECT (id, status, terminal_at, pii_anonymized_at)`, `UPDATE (recipient_email, recipient_name, pii_anonymized_at)`, `DELETE`.
-    - `notification_attempts`: `SELECT (notification_id)`, `DELETE`.
-  - Không cấp quyền ghi trên `notification_templates`, không truy cập `core_db` hay `payment_db`.
-  - Giữ nguyên `cb_notification_app` không có quyền `DELETE`.
+  - Đề xuất chỉ cấp quyền gọi thủ tục ẩn danh/purge cho tài khoản job, không cấp quyền ghi/xóa tùy ý trên bảng. TV1 review thiết kế quyền và owner trước khi triển khai. Nếu dùng hàm `SECURITY DEFINER`, dùng owner riêng với quyền tối thiểu, tên đối tượng đầy đủ schema, search path cố định, không cấp EXECUTE cho PUBLIC.
+  - Thủ tục tự tính mốc cắt từ đồng hồ DB, đặt cỡ lô hữu hạn. Chọn và khóa các dòng `SENT`/`FAILED` có mốc terminal hợp lệ và đủ tuổi ngay trong transaction. Bước ẩn danh chỉ chọn dòng chưa ẩn danh. Bước purge chỉ xóa attempts của các message đã khóa rồi xóa chính các message đó. Kiểm tra lại điều kiện trong câu lệnh ghi. Không để job truyền danh sách ID, điều kiện hoặc mốc cắt tùy ý.
+  - Giữ nguyên quyền của `cb_notification_app` và không cấp DELETE. Job không được đọc PII trực tiếp, ghi trên templates, truy cập Core DB hoặc Payment DB. Nếu dùng tombstone, TV1 review quyền trên bảng đó riêng.
 - **Phương án 2 — Mở rộng quyền cho `cb_notification_app` ở MVP:**
   - Cập nhật ma trận quyền cho phép runtime `UPDATE` 2 cột PII và `DELETE` có kiểm soát.
   - Nhược điểm: tăng bề mặt rủi ro nếu API runtime bị khai thác.
 
 ## Decision
 
-Pending — chờ TV1 (Võ Minh Khoa) duyệt các mốc thời gian (7 ngày ẩn danh PII, 30 ngày giữ attempts và idempotency window), lựa chọn migration `N04` và role DB `cb_notification_retention` trước khi triển khai migration/job.
+Pending. Theo review PR #20, TV1 ưu tiên phương án schema A và role retention riêng. TV1/TV4 vẫn cần chốt mốc 7/30 ngày, retry/resend/404 sau purge, tombstone, dữ liệu cũ và quyền DB trước khi triển khai N04 hoặc job.
 
 ## Consequences
 
@@ -78,4 +94,7 @@ Pending — chờ TV1 (Võ Minh Khoa) duyệt các mốc thời gian (7 ngày �
   3. **Tính idempotent của job ẩn danh:** chạy job 2 lần liên tiếp không sửa lại `pii_anonymized_at` hay `terminal_at`.
   4. **Replay & tra cứu sau ẩn danh (ngày 8–30):** dòng đã ẩn danh vẫn giữ `idempotency_key` và `payload_fingerprint`; gửi lại cùng payload nhận `202 QUEUED` cùng `notificationId`, khác payload nhận `409 IDEMPOTENCY_CONFLICT`; `GET /internal/notifications/:id` vẫn trả đúng 4 trường trạng thái.
   5. **Purge mốc 30 ngày đúng thứ tự FK `ON DELETE RESTRICT`:** xóa `notification_attempts` trước rồi xóa `notification_messages` đủ 30 ngày; bản ghi dưới 30 ngày và `notification_templates` giữ nguyên.
-  6. **Kiểm thử quyền âm tính (`DB-SEC-01`):** `cb_notification_app` bị từ chối khi `DELETE`; `cb_notification_retention` bị từ chối khi ghi `notification_templates` hoặc kết nối `core_db`/`payment_db`.
+  6. **Boundary và cạnh tranh:** thử ngay trước, đúng và ngay sau hai ngưỡng với thời gian DB cố định. Thử worker đang xử lý QUEUED, worker đang chuyển terminal và hai retention job chạy cùng lúc. Dòng đang khóa hoặc chưa đủ tuổi không được dọn. Dòng FAILED legacy chưa rõ mốc phải xuất hiện trong danh sách đối soát, không tự ẩn danh/purge.
+  7. **Replay sau purge:** GET trả 404 và Core không tự resend trong kịch bản đã thống nhất. Thử retry cũ cùng key, resend chủ động hợp lệ và phương án tombstone nếu được chọn. Trong thời hạn giữ, ẩn danh và xoay khóa không làm mất khả năng phân biệt replay/conflict.
+  8. **Rollback:** giả lập lỗi sau khi xóa attempts và trước khi xóa messages. Cả hai bảng phải giữ nguyên sau rollback. Kiểm chứng job chạy lại chỉ tác động đúng dòng đủ hạn.
+  9. **Kiểm thử quyền âm tính (`DB-SEC-01`):** `cb_notification_app` bị từ chối khi `DELETE`; `cb_notification_retention` bị từ chối khi ghi `notification_templates` hoặc kết nối `core_db`/`payment_db`.
