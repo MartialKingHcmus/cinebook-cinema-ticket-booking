@@ -4,15 +4,15 @@ import { errorResponseSchema } from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 
 const id = z.uuid();
-const data = z.strictObject({
+const baseStatus = z.strictObject({
   notificationId: id,
-  status: z.enum(['QUEUED', 'SENT', 'FAILED']),
   attemptCount: z.int().nonnegative(),
-  sentAt: z.iso
-    .datetime()
-    .nullable()
-    .describe('UTC timestamp only for SENT. Null for QUEUED and FAILED.'),
 });
+const data = z.discriminatedUnion('status', [
+  baseStatus.extend({ status: z.literal('QUEUED'), sentAt: z.null() }),
+  baseStatus.extend({ status: z.literal('SENT'), sentAt: z.iso.datetime() }),
+  baseStatus.extend({ status: z.literal('FAILED'), sentAt: z.null() }),
+]);
 export const success = z.strictObject({ data, meta: z.strictObject({ requestId: z.uuid() }) });
 const json = (schema) => ({ 'application/json': { schema } });
 const failure = (description) => ({ description, content: json(errorResponseSchema) });

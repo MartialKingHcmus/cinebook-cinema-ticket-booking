@@ -23,6 +23,9 @@ it('distinguishes durable ACK replay from the current delivery state', () => {
       false,
     );
   }
+  const { data, meta } = fixture.sent;
+  expect(success.safeParse({ data: { ...data, sentAt: null }, meta }).success).toBe(false);
+  expect(success.safeParse({ data: { ...data, status: 'FAILED' }, meta }).success).toBe(false);
   errorResponseSchema.parse(fixture.unauthorized);
   errorResponseSchema.parse(fixture.notFound);
 });

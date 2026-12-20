@@ -60,28 +60,75 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "notificationId": {
-                          "type": "string",
-                          "format": "uuid"
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "notificationId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "attemptCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": ["QUEUED"]
+                            },
+                            "sentAt": {
+                              "type": "null"
+                            }
+                          },
+                          "required": ["notificationId", "attemptCount", "status", "sentAt"],
+                          "additionalProperties": false
                         },
-                        "status": {
-                          "type": "string",
-                          "enum": ["QUEUED", "SENT", "FAILED"]
+                        {
+                          "type": "object",
+                          "properties": {
+                            "notificationId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "attemptCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": ["SENT"]
+                            },
+                            "sentAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": ["notificationId", "attemptCount", "status", "sentAt"],
+                          "additionalProperties": false
                         },
-                        "attemptCount": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "sentAt": {
-                          "type": ["string", "null"],
-                          "format": "date-time",
-                          "description": "UTC timestamp only for SENT. Null for QUEUED and FAILED."
+                        {
+                          "type": "object",
+                          "properties": {
+                            "notificationId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "attemptCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": ["FAILED"]
+                            },
+                            "sentAt": {
+                              "type": "null"
+                            }
+                          },
+                          "required": ["notificationId", "attemptCount", "status", "sentAt"],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": ["notificationId", "status", "attemptCount", "sentAt"],
-                      "additionalProperties": false
+                      ]
                     },
                     "meta": {
                       "type": "object",
