@@ -1,0 +1,56 @@
+import { it, expect, vi } from 'vitest';
+import { M02 } from '../../../docs/api-contracts/examples/merge-readiness-examples.json';
+import { sendTemplateEmail } from '../src/modules/templates/mail.js';
+import { loadSeededTemplates } from './seeded-templates.js';
+
+async function setup(kind) {
+  const message = structuredClone(M02[kind].request.body);
+  const template = (await loadSeededTemplates())[message.templateCode];
+  const transport = { sendMail: vi.fn().mockResolvedValue({ accepted: [message.recipientEmail] }) };
+  return {
+    transport,
+    template,
+    message,
+    from: 'cinebook@example.test',
+    webOrigin: 'https://web.example.test',
+    clock: () => Date.parse(M02.fixtureClockUtc),
+  };
+}
+it.each(['verify', 'reset'])('checks %s expiry immediately before sending', async (kind) => {
+  const input = await setup(kind);
+  expect(await sendTemplateEmail(input)).toEqual({ outcome: 'SENT' });
+  input.clock = () => Date.parse(input.message.payload.expiresAt);
+  expect(await sendTemplateEmail(input)).toEqual({ outcome: 'EXPIRED' });
+  expect(input.transport.sendMail).toHaveBeenCalledTimes(1);
+});
+it.each([
+  'https://web.example.test.invalid',
+  'https://name@web.example.test',
+  'http://web.example.test',
+])('blocks unsafe action link %s', async (origin) => {
+  const input = await setup('reset');
+  input.message.payload.actionUrl = origin + '/reset-password';
+  await expect(sendTemplateEmail(input)).rejects.toThrow('Invalid action URL');
+  expect(input.transport.sendMail).not.toHaveBeenCalled();
+});
+it('attaches a PNG per ticket without printing QR tokens', async () => {
+  const input = await setup('ticket');
+  const { tickets } = input.message.payload;
+  tickets.push({ ticketCode: 'TK2', seatCode: 'F06', qrToken: 'CBK.c2Vjb25k' });
+  await sendTemplateEmail(input);
+  const [mail] = input.transport.sendMail.mock.calls[0];
+  expect(mail.attachments).toHaveLength(2);
+  for (const [index, file] of mail.attachments.entries()) {
+    expect(file.content.subarray(1, 4).toString()).toBe('PNG');
+    expect(mail.subject + mail.text + file.filename).not.toContain(tickets[index].qrToken);
+  }
+  expect(mail.attachments[0].content.equals(mail.attachments[1].content)).toBe(false);
+});
+it('does not expose SMTP errors or report rejected mail as sent', async () => {
+  const input = await setup('reset');
+  input.transport.sendMail
+    .mockRejectedValueOnce(new Error(input.message.recipientEmail))
+    .mockResolvedValueOnce({ accepted: [] });
+  for (let attempt = 0; attempt < 2; attempt++)
+    expect(await sendTemplateEmail(input)).toEqual({ outcome: 'SMTP_ERROR' });
+});
