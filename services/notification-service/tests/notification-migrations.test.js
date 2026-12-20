@@ -1,9 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import knex from 'knex';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as templates from '../src/db/migrations/202612140001_create_notification_templates_table.js';
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
+import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 
 const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_notification_test';
@@ -73,6 +74,7 @@ function message(templateId) {
 
 describe.skipIf(!connection && !process.env.CI)('Notification migrations on PostgreSQL', () => {
   let db;
+  let schemaTrx;
   let trx;
   const ticketTemplate = template('BOOKING_TICKETS_QR');
 
@@ -112,20 +114,29 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
       throw new Error(message);
     }
 
-    trx = await db.transaction();
+    schemaTrx = await db.transaction();
     const schema = 'notification_test_' + randomUUID().replaceAll('-', '');
-    await trx.schema.createSchema(schema);
-    await trx.raw('SET LOCAL search_path TO ??', [schema]);
-    for (const migration of migrations) await migration.up(trx);
-    for (const migration of [...migrations].reverse()) await migration.down(trx);
-    expect(await trx('information_schema.tables').where({ table_schema: schema })).toHaveLength(0);
-    for (const migration of migrations) await migration.up(trx);
-    await trx('notification_templates').insert(ticketTemplate);
+    await schemaTrx.schema.createSchema(schema);
+    await schemaTrx.raw('SET LOCAL search_path TO ??', [schema]);
+    for (const migration of migrations) await migration.up(schemaTrx);
+    for (const migration of [...migrations].reverse()) await migration.down(schemaTrx);
+    expect(
+      await schemaTrx('information_schema.tables').where({ table_schema: schema }),
+    ).toHaveLength(0);
+    for (const migration of migrations) await migration.up(schemaTrx);
+  });
+
+  beforeEach(async () => {
+    trx = await schemaTrx.transaction();
+  });
+
+  afterEach(async () => {
+    await trx?.rollback();
   });
 
   afterAll(async () => {
     try {
-      await trx?.rollback();
+      await schemaTrx?.rollback();
     } finally {
       await db?.destroy();
     }
@@ -135,6 +146,71 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
   async function rejects(table, row, code = '23514') {
     await expect(trx.transaction((tx) => tx(table).insert(row))).rejects.toMatchObject({ code });
   }
+
+  it('seeds exactly three active templates and preserves every row on replay', async () => {
+    const read = () => trx('notification_templates').orderBy('code');
+    await seed(trx);
+    const rows = await read();
+    expect(rows.map((row) => row.code)).toEqual([
+      'BOOKING_TICKETS_QR',
+      'PASSWORD_RESET',
+      'VERIFY_EMAIL',
+    ]);
+    for (const row of rows) {
+      expect(row).toMatchObject({ active: true, version: 1 });
+      expect(row.subject_template.trim()).not.toBe('');
+      expect(row.body_template).toContain('{{recipientName}}');
+      const fields =
+        row.code === 'BOOKING_TICKETS_QR'
+          ? [
+              'bookingCode',
+              'movieTitle',
+              'cinemaName',
+              'roomName',
+              'showtimeStartIso',
+              'seats',
+              'combos',
+              'totalVnd',
+              'tickets',
+            ]
+          : ['actionUrl', 'expiresAt'];
+      for (const field of fields) expect(row.body_template).toContain(`{{${field}}}`);
+      expect(row.body_template).not.toContain('qrToken');
+    }
+    await seed(trx);
+    expect(await read()).toEqual(rows);
+  });
+
+  it('keeps a referenced version and a newer active version when seeding missing codes', async () => {
+    const historical = { ...template(), active: false };
+    const current = { ...template(), version: 2, active: true };
+    await trx('notification_templates').insert([historical, current]);
+    await trx('notification_messages').insert(message(historical.id));
+    await seed(trx);
+    const versions = await trx('notification_templates')
+      .where({ code: historical.code })
+      .orderBy('version');
+    expect(versions).toMatchObject([historical, current]);
+    expect(await trx('notification_templates').where({ active: true })).toHaveLength(3);
+  });
+
+  it('rolls back the seed if a disabled version cannot be inserted as active', async () => {
+    const disabled = { ...template(), active: false };
+    await trx('notification_templates').insert(disabled);
+    await expect(seed(trx)).rejects.toThrow('No active template for VERIFY_EMAIL');
+    expect(await trx('notification_templates')).toMatchObject([disabled]);
+  });
+
+  it('restricts deletion of a seeded template referenced by a message', async () => {
+    await seed(trx);
+    const { id } = await trx('notification_templates')
+      .where({ code: 'BOOKING_TICKETS_QR' })
+      .first();
+    await trx('notification_messages').insert(message(id));
+    await expect(
+      trx.transaction((tx) => tx('notification_templates').where({ id }).del()),
+    ).rejects.toMatchObject({ code: '23503' });
+  });
 
   it('allows historical versions but only one active template per code', async () => {
     const table = 'notification_templates';
@@ -152,6 +228,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
 
   it('requires a template, a unique idempotency key and a complete queued payload', async () => {
     const table = 'notification_messages';
+    await trx('notification_templates').insert(ticketTemplate);
     const row = message(ticketTemplate.id);
     await rejects(table, message(randomUUID()), '23503');
     for (const invalid of [
@@ -184,6 +261,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
     'requires payload cleanup on %s and retains the replay key',
     async (status) => {
       const table = 'notification_messages';
+      await trx('notification_templates').insert(ticketTemplate);
       const row = message(ticketTemplate.id);
       const outcome = {
         status,
@@ -209,6 +287,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
 
   it('records a failed attempt and a successful retry for the same message', async () => {
     const table = 'notification_attempts';
+    await trx('notification_templates').insert(ticketTemplate);
     const row = message(ticketTemplate.id);
     const attempt = { id: randomUUID(), notification_id: row.id, attempt_number: 1 };
     await rejects(table, attempt, '23503');
