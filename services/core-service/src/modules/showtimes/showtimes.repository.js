@@ -60,7 +60,7 @@ function applyShowtimeFilters(
 export async function getServerNow(db) {
   const {
     rows: [row],
-  } = await db.raw('SELECT CURRENT_TIMESTAMP AS now');
+  } = await db.raw('SELECT clock_timestamp() AS now');
   return row.now instanceof Date ? row.now : new Date(row.now);
 }
 
@@ -119,7 +119,13 @@ export async function findRoomWithCinema(db, roomId) {
 export async function findShowtimeScopeRow(db, showtimeId) {
   return db('showtimes')
     .join('cinemas', 'cinemas.id', 'showtimes.cinema_id')
-    .select('showtimes.id', 'showtimes.cinema_id', 'showtimes.room_id', 'cinemas.cluster_id')
+    .select(
+      'showtimes.id',
+      'showtimes.movie_id',
+      'showtimes.cinema_id',
+      'showtimes.room_id',
+      'cinemas.cluster_id',
+    )
     .where('showtimes.id', showtimeId)
     .first();
 }
@@ -174,6 +180,39 @@ export async function lockRoomsByIds(trx, roomIds) {
     .whereIn('id', uniqueSorted)
     .orderBy('id', 'asc')
     .forUpdate();
+}
+
+export class ShowtimeLockSetChanged extends Error {}
+
+const sortedIds = (ids) => [...new Set(ids.filter(Boolean).map((id) => id.toLowerCase()))].sort();
+
+// Cooperative prefix for catalog and TV2 mutations. SHARE blocks updates while
+// remaining compatible with FK KEY SHARE checks and other Showtime readers.
+export async function lockScheduleResources(trx, { movieIds, cinemaIds, roomIds }, beforeRooms) {
+  const roomKeys = sortedIds(roomIds);
+  const roomsBefore = await trx('rooms').select('id', 'cinema_id').whereIn('id', roomKeys);
+  const cinemaKeys = sortedIds([...cinemaIds, ...roomsBefore.map((row) => row.cinema_id)]);
+  const cinemasBefore = await trx('cinemas').select('id', 'cluster_id').whereIn('id', cinemaKeys);
+  await trx('movies').whereIn('id', sortedIds(movieIds)).orderBy('id').forShare().select('id');
+  await trx('cinema_clusters')
+    .whereIn('id', sortedIds(cinemasBefore.map((row) => row.cluster_id)))
+    .orderBy('id')
+    .forShare()
+    .select('id');
+  const cinemas = await trx('cinemas')
+    .whereIn('id', cinemaKeys)
+    .orderBy('id')
+    .forShare()
+    .select('id', 'cluster_id');
+  const sameParents = (before, after, key) =>
+    before.length === after.length &&
+    before.every((row) =>
+      after.some((current) => current.id === row.id && current[key] === row[key]),
+    );
+  if (!sameParents(cinemasBefore, cinemas, 'cluster_id')) throw new ShowtimeLockSetChanged();
+  await beforeRooms?.();
+  const rooms = await lockRoomsByIds(trx, roomKeys);
+  if (!sameParents(roomsBefore, rooms, 'cinema_id')) throw new ShowtimeLockSetChanged();
 }
 
 export async function lockShowtimeById(trx, showtimeId) {

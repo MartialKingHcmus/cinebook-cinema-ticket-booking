@@ -92,19 +92,16 @@ export function toShowtimeAdminDto(row, now) {
   };
 }
 
-const defaultBookingReferenceAdapter = {
-  // TV4 plugs in real showtime_seats/seat_holds/bookings reference checks once C12-C16 land.
-  async hasShowtimeReferences(_trx, _showtimeId) {
-    return false;
-  },
-};
+function missingAdapter() {
+  throw new ShowtimeHttpError({
+    status: 503,
+    code: 'DEPENDENCY_UNAVAILABLE',
+    message: 'Showtime integration adapter is not configured.',
+  });
+}
 
-const defaultSeatSetAdapter = {
-  // TV4 plugs in real showtime_seats initialization in the same transaction once C12 lands.
-  async initializeShowtimeSeats(_trx, { activeSeats }) {
-    return { sellableSeatCount: activeSeats.length };
-  },
-};
+const defaultBookingReferenceAdapter = { hasShowtimeReferences: missingAdapter };
+const defaultSeatSetAdapter = { initializeShowtimeSeats: missingAdapter };
 
 export function createShowtimesService({
   database,
@@ -113,6 +110,46 @@ export function createShowtimesService({
   seatSetAdapter = defaultSeatSetAdapter,
   hooks = {},
 } = {}) {
+  async function writeTransaction(operation, callback) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await database.transaction(
+          async (trx) => {
+            await hooks.transactionStarted?.({ operation, attempt, trx });
+            return callback(trx);
+          },
+          { isolationLevel: 'read committed' },
+        );
+      } catch (error) {
+        if (
+          !(error instanceof defaultRepo.ShowtimeLockSetChanged) &&
+          !['40001', '40P01'].includes(error?.code)
+        )
+          throw error;
+        await hooks.retry?.({ operation, attempt });
+      }
+    }
+    throw new ShowtimeHttpError({
+      status: 503,
+      code: 'DEPENDENCY_UNAVAILABLE',
+      message: 'Showtime resources changed concurrently. Retry the request.',
+    });
+  }
+
+  async function lockResources(trx, operation, resources) {
+    await hooks.beforeResourceLocks?.({ operation, trx, ...resources });
+    await repository.lockScheduleResources(trx, resources, async () => {
+      await hooks.beforeRoomLock?.({ operation, roomIds: resources.roomIds, trx });
+    });
+    await hooks.afterRoomLock?.({ operation, roomIds: resources.roomIds, trx });
+  }
+
+  function assertSameSource(peek, existing) {
+    if (['movie_id', 'cinema_id', 'room_id'].some((key) => peek[key] !== existing[key])) {
+      throw new defaultRepo.ShowtimeLockSetChanged();
+    }
+  }
+
   async function assertValidPricingForActiveSeats(
     trx,
     { cinemaId, clusterId, format, activeSeats, atTime },
@@ -256,10 +293,12 @@ export function createShowtimesService({
 
     async createShowtime(actor, input) {
       try {
-        return await database.transaction(async (trx) => {
-          await hooks.beforeRoomLock?.({ operation: 'create', roomIds: [input.roomId] });
-          await repository.lockRoomsByIds(trx, [input.roomId]);
-          await hooks.afterRoomLock?.({ operation: 'create', roomIds: [input.roomId], trx });
+        return await writeTransaction('create', async (trx) => {
+          await lockResources(trx, 'create', {
+            movieIds: [input.movieId],
+            cinemaIds: [input.cinemaId],
+            roomIds: [input.roomId],
+          });
 
           const targetCinema = await repository.findCinemaWithCluster(trx, input.cinemaId);
           const room = await repository.findRoomWithCinema(trx, input.roomId);
@@ -368,19 +407,21 @@ export function createShowtimesService({
 
     async patchShowtime(actor, showtimeId, input) {
       try {
-        return await database.transaction(async (trx) => {
+        return await writeTransaction('patch', async (trx) => {
           const peek = await repository.findShowtimeScopeRow(trx, showtimeId);
           if (!peek || !hasClusterAccess(actor, peek.cluster_id)) {
             throw notFoundError();
           }
 
-          const roomIdsToLock = [peek.room_id, input.roomId ?? peek.room_id];
-          await hooks.beforeRoomLock?.({ operation: 'patch', roomIds: roomIdsToLock });
-          await repository.lockRoomsByIds(trx, roomIdsToLock);
-          await hooks.afterRoomLock?.({ operation: 'patch', roomIds: roomIdsToLock, trx });
+          await lockResources(trx, 'patch', {
+            movieIds: [peek.movie_id, input.movieId],
+            cinemaIds: [peek.cinema_id, input.cinemaId],
+            roomIds: [peek.room_id, input.roomId ?? peek.room_id],
+          });
 
           const existing = await repository.lockShowtimeById(trx, showtimeId);
           if (!existing) throw notFoundError();
+          assertSameSource(peek, existing);
 
           const sourceCinema = await repository.findCinemaWithCluster(trx, existing.cinema_id);
           if (!sourceCinema || !hasClusterAccess(actor, sourceCinema.cluster_id)) {
@@ -413,6 +454,8 @@ export function createShowtimesService({
             });
           }
 
+          if (typeof bookingReferenceAdapter?.hasShowtimeReferences !== 'function')
+            missingAdapter();
           const hasReferences = await bookingReferenceAdapter.hasShowtimeReferences(
             trx,
             showtimeId,
@@ -516,18 +559,21 @@ export function createShowtimesService({
 
     async publishShowtime(actor, showtimeId) {
       try {
-        return await database.transaction(async (trx) => {
+        return await writeTransaction('publish', async (trx) => {
           const peek = await repository.findShowtimeScopeRow(trx, showtimeId);
           if (!peek || !hasClusterAccess(actor, peek.cluster_id)) {
             throw notFoundError();
           }
 
-          await hooks.beforeRoomLock?.({ operation: 'publish', roomIds: [peek.room_id] });
-          await repository.lockRoomsByIds(trx, [peek.room_id]);
-          await hooks.afterRoomLock?.({ operation: 'publish', roomIds: [peek.room_id], trx });
+          await lockResources(trx, 'publish', {
+            movieIds: [peek.movie_id],
+            cinemaIds: [peek.cinema_id],
+            roomIds: [peek.room_id],
+          });
 
           const existing = await repository.lockShowtimeById(trx, showtimeId);
           if (!existing) throw notFoundError();
+          assertSameSource(peek, existing);
 
           const cinema = await repository.findCinemaWithCluster(trx, existing.cinema_id);
           const room = await repository.findRoomWithCinema(trx, existing.room_id);
@@ -633,6 +679,7 @@ export function createShowtimesService({
             atTime: serverNow,
           });
 
+          if (typeof seatSetAdapter?.initializeShowtimeSeats !== 'function') missingAdapter();
           const seatInitResult = await seatSetAdapter.initializeShowtimeSeats(trx, {
             showtime: existing,
             activeSeats,
@@ -646,6 +693,14 @@ export function createShowtimesService({
             });
           }
 
+          const publishNow = await repository.getServerNow(trx);
+          if (publishNow.getTime() >= startMs) {
+            throw new ShowtimeHttpError({
+              status: 409,
+              code: 'SHOWTIME_NOT_SELLABLE',
+              message: 'Suất chiếu không đủ điều kiện mở bán.',
+            });
+          }
           const published = await repository.updateShowtime(trx, showtimeId, {
             status: 'on_sale',
             sellable_seat_count: sellableSeatCount,
@@ -653,7 +708,7 @@ export function createShowtimesService({
 
           return toShowtimeAdminDto(
             { ...published, movie_status: movie.status, cluster_id: cinema.cluster_id },
-            serverNow,
+            publishNow,
           );
         });
       } catch (error) {

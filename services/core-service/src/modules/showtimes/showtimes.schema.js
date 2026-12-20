@@ -1,3 +1,4 @@
+import { errorResponseSchema } from '@cinebook/contracts';
 import { z } from 'zod';
 import {
   ALL_SHOWTIME_STATUSES,
@@ -14,10 +15,18 @@ import {
   isValidCalendarDate,
   isValidRfc3339WithTimezone,
   showtimeErrorResponseSchema,
+  showtimeErrorDetailSchema,
   showtimePageMetaSchema,
   showtimeSimpleMetaSchema,
   strictPositiveIntQuery,
 } from './showtimes.http.js';
+
+const showtimeValidationErrorSchema = errorResponseSchema.extend({
+  error: errorResponseSchema.shape.error.extend({
+    code: z.enum(['INVALID_REQUEST', 'VALIDATION_ERROR']),
+    details: z.array(showtimeErrorDetailSchema.strict()),
+  }),
+});
 
 const uuidSchema = z.string().regex(UUID_REGEX, 'Phải là UUID hợp lệ.');
 
@@ -213,6 +222,11 @@ export function registerPublicShowtimeOpenApi(registry) {
     showtimePublicResponseSchema,
   );
   const showtimeError = registry.register('ShowtimeErrorResponse', showtimeErrorResponseSchema);
+  const genericError = registry.register('ErrorResponse', errorResponseSchema);
+  const validationError = registry.register(
+    'ShowtimeValidationErrorResponse',
+    showtimeValidationErrorSchema,
+  );
 
   registry.registerPath({
     method: 'get',
@@ -229,21 +243,25 @@ export function registerPublicShowtimeOpenApi(registry) {
       }),
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated public showtimes',
         content: { 'application/json': { schema: showtimePage } },
       },
       400: {
         description: 'Invalid query parameters',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -263,13 +281,17 @@ export function registerPublicShowtimeOpenApi(registry) {
       }),
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated movie showtimes',
         content: { 'application/json': { schema: showtimePage } },
       },
       400: {
         description: 'Invalid parameters or query',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       404: {
         description: 'Movie not found or hidden',
@@ -277,11 +299,11 @@ export function registerPublicShowtimeOpenApi(registry) {
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -301,13 +323,17 @@ export function registerPublicShowtimeOpenApi(registry) {
       }),
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated cinema showtimes',
         content: { 'application/json': { schema: showtimePage } },
       },
       400: {
         description: 'Invalid parameters or query',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       404: {
         description: 'Cinema not found or inactive',
@@ -315,11 +341,11 @@ export function registerPublicShowtimeOpenApi(registry) {
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -335,13 +361,17 @@ export function registerPublicShowtimeOpenApi(registry) {
       params: showtimeIdParamsSchema,
     },
     responses: {
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Showtime details',
         content: { 'application/json': { schema: showtimePublicResponse } },
       },
       400: {
         description: 'Invalid showtimeId',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       404: {
         description: 'Showtime not found, draft, or movie hidden',
@@ -349,11 +379,11 @@ export function registerPublicShowtimeOpenApi(registry) {
       },
       429: {
         description: 'Rate limit exceeded',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
       500: {
         description: 'Internal server error',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
     },
   });
@@ -369,6 +399,11 @@ export function registerManagerShowtimeOpenApi(registry) {
   const showtimePatch = registry.register('ShowtimePatch', patchShowtimeBodySchema);
   const publishRequest = registry.register('PublishRequest', publishShowtimeBodySchema);
   const showtimeError = registry.register('ShowtimeErrorResponse', showtimeErrorResponseSchema);
+  const genericError = registry.register('ErrorResponse', errorResponseSchema);
+  const validationError = registry.register(
+    'ShowtimeValidationErrorResponse',
+    showtimeValidationErrorSchema,
+  );
 
   registry.registerPath({
     method: 'get',
@@ -394,19 +429,31 @@ export function registerManagerShowtimeOpenApi(registry) {
       }),
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Paginated manager showtimes',
         content: { 'application/json': { schema: showtimeAdminPage } },
       },
       400: {
         description: 'Invalid query',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: showtimeError } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Cinema or room outside scope',
         content: { 'application/json': { schema: showtimeError } },
@@ -428,19 +475,35 @@ export function registerManagerShowtimeOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       201: {
         description: 'Showtime created in draft status',
         content: { 'application/json': { schema: showtimeAdminResponse } },
       },
       400: {
         description: 'Invalid request',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: showtimeError } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Cinema/room not found or outside scope',
         content: { 'application/json': { schema: showtimeError } },
@@ -467,19 +530,31 @@ export function registerManagerShowtimeOpenApi(registry) {
       params: showtimeIdParamsSchema,
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Manager showtime details',
         content: { 'application/json': { schema: showtimeAdminResponse } },
       },
       400: {
         description: 'Invalid showtimeId',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: showtimeError } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Not found or outside scope',
         content: { 'application/json': { schema: showtimeError } },
@@ -502,19 +577,35 @@ export function registerManagerShowtimeOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Showtime updated',
         content: { 'application/json': { schema: showtimeAdminResponse } },
       },
       400: {
         description: 'Invalid request',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: showtimeError } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Not found or outside scope',
         content: { 'application/json': { schema: showtimeError } },
@@ -545,19 +636,35 @@ export function registerManagerShowtimeOpenApi(registry) {
       },
     },
     responses: {
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: genericError } },
+      },
+      500: {
+        description: 'Internal server error',
+        content: { 'application/json': { schema: genericError } },
+      },
+      503: {
+        description: 'Dependency unavailable',
+        content: { 'application/json': { schema: genericError } },
+      },
+      413: {
+        description: 'Payload too large',
+        content: { 'application/json': { schema: genericError } },
+      },
       200: {
         description: 'Showtime is on_sale',
         content: { 'application/json': { schema: showtimeAdminResponse } },
       },
       400: {
         description: 'Invalid request',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: validationError } },
       },
       401: {
         description: 'Unauthenticated',
-        content: { 'application/json': { schema: showtimeError } },
+        content: { 'application/json': { schema: genericError } },
       },
-      403: { description: 'Forbidden', content: { 'application/json': { schema: showtimeError } } },
+      403: { description: 'Forbidden', content: { 'application/json': { schema: genericError } } },
       404: {
         description: 'Not found or outside scope',
         content: { 'application/json': { schema: showtimeError } },

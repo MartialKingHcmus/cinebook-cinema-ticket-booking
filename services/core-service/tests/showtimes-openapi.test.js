@@ -1,0 +1,43 @@
+import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+import { expect, it } from 'vitest';
+import {
+  registerPublicShowtimeOpenApi,
+  registerManagerShowtimeOpenApi,
+} from '../src/modules/showtimes/showtimes.schema.js';
+
+it('declares generic and validation failures for all nine Showtime operations', () => {
+  const registry = new OpenAPIRegistry();
+  registry.registerComponent('securitySchemes', 'BearerAuth', { type: 'http', scheme: 'bearer' });
+  registerPublicShowtimeOpenApi(registry);
+  registerManagerShowtimeOpenApi(registry);
+  const doc = new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: { title: 'Showtime contract regression', version: '1.0.0' },
+  });
+  let count = 0;
+  for (const [path, methods] of Object.entries(doc.paths))
+    for (const [method, operation] of Object.entries(methods)) {
+      count++;
+      for (const status of [429, 500, 503])
+        expect(operation.responses[status].content['application/json'].schema).toEqual({
+          $ref: '#/components/schemas/ErrorResponse',
+        });
+      expect(operation.responses[400].content['application/json'].schema).toEqual({
+        $ref: '#/components/schemas/ShowtimeValidationErrorResponse',
+      });
+      if (path.includes('/manager/'))
+        for (const status of [401, 403])
+          expect(operation.responses[status].content['application/json'].schema).toEqual({
+            $ref: '#/components/schemas/ErrorResponse',
+          });
+      if (['post', 'patch'].includes(method))
+        expect(operation.responses[413].content['application/json'].schema).toEqual({
+          $ref: '#/components/schemas/ErrorResponse',
+        });
+    }
+  expect(count).toBe(9);
+  expect(doc.components.schemas.ErrorResponse.properties.error.required).not.toContain('details');
+  expect(
+    doc.components.schemas.ShowtimeValidationErrorResponse.properties.error.required,
+  ).toContain('details');
+});

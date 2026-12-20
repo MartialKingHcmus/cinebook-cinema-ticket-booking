@@ -1,3 +1,4 @@
+import { backendPid, withShowtimeRace } from './support/showtimes-race.js';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -19,7 +20,7 @@ import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 const migrations = new Map(
   Object.entries(import.meta.glob('../src/db/migrations/2026121400[01][0-9]_*.js', { eager: true }))
     .map(([path, mod]) => [path.split('/').at(-1), mod])
-    .filter(([name]) => Number(name.slice(10, 12)) <= 11)
+    .filter(([name]) => Number(name.slice(10, 12)) <= 16)
     .sort(([a], [b]) => a.localeCompare(b)),
 );
 const allMigrations = [...migrations.keys()];
@@ -63,16 +64,6 @@ function migrationOptions(schemaName) {
   };
 }
 
-function createDeferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 function buildManagerApp({ database, actor, bookingReferenceAdapter, seatSetAdapter, hooks } = {}) {
   const app = express();
   app.use((req, res, next) => {
@@ -90,8 +81,14 @@ function buildManagerApp({ database, actor, bookingReferenceAdapter, seatSetAdap
 
   const service = createShowtimesService({
     database,
-    bookingReferenceAdapter,
-    seatSetAdapter,
+    bookingReferenceAdapter: bookingReferenceAdapter ?? {
+      hasShowtimeReferences: async () => false,
+    },
+    seatSetAdapter: seatSetAdapter ?? {
+      initializeShowtimeSeats: async (_trx, { activeSeats }) => ({
+        sellableSeatCount: activeSeats.length,
+      }),
+    },
     hooks,
   });
 
@@ -683,209 +680,89 @@ describe.skipIf(!runDb)('Showtimes API PostgreSQL 17 integration & concurrency t
     });
   });
 
-  describe('Real HTTP concurrency & lock ordering regressions', () => {
-    it('serializes two concurrent overlapping POST /manager/showtimes: 1x 201, 1x 409 SHOWTIME_OVERLAP, 1 DB row', async () => {
-      const tx1Locked = createDeferred();
-      const tx2WaitingForLock = createDeferred();
-      const releaseTx1 = createDeferred();
-      let lockAttempts = 0;
+  describe('Exact HTTP blocker/waiter regressions', () => {
+    const payload = {
+      movieId: MOVIE_NOW_SHOWING_1,
+      cinemaId: CINEMA_IDS.NGUYEN_TRAI,
+      roomId: ROOM_IDS.NT_IMAX_01,
+      format: '2D',
+      startAt: '2029-06-20T12:00:00.000Z',
+    };
 
-      const { app } = buildManagerApp({
+    async function pair(race, firstAction, secondAction, options = {}) {
+      const held = race.gate();
+      const release = race.gate();
+      const waiting = race.gate();
+      const first = buildManagerApp({
         database: db,
         actor: USERS.MANAGER_HCM,
+        ...options,
         hooks: {
-          beforeRoomLock: async () => {
-            lockAttempts += 1;
-            if (lockAttempts === 2) {
-              tx2WaitingForLock.resolve();
-            }
-          },
-          afterRoomLock: async () => {
-            if (lockAttempts === 1) {
-              tx1Locked.resolve();
-              await releaseTx1.promise;
-            }
+          afterRoomLock: async ({ trx }) => {
+            held.resolve(await backendPid(trx));
+            await release.promise;
           },
         },
-      });
-
-      const payload = {
-        movieId: MOVIE_NOW_SHOWING_1,
-        cinemaId: CINEMA_IDS.NGUYEN_TRAI,
-        roomId: ROOM_IDS.NT_IMAX_01,
-        format: '2D',
-        startAt: '2029-06-20T12:00:00.000Z',
-      };
-
-      // Eagerly initiate HTTP request 1 via .then() (Supertest is a lazy thenable).
-      const req1Promise = request(app)
-        .post('/api/v1/manager/showtimes')
-        .send(payload)
-        .then((res) => res);
-
-      await tx1Locked.promise;
-
-      let req2Settled = false;
-      const req2Promise = request(app)
-        .post('/api/v1/manager/showtimes')
-        .send({ ...payload, startAt: '2029-06-20T13:00:00.000Z' })
-        .then((res) => {
-          req2Settled = true;
-          return res;
-        });
-
-      await tx2WaitingForLock.promise;
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      // Request 2 must still be blocked on rooms FOR UPDATE while tx1 holds the lock.
-      expect(req2Settled).toBe(false);
-
-      releaseTx1.resolve();
-      const [res1, res2] = await Promise.all([req1Promise, req2Promise]);
-
-      const statuses = [res1.status, res2.status].sort((a, b) => a - b);
-      expect(statuses).toEqual([201, 409]);
-      const conflictRes = res1.status === 409 ? res1 : res2;
-      expect(conflictRes.body.error.code).toBe('SHOWTIME_OVERLAP');
-
-      const [{ total }] = await db('showtimes').count('* as total');
-      expect(Number(total)).toBe(1);
-    });
-
-    it('serializes concurrent POST /publish vs PATCH on same draft: publish 200, patch 409 SHOWTIME_LOCKED', async () => {
-      const { app: setupApp } = buildManagerApp({ database: db, actor: USERS.MANAGER_HCM });
-      const created = await request(setupApp).post('/api/v1/manager/showtimes').send({
-        movieId: MOVIE_NOW_SHOWING_1,
-        cinemaId: CINEMA_IDS.NGUYEN_TRAI,
-        roomId: ROOM_IDS.NT_IMAX_01,
-        format: '2D',
-        startAt: '2029-06-21T12:00:00.000Z',
-      });
-      const showtimeId = created.body.data.id;
-
-      const publishLocked = createDeferred();
-      const patchWaitingForLock = createDeferred();
-      const releasePublish = createDeferred();
-
-      const { app } = buildManagerApp({
+      }).app;
+      const second = buildManagerApp({
         database: db,
         actor: USERS.MANAGER_HCM,
-        hooks: {
-          beforeRoomLock: async ({ operation }) => {
-            if (operation === 'patch') {
-              patchWaitingForLock.resolve();
-            }
-          },
-          afterRoomLock: async ({ operation }) => {
-            if (operation === 'publish') {
-              publishLocked.resolve();
-              await releasePublish.promise;
-            }
-          },
-        },
+        ...options,
+        hooks: { transactionStarted: async ({ trx }) => waiting.resolve(await backendPid(trx)) },
+      }).app;
+      const firstTask = race.track(firstAction(request(first)).then((res) => res));
+      const blocker = await race.ready(held, firstTask);
+      const secondTask = race.track(secondAction(request(second)).then((res) => res));
+      const waiter = await race.ready(waiting, secondTask);
+      await race.blocked(blocker, waiter);
+      release.resolve();
+      return Promise.all([firstTask, secondTask]);
+    }
+
+    it('serializes overlapping creates and proves their exact PostgreSQL wait', async () => {
+      await withShowtimeRace(db, async (race) => {
+        const [a, b] = await pair(
+          race,
+          (r) => r.post('/api/v1/manager/showtimes').send(payload),
+          (r) => r.post('/api/v1/manager/showtimes').send(payload),
+        );
+        expect([a.status, b.status]).toEqual([201, 409]);
+        expect(b.body.error.code).toBe('SHOWTIME_OVERLAP');
+        expect(Number((await db('showtimes').count('* as total'))[0].total)).toBe(1);
       });
-
-      const publishPromise = request(app)
-        .post(`/api/v1/manager/showtimes/${showtimeId}/publish`)
-        .send({})
-        .then((res) => res);
-
-      await publishLocked.promise;
-
-      let patchSettled = false;
-      const patchPromise = request(app)
-        .patch(`/api/v1/manager/showtimes/${showtimeId}`)
-        .send({ format: '3D' })
-        .then((res) => {
-          patchSettled = true;
-          return res;
-        });
-
-      await patchWaitingForLock.promise;
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(patchSettled).toBe(false);
-
-      releasePublish.resolve();
-      const [publishRes, patchRes] = await Promise.all([publishPromise, patchPromise]);
-
-      expect(publishRes.status).toBe(200);
-      expect(publishRes.body.data.status).toBe('on_sale');
-      expect(patchRes.status).toBe(409);
-      expect(patchRes.body.error.code).toBe('SHOWTIME_LOCKED');
-
-      const row = await db('showtimes').where({ id: showtimeId }).first();
-      expect(row.status).toBe('on_sale');
-      expect(row.format).toBe('2D');
-      expect(row.sellable_seat_count).toBeGreaterThan(0);
     });
 
-    it('serializes two concurrent POST /publish on same draft: both 200, seatSetAdapter called strictly once', async () => {
-      const { app: setupApp } = buildManagerApp({ database: db, actor: USERS.MANAGER_HCM });
-      const created = await request(setupApp).post('/api/v1/manager/showtimes').send({
-        movieId: MOVIE_NOW_SHOWING_1,
-        cinemaId: CINEMA_IDS.NGUYEN_TRAI,
-        roomId: ROOM_IDS.NT_IMAX_01,
-        format: '2D',
-        startAt: '2029-06-22T12:00:00.000Z',
+    it('serializes publish before PATCH and rechecks status after the room lock', async () => {
+      const { service } = buildManagerApp({ database: db, actor: USERS.MANAGER_HCM });
+      const created = await service.createShowtime(USERS.MANAGER_HCM, payload);
+      await withShowtimeRace(db, async (race) => {
+        const [published, patched] = await pair(
+          race,
+          (r) => r.post('/api/v1/manager/showtimes/' + created.id + '/publish').send({}),
+          (r) => r.patch('/api/v1/manager/showtimes/' + created.id).send({ format: '3D' }),
+        );
+        expect(published.status).toBe(200);
+        expect(patched.status).toBe(409);
+        expect(patched.body.error.code).toBe('SHOWTIME_LOCKED');
+        expect((await db('showtimes').where({ id: created.id }).first()).format).toBe('2D');
       });
-      const showtimeId = created.body.data.id;
+    });
 
-      const pub1Locked = createDeferred();
-      const pub2WaitingForLock = createDeferred();
-      const releasePub1 = createDeferred();
-      let lockCount = 0;
-
-      const seatInitSpy = vi.fn(async (_trx, { activeSeats }) => ({
+    it('initializes capacity once for concurrent repeat publish', async () => {
+      const { service } = buildManagerApp({ database: db, actor: USERS.MANAGER_HCM });
+      const created = await service.createShowtime(USERS.MANAGER_HCM, payload);
+      const initializeShowtimeSeats = vi.fn(async (_trx, { activeSeats }) => ({
         sellableSeatCount: activeSeats.length,
       }));
-
-      const { app } = buildManagerApp({
-        database: db,
-        actor: USERS.MANAGER_HCM,
-        seatSetAdapter: { initializeShowtimeSeats: seatInitSpy },
-        hooks: {
-          beforeRoomLock: async () => {
-            lockCount += 1;
-            if (lockCount === 2) {
-              pub2WaitingForLock.resolve();
-            }
-          },
-          afterRoomLock: async () => {
-            if (lockCount === 1) {
-              pub1Locked.resolve();
-              await releasePub1.promise;
-            }
-          },
-        },
-      });
-
-      const req1Promise = request(app)
-        .post(`/api/v1/manager/showtimes/${showtimeId}/publish`)
-        .send({})
-        .then((res) => res);
-
-      await pub1Locked.promise;
-
-      let req2Settled = false;
-      const req2Promise = request(app)
-        .post(`/api/v1/manager/showtimes/${showtimeId}/publish`)
-        .send({})
-        .then((res) => {
-          req2Settled = true;
-          return res;
+      await withShowtimeRace(db, async (race) => {
+        const action = (r) =>
+          r.post('/api/v1/manager/showtimes/' + created.id + '/publish').send({});
+        const [a, b] = await pair(race, action, action, {
+          seatSetAdapter: { initializeShowtimeSeats },
         });
-
-      await pub2WaitingForLock.promise;
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(req2Settled).toBe(false);
-
-      releasePub1.resolve();
-      const [res1, res2] = await Promise.all([req1Promise, req2Promise]);
-
-      expect(res1.status).toBe(200);
-      expect(res2.status).toBe(200);
-      expect(res1.body.data.status).toBe('on_sale');
-      expect(res2.body.data.status).toBe('on_sale');
-      expect(seatInitSpy).toHaveBeenCalledTimes(1);
+        expect([a.status, b.status]).toEqual([200, 200]);
+        expect(initializeShowtimeSeats).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });
