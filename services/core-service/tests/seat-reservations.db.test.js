@@ -593,5 +593,237 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         { guestMaxActiveHolds: 1 },
       );
     });
+
+    it('enforces public visibility (404), server-clock sellability (409), and idempotency replay rules across lifecycle transitions', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        // 1. Create a valid hold and save its idempotency key while on_sale + now_showing.
+        const replayKey = randomUUID();
+        const created = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', replayKey)
+          .send({ seatIds: [fixtures.seatA1Id] });
+        expect(created.status).toBe(201);
+
+        // 2. Hidden movie hides existence on both GET (404) and fresh POST (404) while showtime is still on_sale.
+        await db('movies').where({ id: fixtures.movieId }).update({ status: 'hidden' });
+        const hiddenGet = await request(app).get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`);
+        expect(hiddenGet.status).toBe(404);
+        expect(hiddenGet.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+        const hiddenPost = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user2Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA2Id] });
+        expect(hiddenPost.status).toBe(404);
+        expect(hiddenPost.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+        // Replay of previously created valid idempotency key still preserves replay contract.
+        const hiddenReplay = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', replayKey)
+          .send({ seatIds: [fixtures.seatA1Id] });
+        expect(hiddenReplay.status).toBe(200);
+        expect(hiddenReplay.body.data.holdId).toBe(created.body.data.holdId);
+
+        // 3. Draft showtime (even with public movie) hides existence on both GET and POST -> 404.
+        await db('movies').where({ id: fixtures.movieId }).update({ status: 'coming_soon' });
+        await db('showtimes')
+          .where({ id: fixtures.showtimeId })
+          .update({ status: 'draft', sellable_seat_count: null });
+        expect(
+          (await request(app).get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`)).status,
+        ).toBe(404);
+        const draftPost = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user2Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA2Id] });
+        expect(draftPost.status).toBe(404);
+        expect(draftPost.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+        // 4. Started / completed showtimes return 409 SHOWTIME_NOT_ON_SALE on GET and 409 SHOWTIME_NOT_SELLABLE on POST.
+        for (const stStatus of ['started', 'completed']) {
+          await db('showtimes')
+            .where({ id: fixtures.showtimeId })
+            .update({ status: stStatus, sellable_seat_count: 5 });
+          const resGet = await request(app).get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`);
+          expect(resGet.status).toBe(409);
+          expect(resGet.body.error.code).toBe('SHOWTIME_NOT_ON_SALE');
+
+          const resPost = await request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user2Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA2Id] });
+          expect(resPost.status).toBe(409);
+          expect(resPost.body.error.code).toBe('SHOWTIME_NOT_SELLABLE');
+        }
+
+        // 5. Time boundary: on_sale showtime whose start_at <= server clock -> 409 on both GET and POST.
+        const pastStart = new Date(Date.now() - 5000);
+        const pastEnd = new Date(pastStart.getTime() + 120 * 60 * 1000);
+        const pastOccupied = new Date(pastEnd.getTime() + 15 * 60 * 1000);
+        await db('showtimes').where({ id: fixtures.showtimeId }).update({
+          status: 'on_sale',
+          sellable_seat_count: 5,
+          start_at: pastStart.toISOString(),
+          end_at: pastEnd.toISOString(),
+          occupied_until_at: pastOccupied.toISOString(),
+        });
+        const boundaryGet = await request(app).get(
+          `/api/v1/showtimes/${fixtures.showtimeId}/seats`,
+        );
+        expect(boundaryGet.status).toBe(409);
+        expect(boundaryGet.body.error.code).toBe('SHOWTIME_NOT_ON_SALE');
+
+        const boundaryPost = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user2Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA2Id] });
+        expect(boundaryPost.status).toBe(409);
+        expect(boundaryPost.body.error.code).toBe('SHOWTIME_NOT_SELLABLE');
+      });
+    });
+
+    it('acquires movies lock before rooms/showtimes and handles concurrent hide & lock-set changes cleanly on PostgreSQL 17', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        // Case A: Concurrent movie hide while hold transaction waits on movies FOR SHARE lock.
+        let resolveLocked;
+        let resolveCommit;
+        const lockedPromise = new Promise((r) => {
+          resolveLocked = r;
+        });
+        const commitPromise = new Promise((r) => {
+          resolveCommit = r;
+        });
+        let blockerPid = null;
+        let holdResPromise = null;
+
+        const hideTx = db.transaction(async (trx) => {
+          const [{ pid }] = (await trx.raw('SELECT pg_backend_pid() AS pid')).rows;
+          blockerPid = pid;
+          await trx('movies').where({ id: fixtures.movieId }).forUpdate().first();
+          resolveLocked();
+          await commitPromise;
+          await trx('movies').where({ id: fixtures.movieId }).update({ status: 'hidden' });
+        });
+
+        try {
+          await lockedPromise;
+          let waiterObservedOnMovies = false;
+          holdResPromise = request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] })
+            .then((res) => res);
+
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline) {
+            const { rows } = await db.raw(
+              `
+                  SELECT pid, query
+                  FROM pg_stat_activity
+                  WHERE pid <> ?
+                    AND ? = ANY(pg_blocking_pids(pid))
+                    AND query LIKE '%movies%'
+                  LIMIT 1
+                `,
+              [blockerPid, blockerPid],
+            );
+            if (rows.length > 0) {
+              waiterObservedOnMovies = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+          expect(waiterObservedOnMovies).toBe(true);
+        } finally {
+          resolveCommit();
+        }
+
+        await hideTx;
+        const concurrentHideRes = await holdResPromise;
+        expect(concurrentHideRes.status).toBe(404);
+        expect(concurrentHideRes.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+        expect(await db('seat_holds').where({ showtime_id: fixtures.showtimeId })).toHaveLength(0);
+
+        // Case B: Concurrent movie_id swap triggers lockSetChanged -> rollback -> Movie-first retry succeeds.
+        const secondMovieId = randomUUID();
+        await db('movies').insert({
+          id: secondMovieId,
+          title: 'Phim mới thay thế',
+          slug: `phim-moi-${secondMovieId.slice(0, 8)}`,
+          duration_minutes: 120,
+          status: 'now_showing',
+        });
+        await db('movies').where({ id: fixtures.movieId }).update({ status: 'now_showing' });
+
+        let resolveSwapLocked;
+        let resolveSwapCommit;
+        const swapLockedPromise = new Promise((r) => {
+          resolveSwapLocked = r;
+        });
+        const swapCommitPromise = new Promise((r) => {
+          resolveSwapCommit = r;
+        });
+        let swapBlockerPid = null;
+        let swapHoldPromise = null;
+
+        const swapTx = db.transaction(async (trx) => {
+          const [{ pid }] = (await trx.raw('SELECT pg_backend_pid() AS pid')).rows;
+          swapBlockerPid = pid;
+          await trx('movies').where({ id: fixtures.movieId }).forUpdate().first();
+          await trx('showtimes').where({ id: fixtures.showtimeId }).forUpdate().first();
+          resolveSwapLocked();
+          await swapCommitPromise;
+          await trx('showtimes')
+            .where({ id: fixtures.showtimeId })
+            .update({ movie_id: secondMovieId });
+        });
+
+        try {
+          await swapLockedPromise;
+          let blockedOnMovieBeforeShowtime = false;
+          swapHoldPromise = request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] })
+            .then((res) => res);
+
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline) {
+            const { rows } = await db.raw(
+              `
+                  SELECT pid, query
+                  FROM pg_stat_activity
+                  WHERE pid <> ?
+                    AND ? = ANY(pg_blocking_pids(pid))
+                    AND query LIKE '%movies%'
+                  LIMIT 1
+                `,
+              [swapBlockerPid, swapBlockerPid],
+            );
+            if (rows.length > 0) {
+              blockedOnMovieBeforeShowtime = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+          expect(blockedOnMovieBeforeShowtime).toBe(true);
+        } finally {
+          resolveSwapCommit();
+        }
+
+        await swapTx;
+        const swapRes = await swapHoldPromise;
+        expect(swapRes.status).toBe(201);
+      });
+    }, 15000);
   },
 );

@@ -9,6 +9,13 @@ import {
 } from './tokens.js';
 
 const MAX_LOCK_SET_RETRIES = 2;
+const PUBLIC_MOVIE_STATUSES = new Set(['now_showing', 'coming_soon']);
+
+function isShowtimePubliclyVisible(showtime) {
+  if (!showtime) return false;
+  if (showtime.status === 'draft') return false;
+  return PUBLIC_MOVIE_STATUSES.has(showtime.movieStatus);
+}
 
 class RetryLockSetChangedError extends Error {
   constructor() {
@@ -168,8 +175,17 @@ export function createSeatReservationsService({
     }
 
     const seatMap = await store.getSeatMapData(showtimeId);
-    if (!seatMap || seatMap.showtime.status === 'draft') {
+    if (!isShowtimePubliclyVisible(seatMap?.showtime)) {
       throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
+    }
+
+    const serverNowMs = new Date(seatMap.serverNow).getTime();
+    const startAtMs = new Date(seatMap.showtime.startAt).getTime();
+    if (seatMap.showtime.status !== 'on_sale' || startAtMs <= serverNowMs) {
+      throw new DomainError(409, 'SHOWTIME_NOT_ON_SALE', 'Showtime is not available for booking', {
+        showtimeId,
+        status: seatMap.showtime.status,
+      });
     }
 
     const quotes = await pricingProvider.quoteShowtimeSeats(seatMap.showtime, seatMap.seats);
@@ -273,7 +289,10 @@ export function createSeatReservationsService({
       }
 
       const showtime = await tx.lockShowtimeScopeForHold(showtimeId);
-      if (!showtime) {
+      if (showtime?.lockSetChanged) {
+        throw new RetryLockSetChangedError();
+      }
+      if (!isShowtimePubliclyVisible(showtime)) {
         throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
       }
 
@@ -316,7 +335,10 @@ export function createSeatReservationsService({
 
       const now = await tx.getClock();
       if (showtime.status !== 'on_sale' || new Date(showtime.startAt).getTime() <= now.getTime()) {
-        throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
+        throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking', {
+          showtimeId,
+          status: showtime.status,
+        });
       }
 
       if (actorType === 'GUEST') {

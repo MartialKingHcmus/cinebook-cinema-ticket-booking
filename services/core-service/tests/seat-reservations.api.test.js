@@ -42,6 +42,7 @@ function createInMemoryStore(initialNow = '2026-12-14T10:00:00.000Z') {
           roomId: ROOM_ID,
           roomName: 'Phong 02',
           movieTitle: 'Dune: Part Two',
+          movieStatus: 'now_showing',
           format: '2D',
           startAt: '2026-12-14T13:00:00.000Z',
           endAt: '2026-12-14T15:25:00.000Z',
@@ -844,5 +845,68 @@ describe('seat-reservations API & concurrency scenarios', () => {
     const unmountedRes = await request(coreApp).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`);
     expect(unmountedRes.status).toBe(404);
     expect(unmountedRes.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('enforces public visibility (404), sellability (409), and lock-set-changed retry semantics', async () => {
+    const store = createInMemoryStore('2026-12-14T10:00:00.000Z');
+    const { app } = createTestApp(store);
+
+    // Draft showtime hides existence on both GET and POST -> 404 SHOWTIME_NOT_FOUND.
+    store.state.showtimes.get(SHOWTIME_ID).status = 'draft';
+    expect((await request(app).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`)).status).toBe(404);
+    const postDraft = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(postDraft.status).toBe(404);
+    expect(postDraft.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+    // Hidden movie hides existence on both GET and POST -> 404 SHOWTIME_NOT_FOUND.
+    store.state.showtimes.get(SHOWTIME_ID).status = 'on_sale';
+    store.state.showtimes.get(SHOWTIME_ID).movieStatus = 'hidden';
+    expect((await request(app).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`)).status).toBe(404);
+    const postHidden = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(postHidden.status).toBe(404);
+
+    // Public movie + started/past startAt -> GET 409 SHOWTIME_NOT_ON_SALE, POST 409 SHOWTIME_NOT_SELLABLE.
+    store.state.showtimes.get(SHOWTIME_ID).movieStatus = 'now_showing';
+    store.state.showtimes.get(SHOWTIME_ID).status = 'started';
+    const getStarted = await request(app).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`);
+    expect(getStarted.status).toBe(409);
+    expect(getStarted.body.error.code).toBe('SHOWTIME_NOT_ON_SALE');
+    const postStarted = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(postStarted.status).toBe(409);
+    expect(postStarted.body.error.code).toBe('SHOWTIME_NOT_SELLABLE');
+
+    // Lock set changed during lock acquisition triggers rollback + bounded retry cleanly.
+    store.state.showtimes.get(SHOWTIME_ID).status = 'on_sale';
+    let firstAttempt = true;
+    const origWithTx = store.withTransaction;
+    store.withTransaction = (cb) =>
+      origWithTx(async (tx) => {
+        const wrappedTx = {
+          ...tx,
+          async lockShowtimeScopeForHold(id) {
+            if (firstAttempt) {
+              firstAttempt = false;
+              return { lockSetChanged: true };
+            }
+            return tx.lockShowtimeScopeForHold(id);
+          },
+        };
+        return cb(wrappedTx);
+      });
+
+    const retried = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(retried.status).toBe(201);
   });
 });

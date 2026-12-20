@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DomainError } from './errors.js';
 import { computeCustomerAdvisoryLockKey, computeGuestAdvisoryLockKey } from './tokens.js';
 
 const HOLD_TTL_MS = 7 * 60 * 1000;
@@ -13,6 +14,13 @@ export function createPostgresSeatReservationStore(db) {
   async function initializeShowtimeSeatsForPublish(trx, { showtimeId, roomId, showtime } = {}) {
     const resolvedShowtimeId = showtimeId ?? showtime?.id;
     const resolvedRoomId = roomId ?? showtime?.room_id ?? showtime?.roomId;
+    if (!resolvedShowtimeId || !resolvedRoomId) {
+      throw new DomainError(
+        422,
+        'INVALID_REQUEST',
+        'showtimeId and roomId are required to initialize showtime seats',
+      );
+    }
 
     const seats = await trx('seats')
       .select('id', 'status')
@@ -20,20 +28,28 @@ export function createPostgresSeatReservationStore(db) {
       .orderBy('id', 'asc')
       .forShare();
 
-    if (seats.length === 0) {
-      return { totalSeats: 0, sellableSeatCount: 0 };
+    if (seats.length > 0) {
+      const rows = seats.map((seat) => ({
+        showtime_id: resolvedShowtimeId,
+        seat_id: seat.id,
+        status: seat.status === 'ACTIVE' ? 'AVAILABLE' : 'BLOCKED',
+      }));
+
+      await trx('showtime_seats').insert(rows).onConflict(['showtime_id', 'seat_id']).ignore();
     }
 
-    const rows = seats.map((seat) => ({
-      showtime_id: resolvedShowtimeId,
-      seat_id: seat.id,
-      status: seat.status === 'ACTIVE' ? 'AVAILABLE' : 'BLOCKED',
-    }));
+    const counts = await trx('showtime_seats')
+      .where({ showtime_id: resolvedShowtimeId })
+      .select(
+        trx.raw('COUNT(*)::int AS total_seats'),
+        trx.raw("COUNT(*) FILTER (WHERE status = 'AVAILABLE')::int AS sellable_seat_count"),
+      )
+      .first();
 
-    await trx('showtime_seats').insert(rows).onConflict(['showtime_id', 'seat_id']).ignore();
-
-    const sellableSeatCount = seats.filter((seat) => seat.status === 'ACTIVE').length;
-    return { totalSeats: seats.length, sellableSeatCount };
+    return {
+      totalSeats: Number(counts?.total_seats ?? 0),
+      sellableSeatCount: Number(counts?.sellable_seat_count ?? 0),
+    };
   }
 
   async function readShowtimeSummary(runner, showtimeId) {
@@ -50,8 +66,10 @@ export function createPostgresSeatReservationStore(db) {
         'st.end_at as endAt',
         'st.status',
         'm.title as movieTitle',
+        'm.status as movieStatus',
         'r.name as roomName',
         'c.name as cinemaName',
+        runner.raw('clock_timestamp() AS "serverNow"'),
       )
       .where('st.id', showtimeId)
       .first();
@@ -61,14 +79,14 @@ export function createPostgresSeatReservationStore(db) {
       ...row,
       startAt: toIso(row.startAt),
       endAt: toIso(row.endAt),
+      serverNow: toIso(row.serverNow),
     };
   }
 
   async function getSeatMapData(showtimeId) {
-    const clockRow = await db.raw('SELECT clock_timestamp() AS server_now');
-    const serverNow = new Date(clockRow.rows[0].server_now);
     const showtime = await readShowtimeSummary(db, showtimeId);
     if (!showtime) return null;
+    const serverNow = new Date(showtime.serverNow);
 
     const rows = await db('showtime_seats as ss')
       .join('seats as s', 's.id', 'ss.seat_id')
@@ -194,23 +212,25 @@ export function createPostgresSeatReservationStore(db) {
       },
 
       async lockShowtimeScopeForHold(showtimeId) {
-        const showtime = await trx('showtimes')
-          .select(
-            'id',
-            'room_id as roomId',
-            'cinema_id as cinemaId',
-            'format',
-            'start_at as startAt',
-            'status',
-          )
+        const peeked = await trx('showtimes')
+          .select('id', 'movie_id as movieId', 'room_id as roomId')
           .where({ id: showtimeId })
           .first();
-        if (!showtime) return null;
+        if (!peeked) return null;
 
-        await trx('rooms').select('id').where({ id: showtime.roomId }).forShare();
+        // Global cross-module locking order: movies -> ... -> rooms -> showtimes
+        const lockedMovie = await trx('movies')
+          .select('id', 'status')
+          .where({ id: peeked.movieId })
+          .forShare()
+          .first();
+
+        await trx('rooms').select('id').where({ id: peeked.roomId }).forShare().first();
+
         const lockedShowtime = await trx('showtimes')
           .select(
             'id',
+            'movie_id as movieId',
             'room_id as roomId',
             'cinema_id as cinemaId',
             'format',
@@ -220,9 +240,17 @@ export function createPostgresSeatReservationStore(db) {
           .where({ id: showtimeId })
           .forShare()
           .first();
-        return lockedShowtime
-          ? { ...lockedShowtime, startAt: toIso(lockedShowtime.startAt) }
-          : null;
+        if (!lockedShowtime) return null;
+
+        if (lockedShowtime.movieId !== peeked.movieId || lockedShowtime.roomId !== peeked.roomId) {
+          return { lockSetChanged: true };
+        }
+
+        return {
+          ...lockedShowtime,
+          movieStatus: lockedMovie?.status ?? null,
+          startAt: toIso(lockedShowtime.startAt),
+        };
       },
 
       async lockShowtimeSeats(showtimeId, seatIdsToLock) {
