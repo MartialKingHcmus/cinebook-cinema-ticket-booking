@@ -1,5 +1,5 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
-import { errorResponseSchema } from '@cinebook/contracts';
+import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -64,6 +64,7 @@ describe('Catalog OpenAPI error boundaries', () => {
   );
 
   it('keeps generic details optional and validation details required and typed', () => {
+    expect(catalogValidationErrorResponseSchema).toBe(validationErrorResponseSchema);
     expect(doc.components.schemas.ErrorResponse.properties.error.required).not.toContain('details');
     const validation = doc.components.schemas.CatalogValidationErrorResponse.properties.error;
     expect(validation.required).toContain('details');

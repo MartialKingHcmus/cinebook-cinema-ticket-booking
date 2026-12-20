@@ -1,4 +1,4 @@
-import { errorResponseSchema } from '@cinebook/contracts';
+import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
 import { z } from 'zod';
 import {
   ALL_SHOWTIME_STATUSES,
@@ -15,18 +15,12 @@ import {
   isValidCalendarDate,
   isValidRfc3339WithTimezone,
   showtimeErrorResponseSchema,
-  showtimeErrorDetailSchema,
   showtimePageMetaSchema,
   showtimeSimpleMetaSchema,
   strictPositiveIntQuery,
 } from './showtimes.http.js';
 
-const showtimeValidationErrorSchema = errorResponseSchema.extend({
-  error: errorResponseSchema.shape.error.extend({
-    code: z.enum(['INVALID_REQUEST', 'VALIDATION_ERROR']),
-    details: z.array(showtimeErrorDetailSchema.strict()),
-  }),
-});
+const showtimeValidationErrorSchema = validationErrorResponseSchema;
 
 const uuidSchema = z.string().regex(UUID_REGEX, 'Phải là UUID hợp lệ.');
 

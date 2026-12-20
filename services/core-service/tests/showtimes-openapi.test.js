@@ -37,7 +37,11 @@ it('declares generic and validation failures for all nine Showtime operations', 
     }
   expect(count).toBe(9);
   expect(doc.components.schemas.ErrorResponse.properties.error.required).not.toContain('details');
-  expect(
-    doc.components.schemas.ShowtimeValidationErrorResponse.properties.error.required,
-  ).toContain('details');
+  const validationError = doc.components.schemas.ShowtimeValidationErrorResponse.properties.error;
+  expect(validationError.required).toContain('details');
+  expect(validationError.properties.code.enum).toEqual(['INVALID_REQUEST', 'VALIDATION_ERROR']);
+  expect(validationError.properties.details.items).toMatchObject({
+    required: ['path', 'issue'],
+    additionalProperties: false,
+  });
 });
