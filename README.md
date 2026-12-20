@@ -49,7 +49,14 @@ Windows PowerShell: `Copy-Item .env.example .env`. File `.env.example` chỉ ch�
 
 Kiểm tra: `http://localhost:5173`, tài liệu `http://localhost:5173/docs/index.html`, Swagger UI từng service tại `http://localhost:3001/docs`, `:3002/docs`, `:3003/docs`; OpenAPI JSON ở `/openapi.json`. `GET /health` báo process còn sống; `GET /ready` chỉ trả 200 khi DB truy cập được. Xem log: `docker compose logs -f core-service payment-service notification-service`. Dừng: `docker compose down` (giữ volume). Chỉ dùng `docker compose down -v` khi chủ động reset toàn bộ DB local.
 
-Compose hiện tại tự chạy migration khi service khởi động và dành cho local cách ly. [Chính sách quyền database và AI](docs/database/database-governance-and-security.md) ghi thay đổi Foundation cần triển khai trước khi cấp quyền shared. Hiện chỉ có thư mục migration/seed, chưa có bảng/seed nghiệp vụ. Sau khi owner thêm seed, chạy `docker compose exec core-service npm run seed:run -w @cinebook/core-service` và lệnh tương tự cho hai service còn lại. [Quy tắc database](docs/database/README.md) ghi chi tiết về migration, transaction và reset.
+Compose hiện tại tự chạy migration khi service khởi động và dành cho local cách ly. Core demo seed chỉ chạy khi NODE_ENV là development hoặc test; Compose local đặt NODE_ENV=development. Trong development/test, CORE_SEED_DEMO_PASSWORD là bắt buộc và phải có ít nhất 12 ký tự, tối đa 72 byte UTF-8. Nạp password từ local secret store hoặc môi trường shell; không hardcode vào Compose hay commit. Production không tạo demo account, kể cả khi biến này được cấp nhầm. PowerShell kiểm tra và truyền password rõ ràng vào lệnh seed như sau:
+
+```powershell
+if ([string]::IsNullOrWhiteSpace($env:CORE_SEED_DEMO_PASSWORD)) { throw 'Load CORE_SEED_DEMO_PASSWORD from your local secret store first.' }
+docker compose exec -e "CORE_SEED_DEMO_PASSWORD=$env:CORE_SEED_DEMO_PASSWORD" core-service npm run seed:run -w @cinebook/core-service
+```
+
+[Chính sách quyền database và AI](docs/database/database-governance-and-security.md) ghi thay đổi Foundation cần triển khai trước khi cấp quyền shared. [Hướng dẫn Auth DB](docs/database/README.md#tv1-auth-db-foundation) ghi migration, seed và kiểm thử PostgreSQL.
 
 ## Chạy ứng dụng ngoài Compose
 
@@ -76,6 +83,8 @@ npm run openapi:check
 npm run docs:build
 npm run docs:check
 ```
+
+PostgreSQL integration suites dùng URL test riêng: CORE_TEST_DATABASE_URL cho Core/TV2/TV3; Payment và Notification có database test riêng. Chúng chỉ chấp nhận loopback, PostgreSQL 17, database đúng tên và schema public sạch; không fallback sang runtime URL. Hướng dẫn chạy PostgreSQL local không cần Docker, skip/fail-fast và owner handoff nằm trong docs/database/test-infrastructure.md.
 
 OpenAPI 3.1 sinh từ Zod trong từng service; schema nghiệp vụ phải do provider viết và consumer review. CI gồm unit/API test, coverage report, build, OpenAPI lint, npm audit và Compose smoke. Job `CI / checks` trên GitHub kiểm 8 service bằng dữ liệu giả, gồm sentinel build context, SQL kiểm kết nối 3 DB, health/readiness, Web và Mailpit. Gate Core coverage tối thiểu 60% theo quyết định tạm thời trong docs/09; cần hỏi giảng viên cách diễn giải path `services/api` của đề. Kết quả E2E 5 luồng, component test theo đề và cloud deployment là công việc các giai đoạn sau; không được báo là đã hoàn thành từ skeleton này.
 
