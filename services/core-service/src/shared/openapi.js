@@ -1,10 +1,12 @@
+import { registerPublicShowtimeOpenApi } from '../modules/showtimes/showtimes.schema.js';
 import {
   healthResponseSchema,
   readyResponseSchema,
   errorResponseSchema,
 } from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
-import { registerPublicShowtimeOpenApi } from '../modules/showtimes/showtimes.schema.js';
+import { registerPublicGenreOpenApi } from '../modules/genres/genres.schema.js';
+import { registerPublicMovieOpenApi } from '../modules/movies/movies.schema.js';
 
 export function createOpenApi() {
   const registry = new OpenAPIRegistry();
@@ -41,6 +43,8 @@ export function createOpenApi() {
     },
   });
   registerPublicShowtimeOpenApi(registry);
+  registerPublicGenreOpenApi(registry);
+  registerPublicMovieOpenApi(registry);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
     openapi: '3.1.0',
     info: {

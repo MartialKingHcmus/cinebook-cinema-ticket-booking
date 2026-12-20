@@ -8,9 +8,11 @@ import { rateLimit } from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
+import { createPublicShowtimesRouter } from './modules/showtimes/showtimes.routes.js';
+import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
+import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
-import { createPublicShowtimesRouter } from './modules/showtimes/showtimes.routes.js';
 
 export function createApp({ database, settings = loadConfig() } = {}) {
   const app = express();
@@ -60,8 +62,10 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
-  // TV3 public showtime routes (OP-05..08). Manager routes stay unmounted until TV1 Auth/RBAC lands.
   app.use('/api/v1', createPublicShowtimesRouter({ database }));
+  // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
+  app.use('/api/v1/movies', createPublicMoviesRouter({ database }));
+  app.use('/api/v1/genres', createPublicGenresRouter({ database }));
   app.use((req, res) =>
     res
       .status(404)
@@ -69,30 +73,38 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   );
   app.use((error, req, res, _next) => {
     if (error?.isAppError) {
-      req.log.warn({ err: error, code: error.code }, 'application error');
-      const status = error.statusCode ?? error.status ?? 500;
       res.setHeader('Cache-Control', 'no-store');
-      return res.status(status).json({
+      return res.status(error.statusCode ?? error.status).json({
         error: {
           code: error.code,
           message: error.message,
-          ...(error.details ? { details: error.details } : {}),
-          requestId: req.id,
-        },
-      });
-    }
-    if (error?.type === 'entity.too.large') {
-      req.log.warn({ err: error }, 'payload too large');
-      res.setHeader('Cache-Control', 'no-store');
-      return res.status(413).json({
-        error: {
-          code: 'PAYLOAD_TOO_LARGE',
-          message: 'Request payload is too large',
+          details: error.details ?? [],
           requestId: req.id,
         },
       });
     }
     req.log.error({ err: error }, 'request failed');
+    res.setHeader('Cache-Control', 'no-store');
+    if (error?.type === 'entity.parse.failed') {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_REQUEST',
+          message: 'Invalid request',
+          details: [],
+          requestId: req.id,
+        },
+      });
+    }
+    if (error?.type === 'entity.too.large') {
+      return res.status(413).json({
+        error: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'Payload too large',
+          details: [],
+          requestId: req.id,
+        },
+      });
+    }
     const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
     return res.status(status).json({
       error: {
