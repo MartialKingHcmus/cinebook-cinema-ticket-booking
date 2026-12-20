@@ -33,13 +33,16 @@ it.each([
   await expect(sendTemplateEmail(input)).rejects.toThrow('Invalid action URL');
   expect(input.transport.sendMail).not.toHaveBeenCalled();
 });
-it('attaches a PNG per ticket without printing QR tokens', async () => {
+it('labels multiple ticket PNGs with their ticket and seat codes without printing QR tokens', async () => {
   const input = await setup('ticket');
   const { tickets } = input.message.payload;
   tickets.push({ ticketCode: 'TK2', seatCode: 'F06', qrToken: 'CBK.c2Vjb25k' });
   await sendTemplateEmail(input);
   const [mail] = input.transport.sendMail.mock.calls[0];
-  expect(mail.attachments).toHaveLength(2);
+  expect(mail.attachments.map(({ filename }) => filename)).toEqual([
+    'ticket-1-TK7M9P2Q8X-seat-F05.png',
+    'ticket-2-TK2-seat-F06.png',
+  ]);
   for (const [index, file] of mail.attachments.entries()) {
     expect(file.content.subarray(1, 4).toString()).toBe('PNG');
     expect(mail.subject + mail.text + file.filename).not.toContain(tickets[index].qrToken);

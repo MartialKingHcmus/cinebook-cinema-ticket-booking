@@ -2,6 +2,15 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { renderPlainTextEmail } from './template-renderer.js';
 
+function safeFileLabel(code) {
+  return (
+    code
+      .trim()
+      .replace(/[^A-Za-z0-9_-]+/g, '_')
+      .slice(0, 32) || 'NA'
+  );
+}
+
 function checkActionUrl(value, webOrigin) {
   const url = new URL(value);
   if (
@@ -35,7 +44,7 @@ export async function sendTemplateEmail({
         .regex(/^CBK\.[A-Za-z0-9_-]+$/)
         .parse(ticket.qrToken);
       attachments.push({
-        filename: 'ticket-' + (index + 1) + '.png',
+        filename: `ticket-${index + 1}-${safeFileLabel(ticket.ticketCode)}-seat-${safeFileLabel(ticket.seatCode)}.png`,
         contentType: 'image/png',
         content: await QRCode.toBuffer(token),
       });
