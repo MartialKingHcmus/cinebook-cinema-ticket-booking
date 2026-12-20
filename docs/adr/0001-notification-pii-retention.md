@@ -32,22 +32,32 @@ Trước khi dùng dữ liệu thật, cần chốt bốn quyết định kỹ t
 | Dữ liệu / Bảng                                                                                                 | Thời hạn lưu                              | Hành động dọn                                               | Mốc tính                                               |
 | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------ |
 | `payload_ciphertext`, `payload_key_version`                                                                    | 0 ngày (ngay khi terminal)                | `SET NULL` trong cùng transaction chuyển `SENT`/`FAILED`    | Chuyển `SENT`/`FAILED` (đã enforce bằng `CHECK` ở N02) |
-| `recipient_email`, `recipient_name`                                                                            | 7 ngày kể từ terminal                     | Ẩn danh tại chỗ (`redacted+<id>@invalid.local`, `Redacted`) | `terminal_at` >= 7 ngày                                |
-| `notification_attempts` (metadata sạch, không PII/token)                                                       | Tối đa 30 ngày kể từ terminal             | `DELETE` toàn bộ attempt thuộc message đủ hạn               | `notification_messages.terminal_at` >= 30 ngày         |
-| `notification_messages` (`id`, `status`, `idempotency_key`, `payload_fingerprint`, `attempt_count`, `sent_at`) | 30 ngày (khớp idempotency window đề xuất) | `DELETE` sau khi đã xóa `notification_attempts` tương ứng   | `terminal_at` >= 30 ngày                               |
+| `recipient_email`, `recipient_name`                                                                            | 7 ngày kể từ terminal                     | Ẩn danh tại chỗ (`redacted+<id>@invalid.local`, `Redacted`) | `terminal_at <= now() - interval '7 days'`             |
+| `notification_attempts` (metadata sạch, không PII/token)                                                       | Tối đa 30 ngày kể từ terminal             | `DELETE` toàn bộ attempt thuộc message đủ hạn               | `terminal_at <= now() - interval '30 days'`            |
+| `notification_messages` (`id`, `status`, `idempotency_key`, `payload_fingerprint`, `attempt_count`, `sent_at`) | 30 ngày (khớp idempotency window đề xuất) | `DELETE` sau khi đã xóa `notification_attempts` tương ứng   | `terminal_at <= now() - interval '30 days'`            |
 | `notification_templates`                                                                                       | Không xóa                                 | Giữ lịch sử phiên bản (`ON DELETE RESTRICT`)                | —                                                      |
 
-Trong khoảng ngày 7 đến ngày 30 sau terminal, `recipient_email`/`recipient_name` đã được ẩn danh nhưng `idempotency_key` và `payload_fingerprint` vẫn còn, nên Core gửi lại trong cửa sổ 30 ngày vẫn nhận đúng `202 QUEUED` (cùng `notificationId`) hoặc `409 IDEMPOTENCY_CONFLICT`, và `GET /internal/notifications/:id` vẫn đối soát được trạng thái.
+Từ khi ẩn danh ở mốc 7 ngày đến trước khi xóa ở mốc 30 ngày, `recipient_email`/`recipient_name` đã được ẩn danh nhưng `idempotency_key` và `payload_fingerprint` vẫn còn, nên Core gửi lại trong cửa sổ 30 ngày vẫn nhận đúng `202 QUEUED` (cùng `notificationId`) hoặc `409 IDEMPOTENCY_CONFLICT`, và `GET /internal/notifications/:id` vẫn đối soát được trạng thái.
 
 ### Căn cứ cho mốc 7 và 30 ngày
 
-Hai mốc là **đề xuất cho MVP**, chưa phải thời hạn đã duyệt. Bảy ngày là khoảng hỗ trợ ngắn sau khi worker kết thúc để đối chiếu một báo cáo nhận thư. Cần xác nhận với TV1/TV4 có cần giữ email/tên trong khoảng này hay có thể ẩn danh sớm hơn. Sau đó, tình trạng gửi và lỗi chuẩn hóa đủ để đối soát thông thường. Ba mươi ngày giữ attempt và dữ liệu idempotency là khoảng dự phòng để đối soát sau sự cố và kiểm tra bàn giao booking. Retry tự động theo §4.4 phải kết thúc sớm hơn nhiều. Với email Auth, luôn dừng ở mốc hết hạn của liên kết khi mốc này tới trước.
+Đề xuất giữ tên và địa chỉ nhận thư tối đa bảy ngày sau khi việc gửi kết thúc để hỗ trợ tra soát khi khách báo chưa nhận được thư. Sau thời gian đó, nhóm hỗ trợ dùng trạng thái gửi và mã lỗi đã làm sạch. Mốc ba mươi ngày dành cho việc đối chiếu sự cố SMTP và nhận diện yêu cầu lặp sau khi đã ẩn danh. TV4 đã xác nhận các mốc này phù hợp với Booking. TV1 còn xem xét nhu cầu giữ PII trong bảy ngày và các quyền cần cấp.
 
-- Trong thời hạn lưu, cùng key và payload được ACK với cùng ID kể cả sau khi ẩn danh. Đổi payload với key cũ gây conflict.
-- Sau purge, GET trả `404 NOTIFICATION_NOT_FOUND`. Đề xuất Core ghi nhận lịch sử đã hết hạn khi có xác nhận từ mốc lưu/bàn giao của nó. Một mã 404 đơn lẻ chưa đủ để kết luận thư chưa từng được tiếp nhận. Core không tự enqueue lại từ 404.
-- Resend vé cần một yêu cầu mới, có quyền phù hợp, kiểm tra booking/vé hiện tại và dùng key theo lần resend trong §4.4. Email Auth cần liên kết còn hiệu lực do Auth phát hành.
-- Nếu Core gửi lại key cũ sau khi xóa hàng, khi không còn dấu vết, Notification có thể xem đây là enqueue mới. Auth đã hết hạn bị chặn bởi guard thời hạn. Booking có nguy cơ gửi trùng nếu Core chạy lại tác vụ cũ. TV4 cần xác nhận giới hạn tuổi của tác vụ, khi nào một yêu cầu được xem là resend và cách ngăn retry sau purge.
-- Phương án bổ sung nếu giới hạn phía Core chưa đủ là tombstone tối giản trong Notification DB, gồm phạm vi/key kỹ thuật hoặc dấu vân tay có khóa của key và mốc hết hạn. Không lưu PII, nội dung thư hay token. Tombstone có thời hạn rõ ràng và được ghi cùng transaction purge. Trước khi chọn phải thống nhất thời gian lưu, phản hồi khi gặp tombstone, ranh giới quyền và tác động schema với TV1/TV4. Đề xuất chưa chốt tombstone hay nới cửa sổ lưu.
+### Bàn giao, gửi lại và đối soát phía Booking
+
+Theo [xác nhận của TV4 trên PR #20](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/pull/20#pullrequestreview-6427893505) và [contract §4.4–4.5](../api-contracts/tv4-tv5-booking-payment-notification.md), Core xử lý từng tình huống như sau.
+
+- **Bàn giao lần đầu.** Core chỉ phát `BOOKING_TICKETS_QR` khi đơn `CONFIRMED`, với key `notify:booking-confirmed:<bookingId>`. Trước khi nhận `202 QUEUED`, Core có thể thử lại tối đa năm lần cho timeout, mất kết nối, `5xx` hoặc `429`, giữ cùng key và payload, tôn trọng `Retry-After`. Khi nhận ACK, Core ghi nhận bàn giao và dừng retry HTTP. TV5 chịu trách nhiệm thử lại SMTP đến khi gửi thành công hoặc thất bại cuối cùng.
+- **Khách yêu cầu gửi lại.** Khi gọi `POST /api/v1/bookings/:bookingCode/resend-email` theo [Booking §2.8](../api-contracts/tv4-booking-api.md), Core kiểm quyền, hạn mức và trạng thái `CONFIRMED`, đọc lại tên, email và vé từ `core_db`. Mỗi lần gửi lại chủ động dùng key mới `notify:booking-resend:<bookingId>:<resendAttempt>`. Nếu mất phản hồi của lượt này, Core thử lại với chính key và payload của lượt đó.
+- **Tra cứu sau khi dọn.** Sau khi Notification xóa bản ghi, `GET /internal/notifications/:id` trả `404 NOTIFICATION_NOT_FOUND`. TV4 chấp nhận hành vi này cho MVP vì Core lưu `bookings.notification_status` và `booking_events` độc lập. Core giữ trạng thái đơn và vé. Mã 404 riêng lẻ không chứng minh thư chưa được tiếp nhận và không kích hoạt tự động gửi lại.
+
+### Rủi ro replay sau khi xóa key
+
+Khi còn bản ghi, Notification xác thực và kiểm schema trước khi so key cùng fingerprint. Nếu khớp, trả ACK ban đầu kể cả khi email Auth đã hết hạn. Với yêu cầu mới, kiểm `expiresAt` khi tiếp nhận và kiểm lại ngay trước khi gửi.
+
+Sau khi xóa cả key và fingerprint, một request cũ có thể được nhận như yêu cầu mới. Với email Auth, `expiresAt` ngăn gửi liên kết đã hết hạn. Với vé, Core kiểm `CONFIRMED` trước khi phát và dừng retry sau ACK. Nếu một tác vụ cũ bị chạy lại ngoài lịch retry trong lúc đơn vẫn `CONFIRMED`, riêng điều kiện trạng thái chưa đủ để ngăn gửi trùng.
+
+Nếu cần bảo vệ lâu hơn 30 ngày, một phương án là lưu dấu nhận diện key đã xóa (tombstone) trong cùng transaction dọn message. Chỉ lưu dấu vân tay có khóa của key theo phạm vi và mốc hết hạn, loại bỏ nội dung thư, người nhận và token. TV1 và TV4 cần duyệt thời hạn bổ sung, phản hồi khi gặp tombstone, quyền DB và tác động schema trước khi chọn phương án này.
 
 ### Dấu vân tay và replay sau ẩn danh
 
@@ -81,10 +91,11 @@ Hai mốc là **đề xuất cho MVP**, chưa phải thời hạn đã duyệt. 
 
 ## Decision
 
-Pending. Theo review PR #20, TV1 ưu tiên phương án schema A và role retention riêng. TV1/TV4 vẫn cần chốt mốc 7/30 ngày, retry/resend/404 sau purge, tombstone, dữ liệu cũ và quyền DB trước khi triển khai N04 hoặc job.
+**Pending.** [TV4 đã duyệt từ phía Booking](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/pull/20#pullrequestreview-6427893505) các mốc 0/7/30 ngày, cách gửi lại và kết quả 404 sau khi dọn. [TV1 ưu tiên phương án A và role riêng](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/pull/20#pullrequestreview-6427820337). Cần TV1 chốt chính sách lưu, cách xử lý dữ liệu cũ, nhu cầu giữ tombstone, quản lý khóa và quyền DB trước khi triển khai N04 hoặc job.
 
 ## Consequences
 
+- **Giới hạn tra soát với vé đặt sớm.** Mốc 30 ngày tính từ khi thư chuyển sang `SENT` hoặc `FAILED`, độc lập với ngày chiếu. Ví dụ, nếu thư gửi thành công 45 ngày trước suất chiếu, lịch sử SMTP có thể đã bị xóa 15 ngày trước buổi chiếu. Lúc đó Core vẫn có trạng thái bàn giao và sự kiện booking, nhưng hỗ trợ viên không thể tra từng lần gửi qua `notification_attempts`. Khách còn đủ điều kiện có thể yêu cầu gửi lại bằng dữ liệu hiện tại của Core.
 - **Database & Migration:** Nếu chốt Phương án A, TV5 tạo migration `N04` mới (không sửa N01–N03), cập nhật ERD Notification và bổ sung kiểm thử `up -> down -> up` trên PostgreSQL 17.
 - **API Contract:** Không thay đổi request/response của `POST /internal/notifications/email` và `GET /internal/notifications/:id` (§4.4–4.5).
 - **Bảo mật & Vận hành:** Job retention chạy theo lô nhỏ trong transaction ngắn (`FOR UPDATE SKIP LOCKED`), tuyệt đối không log `recipient_email`, `recipient_name`, token hay `qrToken`. Thay đổi quyền DB thực hiện qua quy trình `DB-GOV-01` / `DB-SEC-01` của TV1.
@@ -92,9 +103,10 @@ Pending. Theo review PR #20, TV1 ưu tiên phương án schema A và role retent
   1. **Terminal payload cleanup:** `QUEUED -> SENT` và `QUEUED -> FAILED` phải xóa `payload_ciphertext`, `payload_key_version` và gán `terminal_at`.
   2. **Ẩn danh mốc 7 ngày:** bản ghi `SENT` và `FAILED` (gồm cả `FAILED` 0 attempt do Auth hết hạn) có `terminal_at <= now() - interval '7 days'` được ẩn danh `recipient_email`/`recipient_name` và gán `pii_anonymized_at`; bản ghi `QUEUED` hoặc terminal dưới 7 ngày giữ nguyên.
   3. **Tính idempotent của job ẩn danh:** chạy job 2 lần liên tiếp không sửa lại `pii_anonymized_at` hay `terminal_at`.
-  4. **Replay & tra cứu sau ẩn danh (ngày 8–30):** dòng đã ẩn danh vẫn giữ `idempotency_key` và `payload_fingerprint`; gửi lại cùng payload nhận `202 QUEUED` cùng `notificationId`, khác payload nhận `409 IDEMPOTENCY_CONFLICT`; `GET /internal/notifications/:id` vẫn trả đúng 4 trường trạng thái.
+  4. **Replay & tra cứu sau ẩn danh (từ đủ 7 đến dưới 30 ngày):** dòng đã ẩn danh vẫn giữ `idempotency_key` và `payload_fingerprint`; gửi lại cùng payload nhận `202 QUEUED` cùng `notificationId`, khác payload nhận `409 IDEMPOTENCY_CONFLICT`; `GET /internal/notifications/:id` vẫn trả đúng 4 trường trạng thái.
   5. **Purge mốc 30 ngày đúng thứ tự FK `ON DELETE RESTRICT`:** xóa `notification_attempts` trước rồi xóa `notification_messages` đủ 30 ngày; bản ghi dưới 30 ngày và `notification_templates` giữ nguyên.
   6. **Boundary và cạnh tranh:** thử ngay trước, đúng và ngay sau hai ngưỡng với thời gian DB cố định. Thử worker đang xử lý QUEUED, worker đang chuyển terminal và hai retention job chạy cùng lúc. Dòng đang khóa hoặc chưa đủ tuổi không được dọn. Dòng FAILED legacy chưa rõ mốc phải xuất hiện trong danh sách đối soát, không tự ẩn danh/purge.
   7. **Replay sau purge:** GET trả 404 và Core không tự resend trong kịch bản đã thống nhất. Thử retry cũ cùng key, resend chủ động hợp lệ và phương án tombstone nếu được chọn. Trong thời hạn giữ, ẩn danh và xoay khóa không làm mất khả năng phân biệt replay/conflict.
   8. **Rollback:** giả lập lỗi sau khi xóa attempts và trước khi xóa messages. Cả hai bảng phải giữ nguyên sau rollback. Kiểm chứng job chạy lại chỉ tác động đúng dòng đủ hạn.
-  9. **Kiểm thử quyền âm tính (`DB-SEC-01`):** `cb_notification_app` bị từ chối khi `DELETE`; `cb_notification_retention` bị từ chối khi ghi `notification_templates` hoặc kết nối `core_db`/`payment_db`.
+  9. **Kiểm thử quyền âm tính (`DB-SEC-01`).** Xác minh `cb_notification_app` bị từ chối khi `DELETE`. Với phương án thủ tục, `cb_notification_retention` chỉ được gọi thủ tục đã cấp quyền. Kiểm tra role này bị từ chối khi xóa trực tiếp, đọc PII, ghi `notification_templates` hoặc kết nối `core_db`/`payment_db`.
+  10. **Vé đặt sớm.** Mô phỏng đơn đặt trước 45 ngày. Sau khi dọn ở mốc 30 ngày, kiểm tra ID cũ trả 404, booking và vé còn nguyên, Core không phát lại key xác nhận. Yêu cầu gửi lại hợp lệ dùng snapshot hiện tại và key mới. Từ chối gửi nếu đơn đã hủy.
