@@ -48,10 +48,10 @@ $env:GOV_EPHEMERAL_PG_PACKAGE_JSON = '<path-to-exact-pinned-17.12.0-beta.19-pack
 node --test infra/postgres/governance/provision.test.js
 ```
 
-**Kế hoạch CI Reproducible đề xuất (chưa tạo lockfile fixture và chưa sửa `.github/workflows/ci.yml`, chờ TV1 duyệt):**
+**Mandatory Linux Security CI (`gov1-security-gate` trong `.github/workflows/ci.yml`):**
 
 - **Isolated fixture manifest + lockfile (không sửa `package-lock.json` gốc):**
-  1. Tạo thư mục riêng cho fixture CI (ví dụ `infra/postgres/governance/ci-fixture/`) gồm `package.json` pin exact (`"embedded-postgres": "17.12.0-beta.19"`, `"@embedded-postgres/linux-x64": "17.12.0-beta.19"`, `"private": true`) và `package-lock.json` cách ly với integrity SHA-512 cố định (sinh một lần bằng `npm install --package-lock-only` trong thư mục fixture).
-  2. Job `gov1-security-gate` trên `ubuntu-24.04` (`timeout-minutes: 10`) copy thư mục fixture vào `/tmp/gov1-pg17` và chạy `npm ci --prefix /tmp/gov1-pg17 --ignore-scripts --no-audit --no-fund` (hoặc cache `node_modules` theo `hashFiles('infra/postgres/governance/ci-fixture/package-lock.json')`), tuyệt đối không dùng `npm install` thiếu lockfile hoặc range `^`/`~`.
-  3. Bước precheck xác minh trực tiếp `node -p "require('/tmp/gov1-pg17/node_modules/embedded-postgres/package.json').version === '17.12.0-beta.19'"`.
-  4. Thực thi `GOV_REQUIRE_PG_TESTS=1 GOV_EPHEMERAL_PG_PACKAGE_JSON=/tmp/gov1-pg17/package.json node --test infra/postgres/governance/provision.test.js` và dọn `/tmp/gov1-pg17` trong `if: always()`. Fail ngay khi thiếu fixture, sai SHA/version 17.12.0-beta.19, timeout hoặc lỗi bảo mật.
+  1. [ci-fixture/package.json](./ci-fixture/package.json) và [ci-fixture/package-lock.json](./ci-fixture/package-lock.json) pin chính xác `"embedded-postgres": "17.12.0-beta.19"` và `"@embedded-postgres/linux-x64": "17.12.0-beta.19"` với SHA-512 `integrity` cố định.
+  2. Job `gov1-security-gate` (`ubuntu-24.04`, `timeout-minutes: 10`, không gắn service DB hay credential ngoài) copy fixture vào `${{ runner.temp }}/gov1-pg17`, cài bằng `npm ci --prefix "$FIXTURE_DIR" --no-audit --no-fund` (chạy postinstall `hydrate-symlinks.js` cho shared library Linux).
+  3. Xác thực manifest, lockfile và `node_modules/{embedded-postgres,@embedded-postgres/linux-x64}/package.json` cùng bằng `17.12.0-beta.19`.
+  4. Chạy `GOV_REQUIRE_PG_TESTS=1` với `--test-reporter=tap` và assert `tests >= 19`, `pass === tests`, `fail === 0`, `cancelled === 0`, `skipped === 0`, dọn `"$FIXTURE_DIR"` ở `if: always()`.
