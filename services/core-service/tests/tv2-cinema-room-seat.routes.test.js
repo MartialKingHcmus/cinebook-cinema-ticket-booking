@@ -357,5 +357,13 @@ describe('TV2 Cinema, Room & Seat routes (Supertest)', () => {
     expect(adminDoc.paths).toHaveProperty('/api/v1/admin/cinema-clusters');
     expect(adminDoc.paths).toHaveProperty('/api/v1/admin/cinemas/{cinemaId}/rooms');
     expect(adminDoc.paths).toHaveProperty('/api/v1/admin/rooms/{roomId}/seats');
+
+    const malformedJsonRes = await request(app)
+      .post('/api/v1/unknown')
+      .set('Content-Type', 'application/json')
+      .send('{"broken":');
+    expect(malformedJsonRes.status).toBe(400);
+    expect(malformedJsonRes.body.error.code).toBe('INVALID_REQUEST');
+    expect(malformedJsonRes.headers['cache-control']).toBe('no-store');
   });
 });

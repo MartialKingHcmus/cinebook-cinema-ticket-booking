@@ -170,5 +170,12 @@ export function createSeatsRepository(database) {
     transaction(callback) {
       return database.transaction(callback);
     },
+
+    readSnapshot(callback) {
+      return database.transaction(async (trx) => {
+        await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        return callback(trx);
+      });
+    },
   };
 }

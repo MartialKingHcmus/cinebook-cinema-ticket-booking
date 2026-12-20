@@ -1,11 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
-import * as mC04 from '../src/db/migrations/202612140004_tv2_create_clusters_seat_types_combos.js';
-import * as mC06 from '../src/db/migrations/202612140006_tv2_create_cinemas_and_combo_items.js';
-import * as mC07 from '../src/db/migrations/202612140007_tv2_create_rooms_and_pricing_rules.js';
-import * as mC08 from '../src/db/migrations/202612140008_tv2_create_seats.js';
 import {
   CINEMA_IDS,
   CLUSTER_IDS,
@@ -26,7 +23,28 @@ import {
   createPublicSeatsRouter,
 } from '../src/modules/seats/seats.routes.js';
 
+const migrations = new Map(
+  Object.entries(import.meta.glob('../src/db/migrations/2026121400[01][0-9]_*.js', { eager: true }))
+    .map(([path, mod]) => [path.split('/').at(-1), mod])
+    .filter(([name]) => Number(name.slice(10, 12)) <= 11)
+    .sort(([a], [b]) => a.localeCompare(b)),
+);
+const allMigrations = [...migrations.keys()];
+
+function migrationOptions(schemaName, names = allMigrations) {
+  return {
+    schemaName,
+    migrationSource: {
+      getMigrations: () => names,
+      getMigrationName: (name) => name,
+      getMigration: (name) => migrations.get(name),
+    },
+  };
+}
+
 const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
+const TV3_FIXTURE_USER_ID = '60000000-0000-4000-8000-000000000095';
+const TV3_FIXTURE_MOVIE_ID = '10000000-0000-4000-8000-000000000095';
 
 function createDbTestApp(database, actor = null) {
   const app = express();
@@ -62,10 +80,11 @@ function createDbTestApp(database, actor = null) {
 }
 
 describe.skipIf(!databaseConfigured && !process.env.CI)(
-  'TV2 Cinema, Room & Seat API on PostgreSQL 17',
+  'TV2 Cinema, Room & Seat API on PostgreSQL 17 (C01-C11)',
   () => {
     let context;
     let db;
+    let schemaName;
 
     beforeAll(async () => {
       context = await openIsolatedTestDatabase({
@@ -73,13 +92,25 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expectedDatabase: 'cinebook_core_test',
         schemaPrefix: 'tv2_api_',
         requiredExtension: 'btree_gist',
+        maxPool: 10,
       });
-      ({ db } = await context.createSchema());
-      await mC04.up(db);
-      await mC06.up(db);
-      await mC07.up(db);
-      await mC08.up(db);
+      ({ db, schemaName } = await context.createSchema());
+      await db.migrate.latest(migrationOptions(schemaName));
       await seedCinemaRoomSeat(db);
+      await db('users').insert({
+        id: TV3_FIXTURE_USER_ID,
+        email: 'tv2-c11-fixture@example.test',
+        full_name: 'TV2 C11 Fixture',
+        password_hash: 'fixture-hash',
+        status: 'ACTIVE',
+      });
+      await db('movies').insert({
+        id: TV3_FIXTURE_MOVIE_ID,
+        title: 'Phim kiểm thử C11',
+        slug: 'phim-kiem-thu-c11',
+        duration_minutes: 120,
+        status: 'now_showing',
+      });
     });
 
     afterAll(async () => {
@@ -145,7 +176,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(badPatch.body.error.code).toBe('VALIDATION_ERROR');
     });
 
-    it('replaces room seats atomically, increments layoutVersion, and supports seat swapping', async () => {
+    it('replaces room seats atomically, increments layoutVersion, and rejects duplicate/foreign IDs', async () => {
       const adminApp = createDbTestApp(db, { roles: ['ADMIN'] });
 
       const initial = await request(adminApp).get(`/api/v1/rooms/${ROOM_IDS.NT_2D_02}/seats`);
@@ -153,7 +184,6 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(initial.body.data.layoutVersion).toBe(1);
       const [seatA, seatB] = initial.body.data.seats;
 
-      // Swap existing seat positions + add a COUPLE pair in the same transaction
       const replaced = await request(adminApp)
         .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
         .send({
@@ -215,7 +245,6 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(replaced.body.data.seats[0].seatCode).toBe('A01');
       expect(replaced.body.data.seats[0].id).toBe(seatB.id);
 
-      // Duplicate existing seat IDs in COUPLE pair must be rejected without mutating layoutVersion
       const dupIdRes = await request(adminApp)
         .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
         .send({
@@ -251,7 +280,6 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(dupIdRes.status).toBe(422);
       expect(dupIdRes.body.error.code).toBe('VALIDATION_ERROR');
 
-      // Seat ID belonging to another room must be rejected with 422 REFERENCE_INVALID
       const otherRoomSeats = await request(adminApp).get(
         `/api/v1/rooms/${ROOM_IDS.NT_IMAX_01}/seats`,
       );
@@ -278,10 +306,251 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(foreignIdRes.status).toBe(422);
       expect(foreignIdRes.body.error.code).toBe('REFERENCE_INVALID');
 
-      // Confirm previous layout and layoutVersion remain untouched
       const afterFailed = await request(adminApp).get(`/api/v1/rooms/${ROOM_IDS.NT_2D_02}/seats`);
       expect(afterFailed.body.data.layoutVersion).toBe(2);
       expect(afterFailed.body.data.seats).toHaveLength(4);
+    });
+
+    it('enforces CLUSTER_IN_USE, CINEMA_IN_USE, ROOM_IN_USE, and SEAT_IN_USE against real C11 showtimes', async () => {
+      const adminApp = createDbTestApp(db, { roles: ['ADMIN'] });
+      const showtimeId = randomUUID();
+      const startAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+      const endAt = new Date(Date.now() + 4 * 3600_000).toISOString();
+      const occupiedUntilAt = new Date(Date.now() + 4 * 3600_000 + 15 * 60_000).toISOString();
+
+      await db('showtimes').insert({
+        id: showtimeId,
+        movie_id: TV3_FIXTURE_MOVIE_ID,
+        cinema_id: CINEMA_IDS.HOAN_KIEM,
+        room_id: ROOM_IDS.HK_3D_01,
+        format: '3D',
+        start_at: startAt,
+        end_at: endAt,
+        buffer_minutes: 15,
+        occupied_until_at: occupiedUntilAt,
+        sellable_seat_count: null,
+        status: 'draft',
+        created_by: TV3_FIXTURE_USER_ID,
+      });
+
+      const clusterInUse = await request(adminApp)
+        .patch(`/api/v1/admin/cinema-clusters/${CLUSTER_IDS.HN_CENTRAL}`)
+        .send({ status: 'INACTIVE' });
+      expect(clusterInUse.status).toBe(409);
+      expect(clusterInUse.body.error.code).toBe('CLUSTER_IN_USE');
+
+      const cinemaDeactivate = await request(adminApp)
+        .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.HOAN_KIEM}`)
+        .send({ status: 'INACTIVE' });
+      expect(cinemaDeactivate.status).toBe(409);
+      expect(cinemaDeactivate.body.error.code).toBe('CINEMA_IN_USE');
+
+      const cinemaMove = await request(adminApp)
+        .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.HOAN_KIEM}`)
+        .send({ clusterId: CLUSTER_IDS.HCM_CENTRAL });
+      expect(cinemaMove.status).toBe(409);
+      expect(cinemaMove.body.error.code).toBe('CINEMA_IN_USE');
+
+      const roomDeactivate = await request(adminApp)
+        .patch(`/api/v1/admin/rooms/${ROOM_IDS.HK_3D_01}`)
+        .send({ status: 'INACTIVE' });
+      expect(roomDeactivate.status).toBe(409);
+      expect(roomDeactivate.body.error.code).toBe('ROOM_IN_USE');
+
+      const roomRemoveFormat = await request(adminApp)
+        .patch(`/api/v1/admin/rooms/${ROOM_IDS.HK_3D_01}`)
+        .send({ screenType: '2D', supportedFormats: ['2D'] });
+      expect(roomRemoveFormat.status).toBe(409);
+      expect(roomRemoveFormat.body.error.code).toBe('ROOM_IN_USE');
+
+      await db('showtimes')
+        .where({ id: showtimeId })
+        .update({ status: 'on_sale', sellable_seat_count: 2 });
+
+      const currentLayout = await request(adminApp).get(`/api/v1/rooms/${ROOM_IDS.HK_3D_01}/seats`);
+      const seatInUse = await request(adminApp)
+        .put(`/api/v1/admin/rooms/${ROOM_IDS.HK_3D_01}/seats`)
+        .send({
+          totalRows: currentLayout.body.data.totalRows,
+          totalCols: currentLayout.body.data.totalCols,
+          seats: currentLayout.body.data.seats,
+        });
+      expect(seatInUse.status).toBe(409);
+      expect(seatInUse.body.error.code).toBe('SEAT_IN_USE');
+    });
+
+    it('serializes concurrent showtime creation/publish with updateCinema and replaceRoomSeats', async () => {
+      const adminApp = createDbTestApp(db, { roles: ['ADMIN'] });
+      const startAt = new Date(Date.now() + 6 * 3600_000).toISOString();
+      const endAt = new Date(Date.now() + 8 * 3600_000).toISOString();
+      const occupiedUntilAt = new Date(Date.now() + 8 * 3600_000 + 15 * 60_000).toISOString();
+
+      // 1) Concurrent TV3 showtime creation (locks cinema/room FOR UPDATE) vs updateCinema(INACTIVE)
+      let releaseCreateLock;
+      let createLockAcquired;
+      const createLockPromise = new Promise((resolve) => {
+        createLockAcquired = resolve;
+      });
+      const waitCreateRelease = new Promise((resolve) => {
+        releaseCreateLock = resolve;
+      });
+
+      const tv3CreateTx = db.transaction(async (trx) => {
+        await trx('cinemas').where({ id: CINEMA_IDS.NGUYEN_TRAI }).forUpdate().first();
+        await trx('rooms').where({ id: ROOM_IDS.NT_2D_02 }).forUpdate().first();
+        createLockAcquired();
+        await waitCreateRelease;
+        await trx('showtimes').insert({
+          id: randomUUID(),
+          movie_id: TV3_FIXTURE_MOVIE_ID,
+          cinema_id: CINEMA_IDS.NGUYEN_TRAI,
+          room_id: ROOM_IDS.NT_2D_02,
+          format: '2D',
+          start_at: startAt,
+          end_at: endAt,
+          buffer_minutes: 15,
+          occupied_until_at: occupiedUntilAt,
+          sellable_seat_count: null,
+          status: 'draft',
+          created_by: TV3_FIXTURE_USER_ID,
+        });
+      });
+
+      await createLockPromise;
+      const updateCinemaReq = request(adminApp)
+        .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}`)
+        .send({ status: 'INACTIVE' });
+
+      await new Promise((r) => setTimeout(r, 80));
+      releaseCreateLock();
+
+      const [, cinemaRes] = await Promise.all([tv3CreateTx, updateCinemaReq]);
+      expect(cinemaRes.status).toBe(409);
+      expect(cinemaRes.body.error.code).toBe('CINEMA_IN_USE');
+
+      // 2) Concurrent TV3 publish (locks room FOR UPDATE, sets on_sale) vs replaceRoomSeats
+      const draftRow = await db('showtimes')
+        .where({ room_id: ROOM_IDS.NT_2D_02, status: 'draft' })
+        .first('id');
+      const beforeLayout = await request(adminApp).get(`/api/v1/rooms/${ROOM_IDS.NT_2D_02}/seats`);
+
+      let releasePublishLock;
+      let publishLockAcquired;
+      const publishLockPromise = new Promise((resolve) => {
+        publishLockAcquired = resolve;
+      });
+      const waitPublishRelease = new Promise((resolve) => {
+        releasePublishLock = resolve;
+      });
+
+      const tv3PublishTx = db.transaction(async (trx) => {
+        await trx('rooms').where({ id: ROOM_IDS.NT_2D_02 }).forUpdate().first();
+        publishLockAcquired();
+        await waitPublishRelease;
+        await trx('showtimes')
+          .where({ id: draftRow.id })
+          .update({ status: 'on_sale', sellable_seat_count: beforeLayout.body.data.seats.length });
+      });
+
+      await publishLockPromise;
+      const replaceReq = request(adminApp)
+        .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
+        .send({
+          totalRows: beforeLayout.body.data.totalRows,
+          totalCols: beforeLayout.body.data.totalCols,
+          seats: beforeLayout.body.data.seats,
+        });
+
+      await new Promise((r) => setTimeout(r, 80));
+      releasePublishLock();
+
+      const [, replaceRes] = await Promise.all([tv3PublishTx, replaceReq]);
+      expect(replaceRes.status).toBe(409);
+      expect(replaceRes.body.error.code).toBe('SEAT_IN_USE');
+
+      const afterLayout = await request(adminApp).get(`/api/v1/rooms/${ROOM_IDS.NT_2D_02}/seats`);
+      expect(afterLayout.body.data.layoutVersion).toBe(beforeLayout.body.data.layoutVersion);
+    });
+
+    it('guarantees getRoomSeats snapshot consistency during concurrent replaceRoomSeats', async () => {
+      const adminApp = createDbTestApp(db, { roles: ['ADMIN'] });
+      const roomRes = await request(adminApp)
+        .post(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}/rooms`)
+        .send({ name: 'Phòng Snapshot Test', screenType: '2D' });
+      const snapRoomId = roomRes.body.data.id;
+
+      await request(adminApp)
+        .put(`/api/v1/admin/rooms/${snapRoomId}/seats`)
+        .send({
+          totalRows: 1,
+          totalCols: 1,
+          seats: [
+            {
+              seatCode: 'A01',
+              rowLabel: 'A',
+              seatNumber: 1,
+              displayOrder: 1,
+              positionX: 0,
+              positionY: 0,
+              seatTypeCode: 'NORMAL',
+              seatGroupId: null,
+              status: 'ACTIVE',
+            },
+          ],
+        });
+
+      const [readRes, writeRes] = await Promise.all([
+        Promise.all(
+          Array.from({ length: 6 }, () =>
+            request(adminApp).get(`/api/v1/rooms/${snapRoomId}/seats`),
+          ),
+        ),
+        request(adminApp)
+          .put(`/api/v1/admin/rooms/${snapRoomId}/seats`)
+          .send({
+            totalRows: 1,
+            totalCols: 2,
+            seats: [
+              {
+                seatCode: 'A01',
+                rowLabel: 'A',
+                seatNumber: 1,
+                displayOrder: 1,
+                positionX: 0,
+                positionY: 0,
+                seatTypeCode: 'VIP',
+                seatGroupId: null,
+                status: 'ACTIVE',
+              },
+              {
+                seatCode: 'A02',
+                rowLabel: 'A',
+                seatNumber: 2,
+                displayOrder: 2,
+                positionX: 1,
+                positionY: 0,
+                seatTypeCode: 'VIP',
+                seatGroupId: null,
+                status: 'ACTIVE',
+              },
+            ],
+          }),
+      ]);
+
+      expect(writeRes.status).toBe(200);
+      expect(writeRes.body.data.layoutVersion).toBe(3);
+
+      for (const r of readRes) {
+        expect(r.status).toBe(200);
+        if (r.body.data.layoutVersion === 2) {
+          expect(r.body.data.totalCols).toBe(1);
+          expect(r.body.data.seats).toHaveLength(1);
+        } else {
+          expect(r.body.data.layoutVersion).toBe(3);
+          expect(r.body.data.totalCols).toBe(2);
+          expect(r.body.data.seats).toHaveLength(2);
+        }
+      }
     });
   },
 );

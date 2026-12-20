@@ -160,31 +160,38 @@ export function validateSeatLayoutPayload({ totalRows, totalCols, seats }) {
 export function createSeatsService({ repository }) {
   return {
     async getRoomSeats(roomId, actor) {
-      const room = await repository.findRoomWithHierarchy(roomId);
-      if (!room) {
-        throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Room not found');
-      }
-
-      if (!actor.isAdmin && !actor.isManager) {
-        if (
-          room.roomStatus !== 'ACTIVE' ||
-          room.cinemaStatus !== 'ACTIVE' ||
-          room.clusterStatus !== 'ACTIVE'
-        ) {
+      const readLayout = async (trx) => {
+        const room = await repository.findRoomWithHierarchy(roomId, trx);
+        if (!room) {
           throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Room not found');
         }
-      } else if (actor.isManager && !actor.clusterIds.includes(room.clusterId)) {
-        throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Room not found');
-      }
 
-      const seats = await repository.listSeatsByRoom(roomId);
-      return {
-        roomId: room.id,
-        layoutVersion: room.layoutVersion,
-        totalRows: room.totalRows,
-        totalCols: room.totalCols,
-        seats,
+        if (!actor.isAdmin && !actor.isManager) {
+          if (
+            room.roomStatus !== 'ACTIVE' ||
+            room.cinemaStatus !== 'ACTIVE' ||
+            room.clusterStatus !== 'ACTIVE'
+          ) {
+            throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Room not found');
+          }
+        } else if (actor.isManager && !actor.clusterIds.includes(room.clusterId)) {
+          throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Room not found');
+        }
+
+        const seats = await repository.listSeatsByRoom(roomId, trx);
+        return {
+          roomId: room.id,
+          layoutVersion: room.layoutVersion,
+          totalRows: room.totalRows,
+          totalCols: room.totalCols,
+          seats,
+        };
       };
+
+      if (typeof repository.readSnapshot === 'function') {
+        return repository.readSnapshot(readLayout);
+      }
+      return readLayout();
     },
 
     async replaceRoomSeats(roomId, body) {

@@ -83,6 +83,7 @@ function makeMockRepo(overrides = {}) {
       layoutVersion: 3,
     }),
     transaction: vi.fn().mockImplementation(async (cb) => cb({})),
+    readSnapshot: vi.fn().mockImplementation(async (cb) => cb({ snapshot: true })),
     ...overrides,
   };
 }
@@ -280,5 +281,20 @@ describe('seats module unit tests', () => {
       details: [expect.objectContaining({ path: 'seats[0].id' })],
     });
     expect(repo.replaceRoomSeatsInTx).not.toHaveBeenCalled();
+  });
+
+  it('reads room metadata and seats inside a single readSnapshot transaction', async () => {
+    const snapshotTrx = { id: 'snap_1' };
+    const repo = makeMockRepo({
+      readSnapshot: vi.fn().mockImplementation(async (cb) => cb(snapshotTrx)),
+    });
+    const service = createSeatsService({ repository: repo });
+    const guest = { isAuthenticated: false, isAdmin: false, isManager: false, clusterIds: [] };
+
+    const layout = await service.getRoomSeats(ROOM_ID, guest);
+    expect(layout.layoutVersion).toBe(2);
+    expect(repo.readSnapshot).toHaveBeenCalledTimes(1);
+    expect(repo.findRoomWithHierarchy).toHaveBeenCalledWith(ROOM_ID, snapshotTrx);
+    expect(repo.listSeatsByRoom).toHaveBeenCalledWith(ROOM_ID, snapshotTrx);
   });
 });

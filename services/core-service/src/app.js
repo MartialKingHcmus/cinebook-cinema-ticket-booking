@@ -85,6 +85,16 @@ export function createApp({ database, settings = loadConfig() } = {}) {
     }
     req.log.error({ err: error }, 'request failed');
     res.setHeader('Cache-Control', 'no-store');
+    if (error?.type === 'entity.parse.failed') {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_REQUEST',
+          message: 'Invalid request',
+          details: [],
+          requestId: req.id,
+        },
+      });
+    }
     if (error?.type === 'entity.too.large') {
       return res.status(413).json({
         error: {

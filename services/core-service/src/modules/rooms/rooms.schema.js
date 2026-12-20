@@ -19,6 +19,10 @@ const supportedFormatsSchema = z
   .min(1, 'supportedFormats must contain at least 1 format')
   .refine((arr) => new Set(arr).size === arr.length, {
     message: 'supportedFormats must not contain duplicate values',
+  })
+  .openapi({
+    description:
+      'Distinct formats supported by this room. Must include screenType (defaults to [screenType] on create when omitted).',
   });
 
 const trimmedRoomName = z
@@ -45,7 +49,11 @@ export const createRoomBodySchema = z
     totalCols: z.number().int().min(0).max(50).optional().default(0),
     status: entityStatusSchema.optional().default('ACTIVE'),
   })
-  .strict();
+  .strict()
+  .openapi({
+    description:
+      'Room creation payload. If supportedFormats is omitted, the service stores [screenType]; otherwise supportedFormats must contain screenType.',
+  });
 
 export const updateRoomBodySchema = z
   .object({
@@ -57,6 +65,10 @@ export const updateRoomBodySchema = z
   .strict()
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided',
+  })
+  .openapi({
+    description:
+      'Partial room update payload. When screenType or supportedFormats is updated, the service merges with the locked persisted room and requires screenType to remain in supportedFormats.',
   });
 
 export const roomDtoSchema = z.object({
