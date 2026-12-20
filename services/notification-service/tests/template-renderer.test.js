@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
+import {
+  formatComboList,
+  formatSeatList,
+  formatTicketList,
+  formatVietnamDateTime,
+  formatVndAmount,
+  renderPlainTextEmail,
+} from '../src/modules/templates/index.js';
+
+async function loadSeededTemplates() {
+  let inserted = [];
+  const trx = () => ({
+    insert: (rows) => {
+      inserted = rows;
+      return { onConflict: () => ({ ignore: async () => {} }) };
+    },
+    where: () => ({
+      pluck: async () => inserted.map((row) => row.code),
+    }),
+  });
+  await seed({ transaction: (callback) => callback(trx) });
+  return Object.fromEntries(inserted.map((row) => [row.code, row]));
+}
+
+describe('Notification plain-text template renderer', () => {
+  it('formats UTC timestamps in Asia/Ho_Chi_Minh including day rollover across midnight', () => {
+    expect(formatVietnamDateTime('2026-11-29T13:00:00.000Z')).toBe('20:00 29/11/2026 (GMT+7)');
+    expect(formatVietnamDateTime('2026-11-29T17:30:00.000Z')).toBe('00:30 30/11/2026 (GMT+7)');
+    expect(() => formatVietnamDateTime('2026-11-29T20:00:00+07:00')).toThrow();
+    expect(() => formatVietnamDateTime('not-a-date')).toThrow();
+  });
+
+  it('formats VND amounts, seats, empty combos and ticket lists safely', () => {
+    expect(formatVndAmount(115000)).toBe('115.000');
+    expect(formatVndAmount(1295000)).toBe('1.295.000');
+    expect(() => formatVndAmount(0)).toThrow();
+
+    expect(formatSeatList(['F05', 'F06'])).toBe('F05, F06');
+    expect(formatComboList([])).toBe('Không có');
+    expect(
+      formatComboList([
+        { name: 'Combo Bắp Nước 1', quantity: 1 },
+        { name: 'Nước Suối', quantity: 2 },
+      ]),
+    ).toBe('Combo Bắp Nước 1 x1, Nước Suối x2');
+
+    const renderedTickets = formatTicketList([
+      {
+        ticketCode: 'TK7M9P2Q8X',
+        seatCode: 'F05',
+        qrToken: 'CBK.c2VjcmV0LXFyLXRva2VuLTE',
+      },
+      {
+        ticketCode: 'TK3N8R5W2Z',
+        seatCode: 'F06',
+        qrToken: 'CBK.c2VjcmV0LXFyLXRva2VuLTI',
+      },
+    ]);
+    expect(renderedTickets).toBe('- Ghế F05 | Mã vé: TK7M9P2Q8X\n- Ghế F06 | Mã vé: TK3N8R5W2Z');
+    expect(renderedTickets).not.toContain('CBK.');
+  });
+
+  it('renders VERIFY_EMAIL seeded template with Vietnam expiry time', async () => {
+    const templates = await loadSeededTemplates();
+    const { subject, text } = renderPlainTextEmail({
+      template: templates.VERIFY_EMAIL,
+      recipientName: 'Nguyễn Văn A',
+      payload: {
+        actionUrl: 'https://web.example.test/verify-email?token=fixture-verify',
+        expiresAt: '2026-12-11T13:00:00.000Z',
+      },
+    });
+
+    expect(subject).toBe('[Cinebook] Xác thực địa chỉ email tài khoản của bạn');
+    expect(text).toContain('Chào Nguyễn Văn A,');
+    expect(text).toContain('https://web.example.test/verify-email?token=fixture-verify');
+    expect(text).toContain('20:00 11/12/2026 (GMT+7)');
+    expect(text).not.toMatch(/\{\{[^}]+\}\}/);
+  });
+
+  it('renders PASSWORD_RESET seeded template with Vietnam expiry time', async () => {
+    const templates = await loadSeededTemplates();
+    const { subject, text } = renderPlainTextEmail({
+      template: templates.PASSWORD_RESET,
+      recipientName: 'Trần Thị B',
+      payload: {
+        actionUrl: 'https://web.example.test/reset-password?token=fixture-reset',
+        expiresAt: '2026-12-11T17:15:00.000Z',
+      },
+    });
+
+    expect(subject).toBe('[Cinebook] Yêu cầu đặt lại mật khẩu');
+    expect(text).toContain('Chào Trần Thị B,');
+    expect(text).toContain('https://web.example.test/reset-password?token=fixture-reset');
+    expect(text).toContain('00:15 12/12/2026 (GMT+7)');
+    expect(text).not.toMatch(/\{\{[^}]+\}\}/);
+  });
+
+  it('renders BOOKING_TICKETS_QR with combos, multiple seats and never leaks qrToken', async () => {
+    const templates = await loadSeededTemplates();
+    const secretTokenA = 'CBK.dGhpcy1pcy1hLWZpeHR1cmUtcXItdG9rZW4tMQ';
+    const secretTokenB = 'CBK.dGhpcy1pcy1hLWZpeHR1cmUtcXItdG9rZW4tMg';
+
+    const { subject, text } = renderPlainTextEmail({
+      template: templates.BOOKING_TICKETS_QR,
+      recipientName: 'Nguyễn Văn A',
+      payload: {
+        bookingCode: 'CBK9F4K2M8',
+        movieTitle: 'Dune: Part Two',
+        cinemaName: 'Cinebook Nguyễn Du',
+        roomName: 'Phòng 02',
+        showtimeStartIso: '2026-11-29T13:00:00.000Z',
+        seats: ['F05', 'F06'],
+        combos: [{ name: 'Combo Bắp Nước 1', quantity: 1 }],
+        totalVnd: 295000,
+        tickets: [
+          { ticketCode: 'TK7M9P2Q8X', seatCode: 'F05', qrToken: secretTokenA },
+          { ticketCode: 'TK3N8R5W2Z', seatCode: 'F06', qrToken: secretTokenB },
+        ],
+      },
+    });
+
+    expect(subject).toBe('[Cinebook] Đặt vé thành công – Vé điện tử của bạn');
+    expect(text).toContain('MÃ ĐẶT VÉ: CBK9F4K2M8');
+    expect(text).toContain('- Phim: Dune: Part Two');
+    expect(text).toContain('- Rạp: Cinebook Nguyễn Du');
+    expect(text).toContain('- Phòng chiếu: Phòng 02');
+    expect(text).toContain('- Suất chiếu: 20:00 29/11/2026 (GMT+7)');
+    expect(text).toContain('- Ghế: F05, F06');
+    expect(text).toContain('- Combo bắp nước: Combo Bắp Nước 1 x1');
+    expect(text).toContain('- Tổng thanh toán: 295.000 VND');
+    expect(text).toContain('- Ghế F05 | Mã vé: TK7M9P2Q8X\n- Ghế F06 | Mã vé: TK3N8R5W2Z');
+    expect(text).not.toContain(secretTokenA);
+    expect(text).not.toContain(secretTokenB);
+    expect(text).not.toMatch(/\{\{[^}]+\}\}/);
+  });
+
+  it('renders BOOKING_TICKETS_QR cleanly when there are no combos', async () => {
+    const templates = await loadSeededTemplates();
+    const { text } = renderPlainTextEmail({
+      template: templates.BOOKING_TICKETS_QR,
+      recipientName: 'Khách Vãng Lai',
+      payload: {
+        bookingCode: 'CBK1A2B3C4',
+        movieTitle: 'Demo Movie',
+        cinemaName: 'Cinebook',
+        roomName: 'Phòng 01',
+        showtimeStartIso: '2026-12-11T13:00:00.000Z',
+        seats: ['A01'],
+        combos: [],
+        totalVnd: 115000,
+        tickets: [{ ticketCode: 'TK11111111', seatCode: 'A01', qrToken: 'CBK.Zml4dHVyZQ' }],
+      },
+    });
+
+    expect(text).toContain('- Ghế: A01');
+    expect(text).toContain('- Combo bắp nước: Không có');
+    expect(text).toContain('- Tổng thanh toán: 115.000 VND');
+    expect(text).toContain('- Ghế A01 | Mã vé: TK11111111');
+  });
+
+  it('prevents second-order placeholder expansion and strips CRLF header injection', async () => {
+    const templates = await loadSeededTemplates();
+    const { subject, text } = renderPlainTextEmail({
+      template: {
+        ...templates.VERIFY_EMAIL,
+        subject_template: 'Xin chào\r\nBcc: attacker@example.invalid',
+      },
+      recipientName: 'Khách {{actionUrl}}\r\nInjected',
+      payload: {
+        actionUrl: 'https://web.example.test/verify-email?token=fixture-verify',
+        expiresAt: '2026-12-11T13:00:00.000Z',
+      },
+    });
+
+    expect(subject).toBe('Xin chào Bcc: attacker@example.invalid');
+    expect(subject).not.toMatch(/[\r\n]/);
+    expect(text).toContain('Chào Khách {{actionUrl}} Injected,');
+  });
+
+  it('rejects unknown placeholders, extra payload fields and invalid payloads', async () => {
+    const templates = await loadSeededTemplates();
+
+    expect(() =>
+      renderPlainTextEmail({
+        template: {
+          ...templates.BOOKING_TICKETS_QR,
+          body_template: 'Bad {{qrToken}}',
+        },
+        recipientName: 'Demo',
+        payload: {
+          bookingCode: 'CBK9F4K2M8',
+          movieTitle: 'Demo Movie',
+          cinemaName: 'Cinebook',
+          roomName: 'Phòng 01',
+          showtimeStartIso: '2026-12-11T13:00:00.000Z',
+          seats: ['A01'],
+          combos: [],
+          totalVnd: 115000,
+          tickets: [{ ticketCode: 'TK1', seatCode: 'A01', qrToken: 'CBK.x' }],
+        },
+      }),
+    ).toThrow('Unknown template placeholder: qrToken');
+
+    expect(() =>
+      renderPlainTextEmail({
+        template: templates.VERIFY_EMAIL,
+        recipientName: 'Demo',
+        payload: {
+          actionUrl: 'https://web.example.test/verify-email?token=fixture',
+          expiresAt: '2026-12-11T13:00:00.000Z',
+          unexpected: 'boom',
+        },
+      }),
+    ).toThrow();
+  });
+});
