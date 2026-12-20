@@ -79,6 +79,18 @@ function createDbTestApp(database, actor = null) {
   return app;
 }
 
+async function waitForBlockedLock(db, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const { rows } = await db.raw(
+      'SELECT 1 FROM pg_locks WHERE pid <> pg_backend_pid() AND NOT granted LIMIT 1',
+    );
+    if (rows.length > 0) return true;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return false;
+}
+
 describe.skipIf(!databaseConfigured && !process.env.CI)(
   'TV2 Cinema, Room & Seat API on PostgreSQL 17 (C01-C11)',
   () => {
@@ -417,14 +429,21 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
 
       await createLockPromise;
-      const updateCinemaReq = request(adminApp)
+      let cinemaSettled = false;
+      const updateCinemaPromise = request(adminApp)
         .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}`)
-        .send({ status: 'INACTIVE' });
+        .send({ status: 'INACTIVE' })
+        .then((res) => {
+          cinemaSettled = true;
+          return res;
+        });
 
-      await new Promise((r) => setTimeout(r, 80));
+      const cinemaLockBlocked = await waitForBlockedLock(db);
+      expect(cinemaLockBlocked).toBe(true);
+      expect(cinemaSettled).toBe(false);
       releaseCreateLock();
 
-      const [, cinemaRes] = await Promise.all([tv3CreateTx, updateCinemaReq]);
+      const [, cinemaRes] = await Promise.all([tv3CreateTx, updateCinemaPromise]);
       expect(cinemaRes.status).toBe(409);
       expect(cinemaRes.body.error.code).toBe('CINEMA_IN_USE');
 
@@ -453,18 +472,25 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
 
       await publishLockPromise;
-      const replaceReq = request(adminApp)
+      let replaceSettled = false;
+      const replacePromise = request(adminApp)
         .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
         .send({
           totalRows: beforeLayout.body.data.totalRows,
           totalCols: beforeLayout.body.data.totalCols,
           seats: beforeLayout.body.data.seats,
+        })
+        .then((res) => {
+          replaceSettled = true;
+          return res;
         });
 
-      await new Promise((r) => setTimeout(r, 80));
+      const replaceLockBlocked = await waitForBlockedLock(db);
+      expect(replaceLockBlocked).toBe(true);
+      expect(replaceSettled).toBe(false);
       releasePublishLock();
 
-      const [, replaceRes] = await Promise.all([tv3PublishTx, replaceReq]);
+      const [, replaceRes] = await Promise.all([tv3PublishTx, replacePromise]);
       expect(replaceRes.status).toBe(409);
       expect(replaceRes.body.error.code).toBe('SEAT_IN_USE');
 
