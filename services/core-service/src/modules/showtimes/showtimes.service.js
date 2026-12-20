@@ -138,11 +138,19 @@ export function createShowtimesService({
 
   async function lockResources(trx, operation, resources) {
     await hooks.beforeResourceLocks?.({ operation, trx, ...resources });
-    await repository.lockScheduleResources(trx, resources, async () => {
+    const locked = await repository.lockScheduleResources(trx, resources, async () => {
       await hooks.beforeRoomLock?.({ operation, roomIds: resources.roomIds, trx });
     });
     await hooks.afterRoomLock?.({ operation, roomIds: resources.roomIds, trx });
+    return locked;
   }
+
+  const readLockedMovie = (locked, id) =>
+    locked.movies.find((row) => row.id === id.toLowerCase()) ?? null;
+  const readLockedCinema = (trx, locked, id) =>
+    locked.cinemaIds.includes(id.toLowerCase()) ? repository.findCinemaWithCluster(trx, id) : null;
+  const readLockedRoom = (trx, locked, id) =>
+    locked.roomIds.includes(id.toLowerCase()) ? repository.findRoomWithCinema(trx, id) : null;
 
   function assertSameSource(peek, existing) {
     if (['movie_id', 'cinema_id', 'room_id'].some((key) => peek[key] !== existing[key])) {
@@ -294,15 +302,15 @@ export function createShowtimesService({
     async createShowtime(actor, input) {
       try {
         return await writeTransaction('create', async (trx) => {
-          await lockResources(trx, 'create', {
+          const locked = await lockResources(trx, 'create', {
             movieIds: [input.movieId],
             cinemaIds: [input.cinemaId],
             roomIds: [input.roomId],
           });
 
-          const targetCinema = await repository.findCinemaWithCluster(trx, input.cinemaId);
-          const room = await repository.findRoomWithCinema(trx, input.roomId);
-          const movie = await repository.findMovieById(trx, input.movieId);
+          const targetCinema = await readLockedCinema(trx, locked, input.cinemaId);
+          const room = await readLockedRoom(trx, locked, input.roomId);
+          const movie = readLockedMovie(locked, input.movieId);
           const serverNow = await repository.getServerNow(trx);
 
           // Check existence and cluster scope BEFORE revealing room-cinema relationship (anti-IDOR).
@@ -413,7 +421,7 @@ export function createShowtimesService({
             throw notFoundError();
           }
 
-          await lockResources(trx, 'patch', {
+          const locked = await lockResources(trx, 'patch', {
             movieIds: [peek.movie_id, input.movieId],
             cinemaIds: [peek.cinema_id, input.cinemaId],
             roomIds: [peek.room_id, input.roomId ?? peek.room_id],
@@ -423,7 +431,7 @@ export function createShowtimesService({
           if (!existing) throw notFoundError();
           assertSameSource(peek, existing);
 
-          const sourceCinema = await repository.findCinemaWithCluster(trx, existing.cinema_id);
+          const sourceCinema = await readLockedCinema(trx, locked, existing.cinema_id);
           if (!sourceCinema || !hasClusterAccess(actor, sourceCinema.cluster_id)) {
             throw notFoundError();
           }
@@ -434,9 +442,9 @@ export function createShowtimesService({
           const targetFormat = input.format ?? existing.format;
           const targetStartAtInput = input.startAt ?? existing.start_at;
 
-          const targetCinema = await repository.findCinemaWithCluster(trx, targetCinemaId);
-          const targetRoom = await repository.findRoomWithCinema(trx, targetRoomId);
-          const movie = await repository.findMovieById(trx, targetMovieId);
+          const targetCinema = await readLockedCinema(trx, locked, targetCinemaId);
+          const targetRoom = await readLockedRoom(trx, locked, targetRoomId);
+          const movie = readLockedMovie(locked, targetMovieId);
           const serverNow = await repository.getServerNow(trx);
 
           if (!targetCinema || !hasClusterAccess(actor, targetCinema.cluster_id)) {
@@ -565,7 +573,7 @@ export function createShowtimesService({
             throw notFoundError();
           }
 
-          await lockResources(trx, 'publish', {
+          const locked = await lockResources(trx, 'publish', {
             movieIds: [peek.movie_id],
             cinemaIds: [peek.cinema_id],
             roomIds: [peek.room_id],
@@ -575,9 +583,9 @@ export function createShowtimesService({
           if (!existing) throw notFoundError();
           assertSameSource(peek, existing);
 
-          const cinema = await repository.findCinemaWithCluster(trx, existing.cinema_id);
-          const room = await repository.findRoomWithCinema(trx, existing.room_id);
-          const movie = await repository.findMovieById(trx, existing.movie_id);
+          const cinema = await readLockedCinema(trx, locked, existing.cinema_id);
+          const room = await readLockedRoom(trx, locked, existing.room_id);
+          const movie = readLockedMovie(locked, existing.movie_id);
           const serverNow = await repository.getServerNow(trx);
 
           // Scope check MUST run before format/relationship errors (see tv3-examples.json OP-21 outsideScope).
@@ -701,6 +709,13 @@ export function createShowtimesService({
               message: 'Suất chiếu không đủ điều kiện mở bán.',
             });
           }
+          await assertValidPricingForActiveSeats(trx, {
+            cinemaId: existing.cinema_id,
+            clusterId: cinema.cluster_id,
+            format: existing.format,
+            activeSeats,
+            atTime: publishNow,
+          });
           const published = await repository.updateShowtime(trx, showtimeId, {
             status: 'on_sale',
             sellable_seat_count: sellableSeatCount,

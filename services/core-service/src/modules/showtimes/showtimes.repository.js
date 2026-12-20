@@ -193,7 +193,11 @@ export async function lockScheduleResources(trx, { movieIds, cinemaIds, roomIds 
   const roomsBefore = await trx('rooms').select('id', 'cinema_id').whereIn('id', roomKeys);
   const cinemaKeys = sortedIds([...cinemaIds, ...roomsBefore.map((row) => row.cinema_id)]);
   const cinemasBefore = await trx('cinemas').select('id', 'cluster_id').whereIn('id', cinemaKeys);
-  await trx('movies').whereIn('id', sortedIds(movieIds)).orderBy('id').forShare().select('id');
+  const movies = await trx('movies')
+    .whereIn('id', sortedIds(movieIds))
+    .orderBy('id')
+    .forShare()
+    .select('id', 'duration_minutes', 'status');
   await trx('cinema_clusters')
     .whereIn('id', sortedIds(cinemasBefore.map((row) => row.cluster_id)))
     .orderBy('id')
@@ -213,6 +217,7 @@ export async function lockScheduleResources(trx, { movieIds, cinemaIds, roomIds 
   await beforeRooms?.();
   const rooms = await lockRoomsByIds(trx, roomKeys);
   if (!sameParents(roomsBefore, rooms, 'cinema_id')) throw new ShowtimeLockSetChanged();
+  return { movies, cinemaIds: cinemas.map((row) => row.id), roomIds: rooms.map((row) => row.id) };
 }
 
 export async function lockShowtimeById(trx, showtimeId) {
@@ -290,6 +295,7 @@ export async function findEffectivePricingRule(
         created_at DESC,
         id ASC
       LIMIT 1
+      FOR SHARE
     `,
     [seatTypeId, cinemaId, clusterId, format, atTimeIso, atTimeIso, format],
   );

@@ -1,3 +1,7 @@
+import { createCinemasService } from '../src/modules/cinemas/cinemas.service.js';
+import { createCinemasRepository } from '../src/modules/cinemas/cinemas.repository.js';
+import { createSeatsService } from '../src/modules/seats/seats.service.js';
+import { createSeatsRepository } from '../src/modules/seats/seats.repository.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
@@ -110,6 +114,63 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
           },
         },
       });
+
+    const hierarchyService = (table, before, after) => {
+      const base = createCinemasRepository(db);
+      const method = table === 'cinemas' ? 'findCinemaByIdForUpdate' : 'findClusterByIdForUpdate';
+      return createCinemasService({
+        repository: {
+          ...base,
+          transaction: (callback) =>
+            db.transaction(async (trx) => {
+              await before?.(trx);
+              return callback(trx);
+            }),
+          [method]: async (id, trx) => {
+            const row = await base[method](id, trx);
+            await after?.(trx);
+            return row;
+          },
+        },
+      });
+    };
+    const layoutService = (before, after) => {
+      const base = createSeatsRepository(db);
+      return createSeatsService({
+        repository: {
+          ...base,
+          transaction: (callback) =>
+            db.transaction(async (trx) => {
+              await before?.(trx);
+              return callback(trx);
+            }),
+          findRoomForUpdate: async (id, trx) => {
+            const row = await base.findRoomForUpdate(id, trx);
+            await after?.(trx);
+            return row;
+          },
+        },
+      });
+    };
+
+    it('does not consume a Movie inserted after the missing row was scanned for locking', async () => {
+      const missingId = randomUUID();
+      const late = service({
+        afterRoomLock: async () =>
+          db('movies').insert({
+            id: missingId,
+            title: 'Inserted after lock scan',
+            slug: 'late-inserted-movie',
+            duration_minutes: 120,
+            status: 'now_showing',
+          }),
+      });
+      await expect(
+        late.createShowtime(actor, { ...payload, movieId: missingId }),
+      ).rejects.toMatchObject({ code: 'REFERENCE_INVALID' });
+      expect(await db('movies').where({ id: missingId }).first()).toBeDefined();
+      expect(await db('showtimes')).toHaveLength(0);
+    });
 
     it('fails closed without required adapters and leaves draft/snapshots unchanged', async () => {
       const plain = createShowtimesService({ database: db });
@@ -288,54 +349,60 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       },
     );
 
-    it.each(['publish', 'patch'])(
-      'retries %s when source room/movie changes after peek',
-      async (operation) => {
-        const draft = await service().createShowtime(actor, payload);
-        const thirdRoomId = randomUUID();
-        const originalRoom = await db('rooms').where({ id: payload.roomId }).first();
-        await db('rooms').insert({
-          ...originalRoom,
-          id: thirdRoomId,
-          name: 'Concurrent move target',
+    it.each([
+      ['publish', 'room'],
+      ['patch', 'room'],
+      ['publish', 'movie'],
+      ['patch', 'movie'],
+    ])('retries %s when source %s changes after peek', async (operation, change) => {
+      const draft = await service().createShowtime(actor, payload);
+      const thirdRoomId = randomUUID();
+      const originalRoom = await db('rooms').where({ id: payload.roomId }).first();
+      await db('rooms').insert({
+        ...originalRoom,
+        id: thirdRoomId,
+        name: 'Concurrent move target',
+      });
+      await withShowtimeRace(db, async (race) => {
+        const peeked = race.gate(),
+          release = race.gate();
+        let attempts = 0;
+        const stale = service({
+          beforeResourceLocks: async () => {
+            if (attempts++ === 0) {
+              peeked.resolve();
+              await release.promise;
+            }
+          },
         });
-        await withShowtimeRace(db, async (race) => {
-          const peeked = race.gate(),
-            release = race.gate();
-          let attempts = 0;
-          const stale = service({
-            beforeResourceLocks: async () => {
-              if (attempts++ === 0) {
-                peeked.resolve();
-                await release.promise;
-              }
-            },
-          });
-          const task = race.track(
-            operation === 'publish'
-              ? stale.publishShowtime(actor, draft.id)
-              : stale.patchShowtime(actor, draft.id, { roomId: thirdRoomId, format: '2D' }),
-          );
-          await race.ready(peeked, task);
-          await service().patchShowtime(actor, draft.id, {
-            roomId: ROOM_IDS.NT_2D_02,
-            movieId: '10000000-0000-4000-8000-000000000002',
-          });
-          release.resolve();
-          await task;
-          expect(attempts).toBe(2);
-          const current = await db('showtimes').where({ id: draft.id }).first();
-          expect(current.room_id).toBe(operation === 'patch' ? thirdRoomId : ROOM_IDS.NT_2D_02);
-          if (operation === 'publish') {
-            const snapshots = await db('showtime_seats as ss')
-              .join('seats as s', 's.id', 'ss.seat_id')
-              .select('s.room_id');
-            expect(snapshots.length).toBeGreaterThan(0);
-            expect(snapshots.every((s) => s.room_id === ROOM_IDS.NT_2D_02)).toBe(true);
-          }
-        });
-      },
-    );
+        const task = race.track(
+          operation === 'publish'
+            ? stale.publishShowtime(actor, draft.id)
+            : stale.patchShowtime(actor, draft.id, { roomId: thirdRoomId, format: '2D' }),
+        );
+        await race.ready(peeked, task);
+        await service().patchShowtime(
+          actor,
+          draft.id,
+          change === 'room'
+            ? { roomId: ROOM_IDS.NT_2D_02 }
+            : { movieId: '10000000-0000-4000-8000-000000000002' },
+        );
+        const expectedRoomId = change === 'room' ? ROOM_IDS.NT_2D_02 : payload.roomId;
+        release.resolve();
+        await task;
+        expect(attempts).toBe(2);
+        const current = await db('showtimes').where({ id: draft.id }).first();
+        expect(current.room_id).toBe(operation === 'patch' ? thirdRoomId : expectedRoomId);
+        if (operation === 'publish') {
+          const snapshots = await db('showtime_seats as ss')
+            .join('seats as s', 's.id', 'ss.seat_id')
+            .select('s.room_id');
+          expect(snapshots.length).toBeGreaterThan(0);
+          expect(snapshots.every((s) => s.room_id === expectedRoomId)).toBe(true);
+        }
+      });
+    });
 
     it('serializes opposite room/movie moves by the same sorted source/target lock set', async () => {
       const a = await service().createShowtime(actor, payload);
@@ -422,13 +489,14 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
           const held = race.gate(),
             release = race.gate(),
             waiting = race.gate();
+          const hierarchy = hierarchyService(table, null, async (trx) => {
+            held.resolve(await backendPid(trx));
+            await release.promise;
+          });
           const writer = race.track(
-            db.transaction(async (trx) => {
-              await trx(table).where({ id }).forUpdate().first();
-              held.resolve(await backendPid(trx));
-              await release.promise;
-              await trx(table).where({ id }).update({ status: 'INACTIVE' });
-            }),
+            table === 'cinemas'
+              ? hierarchy.updateCinema(id, { status: 'INACTIVE' })
+              : hierarchy.updateCluster(id, { status: 'INACTIVE' }),
           );
           const blocker = await race.ready(held, writer);
           const create = race.track(
@@ -461,29 +529,15 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         );
         const blocker = await race.ready(held, create);
         const writer = race.track(
-          db.transaction(async (trx) => {
-            waiting.resolve(await backendPid(trx));
-            await trx('cinemas').where({ id: payload.cinemaId }).forUpdate().first();
-            await trx('rooms')
-              .where({ cinema_id: payload.cinemaId })
-              .orderBy('id')
-              .forUpdate()
-              .select('id');
-            const found = await trx('showtimes')
-              .where({ cinema_id: payload.cinemaId })
-              .orderBy('id')
-              .forUpdate()
-              .first();
-            if (found) return 'CINEMA_IN_USE';
-            await trx('cinemas').where({ id: payload.cinemaId }).update({ status: 'INACTIVE' });
-            return 'updated';
-          }),
+          hierarchyService('cinemas', async (trx) =>
+            waiting.resolve(await backendPid(trx)),
+          ).updateCinema(payload.cinemaId, { status: 'INACTIVE' }),
         );
         const waiter = await race.ready(waiting, writer);
         await race.blocked(blocker, waiter);
         release.resolve();
         await create;
-        expect(await writer).toBe('CINEMA_IN_USE');
+        await expect(writer).rejects.toMatchObject({ code: 'CINEMA_IN_USE' });
       });
     });
 
@@ -496,24 +550,22 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
             release = race.gate(),
             waiting = race.gate();
           let writer, publish, first, second;
+          const current = await layoutService().getRoomSeats(payload.roomId, { isAdmin: true });
+          const replacement = {
+            totalRows: current.totalRows,
+            totalCols: current.totalCols,
+            seats: current.seats.map((seat) => ({ ...seat, status: 'INACTIVE' })),
+          };
           const layout = async (firstWriter) =>
-            db.transaction(async (trx) => {
-              if (!firstWriter) waiting.resolve(await backendPid(trx));
-              await trx('rooms').where({ id: payload.roomId }).forUpdate().first();
-              if (firstWriter) {
-                held.resolve(await backendPid(trx));
-                await release.promise;
-              }
-              const sold = await trx('showtimes')
-                .where({ room_id: payload.roomId })
-                .whereIn('status', ['on_sale', 'started'])
-                .orderBy('id')
-                .forUpdate()
-                .first();
-              if (sold) return 'SEAT_IN_USE';
-              await trx('seats').where({ room_id: payload.roomId }).update({ status: 'INACTIVE' });
-              return 'updated';
-            });
+            layoutService(
+              firstWriter ? null : async (trx) => waiting.resolve(await backendPid(trx)),
+              firstWriter
+                ? async (trx) => {
+                    held.resolve(await backendPid(trx));
+                    await release.promise;
+                  }
+                : null,
+            ).replaceRoomSeats(payload.roomId, replacement);
           if (order === 'layout-first') {
             writer = race.track(layout(true));
             first = writer;
@@ -544,11 +596,11 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
           await race.blocked(blocker, waiter);
           release.resolve();
           if (order === 'layout-first') {
-            expect(await writer).toBe('updated');
+            await writer;
             await expect(publish).rejects.toMatchObject({ code: 'SHOWTIME_NOT_SELLABLE' });
           } else {
             expect((await publish).status).toBe('on_sale');
-            expect(await writer).toBe('SEAT_IN_USE');
+            await expect(writer).rejects.toMatchObject({ code: 'SEAT_IN_USE' });
           }
         });
       },
