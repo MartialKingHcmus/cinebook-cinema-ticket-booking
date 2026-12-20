@@ -23,6 +23,8 @@ const isoUtcSchema = z.iso
 
 const actionUrlSchema = z
   .string()
+  // Reject raw whitespace and controls before URL parsing can silently remove them.
+  .refine((value) => !/\s/.test(value) && stripControlCharacters(value) === value)
   .url()
   .refine(
     (value) => value.startsWith('http://') || value.startsWith('https://'),
@@ -129,8 +131,11 @@ export function formatTicketList(tickets) {
     .join('\n');
 }
 
-function interpolateTemplate(templateText, values) {
+function interpolateTemplate(templateText, values, isSubject = false) {
   return templateText.replace(PLACEHOLDER_PATTERN, (_match, key) => {
+    if (isSubject && key === 'actionUrl') {
+      throw new Error('Action URLs are only allowed in the email body');
+    }
     if (!Object.hasOwn(values, key)) {
       throw new Error(`Unknown template placeholder: ${key}`);
     }
@@ -145,7 +150,7 @@ function buildVariables(code, recipientName, payload) {
     const parsed = authPayloadSchema.parse(payload);
     return {
       recipientName: cleanRecipientName,
-      actionUrl: sanitizeInlineText(parsed.actionUrl),
+      actionUrl: parsed.actionUrl,
       expiresAt: formatVietnamDateTime(parsed.expiresAt),
     };
   }
@@ -170,7 +175,7 @@ export function renderPlainTextEmail({ template, recipientName, payload }) {
   const variables = buildVariables(validTemplate.code, recipientName, payload);
 
   const subject = sanitizeInlineText(
-    interpolateTemplate(validTemplate.subject_template, variables),
+    interpolateTemplate(validTemplate.subject_template, variables, true),
   );
   const text = interpolateTemplate(validTemplate.body_template, variables);
 

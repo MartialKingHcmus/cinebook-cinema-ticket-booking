@@ -185,6 +185,36 @@ describe('Notification plain-text template renderer', () => {
     expect(text).toContain('Chào Khách {{actionUrl}} Injected,');
   });
 
+  it('rejects malformed action links and preserves encoded token characters', async () => {
+    const { VERIFY_EMAIL: template } = await loadSeededTemplates();
+    const render = (actionUrl) =>
+      renderPlainTextEmail({
+        template,
+        recipientName: 'Demo',
+        payload: { actionUrl, expiresAt: '2026-12-11T13:00:00Z' },
+      });
+
+    for (const token of ['a\nb', 'a\rb', 'a\tb', 'a b', 'a\u0000b']) {
+      expect(() => render('https://web.example.test/verify?token=' + token)).toThrow();
+    }
+    const url = 'https://web.example.test/verify?token=a%2Bb%3D';
+    expect(render(url).text).toContain(url);
+  });
+
+  it('keeps action links out of the subject even if the template is misconfigured', async () => {
+    const templates = await loadSeededTemplates();
+    expect(() =>
+      renderPlainTextEmail({
+        template: { ...templates.PASSWORD_RESET, subject_template: '{{actionUrl}}' },
+        recipientName: 'Demo',
+        payload: {
+          actionUrl: 'https://web.example.test/reset?token=fixture',
+          expiresAt: '2026-12-11T13:00:00Z',
+        },
+      }),
+    ).toThrow('Action URLs are only allowed in the email body');
+  });
+
   it('rejects unknown placeholders, extra payload fields and invalid payloads', async () => {
     const templates = await loadSeededTemplates();
 
