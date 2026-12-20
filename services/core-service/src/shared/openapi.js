@@ -4,8 +4,11 @@ import {
   errorResponseSchema,
 } from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+import { registerPublicCinemaOpenApi } from '../modules/cinemas/cinemas.schema.js';
 import { registerPublicComboOpenApi } from '../modules/combos/combos.schema.js';
 import { registerPublicPricingOpenApi } from '../modules/pricing/pricing.schema.js';
+import { registerPublicRoomOpenApi } from '../modules/rooms/rooms.schema.js';
+import { registerPublicSeatOpenApi } from '../modules/seats/seats.schema.js';
 
 export function createOpenApi() {
   const registry = new OpenAPIRegistry();
@@ -41,6 +44,9 @@ export function createOpenApi() {
       429: { description: 'Rate limit', content: { 'application/json': { schema: error } } },
     },
   });
+  registerPublicCinemaOpenApi(registry);
+  registerPublicRoomOpenApi(registry);
+  registerPublicSeatOpenApi(registry);
   registerPublicPricingOpenApi(registry);
   registerPublicComboOpenApi(registry);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
