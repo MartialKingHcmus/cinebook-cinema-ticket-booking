@@ -18,6 +18,8 @@ import {
   createAdminRoomsRouter,
   createPublicRoomsRouter,
 } from '../src/modules/rooms/rooms.routes.js';
+import { createSeatsRepository } from '../src/modules/seats/seats.repository.js';
+import { createSeatsService } from '../src/modules/seats/seats.service.js';
 import {
   createAdminSeatsRouter,
   createPublicSeatsRouter,
@@ -79,11 +81,12 @@ function createDbTestApp(database, actor = null) {
   return app;
 }
 
-async function waitForBlockedLock(db, timeoutMs = 2000) {
+async function waitForBlockedByPid(db, blockerPid, timeoutMs = 2000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const { rows } = await db.raw(
-      'SELECT 1 FROM pg_locks WHERE pid <> pg_backend_pid() AND NOT granted LIMIT 1',
+      'SELECT 1 FROM pg_stat_activity WHERE pid <> ? AND ? = ANY(pg_blocking_pids(pid)) LIMIT 1',
+      [blockerPid, blockerPid],
     );
     if (rows.length > 0) return true;
     await new Promise((r) => setTimeout(r, 20));
@@ -400,6 +403,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       // 1) Concurrent TV3 showtime creation (locks cinema/room FOR UPDATE) vs updateCinema(INACTIVE)
       let releaseCreateLock;
       let createLockAcquired;
+      let createBlockerPid;
       const createLockPromise = new Promise((resolve) => {
         createLockAcquired = resolve;
       });
@@ -408,6 +412,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
 
       const tv3CreateTx = db.transaction(async (trx) => {
+        const {
+          rows: [{ pid }],
+        } = await trx.raw('SELECT pg_backend_pid()::integer AS pid');
+        createBlockerPid = pid;
         await trx('cinemas').where({ id: CINEMA_IDS.NGUYEN_TRAI }).forUpdate().first();
         await trx('rooms').where({ id: ROOM_IDS.NT_2D_02 }).forUpdate().first();
         createLockAcquired();
@@ -428,20 +436,24 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         });
       });
 
-      await createLockPromise;
       let cinemaSettled = false;
-      const updateCinemaPromise = request(adminApp)
-        .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}`)
-        .send({ status: 'INACTIVE' })
-        .then((res) => {
-          cinemaSettled = true;
-          return res;
-        });
+      let updateCinemaPromise;
+      try {
+        await createLockPromise;
+        updateCinemaPromise = request(adminApp)
+          .patch(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}`)
+          .send({ status: 'INACTIVE' })
+          .then((res) => {
+            cinemaSettled = true;
+            return res;
+          });
 
-      const cinemaLockBlocked = await waitForBlockedLock(db);
-      expect(cinemaLockBlocked).toBe(true);
-      expect(cinemaSettled).toBe(false);
-      releaseCreateLock();
+        const cinemaLockBlocked = await waitForBlockedByPid(db, createBlockerPid);
+        expect(cinemaLockBlocked).toBe(true);
+        expect(cinemaSettled).toBe(false);
+      } finally {
+        releaseCreateLock?.();
+      }
 
       const [, cinemaRes] = await Promise.all([tv3CreateTx, updateCinemaPromise]);
       expect(cinemaRes.status).toBe(409);
@@ -455,6 +467,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
       let releasePublishLock;
       let publishLockAcquired;
+      let publishBlockerPid;
       const publishLockPromise = new Promise((resolve) => {
         publishLockAcquired = resolve;
       });
@@ -463,6 +476,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
 
       const tv3PublishTx = db.transaction(async (trx) => {
+        const {
+          rows: [{ pid }],
+        } = await trx.raw('SELECT pg_backend_pid()::integer AS pid');
+        publishBlockerPid = pid;
         await trx('rooms').where({ id: ROOM_IDS.NT_2D_02 }).forUpdate().first();
         publishLockAcquired();
         await waitPublishRelease;
@@ -471,24 +488,28 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .update({ status: 'on_sale', sellable_seat_count: beforeLayout.body.data.seats.length });
       });
 
-      await publishLockPromise;
       let replaceSettled = false;
-      const replacePromise = request(adminApp)
-        .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
-        .send({
-          totalRows: beforeLayout.body.data.totalRows,
-          totalCols: beforeLayout.body.data.totalCols,
-          seats: beforeLayout.body.data.seats,
-        })
-        .then((res) => {
-          replaceSettled = true;
-          return res;
-        });
+      let replacePromise;
+      try {
+        await publishLockPromise;
+        replacePromise = request(adminApp)
+          .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
+          .send({
+            totalRows: beforeLayout.body.data.totalRows,
+            totalCols: beforeLayout.body.data.totalCols,
+            seats: beforeLayout.body.data.seats,
+          })
+          .then((res) => {
+            replaceSettled = true;
+            return res;
+          });
 
-      const replaceLockBlocked = await waitForBlockedLock(db);
-      expect(replaceLockBlocked).toBe(true);
-      expect(replaceSettled).toBe(false);
-      releasePublishLock();
+        const replaceLockBlocked = await waitForBlockedByPid(db, publishBlockerPid);
+        expect(replaceLockBlocked).toBe(true);
+        expect(replaceSettled).toBe(false);
+      } finally {
+        releasePublishLock?.();
+      }
 
       const [, replaceRes] = await Promise.all([tv3PublishTx, replacePromise]);
       expect(replaceRes.status).toBe(409);
@@ -498,7 +519,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(afterLayout.body.data.layoutVersion).toBe(beforeLayout.body.data.layoutVersion);
     });
 
-    it('guarantees getRoomSeats snapshot consistency during concurrent replaceRoomSeats', async () => {
+    it('guarantees getRoomSeats snapshot consistency when replaceRoomSeats commits mid-read', async () => {
       const adminApp = createDbTestApp(db, { roles: ['ADMIN'] });
       const roomRes = await request(adminApp)
         .post(`/api/v1/admin/cinemas/${CINEMA_IDS.NGUYEN_TRAI}/rooms`)
@@ -525,13 +546,47 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           ],
         });
 
-      const [readRes, writeRes] = await Promise.all([
-        Promise.all(
-          Array.from({ length: 6 }, () =>
-            request(adminApp).get(`/api/v1/rooms/${snapRoomId}/seats`),
-          ),
-        ),
-        request(adminApp)
+      const baseSeatRepo = createSeatsRepository(db);
+      let metadataReadEntered;
+      let releaseListSeats;
+      const metadataReadPromise = new Promise((resolve) => {
+        metadataReadEntered = resolve;
+      });
+      const waitListSeatsPromise = new Promise((resolve) => {
+        releaseListSeats = resolve;
+      });
+
+      const instrumentedSeatsService = createSeatsService({
+        repository: {
+          ...baseSeatRepo,
+          async findRoomWithHierarchy(roomId, trx) {
+            const room = await baseSeatRepo.findRoomWithHierarchy(roomId, trx);
+            metadataReadEntered();
+            await waitListSeatsPromise;
+            return room;
+          },
+        },
+      });
+
+      const instrumentedApp = express();
+      instrumentedApp.use((req, _res, next) => {
+        req.id = 'req_snapshot_test';
+        next();
+      });
+      instrumentedApp.use(
+        '/api/v1',
+        createPublicSeatsRouter({ service: instrumentedSeatsService }),
+      );
+
+      let readPromise;
+      try {
+        readPromise = request(instrumentedApp)
+          .get(`/api/v1/rooms/${snapRoomId}/seats`)
+          .then((res) => res);
+
+        await metadataReadPromise;
+
+        const writeRes = await request(adminApp)
           .put(`/api/v1/admin/rooms/${snapRoomId}/seats`)
           .send({
             totalRows: 1,
@@ -560,23 +615,25 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
                 status: 'ACTIVE',
               },
             ],
-          }),
-      ]);
-
-      expect(writeRes.status).toBe(200);
-      expect(writeRes.body.data.layoutVersion).toBe(3);
-
-      for (const r of readRes) {
-        expect(r.status).toBe(200);
-        if (r.body.data.layoutVersion === 2) {
-          expect(r.body.data.totalCols).toBe(1);
-          expect(r.body.data.seats).toHaveLength(1);
-        } else {
-          expect(r.body.data.layoutVersion).toBe(3);
-          expect(r.body.data.totalCols).toBe(2);
-          expect(r.body.data.seats).toHaveLength(2);
-        }
+          });
+        expect(writeRes.status).toBe(200);
+        expect(writeRes.body.data.layoutVersion).toBe(3);
+      } finally {
+        releaseListSeats?.();
       }
+
+      const midReadRes = await readPromise;
+      expect(midReadRes.status).toBe(200);
+      expect(midReadRes.body.data.layoutVersion).toBe(2);
+      expect(midReadRes.body.data.totalCols).toBe(1);
+      expect(midReadRes.body.data.seats).toHaveLength(1);
+      expect(midReadRes.body.data.seats[0].seatTypeCode).toBe('NORMAL');
+
+      const postReadRes = await request(adminApp).get(`/api/v1/rooms/${snapRoomId}/seats`);
+      expect(postReadRes.status).toBe(200);
+      expect(postReadRes.body.data.layoutVersion).toBe(3);
+      expect(postReadRes.body.data.totalCols).toBe(2);
+      expect(postReadRes.body.data.seats).toHaveLength(2);
     });
   },
 );
