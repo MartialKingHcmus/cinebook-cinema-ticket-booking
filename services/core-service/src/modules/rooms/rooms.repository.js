@@ -76,17 +76,20 @@ export function createRoomsRepository(database) {
 
     async hasBlockingShowtimesForRoom(roomId, { removedFormats = null } = {}, trx) {
       if (!(await hasTable(trx, 'showtimes'))) return false;
+      // Lock order per docs/06 §6.3: rooms (already locked FOR UPDATE) -> showtimes (id ASC).
       const query = trx('showtimes')
         .where({ room_id: roomId })
         .whereIn('status', ['draft', 'on_sale', 'started'])
-        .andWhere('occupied_until_at', '>', trx.fn.now());
+        .andWhere('occupied_until_at', '>', trx.fn.now())
+        .orderBy('id', 'asc')
+        .forUpdate();
 
       if (Array.isArray(removedFormats) && removedFormats.length > 0) {
         query.whereIn('format', removedFormats);
       }
 
-      const row = await query.first('id');
-      return Boolean(row);
+      const rows = await query.select('id');
+      return rows.length > 0;
     },
 
     transaction(callback) {

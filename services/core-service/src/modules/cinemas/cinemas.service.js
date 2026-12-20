@@ -55,33 +55,35 @@ export function createCinemasService({ repository }) {
     },
 
     async updateCluster(clusterId, body) {
-      const existing = await repository.findClusterById(clusterId);
-      if (!existing) {
-        throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Cinema cluster not found');
-      }
-
-      if (body.status === 'INACTIVE' && existing.status !== 'INACTIVE') {
-        const inUse = await repository.hasBlockingShowtimesForCluster(clusterId);
-        if (inUse) {
-          throw new AppError(
-            409,
-            'CLUSTER_IN_USE',
-            'Cluster has active or scheduled showtimes and cannot be deactivated',
-          );
+      return repository.transaction(async (trx) => {
+        const existing = await repository.findClusterByIdForUpdate(clusterId, trx);
+        if (!existing) {
+          throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Cinema cluster not found');
         }
-      }
 
-      const patch = {};
-      if (body.code !== undefined) patch.code = body.code;
-      if (body.name !== undefined) patch.name = body.name;
-      if (body.address !== undefined) patch.address = body.address;
-      if (body.status !== undefined) patch.status = body.status;
+        if (body.status === 'INACTIVE' && existing.status !== 'INACTIVE') {
+          const inUse = await repository.hasBlockingShowtimesForCluster(clusterId, trx);
+          if (inUse) {
+            throw new AppError(
+              409,
+              'CLUSTER_IN_USE',
+              'Cluster has active or scheduled showtimes and cannot be deactivated',
+            );
+          }
+        }
 
-      try {
-        return await repository.updateCluster(clusterId, patch);
-      } catch (error) {
-        return mapClusterPgError(error, body.code ?? existing.code);
-      }
+        const patch = {};
+        if (body.code !== undefined) patch.code = body.code;
+        if (body.name !== undefined) patch.name = body.name;
+        if (body.address !== undefined) patch.address = body.address;
+        if (body.status !== undefined) patch.status = body.status;
+
+        try {
+          return await repository.updateCluster(clusterId, patch, trx);
+        } catch (error) {
+          return mapClusterPgError(error, body.code ?? existing.code);
+        }
+      });
     },
 
     async listCinemas(query, actor) {
@@ -138,47 +140,49 @@ export function createCinemasService({ repository }) {
     },
 
     async updateCinema(cinemaId, body) {
-      const existing = await repository.findCinemaById(cinemaId);
-      if (!existing) {
-        throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Cinema not found');
-      }
-
-      const isChangingCluster =
-        body.clusterId !== undefined && body.clusterId !== existing.clusterId;
-      const isDeactivating = body.status === 'INACTIVE' && existing.status !== 'INACTIVE';
-
-      if (isChangingCluster) {
-        const targetCluster = await repository.findClusterById(body.clusterId);
-        if (!targetCluster) {
-          throw new AppError(422, 'REFERENCE_INVALID', 'Referenced cluster does not exist', [
-            { path: 'clusterId', issue: 'Target cluster does not exist' },
-          ]);
+      return repository.transaction(async (trx) => {
+        const existing = await repository.findCinemaByIdForUpdate(cinemaId, trx);
+        if (!existing) {
+          throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Cinema not found');
         }
-      }
 
-      if (isChangingCluster || isDeactivating) {
-        const inUse = await repository.hasBlockingShowtimesForCinema(cinemaId);
-        if (inUse) {
-          throw new AppError(
-            409,
-            'CINEMA_IN_USE',
-            'Cinema has active or scheduled showtimes and cannot be modified',
-          );
+        const isChangingCluster =
+          body.clusterId !== undefined && body.clusterId !== existing.clusterId;
+        const isDeactivating = body.status === 'INACTIVE' && existing.status !== 'INACTIVE';
+
+        if (isChangingCluster) {
+          const targetCluster = await repository.findClusterById(body.clusterId, trx);
+          if (!targetCluster) {
+            throw new AppError(422, 'REFERENCE_INVALID', 'Referenced cluster does not exist', [
+              { path: 'clusterId', issue: 'Target cluster does not exist' },
+            ]);
+          }
         }
-      }
 
-      const patch = {};
-      if (body.clusterId !== undefined) patch.cluster_id = body.clusterId;
-      if (body.name !== undefined) patch.name = body.name;
-      if (body.address !== undefined) patch.address = body.address;
-      if (body.phone !== undefined) patch.phone = body.phone;
-      if (body.status !== undefined) patch.status = body.status;
+        if (isChangingCluster || isDeactivating) {
+          const inUse = await repository.hasBlockingShowtimesForCinema(cinemaId, trx);
+          if (inUse) {
+            throw new AppError(
+              409,
+              'CINEMA_IN_USE',
+              'Cinema has active or scheduled showtimes and cannot be modified',
+            );
+          }
+        }
 
-      try {
-        return await repository.updateCinema(cinemaId, patch);
-      } catch (error) {
-        return mapCinemaPgError(error, body.name ?? existing.name);
-      }
+        const patch = {};
+        if (body.clusterId !== undefined) patch.cluster_id = body.clusterId;
+        if (body.name !== undefined) patch.name = body.name;
+        if (body.address !== undefined) patch.address = body.address;
+        if (body.phone !== undefined) patch.phone = body.phone;
+        if (body.status !== undefined) patch.status = body.status;
+
+        try {
+          return await repository.updateCinema(cinemaId, patch, trx);
+        } catch (error) {
+          return mapCinemaPgError(error, body.name ?? existing.name);
+        }
+      });
     },
   };
 }

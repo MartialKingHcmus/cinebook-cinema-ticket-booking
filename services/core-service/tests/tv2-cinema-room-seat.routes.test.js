@@ -119,11 +119,13 @@ function defaultRepos() {
     cinemaRepo: {
       listClusters: vi.fn().mockResolvedValue({ items: [cluster], totalItems: 1 }),
       findClusterById: vi.fn().mockResolvedValue(cluster),
+      findClusterByIdForUpdate: vi.fn().mockResolvedValue(cluster),
       insertCluster: vi.fn().mockImplementation(async (rec) => ({ ...cluster, ...rec })),
       updateCluster: vi.fn().mockImplementation(async (_id, patch) => ({ ...cluster, ...patch })),
       hasBlockingShowtimesForCluster: vi.fn().mockResolvedValue(false),
       listCinemas: vi.fn().mockResolvedValue({ items: [cinema], totalItems: 1 }),
       findCinemaById: vi.fn().mockResolvedValue(cinema),
+      findCinemaByIdForUpdate: vi.fn().mockResolvedValue(cinema),
       insertCinema: vi.fn().mockImplementation(async (rec) => ({
         ...cinema,
         id: rec.id,
@@ -137,6 +139,7 @@ function defaultRepos() {
         status: patch.status ?? cinema.status,
       })),
       hasBlockingShowtimesForCinema: vi.fn().mockResolvedValue(false),
+      transaction: vi.fn().mockImplementation(async (cb) => cb({})),
     },
     roomRepo: {
       findCinemaWithCluster: vi.fn().mockResolvedValue({

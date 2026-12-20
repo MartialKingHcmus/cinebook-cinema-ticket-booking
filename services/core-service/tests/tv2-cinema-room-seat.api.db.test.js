@@ -214,6 +214,74 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(replaced.body.data.seats).toHaveLength(4);
       expect(replaced.body.data.seats[0].seatCode).toBe('A01');
       expect(replaced.body.data.seats[0].id).toBe(seatB.id);
+
+      // Duplicate existing seat IDs in COUPLE pair must be rejected without mutating layoutVersion
+      const dupIdRes = await request(adminApp)
+        .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
+        .send({
+          totalRows: 3,
+          totalCols: 2,
+          seats: [
+            {
+              id: seatB.id,
+              seatCode: 'A01',
+              rowLabel: 'A',
+              seatNumber: 1,
+              displayOrder: 1,
+              positionX: 0,
+              positionY: 0,
+              seatTypeCode: 'COUPLE',
+              seatGroupId: COUPLE_GROUP_IDS.NT_IMAX_C1_C2,
+              status: 'ACTIVE',
+            },
+            {
+              id: seatB.id,
+              seatCode: 'A02',
+              rowLabel: 'A',
+              seatNumber: 2,
+              displayOrder: 2,
+              positionX: 1,
+              positionY: 0,
+              seatTypeCode: 'COUPLE',
+              seatGroupId: COUPLE_GROUP_IDS.NT_IMAX_C1_C2,
+              status: 'ACTIVE',
+            },
+          ],
+        });
+      expect(dupIdRes.status).toBe(422);
+      expect(dupIdRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      // Seat ID belonging to another room must be rejected with 422 REFERENCE_INVALID
+      const otherRoomSeats = await request(adminApp).get(
+        `/api/v1/rooms/${ROOM_IDS.NT_IMAX_01}/seats`,
+      );
+      const foreignIdRes = await request(adminApp)
+        .put(`/api/v1/admin/rooms/${ROOM_IDS.NT_2D_02}/seats`)
+        .send({
+          totalRows: 3,
+          totalCols: 2,
+          seats: [
+            {
+              id: otherRoomSeats.body.data.seats[0].id,
+              seatCode: 'A01',
+              rowLabel: 'A',
+              seatNumber: 1,
+              displayOrder: 1,
+              positionX: 0,
+              positionY: 0,
+              seatTypeCode: 'NORMAL',
+              seatGroupId: null,
+              status: 'ACTIVE',
+            },
+          ],
+        });
+      expect(foreignIdRes.status).toBe(422);
+      expect(foreignIdRes.body.error.code).toBe('REFERENCE_INVALID');
+
+      // Confirm previous layout and layoutVersion remain untouched
+      const afterFailed = await request(adminApp).get(`/api/v1/rooms/${ROOM_IDS.NT_2D_02}/seats`);
+      expect(afterFailed.body.data.layoutVersion).toBe(2);
+      expect(afterFailed.body.data.seats).toHaveLength(4);
     });
   },
 );

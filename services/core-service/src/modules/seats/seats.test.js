@@ -111,7 +111,14 @@ describe('seats module unit tests', () => {
         totalCols: 4,
         seats: [
           validSeats[0],
-          { ...validSeats[0], seatCode: 'A02', seatNumber: 2, positionX: 0, positionY: 0 },
+          {
+            ...validSeats[0],
+            id: undefined,
+            seatCode: 'A02',
+            seatNumber: 2,
+            positionX: 0,
+            positionY: 0,
+          },
         ],
       }),
     ).toThrowError(expect.objectContaining({ status: 409, code: 'SEAT_CODE_CONFLICT' }));
@@ -233,5 +240,45 @@ describe('seats module unit tests', () => {
       status: 404,
       code: 'RESOURCE_NOT_FOUND',
     });
+  });
+
+  it('rejects duplicate seat IDs in COUPLE pair before any DB write (422 VALIDATION_ERROR)', async () => {
+    const repo = makeMockRepo();
+    const service = createSeatsService({ repository: repo });
+
+    await expect(
+      service.replaceRoomSeats(ROOM_ID, {
+        totalRows: 3,
+        totalCols: 4,
+        seats: [
+          { ...validSeats[1], id: SEAT_1, seatCode: 'A01', rowLabel: 'A', positionY: 0 },
+          { ...validSeats[2], id: SEAT_1, seatCode: 'A02', rowLabel: 'A', positionY: 0 },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+      details: [expect.objectContaining({ path: 'seats[1].id' })],
+    });
+    expect(repo.replaceRoomSeatsInTx).not.toHaveBeenCalled();
+  });
+
+  it('rejects seat ID belonging to another room before any DB write (422 REFERENCE_INVALID)', async () => {
+    const repo = makeMockRepo();
+    const service = createSeatsService({ repository: repo });
+    const foreignSeatId = '50000000-0000-4000-8000-000000000099';
+
+    await expect(
+      service.replaceRoomSeats(ROOM_ID, {
+        totalRows: 3,
+        totalCols: 4,
+        seats: [{ ...validSeats[0], id: foreignSeatId }],
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: 'REFERENCE_INVALID',
+      details: [expect.objectContaining({ path: 'seats[0].id' })],
+    });
+    expect(repo.replaceRoomSeatsInTx).not.toHaveBeenCalled();
   });
 });

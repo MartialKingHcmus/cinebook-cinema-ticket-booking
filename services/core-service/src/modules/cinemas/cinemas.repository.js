@@ -67,6 +67,11 @@ export function createCinemasRepository(database) {
       return row ? toClusterDto(row) : null;
     },
 
+    async findClusterByIdForUpdate(clusterId, trx) {
+      const row = await trx('cinema_clusters').where({ id: clusterId }).forUpdate().first();
+      return row ? toClusterDto(row) : null;
+    },
+
     async insertCluster(record, db = database) {
       const [row] = await db('cinema_clusters').insert(record).returning('*');
       return toClusterDto(row);
@@ -80,15 +85,31 @@ export function createCinemasRepository(database) {
       return row ? toClusterDto(row) : null;
     },
 
-    async hasBlockingShowtimesForCluster(clusterId, db = database) {
-      if (!(await hasTable(db, 'showtimes'))) return false;
-      const row = await db('showtimes as s')
-        .join('cinemas as c', 'c.id', 's.cinema_id')
-        .where('c.cluster_id', clusterId)
-        .whereIn('s.status', ['draft', 'on_sale', 'started'])
-        .andWhere('s.occupied_until_at', '>', db.fn.now())
-        .first('s.id');
-      return Boolean(row);
+    async hasBlockingShowtimesForCluster(clusterId, trx) {
+      // Lock hierarchy: cinema_clusters (already locked) -> cinemas -> rooms -> showtimes (id ASC).
+      const cinemaRows = await trx('cinemas')
+        .where({ cluster_id: clusterId })
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('id');
+      if (cinemaRows.length === 0) return false;
+
+      const cinemaIds = cinemaRows.map((r) => r.id);
+      await trx('rooms')
+        .whereIn('cinema_id', cinemaIds)
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('id');
+
+      if (!(await hasTable(trx, 'showtimes'))) return false;
+      const showtimeRows = await trx('showtimes')
+        .whereIn('cinema_id', cinemaIds)
+        .whereIn('status', ['draft', 'on_sale', 'started'])
+        .andWhere('occupied_until_at', '>', trx.fn.now())
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('id');
+      return showtimeRows.length > 0;
     },
 
     async listCinemas({
@@ -145,6 +166,11 @@ export function createCinemasRepository(database) {
       return row ? toCinemaDto(row) : null;
     },
 
+    async findCinemaByIdForUpdate(cinemaId, trx) {
+      const row = await trx('cinemas').where({ id: cinemaId }).forUpdate().first();
+      return row ? toCinemaDto(row) : null;
+    },
+
     async insertCinema(record, db = database) {
       const [row] = await db('cinemas').insert(record).returning('*');
       return toCinemaDto(row);
@@ -158,14 +184,23 @@ export function createCinemasRepository(database) {
       return row ? toCinemaDto(row) : null;
     },
 
-    async hasBlockingShowtimesForCinema(cinemaId, db = database) {
-      if (!(await hasTable(db, 'showtimes'))) return false;
-      const row = await db('showtimes')
+    async hasBlockingShowtimesForCinema(cinemaId, trx) {
+      // Lock hierarchy: cinemas (already locked) -> rooms -> showtimes (id ASC).
+      await trx('rooms')
+        .where({ cinema_id: cinemaId })
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('id');
+
+      if (!(await hasTable(trx, 'showtimes'))) return false;
+      const showtimeRows = await trx('showtimes')
         .where({ cinema_id: cinemaId })
         .whereIn('status', ['draft', 'on_sale', 'started'])
-        .andWhere('occupied_until_at', '>', db.fn.now())
-        .first('id');
-      return Boolean(row);
+        .andWhere('occupied_until_at', '>', trx.fn.now())
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('id');
+      return showtimeRows.length > 0;
     },
 
     transaction(callback) {

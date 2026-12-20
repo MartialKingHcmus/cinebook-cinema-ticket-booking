@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AppError } from '../cinemas/tv2-http.js';
 
 export function validateSeatLayoutPayload({ totalRows, totalCols, seats }) {
+  const idSet = new Set();
   const codeSet = new Set();
   const rowNumSet = new Set();
   const posSet = new Set();
@@ -9,6 +10,16 @@ export function validateSeatLayoutPayload({ totalRows, totalCols, seats }) {
 
   for (let i = 0; i < seats.length; i += 1) {
     const seat = seats[i];
+
+    if (seat.id) {
+      const normalizedId = seat.id.toLowerCase();
+      if (idSet.has(normalizedId)) {
+        throw new AppError(422, 'VALIDATION_ERROR', 'Duplicate seat id in room layout', [
+          { path: `seats[${i}].id`, issue: `Seat id ${seat.id} is duplicated in payload` },
+        ]);
+      }
+      idSet.add(normalizedId);
+    }
 
     if (seat.positionX >= totalCols) {
       throw new AppError(422, 'VALIDATION_ERROR', 'Seat positionX is out of room bounds', [
@@ -211,8 +222,19 @@ export function createSeatsService({ repository }) {
         const referencedIds = await repository.getReferencedSeatIds(roomId, trx);
 
         const incomingById = new Map();
-        for (const s of body.seats) {
-          if (s.id) incomingById.set(s.id, s);
+        for (let i = 0; i < body.seats.length; i += 1) {
+          const s = body.seats[i];
+          if (s.id) {
+            if (!existingById.has(s.id)) {
+              throw new AppError(422, 'REFERENCE_INVALID', 'Seat id does not belong to this room', [
+                {
+                  path: `seats[${i}].id`,
+                  issue: `Seat id ${s.id} does not belong to room ${roomId}`,
+                },
+              ]);
+            }
+            incomingById.set(s.id, s);
+          }
         }
 
         for (const refId of referencedIds) {

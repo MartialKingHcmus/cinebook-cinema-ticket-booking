@@ -31,6 +31,7 @@ function makeMockRepo(overrides = {}) {
   return {
     listClusters: vi.fn().mockResolvedValue({ items: [sampleCluster], totalItems: 1 }),
     findClusterById: vi.fn().mockResolvedValue(sampleCluster),
+    findClusterByIdForUpdate: vi.fn().mockResolvedValue(sampleCluster),
     insertCluster: vi.fn().mockImplementation(async (rec) => ({
       ...sampleCluster,
       ...rec,
@@ -42,6 +43,7 @@ function makeMockRepo(overrides = {}) {
     hasBlockingShowtimesForCluster: vi.fn().mockResolvedValue(false),
     listCinemas: vi.fn().mockResolvedValue({ items: [sampleCinema], totalItems: 1 }),
     findCinemaById: vi.fn().mockResolvedValue(sampleCinema),
+    findCinemaByIdForUpdate: vi.fn().mockResolvedValue(sampleCinema),
     insertCinema: vi.fn().mockImplementation(async (rec) => ({
       ...sampleCinema,
       id: rec.id,
@@ -58,6 +60,7 @@ function makeMockRepo(overrides = {}) {
       status: patch.status ?? sampleCinema.status,
     })),
     hasBlockingShowtimesForCinema: vi.fn().mockResolvedValue(false),
+    transaction: vi.fn().mockImplementation(async (cb) => cb({})),
     ...overrides,
   };
 }

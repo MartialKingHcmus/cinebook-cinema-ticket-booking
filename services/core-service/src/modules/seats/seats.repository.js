@@ -89,12 +89,15 @@ export function createSeatsRepository(database) {
 
     async hasPublishedUnfinishedShowtimes(roomId, trx) {
       if (!(await hasTable(trx, 'showtimes'))) return false;
-      const row = await trx('showtimes')
+      // Lock order per docs/06 §6.3: rooms (already locked FOR UPDATE) -> showtimes (id ASC).
+      const rows = await trx('showtimes')
         .where({ room_id: roomId })
         .whereIn('status', ['on_sale', 'started'])
         .andWhere('occupied_until_at', '>', trx.fn.now())
-        .first('id');
-      return Boolean(row);
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('id');
+      return rows.length > 0;
     },
 
     async getReferencedSeatIds(roomId, trx) {
