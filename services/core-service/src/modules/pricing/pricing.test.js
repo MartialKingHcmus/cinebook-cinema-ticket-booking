@@ -228,4 +228,3 @@ describe('pricing module unit tests', () => {
     expect(list.totalItems).toBe(1);
   });
 });
-

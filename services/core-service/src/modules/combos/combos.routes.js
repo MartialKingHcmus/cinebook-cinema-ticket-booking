@@ -25,4 +25,3 @@ export function createAdminCombosRouter({ database, service, authenticate, autho
   router.patch('/combos/:comboId', ...guards, asyncHandler(controller.updateCombo));
   return router;
 }
-

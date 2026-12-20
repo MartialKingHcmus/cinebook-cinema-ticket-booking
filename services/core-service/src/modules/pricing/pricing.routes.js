@@ -26,4 +26,3 @@ export function createAdminPricingRouter({ database, service, authenticate, auth
   router.patch('/pricing-rules/:ruleId', ...guards, asyncHandler(controller.updatePricingRule));
   return router;
 }
-
