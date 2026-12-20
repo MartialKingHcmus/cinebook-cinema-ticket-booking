@@ -125,7 +125,7 @@ export function createPricingRepository(database) {
             .orWhere((cl) =>
               cl.where('pr.scope_type', 'CLUSTER').andWhere('pr.scope_id', clusterId),
             )
-            .orWhere((g) => g.where('pr.scope_type', 'GLOBAL').andWhereNull('pr.scope_id'));
+            .orWhere((g) => g.where('pr.scope_type', 'GLOBAL').whereNull('pr.scope_id'));
         })
         .andWhere((qb) => {
           qb.whereNull('pr.valid_from').orWhere('pr.valid_from', '<=', atTime);
