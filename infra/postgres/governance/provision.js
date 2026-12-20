@@ -283,6 +283,25 @@ async function verifyCapabilityWithTaint(capability, opts, taintSet) {
   }
 }
 
+function validateSyntheticDevPairs(syntheticDevPairs, expectedService) {
+  if (!Array.isArray(syntheticDevPairs)) {
+    throw new GovernanceError('GOV_INVALID_FIXTURE', 'syntheticDevPairs must be an array');
+  }
+  if (!expectedService && syntheticDevPairs.length > 0) {
+    throw new GovernanceError(
+      'GOV_INVALID_FIXTURE',
+      'syntheticDevPairs require a service target profile',
+    );
+  }
+  return syntheticDevPairs.map((pair) => {
+    try {
+      return assertSyntheticDevPair(pair?.groupRole, pair?.loginRole, expectedService);
+    } catch (error) {
+      throw new GovernanceError('GOV_INVALID_FIXTURE', error.message);
+    }
+  });
+}
+
 async function assertValidTargetContext({
   profile,
   expectedDatabase,
@@ -306,12 +325,7 @@ async function assertValidTargetContext({
       `Database "${expectedDatabase}" is not an authorized isolated target for service "${profile.service}"`,
     );
   }
-  if (!Array.isArray(syntheticDevPairs)) {
-    throw new GovernanceError('GOV_INVALID_FIXTURE', 'syntheticDevPairs must be an array');
-  }
-  const validatedPairs = syntheticDevPairs.map((pair) =>
-    assertSyntheticDevPair(pair?.groupRole, pair?.loginRole),
-  );
+  const validatedPairs = validateSyntheticDevPairs(syntheticDevPairs, profile?.service ?? null);
   const clusterIdentity = await verifyCapabilityWithTaint(
     capability,
     {
@@ -1834,9 +1848,7 @@ export async function hardenMaintenanceDatabase(client, options) {
 export async function inspectDatabaseGovernance(client, options) {
   const { service, expectedDatabase, syntheticDevPairs = [] } = options;
   const profile = getServiceProfile(service);
-  const validatedDevPairs = syntheticDevPairs.map((pair) =>
-    assertSyntheticDevPair(pair?.groupRole, pair?.loginRole),
-  );
+  const validatedDevPairs = validateSyntheticDevPairs(syntheticDevPairs, profile.service);
   const extraRoles = validatedDevPairs.flatMap((p) => [p.groupRole, p.loginRole]);
   const roleNames = [profile.ownerRole, profile.migratorRole, profile.appRole, ...extraRoles];
 

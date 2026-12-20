@@ -54,4 +54,4 @@ node --test infra/postgres/governance/provision.test.js
   1. [ci-fixture/package.json](./ci-fixture/package.json) và [ci-fixture/package-lock.json](./ci-fixture/package-lock.json) pin chính xác `"embedded-postgres": "17.12.0-beta.19"` và `"@embedded-postgres/linux-x64": "17.12.0-beta.19"` với SHA-512 `integrity` cố định.
   2. Job `gov1-security-gate` (`ubuntu-24.04`, `timeout-minutes: 10`, không gắn service DB hay credential ngoài) copy fixture vào `${{ runner.temp }}/gov1-pg17`, cài bằng `npm ci --prefix "$FIXTURE_DIR" --no-audit --no-fund` (chạy postinstall `hydrate-symlinks.js` cho shared library Linux).
   3. Xác thực manifest, lockfile và `node_modules/{embedded-postgres,@embedded-postgres/linux-x64}/package.json` cùng bằng `17.12.0-beta.19`.
-  4. Chạy `GOV_REQUIRE_PG_TESTS=1` với `--test-reporter=tap` và assert `tests >= 19`, `pass === tests`, `fail === 0`, `cancelled === 0`, `skipped === 0`, dọn `"$FIXTURE_DIR"` ở `if: always()`.
+  4. Chạy `GOV_REQUIRE_PG_TESTS=1` với `--test-reporter=tap` và assert `tests >= 20`, `pass === tests`, `fail === 0`, `cancelled === 0`, `skipped === 0`, dọn `"$FIXTURE_DIR"` ở `if: always()`.

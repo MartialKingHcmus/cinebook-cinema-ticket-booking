@@ -173,10 +173,25 @@ describe('GOV.1 governance profiles, CLI & capability trust boundary (unit)', ()
       () => assertSyntheticDevPair('cb_core_tv4_dev_abcd', 'cb_core_app'),
       /pattern|collide/,
     );
-    assert.deepEqual(assertSyntheticDevPair('cb_core_tv4_dev_abcd', 'tv4_dev_abcd'), {
+    assert.throws(
+      () => assertSyntheticDevPair('cb_core_tv4_dev_abcd', 'tv5_dev_abcd'),
+      /same TV identity/,
+    );
+    assert.throws(
+      () => assertSyntheticDevPair('cb_core_tv5_dev_abcd', 'tv5_dev_abcd', 'notification'),
+      /does not match target service/,
+    );
+    assert.deepEqual(assertSyntheticDevPair('cb_core_tv4_dev_abcd', 'tv4_dev_abcd', 'core'), {
       groupRole: 'cb_core_tv4_dev_abcd',
       loginRole: 'tv4_dev_abcd',
     });
+    assert.deepEqual(
+      assertSyntheticDevPair('cb_notification_tv5_dev_abcd', 'tv5_dev_abcd', 'notification'),
+      {
+        groupRole: 'cb_notification_tv5_dev_abcd',
+        loginRole: 'tv5_dev_abcd',
+      },
+    );
 
     assert.throws(() => parseCliArgs(['--unknown-secret-flag=abc']), {
       code: 'GOV_CLI_UNKNOWN_FLAG',
@@ -2743,6 +2758,200 @@ describe(
       assert.equal(combinedCloseErr.recovery.processStoppedConfirmed, false);
       assert.equal(combinedCloseErr.recovery.directoryRemoved, false);
       assert.ok(!combinedCloseErr.message.includes('postgresql://'));
+    });
+
+    it('enforces synthetic developer TV-pair and service-profile binding on Notification without mutating catalog on rejection (PR #27 TV5)', async () => {
+      const notifValidDb = `gov1_notification_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      const notifRejectDb = `gov1_notification_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      await cluster.createDatabase(notifValidDb);
+      await cluster.createDatabase(notifRejectDb);
+      const bindCap = cluster.issueCapability([notifValidDb, notifRejectDb]);
+
+      const notifGroupTv5 = `cb_notification_tv5_dev_${suffix}`;
+      const notifLoginTv5 = `tv5_dev_${suffix}`;
+      const coreGroupTv5 = `cb_core_tv5_dev_${suffix}`;
+      const loginTv4Mismatch = `tv4_dev_bind${suffix.slice(0, 8)}`;
+
+      await cluster.withAdmin('postgres', async (admin) => {
+        await admin.query(
+          `CREATE ROLE ${quoteIdent(notifGroupTv5)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+        );
+        cluster.trackRole(notifGroupTv5);
+        await admin.query(
+          `CREATE ROLE ${quoteIdent(notifLoginTv5)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${syntheticPassword}'`,
+        );
+        cluster.trackRole(notifLoginTv5);
+        await admin.query(
+          `GRANT ${quoteIdent(notifGroupTv5)} TO ${quoteIdent(notifLoginTv5)} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`,
+        );
+
+        await admin.query(
+          `CREATE ROLE ${quoteIdent(coreGroupTv5)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+        );
+        cluster.trackRole(coreGroupTv5);
+        await admin.query(
+          `CREATE ROLE ${quoteIdent(loginTv4Mismatch)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+        );
+        cluster.trackRole(loginTv4Mismatch);
+      });
+
+      // 1. Valid Notification binding: cb_notification_tv5_dev_* + tv5_dev_* on notification passes provisioning & inspection
+      const validPairs = [{ groupRole: notifGroupTv5, loginRole: notifLoginTv5 }];
+      const validResult = await provisionSingleViaCoordinator(
+        notifValidDb,
+        'notification',
+        validPairs,
+        { capability: bindCap },
+      );
+      assert.equal(validResult.service, 'notification');
+      assert.equal(validResult.database, notifValidDb);
+      const validDevPrivs = validResult.snapshot.devPrivileges.find(
+        (d) => d.role_name === notifLoginTv5,
+      );
+      assert.equal(validDevPrivs.db_connect, true);
+      assert.equal(validDevPrivs.public_usage, true);
+      assert.equal(validDevPrivs.meta_usage, false);
+
+      await cluster.withAdmin(notifValidDb, async (c) => {
+        const inspected = await inspectDatabaseGovernance(c, {
+          service: 'notification',
+          expectedDatabase: notifValidDb,
+          syntheticDevPairs: validPairs,
+        });
+        assert.equal(inspected.database.database_name, notifValidDb);
+      });
+
+      // 2. Wrong TV & Wrong service MUST reject BEFORE coordinator lock/grants and keep PG17 catalog untouched
+      await cluster.withAdmin('postgres', async (maint) => {
+        const origMaintQuery = maint.query.bind(maint);
+        let coordinatorLockCalls = 0;
+        maint.query = async (sql, params) => {
+          if (typeof sql === 'string' && sql.includes('pg_try_advisory_lock')) {
+            coordinatorLockCalls += 1;
+          }
+          return origMaintQuery(sql, params);
+        };
+
+        await cluster.withAdmin(notifRejectDb, async (targetC) => {
+          const beforeCatalog = await captureCatalogState(targetC);
+
+          // 2a. Mismatched TV (notification tv5 group + tv4 login)
+          const wrongTvPairs = [{ groupRole: notifGroupTv5, loginRole: loginTv4Mismatch }];
+          await assert.rejects(
+            () =>
+              provisionDatabaseGovernance(targetC, {
+                maintenanceClient: maint,
+                service: 'notification',
+                expectedDatabase: notifRejectDb,
+                environment: 'ci-isolated',
+                capability: bindCap,
+                syntheticDevPairs: wrongTvPairs,
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /must belong to the same TV identity/ },
+          );
+          await assert.rejects(
+            () =>
+              inspectDatabaseGovernance(targetC, {
+                service: 'notification',
+                expectedDatabase: notifRejectDb,
+                syntheticDevPairs: wrongTvPairs,
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /must belong to the same TV identity/ },
+          );
+
+          // 2b. Mismatched service (core tv5 group + tv5 login targeted at notification)
+          const wrongServicePairs = [{ groupRole: coreGroupTv5, loginRole: notifLoginTv5 }];
+          await assert.rejects(
+            () =>
+              provisionClusterGovernance({
+                maintenanceClient: maint,
+                targets: [
+                  {
+                    client: targetC,
+                    service: 'notification',
+                    expectedDatabase: notifRejectDb,
+                    syntheticDevPairs: wrongServicePairs,
+                  },
+                ],
+                environment: 'ci-isolated',
+                capability: bindCap,
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /does not match target service/ },
+          );
+          await assert.rejects(
+            () =>
+              inspectDatabaseGovernance(targetC, {
+                service: 'notification',
+                expectedDatabase: notifRejectDb,
+                syntheticDevPairs: wrongServicePairs,
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /does not match target service/ },
+          );
+
+          assert.equal(coordinatorLockCalls, 0);
+          assert.deepEqual(await captureCatalogState(targetC), beforeCatalog);
+
+          // Confirm zero explicit ACL grants were added to notifRejectDb
+          const {
+            rows: [dbAclRow],
+          } = await targetC.query(
+            'SELECT datacl FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()',
+          );
+          assert.equal(dbAclRow.datacl, null);
+        });
+
+        // 2c. Also confirm already-provisioned notifValidDb rejects mismatched service/TV cleanly without granting CONNECT
+        await cluster.withAdmin(notifValidDb, async (validC) => {
+          const beforeValidCatalog = await captureCatalogState(validC);
+          await assert.rejects(
+            () =>
+              provisionDatabaseGovernance(validC, {
+                maintenanceClient: maint,
+                service: 'notification',
+                expectedDatabase: notifValidDb,
+                environment: 'ci-isolated',
+                capability: bindCap,
+                syntheticDevPairs: [{ groupRole: coreGroupTv5, loginRole: notifLoginTv5 }],
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /does not match target service/ },
+          );
+          await assert.rejects(
+            () =>
+              provisionDatabaseGovernance(validC, {
+                maintenanceClient: maint,
+                service: 'notification',
+                expectedDatabase: notifValidDb,
+                environment: 'ci-isolated',
+                capability: bindCap,
+                syntheticDevPairs: [{ groupRole: notifGroupTv5, loginRole: loginTv4Mismatch }],
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /must belong to the same TV identity/ },
+          );
+          await assert.rejects(
+            () =>
+              inspectDatabaseGovernance(validC, {
+                service: 'notification',
+                expectedDatabase: notifValidDb,
+                syntheticDevPairs: [{ groupRole: notifGroupTv5, loginRole: loginTv4Mismatch }],
+              }),
+            { code: 'GOV_INVALID_FIXTURE', message: /must belong to the same TV identity/ },
+          );
+          assert.equal(coordinatorLockCalls, 0);
+          const {
+            rows: [validPrivsAfter],
+          } = await validC.query(
+            `
+              SELECT
+                pg_catalog.has_database_privilege($1, pg_catalog.current_database(), 'CONNECT') AS core_group_connect,
+                pg_catalog.has_database_privilege($2, pg_catalog.current_database(), 'CONNECT') AS wrong_tv_login_connect
+            `,
+            [coreGroupTv5, loginTv4Mismatch],
+          );
+          assert.equal(validPrivsAfter.core_group_connect, false);
+          assert.equal(validPrivsAfter.wrong_tv_login_connect, false);
+          assert.deepEqual(await captureCatalogState(validC), beforeValidCatalog);
+        });
+      });
     });
   },
 );

@@ -1,7 +1,7 @@
 const IDENTIFIER_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 const ENV_VAR_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
-const SYNTHETIC_DEV_GROUP_PATTERN = /^cb_(core|payment|notification)_tv[1-5]_dev_[a-z0-9]{4,32}$/;
-const SYNTHETIC_DEV_LOGIN_PATTERN = /^tv[1-5]_dev_[a-z0-9]{4,32}$/;
+const SYNTHETIC_DEV_GROUP_PATTERN = /^cb_(core|payment|notification)_(tv[1-5])_dev_[a-z0-9]{4,32}$/;
+const SYNTHETIC_DEV_LOGIN_PATTERN = /^(tv[1-5])_dev_[a-z0-9]{4,32}$/;
 
 export const BUSINESS_SCHEMA = 'public';
 export const METADATA_SCHEMA = 'migration_meta';
@@ -97,19 +97,38 @@ export function isAuthorizedServiceDatabase(profile, databaseName) {
   return databaseName === profile.testDatabase || serviceFixturePattern.test(databaseName);
 }
 
-export function assertSyntheticDevPair(groupRole, loginRole) {
-  if (typeof groupRole !== 'string' || !SYNTHETIC_DEV_GROUP_PATTERN.test(groupRole)) {
+export function assertSyntheticDevPair(groupRole, loginRole, expectedService = undefined) {
+  const groupMatch =
+    typeof groupRole === 'string' ? groupRole.match(SYNTHETIC_DEV_GROUP_PATTERN) : null;
+  if (!groupMatch) {
     throw new Error(
       'Synthetic developer group role must match isolated fixture pattern cb_<service>_tv<n>_dev_<id>',
     );
   }
-  if (typeof loginRole !== 'string' || !SYNTHETIC_DEV_LOGIN_PATTERN.test(loginRole)) {
+  const loginMatch =
+    typeof loginRole === 'string' ? loginRole.match(SYNTHETIC_DEV_LOGIN_PATTERN) : null;
+  if (!loginMatch) {
     throw new Error(
       'Synthetic developer login role must match isolated fixture pattern tv<n>_dev_<id>',
     );
   }
   if (ALL_MANAGED_ROLE_NAMES.includes(groupRole) || ALL_MANAGED_ROLE_NAMES.includes(loginRole)) {
     throw new Error('Synthetic developer role cannot collide with managed technical roles');
+  }
+  const [, groupService, groupTv] = groupMatch;
+  const [, loginTv] = loginMatch;
+  if (groupTv !== loginTv) {
+    throw new Error(
+      `Synthetic developer group "${groupRole}" (${groupTv}) and login "${loginRole}" (${loginTv}) must belong to the same TV identity`,
+    );
+  }
+  if (expectedService !== undefined && expectedService !== null) {
+    const profile = getServiceProfile(expectedService);
+    if (groupService !== profile.service) {
+      throw new Error(
+        `Synthetic developer group "${groupRole}" (${groupService}) does not match target service "${profile.service}"`,
+      );
+    }
   }
   return Object.freeze({ groupRole, loginRole });
 }

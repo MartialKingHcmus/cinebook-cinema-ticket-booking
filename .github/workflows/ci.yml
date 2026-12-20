@@ -186,7 +186,7 @@ jobs:
             const fail = metric("fail");
             const cancelled = metric("cancelled");
             const skipped = metric("skipped");
-            if (tests < 19 || pass !== tests || fail !== 0 || cancelled !== 0 || skipped !== 0) {
+            if (tests < 20 || pass !== tests || fail !== 0 || cancelled !== 0 || skipped !== 0) {
               throw new Error(`Unexpected TAP totals: tests=${tests} pass=${pass} fail=${fail} cancelled=${cancelled} skipped=${skipped}`);
             }
             if (/^ok \d+ .*# SKIP/im.test(tap) || /^not ok /im.test(tap)) {
