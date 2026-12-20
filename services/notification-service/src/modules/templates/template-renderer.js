@@ -17,10 +17,9 @@ const vietnamDateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
 
 const nonEmptyTextSchema = z.string().trim().min(1);
 
-const isoUtcSchema = z
-  .string()
-  .regex(ISO_UTC_PATTERN, 'Must be an ISO-8601 UTC timestamp ending in Z')
-  .refine((value) => !Number.isNaN(Date.parse(value)), 'Must be a valid timestamp');
+const isoUtcSchema = z.iso
+  .datetime()
+  .regex(ISO_UTC_PATTERN, 'Must be an ISO-8601 UTC timestamp ending in Z');
 
 const actionUrlSchema = z
   .string()

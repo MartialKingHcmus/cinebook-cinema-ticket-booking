@@ -30,6 +30,11 @@ describe('Notification plain-text template renderer', () => {
     expect(formatVietnamDateTime('2026-11-29T17:30:00.000Z')).toBe('00:30 30/11/2026 (GMT+7)');
     expect(() => formatVietnamDateTime('2026-11-29T20:00:00+07:00')).toThrow();
     expect(() => formatVietnamDateTime('not-a-date')).toThrow();
+    expect(formatVietnamDateTime('2028-02-29T00:00:00Z')).toBe('07:00 29/02/2028 (GMT+7)');
+  });
+
+  it.each(['2026-02-30', '2026-02-29', '2026-04-31'])('rejects impossible date %s', (date) => {
+    expect(() => formatVietnamDateTime(`${date}T09:00:00Z`)).toThrow();
   });
 
   it('formats VND amounts, seats, empty combos and ticket lists safely', () => {
