@@ -30,10 +30,10 @@ Bộ test TV3 tiếp tục dùng CORE_TEST_DATABASE_URL và chỉ chạy C09/C10
 
 Seed Core 05 gồm 8 thể loại, 12 phim (6 đang chiếu, 4 sắp chiếu, 2 ẩn) và 22 liên kết với UUID và slug cố định. Khi chạy lại, seed giữ bản ghi đã có cùng ID và slug và bổ sung liên kết còn thiếu; nếu ID trùng nhưng slug khác, slug đã thuộc ID khác hoặc tên thể loại chuẩn hóa bị trùng thì giao dịch được rollback. Không dùng seed này trên production.
 
-## Kết quả local ngày 14/12/2026
+## API integration và phạm vi PR #16
 
-Trên nhánh TV03 từ `87dd90c`, PostgreSQL 17 Alpine và Node.js 24.12.0, Core đạt 38/38 test, gồm 30 test TV03. Coverage dòng toàn Core đạt 84,41% khi bật `TV3_DB_TEST=1`. Knex CLI chạy 2 migration trên DB trống và chạy seed 2 lần, kết quả có 12 phim, 8 thể loại và 22 liên kết. Đây là kết quả local trước review, chưa phải kết quả CI hoặc kiểm tra ACL trên môi trường chung.
+movie-genre.db.test.js kiểm C09/C10. movie-genre.api.db.test.js dùng chain migration thật C01–C11 và shared test infrastructure qua CORE_TEST_DATABASE_URL. Guard MOVIE_IN_USE truy vấn showtimes trên search_path của schema cách ly, không hardcode public, không tạo bảng giả và không bỏ qua guard khi thiếu bảng.
 
-## Trước khi merge
+Các ca kiểm đổi duration/slug, ẩn phim có suất tương lai và xóa phim có suất completed đều được kiểm chứng bằng API. Chạy toàn Core bằng npm run test:coverage -w @cinebook/core-service với biến môi trường đã cấu hình.
 
-TV1 và owner liên quan cần review thứ tự timestamp C09/C10, D-01/D-02/D-07 và quyền trên DB chung. Service sẽ kiểm tra điều kiện công khai phim, URL, phần tử cast và cập nhật updated_at. Chưa thay đổi DTO, API hoặc triển khai C11.
+C11, tests/showtimes.db.test.js và modules/showtimes/README.md đã merge ở #18 và không thuộc diff PR #16. Admin auth trong test là test double; tám admin routes chưa mount ở runtime, chờ TV1. Kết quả local và CI ghi riêng trong PR description.
