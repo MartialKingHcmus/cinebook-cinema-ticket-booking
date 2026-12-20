@@ -8,8 +8,11 @@ import { rateLimit } from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
+import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
 import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
 import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
+import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
+import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
 
@@ -61,6 +64,10 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
+  // TV2 public cinema/room/seat routes (admin routes await TV1 runtime authenticate/authorize middlewares).
+  app.use('/api/v1/cinemas', createPublicCinemasRouter({ database }));
+  app.use('/api/v1', createPublicRoomsRouter({ database }));
+  app.use('/api/v1', createPublicSeatsRouter({ database }));
   // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
   app.use('/api/v1/movies', createPublicMoviesRouter({ database }));
   app.use('/api/v1/genres', createPublicGenresRouter({ database }));
