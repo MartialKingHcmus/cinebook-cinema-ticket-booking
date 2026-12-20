@@ -1,0 +1,28 @@
+import { it, expect } from 'vitest';
+import { errorResponseSchema } from '@cinebook/contracts';
+import { notification as fixture } from '../../../docs/api-contracts/examples/tv5-review.json';
+import { M02 } from '../../../docs/api-contracts/examples/merge-readiness-examples.json';
+import document from '../../../docs/api-contracts/tv5-notification-openapi.draft.json';
+import { draft, success } from './review-contract.js';
+
+it('keeps the review OpenAPI in sync with the draft schemas', () => {
+  expect(document).toEqual(JSON.parse(JSON.stringify(draft)));
+});
+it('distinguishes durable ACK replay from the current delivery state', () => {
+  const ack = M02.verify.response.body.data;
+  expect(M02.sameKeySamePayload.response.body.data).toEqual(ack);
+  expect(ack.status).toBe('QUEUED');
+  expect(M02.sameKeyDifferentPayload.response.status).toBe(409);
+  expect(M02.expiredAuth.response.status).toBe(422);
+  for (const state of ['queued', 'sent', 'failed']) {
+    const { data } = success.parse(fixture[state]);
+    expect(data.notificationId).toBe(ack.notificationId);
+    expect(data.status).toBe(state.toUpperCase());
+    expect(data.sentAt !== null).toBe(state === 'sent');
+    expect(success.safeParse({ ...fixture[state], data: { ...data, payload: {} } }).success).toBe(
+      false,
+    );
+  }
+  errorResponseSchema.parse(fixture.unauthorized);
+  errorResponseSchema.parse(fixture.notFound);
+});

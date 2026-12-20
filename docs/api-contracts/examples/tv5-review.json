@@ -1,0 +1,121 @@
+{
+  "notification": {
+    "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+    "queued": {
+      "data": {
+        "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+        "status": "QUEUED",
+        "attemptCount": 0,
+        "sentAt": null
+      },
+      "meta": {
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "sent": {
+      "data": {
+        "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+        "status": "SENT",
+        "attemptCount": 1,
+        "sentAt": "2026-12-11T12:50:01.000Z"
+      },
+      "meta": {
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "failed": {
+      "data": {
+        "notificationId": "01937651-8f2a-7c10-9a11-000000000008",
+        "status": "FAILED",
+        "attemptCount": 3,
+        "sentAt": null
+      },
+      "meta": {
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "notFound": {
+      "error": {
+        "code": "NOTIFICATION_NOT_FOUND",
+        "message": "Notification not found",
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "unauthorized": {
+      "error": {
+        "code": "INVALID_SERVICE_TOKEN",
+        "message": "Invalid service token",
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    }
+  },
+  "payment": {
+    "request": {
+      "bookingReferences": ["CBK9F4K2M8", "CBK9F4K2M9", "CBK9F4K2M0"]
+    },
+    "success": {
+      "data": [
+        {
+          "bookingReference": "CBK9F4K2M8",
+          "facts": [
+            {
+              "kind": "CAPTURE",
+              "factId": "01937651-9100-7b3a-9d22-112233445566",
+              "occurredAt": "2026-12-13T09:20:00.000Z",
+              "amountVnd": 295000
+            },
+            {
+              "kind": "REFUND",
+              "factId": "01937653-1122-4344-8a55-667788990011",
+              "occurredAt": "2026-12-13T09:30:00.000Z",
+              "amountVnd": 295000
+            }
+          ]
+        },
+        {
+          "bookingReference": "CBK9F4K2M9",
+          "facts": []
+        },
+        {
+          "bookingReference": "CBK9F4K2M0",
+          "facts": null
+        }
+      ],
+      "meta": {
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "rejectedRefund": {
+      "data": [
+        {
+          "bookingReference": "CBK9F4K2M8",
+          "facts": [
+            {
+              "kind": "CAPTURE",
+              "factId": "01937651-9100-7b3a-9d22-112233445566",
+              "occurredAt": "2026-12-13T09:20:00.000Z",
+              "amountVnd": 295000
+            }
+          ]
+        }
+      ],
+      "meta": {
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "unavailable": {
+      "error": {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "Reconciliation temporarily unavailable",
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    },
+    "invalid": {
+      "error": {
+        "code": "VALIDATION_ERROR",
+        "message": "Invalid booking references",
+        "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+      }
+    }
+  }
+}

@@ -1,0 +1,42 @@
+import { it, expect } from 'vitest';
+import { errorResponseSchema } from '@cinebook/contracts';
+import { payment as fixture } from '../../../docs/api-contracts/examples/tv5-review.json';
+import { STEP03B_REFUND as refund } from '../../../docs/api-contracts/examples/merge-readiness-examples.json';
+import document from '../../../docs/api-contracts/tv5-payment-openapi.draft.json';
+import { draft, success, batch } from './review-contract.js';
+
+it('keeps the review OpenAPI in sync with the draft schemas', () => {
+  expect(document).toEqual(JSON.parse(JSON.stringify(draft)));
+});
+it('retains both movements after refund replay and distinguishes missing data from no capture', () => {
+  const { bookingReferences } = batch.parse(fixture.request);
+  const { data } = success.parse(fixture.success);
+  expect(data.map((row) => row.bookingReference)).toEqual(bookingReferences);
+  const [captured, refunded] = data[0].facts;
+  expect(data[0].facts).toHaveLength(2);
+  for (const attempt of [
+    refund.success,
+    refund.commitThenLostResponse.replay,
+    refund.commitThenLostResponse.repeatedReplay,
+  ]) {
+    const result = attempt.response.body.data;
+    expect(captured).toMatchObject({
+      kind: 'CAPTURE',
+      factId: result.paymentId,
+      amountVnd: result.amountVnd,
+    });
+    expect(refunded).toEqual({
+      kind: 'REFUND',
+      factId: result.refundId,
+      amountVnd: result.amountVnd,
+      occurredAt: result.refundedAt,
+    });
+  }
+  expect(data[1].facts).toEqual([]);
+  expect(data[2].facts).toBeNull();
+  expect(success.parse(fixture.rejectedRefund).data[0].facts).toEqual([captured]);
+  expect(batch.safeParse({ bookingReferences: [] }).success).toBe(false);
+  expect(batch.safeParse({ bookingReferences: ['same', 'same'] }).success).toBe(false);
+  errorResponseSchema.parse(fixture.invalid);
+  errorResponseSchema.parse(fixture.unavailable);
+});
