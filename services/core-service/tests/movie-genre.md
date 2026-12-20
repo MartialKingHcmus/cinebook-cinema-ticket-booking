@@ -32,8 +32,10 @@ Seed Core 05 gồm 8 thể loại, 12 phim (6 đang chiếu, 4 sắp chiếu, 2 
 
 ## API integration và phạm vi PR #16
 
-movie-genre.db.test.js kiểm C09/C10. movie-genre.api.db.test.js dùng chain migration thật C01–C11 và shared test infrastructure qua CORE_TEST_DATABASE_URL. Guard MOVIE_IN_USE truy vấn showtimes trên search_path của schema cách ly, không hardcode public, không tạo bảng giả và không bỏ qua guard khi thiếu bảng.
+movie-genre.db.test.js kiểm C09/C10. movie-genre.api.db.test.js dùng chain migration thật C01–C16 và shared test infrastructure qua CORE_TEST_DATABASE_URL. Guard MOVIE_IN_USE truy vấn showtimes trên search_path của schema cách ly, không hardcode public, không tạo bảng giả và không bỏ qua guard khi thiếu bảng.
 
 Các ca kiểm đổi duration/slug, ẩn phim có suất tương lai và xóa phim có suất completed đều được kiểm chứng bằng API. Chạy toàn Core bằng npm run test:coverage -w @cinebook/core-service với biến môi trường đã cấu hình.
 
 C11, tests/showtimes.db.test.js và modules/showtimes/README.md đã merge ở #18 và không thuộc diff PR #16. Admin auth trong test là test double; tám admin routes chưa mount ở runtime, chờ TV1. Kết quả local và CI ghi riêng trong PR description.
+
+OpenAPI regression nằm tại tests/catalog-openapi.test.js, kiểm đủ 12 operations, generic/validation errors, 429/500/503 và 413 trên POST/PATCH, cùng suggestions meta.limit và bodyless 204.
