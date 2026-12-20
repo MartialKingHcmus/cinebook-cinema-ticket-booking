@@ -10,10 +10,13 @@ function toIso(value) {
 }
 
 export function createPostgresSeatReservationStore(db) {
-  async function initializeShowtimeSeatsForPublish(trx, { showtimeId, roomId }) {
+  async function initializeShowtimeSeatsForPublish(trx, { showtimeId, roomId, showtime } = {}) {
+    const resolvedShowtimeId = showtimeId ?? showtime?.id;
+    const resolvedRoomId = roomId ?? showtime?.room_id ?? showtime?.roomId;
+
     const seats = await trx('seats')
       .select('id', 'status')
-      .where({ room_id: roomId })
+      .where({ room_id: resolvedRoomId })
       .orderBy('id', 'asc')
       .forShare();
 
@@ -22,7 +25,7 @@ export function createPostgresSeatReservationStore(db) {
     }
 
     const rows = seats.map((seat) => ({
-      showtime_id: showtimeId,
+      showtime_id: resolvedShowtimeId,
       seat_id: seat.id,
       status: seat.status === 'ACTIVE' ? 'AVAILABLE' : 'BLOCKED',
     }));
@@ -35,6 +38,7 @@ export function createPostgresSeatReservationStore(db) {
 
   async function readShowtimeSummary(runner, showtimeId) {
     const row = await runner('showtimes as st')
+      .join('movies as m', 'm.id', 'st.movie_id')
       .join('rooms as r', 'r.id', 'st.room_id')
       .join('cinemas as c', 'c.id', 'st.cinema_id')
       .select(
@@ -45,6 +49,7 @@ export function createPostgresSeatReservationStore(db) {
         'st.start_at as startAt',
         'st.end_at as endAt',
         'st.status',
+        'm.title as movieTitle',
         'r.name as roomName',
         'c.name as cinemaName',
       )
