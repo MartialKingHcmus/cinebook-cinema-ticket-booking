@@ -21,6 +21,7 @@ export function netRevenueVnd(movements, fromInclusive, toExclusive) {
   const start = z.date().parse(fromInclusive).getTime();
   const end = z.date().parse(toExclusive).getTime();
   if (start >= end) throw new RangeError('Invalid reporting interval');
+  if (!Array.isArray(movements)) return null;
   const seen = new Map();
   let total = 0;
   for (const raw of movements) {

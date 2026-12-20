@@ -34,6 +34,7 @@ it('counts successful movements once in the correct Vietnam day, independent of 
   expect(netRevenueVnd(movements, start, end)).toBe(0);
 });
 it('distinguishes incomplete reconciliation from zero', () => {
+  expect(netRevenueVnd(null, start, end)).toBeNull();
   expect(netRevenueVnd([capture, null], start, end)).toBeNull();
   expect(netRevenueVnd([capture, { ...capture, amountVnd: 1 }], start, end)).toBeNull();
   expect(netRevenueVnd([], start, end)).toBe(0);
