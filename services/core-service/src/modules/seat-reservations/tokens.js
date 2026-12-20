@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 const GUEST_QUOTA_LOCK_NAMESPACE = 40101;
+const CUSTOMER_HOLD_LOCK_NAMESPACE = 40102;
 
 function assertNonEmptySecret(secret, label) {
   if (typeof secret !== 'string' || secret.length < 16) {
@@ -26,6 +27,12 @@ export function computeGuestAdvisoryLockKey(clientIpHash) {
   // pg_advisory_xact_lock(int4, int4) accepts signed 32-bit integers.
   const key = digest.readInt32BE(0);
   return { namespace: GUEST_QUOTA_LOCK_NAMESPACE, key };
+}
+
+export function computeCustomerAdvisoryLockKey(userId, showtimeId) {
+  const digest = createHash('sha256').update(`${userId}:${showtimeId}`).digest();
+  const key = digest.readInt32BE(0);
+  return { namespace: CUSTOMER_HOLD_LOCK_NAMESPACE, key };
 }
 
 export function deriveHoldToken(holdId, keyVersion, secret) {

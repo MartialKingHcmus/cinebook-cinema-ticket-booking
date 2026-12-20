@@ -165,6 +165,8 @@ export function createSeatReservationsService({
     return store.withTransaction(async (tx) => {
       if (actorType === 'GUEST') {
         await tx.acquireGuestIpAdvisoryLock(clientIpHash);
+      } else if (typeof tx.acquireCustomerShowtimeAdvisoryLock === 'function') {
+        await tx.acquireCustomerShowtimeAdvisoryLock(userId, showtimeId);
       }
 
       const existingIdemp = await tx.findIdempotencyRecord(actorKey, 'CREATE_HOLD', idempotencyKey);
