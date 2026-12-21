@@ -1,4 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import {
+  REQUEST_ID_HEADER,
+  createRequestIdMiddleware,
+  createSafeHttpSerializers,
+  withRouteBase,
+} from '@cinebook/contracts/request-context';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -11,17 +16,47 @@ import { loadConfig } from './config/env.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
 
-export function createApp({ database, settings = loadConfig() } = {}) {
+export function createApp({
+  database,
+  settings = loadConfig(),
+  logger: appLogger = logger,
+  internalRouter,
+} = {}) {
   const app = express();
+  const safeSerializers = createSafeHttpSerializers();
   app.disable('x-powered-by');
+  app.use(createRequestIdMiddleware());
+  app.use(
+    pinoHttp({
+      logger: appLogger,
+      genReqId: (req) => req.id,
+      wrapSerializers: false,
+      quietReqLogger: true,
+      quietResLogger: true,
+      customSuccessObject: (req, _res, val) => ({ ...val, req: safeSerializers.req(req) }),
+      customErrorObject: (req, _res, err, val) => ({
+        ...val,
+        req: safeSerializers.req(req),
+        err: safeSerializers.err(err),
+      }),
+      serializers: safeSerializers,
+    }),
+  );
+  // Keep req.log / res.log on appLogger so mixin reads dynamic AsyncLocalStorage requestId
+  // after trusted internal callers adopt an incoming X-Request-Id post-auth.
   app.use((req, res, next) => {
-    req.id = randomUUID();
-    res.setHeader('X-Request-Id', req.id);
+    req.log = appLogger;
+    res.log = appLogger;
     next();
   });
-  app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
   app.use(helmet());
-  app.use(cors({ origin: settings.webOrigin, credentials: true }));
+  app.use(
+    cors({
+      origin: settings.webOrigin,
+      credentials: true,
+      exposedHeaders: [REQUEST_ID_HEADER],
+    }),
+  );
   app.use(cookieParser());
   app.use(compression());
   app.use(express.json({ limit: '1mb' }));
@@ -59,6 +94,9 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
+  if (internalRouter) {
+    app.use('/internal', ...withRouteBase('/internal', internalRouter));
+  }
   app.use((req, res) =>
     res
       .status(404)
