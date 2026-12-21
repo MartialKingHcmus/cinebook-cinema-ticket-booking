@@ -10,12 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   ALL_MANAGED_ROLE_NAMES,
+  AUTHORIZED_DEV_TVS_BY_SERVICE,
   MAINTENANCE_DATABASES,
   SERVICE_PROFILES,
   assertSafeIdentifier,
   assertSyntheticDevPair,
   expectedRoleSpecs,
   getServiceProfile,
+  isAuthorizedDevForService,
   isAuthorizedServiceDatabase,
   quoteIdent,
   validateGovernanceConnectionUrl,
@@ -244,6 +246,59 @@ describe('GOV.1 governance profiles, CLI & capability trust boundary (unit)', ()
           'gov1_fakecluster1234',
         ]),
       { code: 'GOV_UNVERIFIED_CLUSTER' },
+    );
+  });
+
+  it('enforces explicit default-deny TV/service developer authorization matrix (PR #27 TV5)', () => {
+    const tvs = ['tv1', 'tv2', 'tv3', 'tv4', 'tv5'];
+    const services = ['core', 'payment', 'notification'];
+    assert.deepEqual(AUTHORIZED_DEV_TVS_BY_SERVICE, {
+      core: ['tv2', 'tv3', 'tv4', 'tv5'],
+      payment: ['tv5'],
+      notification: ['tv5'],
+    });
+
+    for (const service of services) {
+      for (const tv of tvs) {
+        const expectedAllowed =
+          (service === 'core' && ['tv2', 'tv3', 'tv4', 'tv5'].includes(tv)) ||
+          (service === 'payment' && tv === 'tv5') ||
+          (service === 'notification' && tv === 'tv5');
+
+        assert.equal(
+          isAuthorizedDevForService(service, tv),
+          expectedAllowed,
+          `Unexpected allowlist result for ${tv} on ${service}`,
+        );
+
+        const groupRole = `cb_${service}_${tv}_dev_abcd`;
+        const loginRole = `${tv}_dev_abcd`;
+        if (expectedAllowed) {
+          assert.deepEqual(assertSyntheticDevPair(groupRole, loginRole), { groupRole, loginRole });
+          assert.deepEqual(assertSyntheticDevPair(groupRole, loginRole, service), {
+            groupRole,
+            loginRole,
+          });
+        } else {
+          assert.throws(() => assertSyntheticDevPair(groupRole, loginRole), {
+            code: 'GOV_UNAUTHORIZED_DEV_SERVICE',
+          });
+          assert.throws(() => assertSyntheticDevPair(groupRole, loginRole, service), {
+            code: 'GOV_UNAUTHORIZED_DEV_SERVICE',
+          });
+        }
+      }
+    }
+
+    assert.equal(isAuthorizedDevForService('core', 'tv6'), false);
+    assert.equal(isAuthorizedDevForService('payment', null), false);
+    assert.throws(
+      () => assertSyntheticDevPair('cb_core_tv4_dev_abcd', 'tv5_dev_abcd', 'core'),
+      /same TV identity/,
+    );
+    assert.throws(
+      () => assertSyntheticDevPair('cb_core_tv5_dev_abcd', 'tv5_dev_abcd', 'notification'),
+      /does not match target service/,
     );
   });
 
@@ -2950,6 +3005,287 @@ describe(
           assert.equal(validPrivsAfter.core_group_connect, false);
           assert.equal(validPrivsAfter.wrong_tv_login_connect, false);
           assert.deepEqual(await captureCatalogState(validC), beforeValidCatalog);
+        });
+      });
+    });
+
+    it('enforces full TV/service developer allowlist on PG17 with real SCRAM login checks and preserves membership drift rejection (PR #27 TV5)', async () => {
+      const matSuffix = randomUUID().replaceAll('-', '').slice(0, 6);
+      const coreAuthDb = `gov1_core_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      const payAuthDb = `gov1_payment_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      const notifAuthDb = `gov1_notification_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      const payRejectDb = `gov1_payment_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      const notifRejectDb = `gov1_notification_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+      const coreRejectDb = `gov1_core_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+
+      for (const db of [
+        coreAuthDb,
+        payAuthDb,
+        notifAuthDb,
+        payRejectDb,
+        notifRejectDb,
+        coreRejectDb,
+      ]) {
+        await cluster.createDatabase(db);
+      }
+      const btreeSql = await fs.readFile(
+        new URL('../core/010_btree_gist.sql', import.meta.url),
+        'utf8',
+      );
+      await cluster.withAdmin(coreAuthDb, (c) => c.query(btreeSql));
+      await cluster.withAdmin(coreRejectDb, (c) => c.query(btreeSql));
+
+      const authCap = cluster.issueCapability([
+        coreAuthDb,
+        payAuthDb,
+        notifAuthDb,
+        payRejectDb,
+        notifRejectDb,
+        coreRejectDb,
+      ]);
+
+      const tvPasswords = new Map();
+      const createSynthPair = async (admin, service, tv, tag) => {
+        const groupRole = `cb_${service}_${tv}_dev_${tag}`;
+        const loginRole = `${tv}_dev_${tag}`;
+        const pw = `Synth#${randomUUID()}`;
+        await admin.query(
+          `CREATE ROLE ${quoteIdent(groupRole)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+        );
+        cluster.trackRole(groupRole);
+        await admin.query(
+          `CREATE ROLE ${quoteIdent(loginRole)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${pw}'`,
+        );
+        cluster.trackRole(loginRole);
+        await admin.query(
+          `GRANT ${quoteIdent(groupRole)} TO ${quoteIdent(loginRole)} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`,
+        );
+        tvPasswords.set(loginRole, pw);
+        return { groupRole, loginRole };
+      };
+
+      const pairs = {};
+      await cluster.withAdmin('postgres', async (admin) => {
+        // Allowed pairs (service-specific synthetic logins for TV5 to respect GOV.1 single-service drift guard)
+        pairs.coreTv2 = await createSynthPair(admin, 'core', 'tv2', `c2${matSuffix}`);
+        pairs.coreTv3 = await createSynthPair(admin, 'core', 'tv3', `c3${matSuffix}`);
+        pairs.coreTv4 = await createSynthPair(admin, 'core', 'tv4', `c4${matSuffix}`);
+        pairs.coreTv5 = await createSynthPair(admin, 'core', 'tv5', `c5${matSuffix}`);
+        pairs.payTv5 = await createSynthPair(admin, 'payment', 'tv5', `p5${matSuffix}`);
+        pairs.notifTv5 = await createSynthPair(admin, 'notification', 'tv5', `n5${matSuffix}`);
+
+        // Denied pairs across matrix (including TV4 on Payment & Notification per TV5 review)
+        pairs.coreTv1 = await createSynthPair(admin, 'core', 'tv1', `c1${matSuffix}`);
+        pairs.payTv1 = await createSynthPair(admin, 'payment', 'tv1', `p1${matSuffix}`);
+        pairs.payTv2 = await createSynthPair(admin, 'payment', 'tv2', `p2${matSuffix}`);
+        pairs.payTv3 = await createSynthPair(admin, 'payment', 'tv3', `p3${matSuffix}`);
+        pairs.payTv4 = await createSynthPair(admin, 'payment', 'tv4', `p4${matSuffix}`);
+        pairs.notifTv1 = await createSynthPair(admin, 'notification', 'tv1', `n1${matSuffix}`);
+        pairs.notifTv2 = await createSynthPair(admin, 'notification', 'tv2', `n2${matSuffix}`);
+        pairs.notifTv3 = await createSynthPair(admin, 'notification', 'tv3', `n3${matSuffix}`);
+        pairs.notifTv4 = await createSynthPair(admin, 'notification', 'tv4', `n4${matSuffix}`);
+
+        // Pre-revoke PUBLIC CONNECT on reject DBs so real SCRAM login confirms 42501 stays enforced
+        for (const rdb of [payRejectDb, notifRejectDb, coreRejectDb]) {
+          await admin.query(
+            `REVOKE CONNECT, TEMPORARY, CREATE ON DATABASE ${quoteIdent(rdb)} FROM PUBLIC`,
+          );
+        }
+      });
+
+      const verifyRealLogin = async (dbName, loginRole, shouldConnect) => {
+        const client = new Client({
+          connectionString: cluster.urlFor(dbName, {
+            user: loginRole,
+            password: tvPasswords.get(loginRole),
+          }),
+          connectionTimeoutMillis: 5000,
+        });
+        try {
+          await client.connect();
+          assert.equal(shouldConnect, true, `Expected ${loginRole} to be denied on ${dbName}`);
+          const { rows } = await client.query('SELECT 1 AS ok');
+          assert.equal(rows[0].ok, 1);
+          await assert.rejects(
+            () => client.query('CREATE TABLE public.dev_illegal (id int)'),
+            (err) => err.code === '42501',
+          );
+          const { rows: metaRows } = await client.query(
+            'SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname = $1 AND pg_catalog.has_schema_privilege(current_user, nspname, $2)',
+            ['migration_meta', 'USAGE'],
+          );
+          assert.equal(metaRows.length, 0, 'Developer must not have USAGE on migration_meta');
+        } catch (err) {
+          if (shouldConnect) {
+            throw err;
+          }
+          assert.equal(
+            err.code,
+            '42501',
+            `Expected 42501 for ${loginRole} on ${dbName}, got ${err.code}`,
+          );
+        } finally {
+          await client.end().catch(() => {});
+        }
+      };
+
+      // 1. Denied matrix MUST reject BEFORE coordinator lock and leave unprovisioned catalogs & ACL unchanged
+      const deniedMatrix = [
+        ['payment', payRejectDb, pairs.payTv4],
+        ['notification', notifRejectDb, pairs.notifTv4],
+        ['payment', payRejectDb, pairs.payTv1],
+        ['payment', payRejectDb, pairs.payTv2],
+        ['payment', payRejectDb, pairs.payTv3],
+        ['notification', notifRejectDb, pairs.notifTv1],
+        ['notification', notifRejectDb, pairs.notifTv2],
+        ['notification', notifRejectDb, pairs.notifTv3],
+        ['core', coreRejectDb, pairs.coreTv1],
+      ];
+
+      await cluster.withAdmin('postgres', async (maint) => {
+        const origMaintQuery = maint.query.bind(maint);
+        let coordinatorLockCalls = 0;
+        maint.query = async (sql, params) => {
+          if (typeof sql === 'string' && sql.includes('pg_try_advisory_lock')) {
+            coordinatorLockCalls += 1;
+          }
+          return origMaintQuery(sql, params);
+        };
+
+        for (const [service, dbName, pair] of deniedMatrix) {
+          await cluster.withAdmin(dbName, async (targetC) => {
+            const beforeCatalog = await captureCatalogState(targetC);
+            await assert.rejects(
+              () =>
+                provisionDatabaseGovernance(targetC, {
+                  maintenanceClient: maint,
+                  service,
+                  expectedDatabase: dbName,
+                  environment: 'ci-isolated',
+                  capability: authCap,
+                  syntheticDevPairs: [pair],
+                }),
+              { code: 'GOV_UNAUTHORIZED_DEV_SERVICE' },
+            );
+            await assert.rejects(
+              () =>
+                provisionClusterGovernance({
+                  maintenanceClient: maint,
+                  targets: [
+                    {
+                      client: targetC,
+                      service,
+                      expectedDatabase: dbName,
+                      syntheticDevPairs: [pair],
+                    },
+                  ],
+                  environment: 'ci-isolated',
+                  capability: authCap,
+                }),
+              { code: 'GOV_UNAUTHORIZED_DEV_SERVICE' },
+            );
+            await assert.rejects(
+              () =>
+                inspectDatabaseGovernance(targetC, {
+                  service,
+                  expectedDatabase: dbName,
+                  syntheticDevPairs: [pair],
+                }),
+              { code: 'GOV_UNAUTHORIZED_DEV_SERVICE' },
+            );
+            assert.deepEqual(await captureCatalogState(targetC), beforeCatalog);
+          });
+          await verifyRealLogin(dbName, pair.loginRole, false);
+        }
+        assert.equal(coordinatorLockCalls, 0);
+      });
+
+      // 2. Allowed matrix provisions cleanly and real SCRAM logins succeed (TV5 on Core/Payment/Notification; TV2/TV3/TV4 on Core)
+      await provisionSingleViaCoordinator(
+        coreAuthDb,
+        'core',
+        [pairs.coreTv2, pairs.coreTv3, pairs.coreTv4, pairs.coreTv5],
+        { capability: authCap },
+      );
+      await provisionSingleViaCoordinator(payAuthDb, 'payment', [pairs.payTv5], {
+        capability: authCap,
+      });
+      await provisionSingleViaCoordinator(notifAuthDb, 'notification', [pairs.notifTv5], {
+        capability: authCap,
+      });
+
+      for (const pair of [pairs.coreTv2, pairs.coreTv3, pairs.coreTv4, pairs.coreTv5]) {
+        await verifyRealLogin(coreAuthDb, pair.loginRole, true);
+      }
+      await verifyRealLogin(payAuthDb, pairs.payTv5.loginRole, true);
+      await verifyRealLogin(notifAuthDb, pairs.notifTv5.loginRole, true);
+
+      // 3. Re-checking denied TV4 on already-provisioned Payment & Notification leaves ACL unchanged and denies login
+      await cluster.withAdmin('postgres', async (maint) => {
+        const origMaintQuery = maint.query.bind(maint);
+        let coordinatorLockCalls = 0;
+        maint.query = async (sql, params) => {
+          if (typeof sql === 'string' && sql.includes('pg_try_advisory_lock')) {
+            coordinatorLockCalls += 1;
+          }
+          return origMaintQuery(sql, params);
+        };
+
+        for (const [service, dbName, pair] of [
+          ['payment', payAuthDb, pairs.payTv4],
+          ['notification', notifAuthDb, pairs.notifTv4],
+          ['core', coreAuthDb, pairs.coreTv1],
+        ]) {
+          await cluster.withAdmin(dbName, async (targetC) => {
+            const before = await captureCatalogState(targetC);
+            await assert.rejects(
+              () =>
+                provisionDatabaseGovernance(targetC, {
+                  maintenanceClient: maint,
+                  service,
+                  expectedDatabase: dbName,
+                  environment: 'ci-isolated',
+                  capability: authCap,
+                  syntheticDevPairs: [pair],
+                }),
+              { code: 'GOV_UNAUTHORIZED_DEV_SERVICE' },
+            );
+            await assert.rejects(
+              () =>
+                inspectDatabaseGovernance(targetC, {
+                  service,
+                  expectedDatabase: dbName,
+                  syntheticDevPairs: [pair],
+                }),
+              { code: 'GOV_UNAUTHORIZED_DEV_SERVICE' },
+            );
+            assert.deepEqual(await captureCatalogState(targetC), before);
+          });
+          await verifyRealLogin(dbName, pair.loginRole, false);
+        }
+        assert.equal(coordinatorLockCalls, 0);
+      });
+
+      // 4. Preserve membership drift rejection when one synthetic login belongs to two service groups
+      await cluster.withAdmin('postgres', async (admin) => {
+        await admin.query(
+          `GRANT ${quoteIdent(pairs.notifTv5.groupRole)} TO ${quoteIdent(pairs.payTv5.loginRole)} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`,
+        );
+      });
+      await cluster.withAdmin('postgres', async (maint) => {
+        await cluster.withAdmin(payAuthDb, async (targetC) => {
+          await assert.rejects(
+            () =>
+              provisionDatabaseGovernance(targetC, {
+                maintenanceClient: maint,
+                service: 'payment',
+                expectedDatabase: payAuthDb,
+                environment: 'ci-isolated',
+                capability: authCap,
+                syntheticDevPairs: [pairs.payTv5],
+              }),
+            { code: 'GOV_MEMBERSHIP_DRIFT' },
+          );
         });
       });
     });

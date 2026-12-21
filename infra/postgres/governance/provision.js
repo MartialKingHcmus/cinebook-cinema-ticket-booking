@@ -297,7 +297,7 @@ function validateSyntheticDevPairs(syntheticDevPairs, expectedService) {
     try {
       return assertSyntheticDevPair(pair?.groupRole, pair?.loginRole, expectedService);
     } catch (error) {
-      throw new GovernanceError('GOV_INVALID_FIXTURE', error.message);
+      throw new GovernanceError(error?.code ?? 'GOV_INVALID_FIXTURE', error.message);
     }
   });
 }
@@ -911,6 +911,7 @@ export function assertSnapshotPostconditions(
   requireExtensions,
   trustedDba,
 ) {
+  validateSyntheticDevPairs(validatedDevPairs, profile.service);
   // 1. Exact role attributes across managed technical roles and synthetic developer fixtures
   const roleSpecs = expectedRoleSpecs(profile);
   const roleMap = new Map((snapshot.roles ?? []).map((r) => [r.rolname, r]));

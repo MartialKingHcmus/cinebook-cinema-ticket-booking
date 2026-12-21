@@ -10,6 +10,14 @@ export const ALLOWED_PROVISION_ENVIRONMENTS = Object.freeze(['local-isolated', '
 export const FORBIDDEN_COMPOSE_BOOTSTRAP_USERS = Object.freeze(['core', 'payment', 'notification']);
 export const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', 'localhost', '[::1]']);
 
+// Explicit default-deny TV/service allowlist approved by TV1 based on governance §3 and §8.
+// tv1_dev is denied direct DB access on all three databases (admin tasks use TV1's separate DBA login).
+export const AUTHORIZED_DEV_TVS_BY_SERVICE = Object.freeze({
+  core: Object.freeze(['tv2', 'tv3', 'tv4', 'tv5']),
+  payment: Object.freeze(['tv5']),
+  notification: Object.freeze(['tv5']),
+});
+
 export const SAFE_LOGIN_ATTRIBUTES = Object.freeze({
   rolsuper: false,
   rolcreatedb: false,
@@ -97,6 +105,15 @@ export function isAuthorizedServiceDatabase(profile, databaseName) {
   return databaseName === profile.testDatabase || serviceFixturePattern.test(databaseName);
 }
 
+export function isAuthorizedDevForService(service, tvIdentity) {
+  const profile = getServiceProfile(service);
+  if (typeof tvIdentity !== 'string') {
+    return false;
+  }
+  const allowlist = AUTHORIZED_DEV_TVS_BY_SERVICE[profile.service];
+  return Array.isArray(allowlist) && allowlist.includes(tvIdentity);
+}
+
 export function assertSyntheticDevPair(groupRole, loginRole, expectedService = undefined) {
   const groupMatch =
     typeof groupRole === 'string' ? groupRole.match(SYNTHETIC_DEV_GROUP_PATTERN) : null;
@@ -122,13 +139,21 @@ export function assertSyntheticDevPair(groupRole, loginRole, expectedService = u
       `Synthetic developer group "${groupRole}" (${groupTv}) and login "${loginRole}" (${loginTv}) must belong to the same TV identity`,
     );
   }
-  if (expectedService !== undefined && expectedService !== null) {
-    const profile = getServiceProfile(expectedService);
-    if (groupService !== profile.service) {
-      throw new Error(
-        `Synthetic developer group "${groupRole}" (${groupService}) does not match target service "${profile.service}"`,
-      );
-    }
+  const targetService =
+    expectedService !== undefined && expectedService !== null
+      ? getServiceProfile(expectedService).service
+      : groupService;
+  if (expectedService !== undefined && expectedService !== null && groupService !== targetService) {
+    throw new Error(
+      `Synthetic developer group "${groupRole}" (${groupService}) does not match target service "${targetService}"`,
+    );
+  }
+  if (!isAuthorizedDevForService(targetService, groupTv)) {
+    const err = new Error(
+      `Synthetic developer identity "${groupTv}" is not authorized for service "${targetService}"`,
+    );
+    err.code = 'GOV_UNAUTHORIZED_DEV_SERVICE';
+    throw err;
   }
   return Object.freeze({ groupRole, loginRole });
 }
