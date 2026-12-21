@@ -93,4 +93,3 @@ describe('seat-layout helpers & SeatLayoutEditorPage', () => {
     );
   });
 });
-

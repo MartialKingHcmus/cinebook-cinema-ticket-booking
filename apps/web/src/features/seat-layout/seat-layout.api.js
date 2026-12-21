@@ -12,4 +12,3 @@ export function getRoomSeats(roomId, accessToken) {
 export function replaceRoomSeats(roomId, body, accessToken) {
   return apiRequest(`/admin/rooms/${roomId}/seats`, { method: 'PUT', body, accessToken });
 }
-

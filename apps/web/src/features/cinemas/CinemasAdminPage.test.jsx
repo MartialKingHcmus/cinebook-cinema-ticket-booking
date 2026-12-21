@@ -60,4 +60,3 @@ describe('CinemasAdminPage', () => {
     expect(screen.getByText('(HCM-CENTRAL)')).toBeTruthy();
   });
 });
-

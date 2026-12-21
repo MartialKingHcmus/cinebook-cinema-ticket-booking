@@ -21,4 +21,3 @@ export function createCombo(body, accessToken) {
 export function updateCombo(comboId, body, accessToken) {
   return apiRequest(`/admin/combos/${comboId}`, { method: 'PATCH', body, accessToken });
 }
-

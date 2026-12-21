@@ -40,4 +40,3 @@ export function createCinema(body, accessToken) {
 export function updateCinema(cinemaId, body, accessToken) {
   return apiRequest(`/admin/cinemas/${cinemaId}`, { method: 'PATCH', body, accessToken });
 }
-

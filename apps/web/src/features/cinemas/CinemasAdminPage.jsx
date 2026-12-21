@@ -390,4 +390,3 @@ export function CinemasAdminPage({ accessToken } = {}) {
     </div>
   );
 }
-

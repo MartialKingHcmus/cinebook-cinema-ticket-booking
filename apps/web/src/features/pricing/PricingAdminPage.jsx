@@ -330,4 +330,3 @@ export function PricingAdminPage({ accessToken } = {}) {
     </div>
   );
 }
-

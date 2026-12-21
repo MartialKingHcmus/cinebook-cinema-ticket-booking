@@ -21,4 +21,3 @@ export function createRoom(cinemaId, body, accessToken) {
 export function updateRoom(roomId, body, accessToken) {
   return apiRequest(`/admin/rooms/${roomId}`, { method: 'PATCH', body, accessToken });
 }
-

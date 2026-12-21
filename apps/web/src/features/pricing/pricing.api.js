@@ -25,4 +25,3 @@ export function updatePricingRule(ruleId, body, accessToken) {
 export function quoteSeatPrices(body, accessToken) {
   return apiRequest('/pricing/quote', { method: 'POST', body, accessToken });
 }
-
