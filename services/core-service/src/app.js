@@ -10,6 +10,8 @@ import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
 import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
 import { createPublicCombosRouter } from './modules/combos/combos.routes.js';
+import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
+import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
 import { createPublicPricingRouter } from './modules/pricing/pricing.routes.js';
 import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
@@ -70,6 +72,9 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.use('/api/v1', createPublicSeatsRouter({ database }));
   app.use('/api/v1/pricing', createPublicPricingRouter({ database }));
   app.use('/api/v1/combos', createPublicCombosRouter({ database }));
+  // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
+  app.use('/api/v1/movies', createPublicMoviesRouter({ database }));
+  app.use('/api/v1/genres', createPublicGenresRouter({ database }));
   app.use((req, res) =>
     res
       .status(404)
