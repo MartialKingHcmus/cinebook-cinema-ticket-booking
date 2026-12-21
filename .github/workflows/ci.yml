@@ -115,3 +115,87 @@ jobs:
           name: coverage-reports
           path: '**/coverage/**'
           if-no-files-found: ignore
+
+  gov1-security-gate:
+    name: GOV.1 Mandatory PostgreSQL 17 Security Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install isolated pinned PG17 fixture
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov1-pg17
+        run: |
+          mkdir -p "$FIXTURE_DIR"
+          cp infra/postgres/governance/ci-fixture/package.json infra/postgres/governance/ci-fixture/package-lock.json "$FIXTURE_DIR/"
+          npm ci --prefix "$FIXTURE_DIR" --no-audit --no-fund
+      - name: Verify exact fixture pin and platform binary
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov1-pg17
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.env.FIXTURE_DIR;
+            const expected = "17.12.0-beta.19";
+            const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+            const lock = JSON.parse(fs.readFileSync(path.join(dir, "package-lock.json"), "utf8"));
+            const installedEp = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/embedded-postgres/package.json"), "utf8"));
+            const installedLinux = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/@embedded-postgres/linux-x64/package.json"), "utf8"));
+            if (manifest.dependencies?.["embedded-postgres"] !== expected) {
+              throw new Error("Manifest embedded-postgres mismatch");
+            }
+            if (lock.packages?.["node_modules/embedded-postgres"]?.version !== expected) {
+              throw new Error("Lockfile embedded-postgres mismatch");
+            }
+            if (lock.packages?.["node_modules/@embedded-postgres/linux-x64"]?.version !== expected) {
+              throw new Error("Lockfile linux-x64 mismatch");
+            }
+            if (installedEp.version !== expected) {
+              throw new Error("Installed embedded-postgres mismatch");
+            }
+            if (installedLinux.version !== expected) {
+              throw new Error("Installed linux-x64 mismatch");
+            }
+            console.log("Verified GOV.1 isolated PG17 fixture:", installedEp.version, installedLinux.version);
+          '
+      - name: Run mandatory GOV.1 PostgreSQL 17 security tests
+        env:
+          GOV_REQUIRE_PG_TESTS: '1'
+          GOV_EPHEMERAL_PG_PACKAGE_JSON: ${{ runner.temp }}/gov1-pg17/package.json
+          TAP_LOG: ${{ runner.temp }}/gov1-pg17/tap.log
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap infra/postgres/governance/provision.test.js | tee "$TAP_LOG"
+          node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.env.TAP_LOG, "utf8");
+            const metric = (name) => {
+              const m = tap.match(new RegExp(`^# ${name} (\\d+)$`, "m"));
+              return m ? Number(m[1]) : -1;
+            };
+            const tests = metric("tests");
+            const pass = metric("pass");
+            const fail = metric("fail");
+            const cancelled = metric("cancelled");
+            const skipped = metric("skipped");
+            if (tests < 22 || pass !== tests || fail !== 0 || cancelled !== 0 || skipped !== 0) {
+              throw new Error(`Unexpected TAP totals: tests=${tests} pass=${pass} fail=${fail} cancelled=${cancelled} skipped=${skipped}`);
+            }
+            if (/^ok \d+ .*# SKIP/im.test(tap) || /^not ok /im.test(tap)) {
+              throw new Error("TAP output contains SKIP or not ok entry");
+            }
+            console.log(`GOV.1 mandatory PG17 CI verified: ${pass}/${tests} passed, 0 failed, 0 skipped`);
+          '
+      - name: Cleanup isolated PG17 fixture
+        if: always()
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov1-pg17
+        run: rm -rf "$FIXTURE_DIR"
