@@ -1,6 +1,6 @@
 # UI Context v2 — UI.1 approved baseline và đề xuất tiếp theo
 
-> **UI.1 DESIGN BASELINE — APPROVED bởi TV1 ngày 20/12/2026.** TV1 đã duyệt 10 quyết định UI.1 và phần tinh chỉnh SeatView cuối cùng tại §9. Baseline hình ảnh UI.1 được đóng băng. Nhận diện thương hiệu ngoài 10 quyết định này, đặc tả design system UI.2, triển khai frontend sản phẩm và rubric chất lượng vẫn PROPOSED. Tài liệu này ghi nhận quyết định thiết kế, không khẳng định đã triển khai production.
+> **UI.1 APPROVED; UI.2 DECISIONS APPROVED ngày 21/12/2026.** TV1 đã duyệt 10 quyết định UI.1, SeatView cuối và sáu nhóm UI.2 trong DESIGN.md tại root. TV1 đã xác nhận review đặc tả UI.2 và độc lập kiểm đủ 98 tổ hợp contrast; kết quả gate kỹ thuật tài liệu được báo riêng; implementation và kiểm chứng production chưa hoàn thành. API/route/screen contract chưa được owner duyệt vẫn giữ trạng thái riêng.
 
 ## Chỉ đạo TV1 · Midnight Cinema — Velvet Premiere: Champagne & Ice
 
@@ -14,7 +14,7 @@
 | Glacier Blue    | #B8CDE2 | Thông tin phụ                    |
 | Spotlight Gold  | #F5CF55 | CTA, ghế được chọn, tổng tiền    |
 
-| Token đề xuất                            | Dark                                  | Light                                 |
+| Token draft UI.1                         | Dark                                  | Light                                 |
 | ---------------------------------------- | ------------------------------------- | ------------------------------------- |
 | background / surface / elevated          | #090E17 / #141D2A / #202B3B           | #F5F2EB / #FFFFFF / #E9E4DA           |
 | foreground / muted-foreground            | #F1F0EB / #A6AFBC                     | #17202C / #575D65                     |
@@ -28,9 +28,9 @@
 | seat held / booked / blocked             | #F3D18E / #C2CBD3 / #FFB4AD           | #734B08 / #4B5967 / #8B2826           |
 | scrim / heat center / heat edge          | #090E17BB / #AC895C / #6F8DA9         | #090E17BB / #AC895C / #6F8DA9         |
 
-Canonical: giữ `destructive` và `focus` từ runtime, map biến prototype `danger` và `ring` vào hai vai trò đó. Dùng viền dashed cho ghế đang xem. Dùng viền đôi cho VIP, hình nút dài và nhãn hai vị trí cho COUPLE; NORMAL dùng viền đơn. Heatmap minh họa đặc điểm góc nhìn qua vạch liền hoặc hai chấm ở ghế available; không dùng để xác định availability. Dùng violet riêng cho current hold. Ánh sáng trên ảnh hero dùng scrim và CTA vàng ở cả hai theme. Phải kiểm crop và contrast trên ảnh thật trước khi chốt.
+Draft lịch sử UI.1 (mapping hiện hành theo DESIGN.md): giữ `destructive` và `focus` từ runtime, map biến prototype `danger` và `ring` vào hai vai trò đó. Dùng viền dashed cho ghế đang xem. Dùng viền đôi cho VIP, hình nút dài và nhãn hai vị trí cho COUPLE; NORMAL dùng viền đơn. Heatmap minh họa đặc điểm góc nhìn qua vạch liền hoặc hai chấm ở ghế available; không dùng để xác định availability. Dùng violet riêng cho current hold. Ánh sáng trên ảnh hero dùng scrim và CTA vàng ở cả hai theme. Phải kiểm crop và contrast trên ảnh thật trước khi chốt.
 
-### Contrast Champagne & Ice
+### Contrast Champagne & Ice — lịch sử UI.1
 
 | Cặp thực tế                    |    Dark |   Light |
 | ------------------------------ | ------: | ------: |
@@ -58,7 +58,7 @@ Canonical: giữ `destructive` và `focus` từ runtime, map biến prototype `d
 | `blocked` / `surface`          | 10.00:1 |  8.64:1 |
 | `current` / `surface`          | 10.50:1 |  8.43:1 |
 
-Tỷ lệ tính bằng độ chói tương đối sRGB. Viền tương tác trên elevated đạt 3.70:1 Dark và 3.63:1 Light. Text trên ảnh được xem lại trong Chrome, chưa đo contrast từng pixel. Heatmap dùng vạch riêng và có nhãn; không dùng thay cho màu trạng thái. Không có kết luận WCAG toàn màn hình. Kiểm bằng screen reader, thiết bị chạm thực tế, độ sáng thấp và fixture layout lớn hơn vẫn cần review.
+Các tỷ lệ dưới mục UI.1 này là bảng draft lịch sử, không phải kết quả computed style của prototype hoặc implementation UI.2. DESIGN.md tại root chứa token/pair và phép tính UI.2 đã được kiểm lại. Audit phát hiện Light current-hold trong cascade prototype là #E1BEFF trên trắng (khoảng 1.61:1), dù draft dự kiến #514385 (khoảng 8.43:1). UI.2 chốt #514385, chưa sửa prototype hoặc runtime. Không suy kết luận WCAG toàn màn hình từ palette.
 
 **Reference và nghiên cứu.** Đã đọc V3 HTML cục bộ: có các lựa chọn palette, viewport auditorium, minimap, luồng xem POV và combo. V3 là tài liệu tham chiếu, asset nhúng chưa được duyệt cho production. Ba ảnh stock là tư liệu lịch sử, không dùng trong màn hình hiện tại. Case studies [Village](https://www.significadigital.com/en/work/village-cinemas/) và [Emperor](https://noiseless-design.com/work/emperor-cinema-web-design/) củng cố thứ bậc phim → ghế → checkout. [Electric](https://www.superwire.co.uk/case_study/electric-cinema/) cho thấy nên giữ nhiều điểm vào lịch. [Garden](https://kateewilliamson.com/garden-cinema/) gợi ý lấy bản sắc từ rạp. [Moveek](https://www.konpo.studio/work/moveek) là tham khảo cho luồng mobile và vé. [Huashu](https://github.com/alchaincyf/huashu-design/blob/master/README.en.md) phân biệt lỗi có thể đo với nhận xét visual. Dùng các nguyên lý đó cho review rendered evidence; không cài hay chạy code tham chiếu. Các giới hạn về Filmagnet, Figma và bản thiết kế Aymen ở mục 9 vẫn áp dụng. Chưa có ảnh CGV trong thư mục references.
 
@@ -66,9 +66,9 @@ Tỷ lệ tính bằng độ chói tương đối sRGB. Viền tương tác trê
 
 **Contract.** TV4 §2.2 cho tối đa 8 vị trí vật lý. COUPLE chọn/bỏ nguyên tử và tính giá nhóm một lần. Phân biệt trạng thái vật lý ACTIVE/INACTIVE với AVAILABLE/HELD/BOOKED/BLOCKED theo suất. Guest tiếp tục bằng hold token theo contract; lookup phải bảo vệ PII và QR thật chỉ do hệ thống phát hành. Giữ TTL 7 phút từ Core, replay không gia hạn. Core quyết định tổng VND và trả PRICE_CHANGED nếu khác giá xác nhận. Retry tạo payment theo idempotency contract, giữ trạng thái chờ khi kết quả chưa rõ. TV4 vẫn ghi 4 giây, docs/09 chốt 5 giây khi đang chọn ghế và tab hiển thị; TV1/TV4 cần đồng bộ. Combo đã nằm trong yêu cầu và contract TV2/TV4, nhưng prototype refinement hiện không thêm giỏ concession hoặc API.
 
-**Bàn giao.** Nhận và mở gói theo [Prototype ZIP portable](#prototype-zip-portable). Preview local trên máy TV1 tại `D:/cinebook-ui-prototype/index.html`. UI.2 sẽ chốt `DESIGN.md` làm nguồn cho brand, theme, token, typography, layout, component, motion, accessibility, SeatView và nguyên tắc tránh giao diện khuôn mẫu. Thiết kế 3D là spike tương lai cần hình học rạp xác minh và đo hiệu năng. Chủ sở hữu màn hình tiếp tục theo mục 7.
+**Bàn giao.** Nhận và mở gói theo [Prototype ZIP portable](#prototype-zip-portable). Preview local trên máy TV1 tại `D:/cinebook-ui-prototype/index.html`. UI.2 đã chốt DESIGN.md tại root làm nguồn chuẩn cho brand, theme, token, typography, layout, component, motion, accessibility, SeatView và nguyên tắc tránh giao diện khuôn mẫu. Thiết kế 3D là spike tương lai cần hình học rạp xác minh và đo hiệu năng. Chủ sở hữu màn hình tiếp tục theo mục 7.
 
-Roadmap giữ nguyên thứ tự: UI.0 Research & UI Context → UI.1 Visual Exploration & Interactive Prototype → UI.2 Design System Finalization → UI.3 Frontend Foundation Implementation → UI.4 Customer & Backoffice App Shell → UI.5 UI Handoff → UI.6 Feature UI Development → UI.7 Integration & Quality Assurance. Rubric 85/100 ở mục 9 là mục tiêu đề xuất, chờ review thực tế.
+Roadmap giữ nguyên thứ tự: UI.0 Research & UI Context → UI.1 Visual Exploration & Interactive Prototype → UI.2 Design System Finalization → UI.3 Frontend Foundation Implementation → UI.4 Customer & Backoffice App Shell → UI.5 UI Handoff → UI.6 Feature UI Development → UI.7 Integration & Quality Assurance. Rubric ≥85/100 và mandatory hard gates đã APPROVED theo UI2-D06; điểm sản phẩm còn NOT VERIFIED.
 
 ## 1. Baseline và phạm vi
 
@@ -111,6 +111,8 @@ CGV, Galaxy và Film at Lincoln Center không mở được qua công cụ; Figm
 
 ## 4. Theme và design tokens
 
+UI.2 hiện hành theo DESIGN.md tại root. Các bảng palette thử nghiệm trong mục này là evidence lịch sử; không là nguồn token triển khai.
+
 ### Palette thử nghiệm cũ · lịch sử UI.1
 
 | Token prototype | Dark      | Light     |
@@ -142,7 +144,7 @@ CGV, Galaxy và Film at Lincoln Center không mở được qua công cụ; Figm
 | `blocked`       | `#ffb4ad` | `#8b2826` |
 | `current`       | `#bfb8ff` | `#514385` |
 
-Tên chuẩn đề xuất giữ `destructive` và `focus` theo CSS hiện tại. Trong prototype, biến ngắn `--danger` và `--ring` ánh xạ vào đúng hai vai trò đó. Không phát hành thêm token đồng nghĩa. Ánh xạ `bg → background`, `text → foreground`, `elevated → surface-elevated`, `muted → muted-foreground`, `on-primary → primary-foreground`, `control → border-interactive`. Các biến trạng thái ghế trong prototype tương ứng `seat-available/selected/held/booked/blocked/current-hold`. Chọn ghế là state client, còn dấu «Bạn đang giữ» chỉ được suy ra từ hold của khách do server xác nhận trong sản phẩm thật.
+Ánh xạ tên token và cặp màu hiện hành nằm trong DESIGN.md tại root. Palette mint/teal và các tỷ lệ bên dưới chỉ là lịch sử thử nghiệm UI.1; không dùng để triển khai.
 
 ### Contrast của palette mint/teal cũ
 
@@ -180,15 +182,17 @@ Tỷ lệ tính theo độ chói sRGB tương đối. Đọc theo thứ tự mà
 
 Hero dùng chữ sáng và lớp phủ tối ở cả hai theme. Kiểm bằng mắt trên ảnh được chọn và crop tại từng breakpoint là một phần của review. Các tỷ lệ trên là màu phẳng và không chứng nhận tương phản trên mọi điểm ảnh hoặc WCAG AA toàn màn hình.
 
-### Theme behavior — PROPOSED
+### Theme behavior — UI2-D02 APPROVED
 
-Mặc định Dark cho khách, Light cho backoffice và lựa chọn Dark / Light / System đã được APPROVED trong UI.1. Cách lưu preference, khởi tạo trước paint, xử lý storage bị chặn và chi tiết triển khai bên dưới vẫn PROPOSED đến khi UI.2 và frontend được review.
+Mặc định và hỗ trợ theme giữ nguyên UI.1. UI2-D02 chốt preference dùng chung, Default/Dark/Light/System, resolve theo OS, persistence có fallback và khởi tạo trước paint theo DESIGN.md. Hành vi runtime chưa được triển khai/kiểm chứng.
 
-### Foundations — PROPOSED
+### Foundations — UI2-D03 APPROVED
 
-Be Vietnam Pro cho nội dung giao diện và Playfair Display cho tiêu đề đã được APPROVED trong UI.1. Thang chữ, weight ngoài mẫu trực quan, cách tải font, spacing, grid, breakpoint, radius, elevation, motion và z-index bên dưới vẫn PROPOSED. Scale chữ 12/14/16/20/24/32/40 px, body 16px line-height 1.5. Spacing 4/8/12/16/24/32/48/64px. Grid 4 cột mobile, 8 tablet, 12 desktop, container tối đa 1200px; viewport kiểm 360/390/768/1024/1280/1440. Radius 4/8/12px; elevation phân lớp bằng bề mặt và shadow nhẹ; focus ring ≥3:1 và không bị che. Motion 120–200ms cho trạng thái, tôn trọng prefers-reduced-motion. Z-index đề xuất base 0, sticky 10, dropdown 20, drawer 30, dialog 40, toast 50; kiểm portal/focus.
+Font UI.1 giữ nguyên. Typography scale/weight, spacing/radius, elevation, grid/gutter, motion/layer và ngoại lệ component đã được TV1 duyệt theo UI2-D03 trong DESIGN.md. Phải kiểm actual font range, layout và thiết bị khi triển khai UI.3+.
 
-## 5. Component contracts — PROPOSED
+## 5. Component contracts — UI2-D04 APPROVED
+
+Bảng dưới tóm tắt vai trò; variants/states, pairing màu, keyboard/focus và SeatMap/SeatView tuân theo DESIGN.md tại root. Contract dữ liệu/API ở mục 7 giữ trạng thái riêng.
 
 | Component                      | Visual và tương tác                                                                                                                   |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -308,11 +312,11 @@ Anti-slop: tránh gradient tím/xanh mặc định, neon/glass hàng loạt, her
 
 Mục tiêu WCAG 2.2 AA: text ≥4.5:1, text lớn ≥3:1, non-text contrast áp dụng ≥3:1, focus nhìn thấy, label, lỗi field, keyboard, screen reader và reduced motion. Target tối thiểu theo WCAG 2.5.8 là 24×24 CSS px có ngoại lệ; mục tiêu thiết kế 44×44 khi khả thi. Đo Core Web Vitals theo môi trường thật, CLS ảnh, route splitting, bundle gzip và hiệu năng seat map, không nhận đạt trước khi test.
 
-Quality gate **PROPOSED**: identity/originality 30, usability/nghiệp vụ 25, accessibility/responsive 20, consistency 15, performance 10. Đề xuất ≥85/100 và không có critical, lỗi nghiệp vụ hoặc accessibility nghiêm trọng, asset không được phép. PR evidence gồm ảnh desktop/mobile và hai theme khi có theme, loading/empty/error, keyboard, test phù hợp, API contract và nguồn assets. Reviewer ghi điểm theo từng tiêu chí và minh chứng, TV1 cùng owner xác nhận.
+Quality gate UI2-D06 đã được TV1 APPROVED: rubric ≥85/100 và tất cả hard gates trong DESIGN.md. Review ghi điểm/evidence theo từng tiêu chí; mục chưa đo là NOT VERIFIED. Chưa chấm điểm hoặc nghiệm thu frontend sản phẩm.
 
 Xem roadmap UI.0–UI.7 ở mục 9. TV2–TV5 dùng semantic token và shared UI, export route fragment, giữ ownership, thông báo TV1 khi cần sửa file chung và ghi rõ trạng thái API trong PR.
 
-TV1 đã duyệt 10 quyết định UI.1 và phần tinh chỉnh SeatView cuối cùng tại §9. Các nội dung còn PROPOSED gồm nhận diện thương hiệu ngoài 10 quyết định, token/system contract chi tiết của UI.2, rubric chất lượng, route/component tương lai và contract màn hình theo module. Owner liên quan tiếp tục review dữ liệu và API boundary của module mình.
+TV1 đã duyệt UI.1 tại §9 và sáu nhóm quyết định UI.2 tại DESIGN.md. Nhận diện thương hiệu ngoài baseline, API/route/screen contract chưa được owner duyệt và implementation tương lai tiếp tục theo trạng thái riêng. Phê duyệt design system không thay provider/consumer review.
 
 ## 9. UI.1 — Formal design acceptance and prototype
 
@@ -357,7 +361,7 @@ SeatView 2.5D dùng khán phòng midnight tối trong cả Dark và Light, hàng
 - [x] TV1 đã duyệt SeatView cuối và đóng băng visual baseline UI.1.
 - [x] Evidence Before/After có góc front, middle, rear, left, right và couple; ảnh After có Dark và Light.
 - [x] Gallery so sánh và contact sheet dẫn tới evidence cuối.
-- [ ] UI.2, frontend production, tích hợp API sản phẩm, kiểm thử thiết bị chạm thật, screen reader và hiệu năng production nằm ngoài nghiệm thu UI.1.
+- [ ] Frontend production, tích hợp API sản phẩm, thiết bị chạm thật, screen reader và hiệu năng production chưa được nghiệm thu. UI.2 có approval thiết kế riêng, không mở rộng nghiệm thu UI.1.
 
 | Phương án               | Composition và nhiệm vụ                                                                                                                            | Trade-off                                                                                        |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -372,20 +376,20 @@ Review findings UI.0: nghiên cứu visual bổ sung có giới hạn như trên
 
 ### Roadmap UI.0–UI.7 theo TV1
 
-Tên và thứ tự các bước theo roadmap TV1 đã chốt ở đầu tài liệu. Trạng thái triển khai và điều kiện chuyển tiếp được ghi riêng; việc chuẩn hóa tên không phê duyệt UI.2–UI.7.
+Tên và thứ tự các bước theo roadmap TV1 đã chốt ở đầu tài liệu. UI.2 đã có quyết định được duyệt, review đặc tả và 98 tổ hợp contrast được TV1 xác nhận; gate kỹ thuật tài liệu báo riêng; UI.3–UI.7 chưa được triển khai bởi nhiệm vụ này.
 
-| Bước                                              | Điều kiện chuyển tiếp                                                                   |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| UI.0 · Research & UI Context                      | Đề xuất baseline hình ảnh và nghiệp vụ.                                                 |
-| UI.1 · Visual Exploration & Interactive Prototype | TV1 đã duyệt các quyết định hình ảnh và SeatView cuối; evidence được lưu trong package. |
-| UI.2 · Design System Finalization                 | Chốt palette, typography, tương tác, a11y và quy ước token.                             |
-| UI.3 · Frontend Foundation Implementation         | Sau khi UI.1 và UI.2 được duyệt, triển khai shared tokens và primitives.                |
-| UI.4 · Customer & Backoffice App Shell            | Tích hợp shell, route fragments, trạng thái trang.                                      |
-| UI.5 · UI Handoff                                 | Cho TV2–TV5 xem ví dụ sử dụng, ownership, quality gate và contract.                     |
-| UI.6 · Feature UI Development                     | Các owner triển khai và nối API theo contract.                                          |
-| UI.7 · Integration & Quality Assurance            | Kiểm luồng giao dịch, nhiều viewport/theme và thiết bị thực.                            |
+| Bước                                              | Điều kiện chuyển tiếp                                                                                                  |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| UI.0 · Research & UI Context                      | Đề xuất baseline hình ảnh và nghiệp vụ.                                                                                |
+| UI.1 · Visual Exploration & Interactive Prototype | TV1 đã duyệt các quyết định hình ảnh và SeatView cuối; evidence được lưu trong package.                                |
+| UI.2 · Design System Finalization                 | Sáu nhóm quyết định APPROVED; review đặc tả và 98 tổ hợp contrast được TV1 xác nhận; gate kỹ thuật tài liệu báo riêng. |
+| UI.3 · Frontend Foundation Implementation         | Sau khi UI.1 và UI.2 được duyệt, triển khai shared tokens và primitives.                                               |
+| UI.4 · Customer & Backoffice App Shell            | Tích hợp shell, route fragments, trạng thái trang.                                                                     |
+| UI.5 · UI Handoff                                 | Cho TV2–TV5 xem ví dụ sử dụng, ownership, quality gate và contract.                                                    |
+| UI.6 · Feature UI Development                     | Các owner triển khai và nối API theo contract.                                                                         |
+| UI.7 · Integration & Quality Assurance            | Kiểm luồng giao dịch, nhiều viewport/theme và thiết bị thực.                                                           |
 
-### Visual quality rubric — PROPOSED
+### Visual quality rubric — UI2-D06 APPROVED
 
 | Nhóm / điểm                     | Tiêu chí thành phần                                         | Phương pháp và bằng chứng                                                              | Không đạt / blocker                                                                                                 |
 | ------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -395,7 +399,7 @@ Tên và thứ tự các bước theo roadmap TV1 đã chốt ở đầu tài li
 | Design system / 15              | Token 6, hành vi component 5, spacing/state 4               | So Light/Dark, map token, loading/empty/error và bảng admin                            | Màu hoặc component đổi không có quy luật. Blocker nếu ghế hoặc lỗi chỉ nhận biết bằng màu.                          |
 | Performance / 10                | Ảnh 6, đo tương tác và layout 4                             | Kiểm dung lượng, ảnh lỗi, CLS và seat responsiveness khi có môi trường đo              | Ảnh lỗi hoặc UI giật. Blocker nếu luồng không dùng được trên thiết bị mục tiêu.                                     |
 
-Ngưỡng 85/100 và điều kiện không có blocker chờ TV1 duyệt. Chấm theo minh chứng, ghi mục chưa đo là chưa kiểm chứng, giữ kết quả prototype tách khỏi nghiệm thu sản phẩm thật.
+Ngưỡng ≥85/100 cùng mandatory hard gates đã được TV1 duyệt theo UI2-D06. DESIGN.md phân biệt điều kiện nghiệm thu tài liệu với kiểm chứng implementation; không nhận điểm cho hạng mục chưa đo.
 
 ### Kết quả kiểm tra prototype
 
@@ -415,14 +419,14 @@ Chrome DevTools mô phỏng pinch hai ngón từ mức Fit và xác nhận zoom 
 
 TV1 không chấp nhận ảnh AI photorealistic trong UI.1. Artwork placeholder được duyệt dùng typography và hình CSS tự tạo; asset ngoài chỉ được dùng sau khi xác minh nguồn và quyền. Be Vietnam Pro và Playfair Display là hai lựa chọn font UI.1 đã duyệt. Poster hiện tại giữ nền tối và chữ Ivory ở cả hai theme. Ở màn hình hẹp, artwork phim sắp chiếu chuyển thành một cột và hiển thị đủ chữ.
 
-SeatView là hình minh họa đã duyệt, không theo tỷ lệ và không đại diện cho phòng chiếu thật. Khán phòng midnight cuối cùng luôn tối trong Dark và Light. Giá combo và trạng thái chọn chỉ là ví dụ hình ảnh. Nguồn, giấy phép và trạng thái ảnh lịch sử nằm trong asset inventory của prototype. Không đưa ảnh ngoài vào màn hình hiện tại trước khi xác minh nguồn và quyền. Nhận diện thương hiệu đầy đủ và chi tiết design system UI.2 vẫn PROPOSED.
+SeatView là hình minh họa đã duyệt, không theo tỷ lệ và không đại diện cho phòng chiếu thật. Khán phòng midnight cuối cùng luôn tối trong Dark và Light. Giá combo và trạng thái chọn chỉ là ví dụ hình ảnh. Nguồn, giấy phép và trạng thái ảnh lịch sử nằm trong asset inventory của prototype. Không đưa ảnh ngoài vào màn hình hiện tại trước khi xác minh nguồn và quyền. Sáu nhóm UI.2 đã APPROVED trong DESIGN.md; nhận diện thương hiệu ngoài baseline và implementation chưa được nghiệm thu.
 
 ## UI.1 final visual acceptance — APPROVED
 
-TV1 đã duyệt 10 quyết định thiết kế UI.1 và phần tinh chỉnh SeatView cuối. Trạng thái hình ảnh UI.1 được đóng băng. Triển khai semantic token, nhận diện thương hiệu đầy đủ và contract các màn hình tương lai vẫn PROPOSED. Gallery Before/After và contact sheet trong prototype là visual evidence.
+TV1 đã duyệt 10 quyết định thiết kế UI.1 và phần tinh chỉnh SeatView cuối; baseline hình ảnh này được đóng băng. Design system UI.2 đã được duyệt trong DESIGN.md. Nhận diện thương hiệu ngoài baseline, implementation và contract màn hình tương lai chưa được nghiệm thu. Gallery Before/After và contact sheet là visual evidence UI.1.
 
 So sánh prototype và kiểm tra trên Chrome là căn cứ duyệt Be Vietnam Pro cho giao diện và Playfair Display cho tiêu đề. Font được đóng gói kèm văn bản SIL Open Font License. Cormorant Garamond chỉ dùng trong nghiên cứu typography.
 
 SeatView dùng hình học CSS và thay đổi theo hàng/cột ghế. Bản hoàn thiện được duyệt có khán phòng tối trong cả hai theme và chỉ mang tính minh họa, không theo tỷ lệ. Thẻ combo dùng hình CSS tự tạo và giá mẫu, không kết nối checkout. TV1 không chấp nhận artwork phim AI trước đó. Artwork phim đang dùng typography/CSS tự tạo; ảnh lịch sử và ảnh nhúng V3 vẫn nằm ngoài màn hình hiện tại cho tới khi review nguồn.
 
-Rubric visual còn PROPOSED, chưa được chấm hoặc duyệt. Chưa kiểm screen reader, thiết bị thật hoặc hiệu năng production. Mâu thuẫn polling 4/5 giây không liên quan vẫn được deferred cho TV1/TV4.
+Rubric và hard gates đã APPROVED theo UI2-D06; chưa chấm sản phẩm. Chưa kiểm screen reader, thiết bị thật hoặc hiệu năng production. Mâu thuẫn polling 4/5 giây tiếp tục deferred cho TV1/TV4.
