@@ -845,5 +845,240 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(swapRes.status).toBe(201);
       });
     }, 15000);
+
+    it('enforces max one ACTIVE hold per customer per showtime under concurrent different keys and seat sets', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const responses = await Promise.all([
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA2Id] }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA3Id] }),
+        ]);
+
+        for (const res of responses) {
+          expect(res.status).toBe(201);
+        }
+
+        const customerHolds = await db('seat_holds').where({
+          showtime_id: fixtures.showtimeId,
+          user_id: fixtures.user1Id,
+        });
+        expect(customerHolds).toHaveLength(3);
+
+        const activeHolds = customerHolds.filter((h) => h.status === 'ACTIVE');
+        const releasedHolds = customerHolds.filter((h) => h.status === 'RELEASED');
+        expect(activeHolds).toHaveLength(1);
+        expect(releasedHolds).toHaveLength(2);
+
+        const survivingHoldId = activeHolds[0].id;
+        const survivingItems = await db('seat_hold_items').where({ hold_id: survivingHoldId });
+        expect(survivingItems).toHaveLength(1);
+
+        const heldSeats = await db('showtime_seats').where({
+          showtime_id: fixtures.showtimeId,
+          status: 'HELD',
+        });
+        expect(heldSeats).toHaveLength(1);
+        expect(heldSeats[0].seat_id).toBe(survivingItems[0].seat_id);
+        expect(heldSeats[0].current_hold_id).toBe(survivingHoldId);
+
+        const releasedOwnedSeats = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId })
+          .whereIn(
+            'current_hold_id',
+            releasedHolds.map((h) => h.id),
+          );
+        expect(releasedOwnedSeats).toHaveLength(0);
+      });
+    });
+
+    it('prevents stale release of a partially reclaimed expired multi-seat hold from freeing the new owner seat', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const oldHoldRes = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA1Id, fixtures.seatA2Id] });
+        expect(oldHoldRes.status).toBe(201);
+        const oldHoldId = oldHoldRes.body.data.holdId;
+
+        // Expire Hold 1 on DB while leaving its status as ACTIVE (pre-sweeper state).
+        const expiredCreatedAt = new Date(Date.now() - 10 * 60 * 1000);
+        const expiredAt = new Date(expiredCreatedAt.getTime() + 7 * 60 * 1000);
+        await db('seat_holds')
+          .where({ id: oldHoldId })
+          .update({ created_at: expiredCreatedAt, expires_at: expiredAt });
+        await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId })
+          .whereIn('seat_id', [fixtures.seatA1Id, fixtures.seatA2Id])
+          .update({ hold_expires_at: expiredAt });
+
+        // User 2 reclaims only seat A01 from expired Hold 1; A02 remains stale-HELD under Hold 1.
+        const newHoldRes = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user2Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA1Id] });
+        expect(newHoldRes.status).toBe(201);
+        const newHoldId = newHoldRes.body.data.holdId;
+
+        // Stale DELETE against Hold 1 must free A02 (still pointing to Hold 1) but MUST NOT touch A01 (owned by Hold 2).
+        const staleRelease = await request(app)
+          .delete(`/api/v1/seat-holds/${oldHoldId}`)
+          .set('X-Test-User-Id', fixtures.user1Id);
+        expect(staleRelease.status).toBe(204);
+
+        const oldHoldRow = await db('seat_holds').where({ id: oldHoldId }).first();
+        const newHoldRow = await db('seat_holds').where({ id: newHoldId }).first();
+        expect(oldHoldRow.status).toBe('RELEASED');
+        expect(newHoldRow.status).toBe('ACTIVE');
+
+        const seatA1Row = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA1Id })
+          .first();
+        expect(seatA1Row.status).toBe('HELD');
+        expect(seatA1Row.current_hold_id).toBe(newHoldId);
+        expect(new Date(seatA1Row.hold_expires_at).toISOString()).toBe(
+          newHoldRes.body.data.expiresAt,
+        );
+
+        const seatA2Row = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA2Id })
+          .first();
+        expect(seatA2Row).toMatchObject({
+          status: 'AVAILABLE',
+          current_hold_id: null,
+          hold_expires_at: null,
+        });
+      });
+    });
+
+    it('preserves seat_holds and showtime_seats consistency under concurrent release, replacement, and create without orphan HELD or double ownership', async () => {
+      async function assertConsistentUnexpiredShowtimeState(db, showtimeId) {
+        const holds = await db('seat_holds').where({ showtime_id: showtimeId });
+        const holdById = new Map(holds.map((h) => [h.id, h]));
+        const activeHolds = holds.filter((h) => h.status === 'ACTIVE');
+        const activeCustomerCounts = new Map();
+        for (const h of activeHolds) {
+          if (h.user_id) {
+            activeCustomerCounts.set(h.user_id, (activeCustomerCounts.get(h.user_id) ?? 0) + 1);
+            expect(activeCustomerCounts.get(h.user_id)).toBeLessThanOrEqual(1);
+          }
+        }
+
+        const holdItems = await db('seat_hold_items').where({ showtime_id: showtimeId });
+        const itemsByHoldId = new Map();
+        for (const item of holdItems) {
+          const list = itemsByHoldId.get(item.hold_id) ?? [];
+          list.push(item.seat_id);
+          itemsByHoldId.set(item.hold_id, list);
+        }
+
+        // Zero double ownership among ACTIVE holds.
+        const claimedSeats = new Map();
+        for (const active of activeHolds) {
+          for (const seatId of itemsByHoldId.get(active.id) ?? []) {
+            expect(claimedSeats.has(seatId)).toBe(false);
+            claimedSeats.set(seatId, active.id);
+          }
+        }
+
+        const seats = await db('showtime_seats').where({ showtime_id: showtimeId });
+        for (const seat of seats) {
+          if (seat.status === 'HELD') {
+            expect(seat.current_hold_id).toBeTruthy();
+            expect(seat.hold_expires_at).toBeTruthy();
+            const ownerHold = holdById.get(seat.current_hold_id);
+            expect(ownerHold?.status).toBe('ACTIVE');
+            expect(claimedSeats.get(seat.seat_id)).toBe(seat.current_hold_id);
+          } else if (seat.status === 'AVAILABLE') {
+            expect(seat.current_hold_id).toBeNull();
+            expect(seat.hold_expires_at).toBeNull();
+            expect(claimedSeats.has(seat.seat_id)).toBe(false);
+          }
+        }
+
+        for (const [seatId, activeHoldId] of claimedSeats.entries()) {
+          const seatRow = seats.find((s) => s.seat_id === seatId);
+          expect(seatRow?.status).toBe('HELD');
+          expect(seatRow?.current_hold_id).toBe(activeHoldId);
+        }
+      }
+
+      // Case 3A: Guest concurrent DELETE vs replaceHold vs User2 CREATE.
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const guestHold = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA1Id, fixtures.seatA2Id] });
+        expect(guestHold.status).toBe(201);
+
+        const [delRes, replaceRes, competeRes] = await Promise.all([
+          request(app)
+            .delete(`/api/v1/seat-holds/${guestHold.body.data.holdId}`)
+            .set('X-Hold-Token', guestHold.body.data.holdToken),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Idempotency-Key', randomUUID())
+            .send({
+              seatIds: [fixtures.seatA2Id, fixtures.seatA3Id],
+              replaceHoldId: guestHold.body.data.holdId,
+              replaceHoldToken: guestHold.body.data.holdToken,
+            }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user2Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id, fixtures.seatA2Id] }),
+        ]);
+
+        expect([204]).toContain(delRes.status);
+        expect([201, 409]).toContain(replaceRes.status);
+        expect([201, 409]).toContain(competeRes.status);
+        await assertConsistentUnexpiredShowtimeState(db, fixtures.showtimeId);
+      });
+
+      // Case 3B: Customer concurrent DELETE vs same-customer replacement vs User2 CREATE.
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const customerHold = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA1Id, fixtures.seatA2Id] });
+        expect(customerHold.status).toBe(201);
+
+        const [delRes, replaceRes, competeRes] = await Promise.all([
+          request(app)
+            .delete(`/api/v1/seat-holds/${customerHold.body.data.holdId}`)
+            .set('X-Test-User-Id', fixtures.user1Id),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA2Id, fixtures.seatA3Id] }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user2Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA2Id] }),
+        ]);
+
+        expect([204, 409]).toContain(delRes.status);
+        expect([201, 409]).toContain(replaceRes.status);
+        expect([201, 409]).toContain(competeRes.status);
+        await assertConsistentUnexpiredShowtimeState(db, fixtures.showtimeId);
+      });
+    }, 15000);
   },
 );
