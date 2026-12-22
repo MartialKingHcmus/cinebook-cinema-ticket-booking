@@ -36,7 +36,9 @@ export function createApp({
       logger: appLogger,
       genReqId: (req) => req.id,
       wrapSerializers: false,
-      quietReqLogger: true,
+      // Keep quietReqLogger false so pino-http@11 does not freeze a pre-auth reqId child
+      // on its completion logger after trusted internal callers adopt X-Request-Id.
+      quietReqLogger: false,
       quietResLogger: true,
       customSuccessObject: (req, _res, val) => ({ ...val, req: safeSerializers.req(req) }),
       customErrorObject: (req, _res, err, val) => ({

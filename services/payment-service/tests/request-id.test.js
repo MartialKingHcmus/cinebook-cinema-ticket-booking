@@ -232,4 +232,97 @@ describe('Payment M06.2 request ID, safe logging & trust boundaries', () => {
       .expect(200);
     expect(legacyOk.headers['x-request-id']).toBe(VALID_LEGACY);
   });
+
+  it('emits one canonical Request ID in completion logs without stale reqId for trusted success, error, untrusted, and concurrent requests', async () => {
+    const capture = createLogCapture();
+    const internalRouter = express.Router();
+    internalRouter.use((req, res, next) => {
+      if (req.headers['x-api-key'] !== 'fixture-key') {
+        return res.status(401).json({
+          error: { code: 'UNAUTHENTICATED', message: 'Unauthorized', requestId: req.id },
+        });
+      }
+      req.internalAuth = { authenticated: true };
+      return next();
+    });
+    internalRouter.use(createTrustedInternalRequestIdMiddleware({ requireHeader: true }));
+    internalRouter.get('/canonical-ok', async (req, res) => {
+      await new Promise((r) => setTimeout(r, 15));
+      return res.json({ data: { ok: true }, meta: { requestId: req.id } });
+    });
+    internalRouter.get('/canonical-err', async (_req, _res, next) => {
+      await new Promise((r) => setTimeout(r, 10));
+      const err = new Error('payment boom secret=pay_canon_secret');
+      err.code = 'ECONNRESET';
+      next(err);
+    });
+
+    const app = createApp({
+      database: { raw: async () => {} },
+      settings,
+      logger: capture.logger,
+      internalRouter,
+    });
+
+    const okId = '11111111-1111-4111-8111-111111111111';
+    const errId = '22222222-2222-4222-8222-222222222222';
+    const spoofId = '33333333-3333-4333-8333-333333333333';
+
+    const [okRes, errRes, pubRes] = await Promise.all([
+      request(app)
+        .get('/internal/canonical-ok')
+        .set('X-Api-Key', 'fixture-key')
+        .set('Cookie', 'session=pay_canon_cookie')
+        .set('X-Request-Id', okId),
+      request(app)
+        .get('/internal/canonical-err')
+        .set('X-Api-Key', 'fixture-key')
+        .set('Authorization', 'Bearer pay_canon_bearer')
+        .set('X-Request-Id', errId),
+      request(app)
+        .post('/health')
+        .set('Content-Type', 'application/json')
+        .set('X-Request-Id', spoofId)
+        .send({ secret: 'pay_canon_body_secret' }),
+    ]);
+
+    expect(okRes.status).toBe(200);
+    expect(errRes.status).toBe(500);
+    expect(okRes.headers['x-request-id']).toBe(okId);
+    expect(okRes.body.meta.requestId).toBe(okId);
+    expect(errRes.headers['x-request-id']).toBe(errId);
+    expect(errRes.body.error.requestId).toBe(errId);
+    const pubId = pubRes.headers['x-request-id'];
+    expect(pubId).toMatch(UUID_V4_REGEX);
+    expect(pubId).not.toBe(spoofId);
+
+    const raw = capture.raw();
+    for (const secret of [
+      spoofId,
+      'fixture-key',
+      'pay_canon_secret',
+      'pay_canon_cookie',
+      'pay_canon_bearer',
+      'pay_canon_body_secret',
+    ]) {
+      expect(raw).not.toContain(secret);
+    }
+
+    const logs = capture.logs();
+    const okCompletion = logs.find((l) => l.msg === 'request completed' && l.requestId === okId);
+    const errCompletion = logs.find((l) => l.msg === 'request errored' && l.requestId === errId);
+    const pubCompletion = logs.find((l) => l.msg === 'request completed' && l.requestId === pubId);
+
+    for (const [entry, expectedId] of [
+      [okCompletion, okId],
+      [errCompletion, errId],
+      [pubCompletion, pubId],
+    ]) {
+      expect(entry).toBeDefined();
+      expect(entry.reqId).toBeUndefined();
+      expect(entry.requestId).toBe(expectedId);
+      expect(entry.req?.id).toBe(expectedId);
+      expect(entry.res?.requestId).toBe(expectedId);
+    }
+  });
 });

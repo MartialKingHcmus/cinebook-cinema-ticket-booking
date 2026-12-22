@@ -1052,4 +1052,97 @@ describe('M06.2 Core public parameterized routes & optional trusted options', ()
     expect(fallback.body.data.context.trustedInternal).toBe(true);
     expect(fallback.body.data.context.adoptedIncomingId).toBe(false);
   });
+
+  it('emits one canonical Request ID in completion logs without stale reqId for trusted success, error, untrusted, and concurrent requests', async () => {
+    const capture = createLogCapture();
+    const internalRouter = express.Router();
+    internalRouter.use((req, res, next) => {
+      if (req.headers['x-test-internal-auth'] !== 'verified-fixture') {
+        return res.status(401).json({
+          error: { code: 'UNAUTHENTICATED', message: 'Unauthorized', requestId: req.id },
+        });
+      }
+      req.internalAuth = { authenticated: true };
+      return next();
+    });
+    internalRouter.use(createTrustedInternalRequestIdMiddleware({ requireHeader: true }));
+    internalRouter.get('/canonical-ok', async (req, res) => {
+      await new Promise((r) => setTimeout(r, 15));
+      return res.json({ data: { ok: true }, meta: { requestId: req.id } });
+    });
+    internalRouter.get('/canonical-err', async (_req, _res, next) => {
+      await new Promise((r) => setTimeout(r, 10));
+      const err = new Error('internal boom secret=core_canon_secret');
+      err.code = 'ECONNRESET';
+      next(err);
+    });
+
+    const app = createCoreApp({
+      database: { raw: async () => {} },
+      settings,
+      logger: capture.logger,
+      internalRouter,
+    });
+
+    const okId = '11111111-1111-4111-8111-111111111111';
+    const errId = '22222222-2222-4222-8222-222222222222';
+    const spoofId = '33333333-3333-4333-8333-333333333333';
+
+    const [okRes, errRes, pubRes] = await Promise.all([
+      request(app)
+        .get('/internal/canonical-ok')
+        .set('x-test-internal-auth', 'verified-fixture')
+        .set('Cookie', 'refreshToken=core_canon_cookie')
+        .set('X-Request-Id', okId),
+      request(app)
+        .get('/internal/canonical-err')
+        .set('x-test-internal-auth', 'verified-fixture')
+        .set('Authorization', 'Bearer core_canon_bearer')
+        .set('X-Request-Id', errId),
+      request(app)
+        .post('/health')
+        .set('Content-Type', 'application/json')
+        .set('X-Request-Id', spoofId)
+        .send({ token: 'core_canon_body_token' }),
+    ]);
+
+    expect(okRes.status).toBe(200);
+    expect(errRes.status).toBe(500);
+    expect(okRes.headers['x-request-id']).toBe(okId);
+    expect(okRes.body.meta.requestId).toBe(okId);
+    expect(errRes.headers['x-request-id']).toBe(errId);
+    expect(errRes.body.error.requestId).toBe(errId);
+    const pubId = pubRes.headers['x-request-id'];
+    expect(pubId).toMatch(UUID_V4_REGEX);
+    expect(pubId).not.toBe(spoofId);
+
+    const raw = capture.raw();
+    for (const secret of [
+      spoofId,
+      'core_canon_secret',
+      'core_canon_cookie',
+      'core_canon_bearer',
+      'core_canon_body_token',
+      'verified-fixture',
+    ]) {
+      expect(raw).not.toContain(secret);
+    }
+
+    const logs = capture.parseLogs();
+    const okCompletion = logs.find((l) => l.msg === 'request completed' && l.requestId === okId);
+    const errCompletion = logs.find((l) => l.msg === 'request errored' && l.requestId === errId);
+    const pubCompletion = logs.find((l) => l.msg === 'request completed' && l.requestId === pubId);
+
+    for (const [entry, expectedId] of [
+      [okCompletion, okId],
+      [errCompletion, errId],
+      [pubCompletion, pubId],
+    ]) {
+      expect(entry).toBeDefined();
+      expect(entry.reqId).toBeUndefined();
+      expect(entry.requestId).toBe(expectedId);
+      expect(entry.req?.id).toBe(expectedId);
+      expect(entry.res?.requestId).toBe(expectedId);
+    }
+  });
 });
