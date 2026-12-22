@@ -752,7 +752,10 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       });
 
       // Guarded clock_timestamp() < start_at rejects publish even if draft was created in the future and start_at is now in the past.
-      const pastDraft = await service().createShowtime(actor, payload);
+      const pastDraft = await service().createShowtime(actor, {
+        ...payload,
+        startAt: '2029-06-21T12:00:00.000Z',
+      });
       await db('showtimes')
         .where({ id: pastDraft.id })
         .update({
