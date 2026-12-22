@@ -12,7 +12,7 @@ export const holdIdParamSchema = z.object({
 
 export const idempotencyKeyHeaderSchema = z
   .string({ error: 'Idempotency-Key header is required' })
-  .uuid('Idempotency-Key must be a valid UUID');
+  .pipe(z.uuidv4('Idempotency-Key must be a valid UUIDv4'));
 
 export const holdTokenSchema = z.string().regex(HOLD_TOKEN_REGEX, 'Invalid hold token format');
 

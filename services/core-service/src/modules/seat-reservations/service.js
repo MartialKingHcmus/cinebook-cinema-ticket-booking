@@ -422,10 +422,10 @@ export function createSeatReservationsService({
     }
   }
 
-  async function createSeatHold(params) {
+  async function runWithLockSetRetry(operation) {
     for (let attempt = 0; attempt <= MAX_LOCK_SET_RETRIES; attempt += 1) {
       try {
-        return await runCreateHoldAttempt(params);
+        return await operation();
       } catch (error) {
         if (error instanceof RetryLockSetChangedError && attempt < MAX_LOCK_SET_RETRIES) {
           continue;
@@ -442,67 +442,64 @@ export function createSeatReservationsService({
     }
   }
 
+  async function createSeatHold(params) {
+    return runWithLockSetRetry(() => runCreateHoldAttempt(params));
+  }
+
   async function releaseSeatHold({ holdId, userId, holdToken }) {
-    for (let attempt = 0; attempt <= MAX_LOCK_SET_RETRIES; attempt += 1) {
-      try {
-        return await store.withTransaction(async (tx) => {
-          const unlockedHold = await tx.readHoldSummaryUnlocked(holdId);
-          assertActorOwnsHold(unlockedHold, { userId, holdToken }, holdSecret);
+    return runWithLockSetRetry(() =>
+      store.withTransaction(async (tx) => {
+        const unlockedHold = await tx.readHoldSummaryUnlocked(holdId);
+        assertActorOwnsHold(unlockedHold, { userId, holdToken }, holdSecret);
 
-          if (unlockedHold.status === 'CONVERTED') {
-            throw new DomainError(
-              409,
-              'HOLD_ALREADY_CONVERTED',
-              'Seat hold has already been converted to a booking',
-            );
-          }
-          if (unlockedHold.status === 'RELEASED' || unlockedHold.status === 'EXPIRED') {
-            return { released: false, status: unlockedHold.status };
-          }
-
-          const lockedSeats = [...unlockedHold.seatIds].sort();
-          await tx.lockShowtimeSeats(unlockedHold.showtimeId, lockedSeats);
-          const lockedHold = await tx.lockHoldForUpdate(holdId);
-          assertActorOwnsHold(lockedHold, { userId, holdToken }, holdSecret);
-
-          if (!sameIdSet(lockedHold.seatIds, unlockedHold.seatIds)) {
-            throw new RetryLockSetChangedError();
-          }
-          if (lockedHold.status === 'CONVERTED') {
-            throw new DomainError(
-              409,
-              'HOLD_ALREADY_CONVERTED',
-              'Seat hold has already been converted to a booking',
-            );
-          }
-          if (lockedHold.status === 'RELEASED' || lockedHold.status === 'EXPIRED') {
-            return { released: false, status: lockedHold.status };
-          }
-
-          const now = await tx.getClock();
-          await tx.releaseHoldAndSeatsCas({
-            showtimeId: lockedHold.showtimeId,
-            holdId: lockedHold.id,
-            releaseSeatIds: lockedHold.seatIds,
-            nextHoldStatus: 'RELEASED',
-            now,
-          });
-          await tx.recordHoldReleasedEvent({
-            holdId: lockedHold.id,
-            showtimeId: lockedHold.showtimeId,
-            actorType: lockedHold.actorType,
-            now,
-          });
-
-          return { released: true, status: 'RELEASED' };
-        });
-      } catch (error) {
-        if (error instanceof RetryLockSetChangedError && attempt < MAX_LOCK_SET_RETRIES) {
-          continue;
+        if (unlockedHold.status === 'CONVERTED') {
+          throw new DomainError(
+            409,
+            'HOLD_ALREADY_CONVERTED',
+            'Seat hold has already been converted to a booking',
+          );
         }
-        throw error;
-      }
-    }
+        if (unlockedHold.status === 'RELEASED' || unlockedHold.status === 'EXPIRED') {
+          return { released: false, status: unlockedHold.status };
+        }
+
+        const lockedSeats = [...unlockedHold.seatIds].sort();
+        await tx.lockShowtimeSeats(unlockedHold.showtimeId, lockedSeats);
+        const lockedHold = await tx.lockHoldForUpdate(holdId);
+        assertActorOwnsHold(lockedHold, { userId, holdToken }, holdSecret);
+
+        if (!sameIdSet(lockedHold.seatIds, unlockedHold.seatIds)) {
+          throw new RetryLockSetChangedError();
+        }
+        if (lockedHold.status === 'CONVERTED') {
+          throw new DomainError(
+            409,
+            'HOLD_ALREADY_CONVERTED',
+            'Seat hold has already been converted to a booking',
+          );
+        }
+        if (lockedHold.status === 'RELEASED' || lockedHold.status === 'EXPIRED') {
+          return { released: false, status: lockedHold.status };
+        }
+
+        const now = await tx.getClock();
+        await tx.releaseHoldAndSeatsCas({
+          showtimeId: lockedHold.showtimeId,
+          holdId: lockedHold.id,
+          releaseSeatIds: lockedHold.seatIds,
+          nextHoldStatus: 'RELEASED',
+          now,
+        });
+        await tx.recordHoldReleasedEvent({
+          holdId: lockedHold.id,
+          showtimeId: lockedHold.showtimeId,
+          actorType: lockedHold.actorType,
+          now,
+        });
+
+        return { released: true, status: 'RELEASED' };
+      }),
+    );
   }
 
   async function initializeShowtimeSeats(trx, params) {
