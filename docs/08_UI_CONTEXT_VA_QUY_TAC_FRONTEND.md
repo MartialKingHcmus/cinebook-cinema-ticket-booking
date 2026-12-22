@@ -53,7 +53,7 @@ Tài liệu này là hợp đồng UI chung cho người và AI. Đọc cùng y�
 ## 6. Quyết định UI.1 đã duyệt và lựa chọn triển khai còn mở
 
 - Bảng màu/font UI.1 giữ nguyên; UI.2 đã chốt semantic token/pairs, theme, typography/foundations, states và accessibility trong DESIGN.md. Light current-hold là #514385; auditorium SeatView luôn tối. Đây là contract thiết kế, chưa áp vào runtime.
-- Chính sách persist draft checkout, polling interval, thông báo khi hold hết hạn.
+- Chính sách persist draft checkout và thông báo khi hold hết hạn.
 - Cấu trúc route/URL thực tế, Query key factory và response envelope sau khi API contract được duyệt.
 
 UI.3 chuyển đổi token/component qua task và PR riêng do TV1 cùng owner review. Agent không tự tạo theme riêng trong feature; DESIGN.md là nguồn giá trị chuẩn, còn token runtime hiện có là baseline cần migration có kiểm soát.

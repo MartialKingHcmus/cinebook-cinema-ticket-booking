@@ -302,7 +302,7 @@ Quy tắc chung cho mọi dòng: implementation CHƯA CÓ tại baseline; loadin
 
 Form submit bị lỗi giữ dữ liệu an toàn và chỉ ra lỗi field; seat conflict refetch map và giữ lựa chọn còn hợp lệ khi server cho phép. Nếu hết hold, ngừng checkout và hướng dẫn chọn lại. Guest không bị bắt đăng ký. Payment result refetch Core; chỉ server xác nhận vé.
 
-**Mâu thuẫn hiện hữu:** docs/09 và docs/08 chốt polling 5 giây khi tab chọn ghế đang hiển thị, trong khi tv4-booking-api.md §2.1 còn ghi khuyến nghị 4 giây. Theo quyết định 09 dùng 5 giây trong đề xuất và giao TV4/TV1 đồng bộ contract. Hold 7 phút, deadline do server; replay không gia hạn. Giá và payment/ticket status do server quyết định; UI guard không thay server authorization.
+**Polling SeatMap đã chốt:** docs/09 và docs/08 chốt polling 5 giây khi tab chọn ghế đang hiển thị, trong khi tv4-booking-api.md §2.1 còn ghi khuyến nghị 4 giây. TV4 và TV1 cần đồng bộ contract theo quyết định này trước khi tích hợp API. Hold 7 phút, deadline do server; replay không gia hạn. Giá và payment/ticket status do server quyết định; UI guard không thay server authorization.
 
 ## 8. Asset, chất lượng và triển khai
 
@@ -372,7 +372,7 @@ Các trang A/B lưu lại quá trình visual exploration đã hoàn thành. Hư�
 
 Bổ sung nghiên cứu: đã xem ảnh desktop của [Figma OTT](https://www.figma.com/design/jOYiQooNFoywGL6rzV63hy/OTT-Dark-Theme-Website-UI-Design-Template-for-Media-Streaming--Movies-and-TV---FREE-Editable----Community-?node-id=34-3), thấy mosaic poster, CTA đỏ trên nền charcoal và nhiều khối thể loại/thiết bị/gói xem. Chọn học cách tách lớp ảnh và chữ, dùng một ảnh chính và CTA lịch chiếu của Cinebook. Mẫu [Free Movie App](https://www.figma.com/design/vGSkL0eujA9IQq7ueErkxP/Free-Movie-App-UI-Template--3-Screens---Community-?node-id=0-1) vẫn báo thiếu quyền, [Figma Community](https://www.figma.com/community/website-templates/movie?resource_type=files) không tải qua công cụ. Chưa xác minh được đúng bản thiết kế Aymen Missaoui, SaintStream và Filmagnet. Nhận xét MUBI, A24, Everyman, Picturehouse ở mục 2 vẫn dựa trên nội dung trang có thể truy cập. Không dùng ảnh từ các nguồn tham chiếu này.
 
-Review findings UI.0: nghiên cứu visual bổ sung có giới hạn như trên, token và contrast ở mục 4, polling 5 giây và hold 7 phút ở mục 7, roadmap và rubric bên dưới. Prototype chỉ minh họa deadline, conflict và hết giờ bằng dữ liệu cục bộ. Không sửa contract TV4. Các yêu cầu duyệt hướng A/B và theme này thuộc lịch sử UI.0. Chỉ đạo TV1 ở đầu tài liệu đã chọn Velvet Premiere và theme mặc định. TV4/TV1 xác nhận lại khác biệt polling 4/5 giây trước khi nối API.
+Review findings UI.0: nghiên cứu visual bổ sung có giới hạn như trên, token và contrast ở mục 4, polling 5 giây và hold 7 phút ở mục 7, roadmap và rubric bên dưới. Prototype chỉ minh họa deadline, conflict và hết giờ bằng dữ liệu cục bộ. Không sửa contract TV4. Các yêu cầu duyệt hướng A/B và theme này thuộc lịch sử UI.0. Chỉ đạo TV1 ở đầu tài liệu đã chọn Velvet Premiere và theme mặc định. Khi nối API, áp dụng chu kỳ 5 giây theo mục 7.
 
 ### Roadmap UI.0–UI.7 theo TV1
 
@@ -429,4 +429,4 @@ So sánh prototype và kiểm tra trên Chrome là căn cứ duyệt Be Vietnam 
 
 SeatView dùng hình học CSS và thay đổi theo hàng/cột ghế. Bản hoàn thiện được duyệt có khán phòng tối trong cả hai theme và chỉ mang tính minh họa, không theo tỷ lệ. Thẻ combo dùng hình CSS tự tạo và giá mẫu, không kết nối checkout. TV1 không chấp nhận artwork phim AI trước đó. Artwork phim đang dùng typography/CSS tự tạo; ảnh lịch sử và ảnh nhúng V3 vẫn nằm ngoài màn hình hiện tại cho tới khi review nguồn.
 
-Rubric và hard gates đã APPROVED theo UI2-D06; chưa chấm sản phẩm. Chưa kiểm screen reader, thiết bị thật hoặc hiệu năng production. Mâu thuẫn polling 4/5 giây tiếp tục deferred cho TV1/TV4.
+Rubric và hard gates đã APPROVED theo UI2-D06; chưa chấm sản phẩm. Chưa kiểm screen reader, thiết bị thật hoặc hiệu năng production. TV1 đã chốt polling 5 giây theo mục 7.
