@@ -691,6 +691,7 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       const cinemaRuleId = randomUUID();
       await db('pricing_rules').insert({
         id: cinemaRuleId,
+        name: 'F01 Cinema Rule',
         scope_type: 'CINEMA',
         scope_id: draft.cinemaId,
         seat_type_id: globalRule.seat_type_id,
