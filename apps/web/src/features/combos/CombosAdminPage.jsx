@@ -39,16 +39,17 @@ const createComboSchema = z
 
 export function CombosAdminPage({ accessToken } = {}) {
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
   const [actionError, setActionError] = useState('');
 
   const combosQuery = useQuery({
     queryKey: comboQueryKeys.list(
-      { page: 1, pageSize: 50, status: statusFilter || undefined },
+      { page, pageSize: 50, status: statusFilter || undefined },
       accessToken,
     ),
     queryFn: () =>
-      listCombos({ page: 1, pageSize: 50, status: statusFilter || undefined }, accessToken),
+      listCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken),
   });
 
   const form = useForm({
@@ -100,6 +101,7 @@ export function CombosAdminPage({ accessToken } = {}) {
   });
 
   const combos = combosQuery.data?.data ?? [];
+  const totalPages = combosQuery.data?.meta?.totalPages ?? 1;
 
   return (
     <div className="space-y-6">
@@ -226,7 +228,10 @@ export function CombosAdminPage({ accessToken } = {}) {
             aria-label="Lọc combo theo trạng thái"
             className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
           >
             <option value="">Tất cả trạng thái</option>
             <option value="ACTIVE">ACTIVE</option>
@@ -281,6 +286,34 @@ export function CombosAdminPage({ accessToken } = {}) {
               </article>
             ))}
           </div>
+        )}
+        {totalPages > 1 && (
+          <nav
+            aria-label="Phân trang combo"
+            className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted"
+          >
+            <span>
+              Trang {page} / {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Trang trước
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Trang sau
+              </Button>
+            </div>
+          </nav>
         )}
       </section>
     </div>

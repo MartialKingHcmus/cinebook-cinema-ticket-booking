@@ -36,13 +36,14 @@ const createRuleSchema = z
 
 export function PricingAdminPage({ accessToken } = {}) {
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState('');
   const [quoteCinemaId, setQuoteCinemaId] = useState('');
   const [quoteFormat, setQuoteFormat] = useState('2D');
 
   const rulesQuery = useQuery({
-    queryKey: pricingQueryKeys.rules({ page: 1, pageSize: 50 }, accessToken),
-    queryFn: () => listPricingRules({ page: 1, pageSize: 50 }, accessToken),
+    queryKey: pricingQueryKeys.rules({ page, pageSize: 50 }, accessToken),
+    queryFn: () => listPricingRules({ page, pageSize: 50 }, accessToken),
   });
 
   const form = useForm({
@@ -99,6 +100,7 @@ export function PricingAdminPage({ accessToken } = {}) {
   });
 
   const rules = rulesQuery.data?.data ?? [];
+  const totalPages = rulesQuery.data?.meta?.totalPages ?? 1;
 
   return (
     <div className="space-y-6">
@@ -327,6 +329,34 @@ export function PricingAdminPage({ accessToken } = {}) {
               </li>
             ))}
           </ul>
+        )}
+        {totalPages > 1 && (
+          <nav
+            aria-label="Phân trang quy tắc giá"
+            className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted"
+          >
+            <span>
+              Trang {page} / {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Trang trước
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Trang sau
+              </Button>
+            </div>
+          </nav>
         )}
       </section>
     </div>

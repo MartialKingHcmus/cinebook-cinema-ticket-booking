@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
@@ -18,25 +18,49 @@ const TOOLS = [
 ];
 
 function seatStyle(seat, isAnchor) {
-  if (isAnchor) return 'border-primary bg-seat-selected text-white';
-  if (seat.status === 'INACTIVE') return 'border-destructive bg-seat-blocked text-white opacity-80';
-  if (seat.seatTypeCode === 'COUPLE') return 'border-primary bg-primary/15 text-foreground';
-  if (seat.seatTypeCode === 'VIP') return 'border-amber-500 bg-amber-100 text-foreground';
-  return 'border-border bg-seat-available text-foreground';
+  if (isAnchor) {
+    return 'border-2 border-dashed border-primary bg-seat-selected text-foreground ring-2 ring-focus';
+  }
+  if (seat.status === 'INACTIVE') {
+    return 'border-2 border-dashed border-destructive bg-seat-blocked text-foreground opacity-80';
+  }
+  if (seat.seatTypeCode === 'COUPLE') return 'border-2 border-primary bg-surface text-foreground';
+  if (seat.seatTypeCode === 'VIP') {
+    return 'border-4 border-double border-primary bg-surface text-foreground';
+  }
+  return 'border border-border bg-seat-available text-foreground';
 }
 
 export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const queryClient = useQueryClient();
+  const activeRoomIdRef = useRef(roomId);
+  activeRoomIdRef.current = roomId;
+
   const [tool, setTool] = useState('NORMAL');
   const [draftState, setDraftState] = useState(null);
   const [anchorState, setAnchorState] = useState(null);
-  const [feedback, setFeedback] = useState('');
-  const [errorMessage, setErrorMessage] = useState('');
+  const [feedbackState, setFeedbackState] = useState(null);
+  const [errorState, setErrorState] = useState(null);
 
-  const draft = draftState?.roomId === roomId ? draftState.layout : null;
+  const currentDraft = draftState?.roomId === roomId ? draftState : null;
+  const draft = currentDraft?.layout ?? null;
   const coupleAnchor = anchorState?.roomId === roomId ? anchorState.seat : null;
-  const setDraft = (layout) => setDraftState(layout ? { roomId, layout } : null);
+  const feedback = feedbackState?.roomId === roomId ? feedbackState.message : '';
+  const errorMessage = errorState?.roomId === roomId ? errorState.message : '';
+
+  const setDraft = (layout) =>
+    setDraftState((prev) =>
+      layout
+        ? {
+            roomId,
+            version: prev?.roomId === roomId ? prev.version + 1 : 1,
+            layout,
+          }
+        : null,
+    );
   const setCoupleAnchor = (seat) => setAnchorState(seat ? { roomId, seat } : null);
+  const setFeedback = (message) => setFeedbackState(message ? { roomId, message } : null);
+  const setErrorMessage = (message) => setErrorState(message ? { roomId, message } : null);
 
   const layoutQuery = useQuery({
     queryKey: seatLayoutQueryKeys.room(roomId, accessToken),
@@ -48,19 +72,38 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const activeLayout = draft ?? serverLayout;
 
   const saveMutation = useMutation({
-    mutationFn: (payload) => replaceRoomSeats(roomId, payload, accessToken),
-    onSuccess: () => {
-      setDraft(null);
-      setCoupleAnchor(null);
-      setErrorMessage('');
-      setFeedback('Đã lưu sơ đồ ghế thành công.');
-      queryClient.invalidateQueries({ queryKey: seatLayoutQueryKeys.room(roomId, accessToken) });
+    mutationFn: ({ targetRoomId, payload }) => replaceRoomSeats(targetRoomId, payload, accessToken),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: seatLayoutQueryKeys.room(variables.targetRoomId, accessToken),
+      });
+      setDraftState((prev) => {
+        if (prev?.roomId === variables.targetRoomId && prev.version === variables.expectedVersion) {
+          return null;
+        }
+        return prev;
+      });
+      if (activeRoomIdRef.current !== variables.targetRoomId) {
+        return;
+      }
+      setAnchorState((prev) => (prev?.roomId === variables.targetRoomId ? null : prev));
+      setErrorState((prev) => (prev?.roomId === variables.targetRoomId ? null : prev));
+      setFeedbackState({
+        roomId: variables.targetRoomId,
+        message: 'Đã lưu sơ đồ ghế thành công.',
+      });
     },
-    onError: (err) => {
-      setFeedback('');
-      setErrorMessage(err.message);
+    onError: (err, variables) => {
+      if (activeRoomIdRef.current !== variables.targetRoomId) {
+        return;
+      }
+      setFeedbackState((prev) => (prev?.roomId === variables.targetRoomId ? null : prev));
+      setErrorState({ roomId: variables.targetRoomId, message: err.message });
     },
   });
+
+  const isSavingCurrentRoom =
+    saveMutation.isPending && saveMutation.variables?.targetRoomId === roomId;
 
   if (!roomId) {
     return (
@@ -81,6 +124,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const seats = activeLayout?.seats ?? [];
 
   function handleSeatClick(seat) {
+    if (isSavingCurrentRoom) return;
     setErrorMessage('');
     setFeedback('');
 
@@ -126,6 +170,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   }
 
   function handleGenerateGrid(rows, cols) {
+    if (isSavingCurrentRoom) return;
     setErrorMessage('');
     setFeedback('');
     setCoupleAnchor(null);
@@ -151,21 +196,30 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => handleGenerateGrid(4, 6)}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isSavingCurrentRoom}
+            onClick={() => handleGenerateGrid(4, 6)}
+          >
             Tạo lưới mẫu 4×6
           </Button>
           <Button
             type="button"
-            disabled={saveMutation.isPending || !activeLayout}
+            disabled={isSavingCurrentRoom || !activeLayout}
             onClick={() =>
               saveMutation.mutate({
-                totalRows,
-                totalCols,
-                seats,
+                targetRoomId: roomId,
+                expectedVersion: currentDraft?.version ?? 0,
+                payload: {
+                  totalRows,
+                  totalCols,
+                  seats,
+                },
               })
             }
           >
-            {saveMutation.isPending ? 'Đang lưu…' : 'Lưu sơ đồ ghế'}
+            {isSavingCurrentRoom ? 'Đang lưu…' : 'Lưu sơ đồ ghế'}
           </Button>
         </div>
       </header>
@@ -176,6 +230,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
             key={t.id}
             type="button"
             variant={tool === t.id ? 'default' : 'outline'}
+            disabled={isSavingCurrentRoom}
             onClick={() => {
               setTool(t.id);
               setCoupleAnchor(null);
@@ -236,13 +291,23 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
                 <button
                   key={`${seat.positionY}-${seat.positionX}-${seat.seatCode}`}
                   type="button"
-                  aria-label={`Ghế ${seat.seatCode} - ${seat.seatTypeCode} - ${seat.status}`}
-                  className={`rounded-md border px-2 py-2 text-xs font-semibold transition ${seatStyle(seat, isAnchor)}`}
+                  disabled={isSavingCurrentRoom}
+                  aria-pressed={isAnchor}
+                  aria-label={`Ghế ${seat.seatCode} - ${seat.seatTypeCode} - ${seat.status}${isAnchor ? ' - Đang chọn' : ''}`}
+                  className={`rounded-md px-2 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${seatStyle(seat, isAnchor)}`}
                   style={{ gridColumn: seat.positionX + 1, gridRow: seat.positionY + 1 }}
                   onClick={() => handleSeatClick(seat)}
                 >
-                  <div>{seat.seatCode}</div>
-                  <div className="text-[10px] font-normal opacity-80">{seat.seatTypeCode}</div>
+                  <div className={seat.status === 'INACTIVE' ? 'line-through' : ''}>
+                    {seat.seatCode}
+                  </div>
+                  <div className="text-[10px] font-normal opacity-80">
+                    {isAnchor
+                      ? 'Đang chọn'
+                      : seat.status === 'INACTIVE'
+                        ? 'KHÓA'
+                        : seat.seatTypeCode}
+                  </div>
                 </button>
               );
             })}

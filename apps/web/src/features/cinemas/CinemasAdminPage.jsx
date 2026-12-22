@@ -30,19 +30,21 @@ const createCinemaSchema = z.object({
 
 export function CinemasAdminPage({ accessToken } = {}) {
   const queryClient = useQueryClient();
+  const [clustersPage, setClustersPage] = useState(1);
+  const [cinemasPage, setCinemasPage] = useState(1);
   const [selectedClusterId, setSelectedClusterId] = useState('');
   const [cinemaStatusFilter, setCinemaStatusFilter] = useState('');
   const [actionError, setActionError] = useState('');
 
   const clustersQuery = useQuery({
-    queryKey: cinemaQueryKeys.clusters({ page: 1, pageSize: 50 }, accessToken),
-    queryFn: () => listAdminClusters({ page: 1, pageSize: 50 }, accessToken),
+    queryKey: cinemaQueryKeys.clusters({ page: clustersPage, pageSize: 50 }, accessToken),
+    queryFn: () => listAdminClusters({ page: clustersPage, pageSize: 50 }, accessToken),
   });
 
   const cinemasQuery = useQuery({
     queryKey: cinemaQueryKeys.cinemas(
       {
-        page: 1,
+        page: cinemasPage,
         pageSize: 50,
         clusterId: selectedClusterId || undefined,
         status: cinemaStatusFilter || undefined,
@@ -52,7 +54,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
     queryFn: () =>
       listCinemas(
         {
-          page: 1,
+          page: cinemasPage,
           pageSize: 50,
           clusterId: selectedClusterId || undefined,
           status: cinemaStatusFilter || undefined,
@@ -123,7 +125,9 @@ export function CinemasAdminPage({ accessToken } = {}) {
   });
 
   const clusters = clustersQuery.data?.data ?? [];
+  const clustersTotalPages = clustersQuery.data?.meta?.totalPages ?? 1;
   const cinemas = cinemasQuery.data?.data ?? [];
+  const cinemasTotalPages = cinemasQuery.data?.meta?.totalPages ?? 1;
 
   return (
     <div className="space-y-6">
@@ -252,6 +256,34 @@ export function CinemasAdminPage({ accessToken } = {}) {
               ))}
             </ul>
           )}
+          {clustersTotalPages > 1 && (
+            <nav
+              aria-label="Phân trang cụm rạp"
+              className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted"
+            >
+              <span>
+                Trang {clustersPage} / {clustersTotalPages}
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={clustersPage <= 1}
+                  onClick={() => setClustersPage((p) => Math.max(1, p - 1))}
+                >
+                  Trang trước
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={clustersPage >= clustersTotalPages}
+                  onClick={() => setClustersPage((p) => Math.min(clustersTotalPages, p + 1))}
+                >
+                  Trang sau
+                </Button>
+              </div>
+            </nav>
+          )}
         </section>
 
         <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
@@ -261,7 +293,10 @@ export function CinemasAdminPage({ accessToken } = {}) {
               aria-label="Lọc rạp theo cụm"
               className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
               value={selectedClusterId}
-              onChange={(e) => setSelectedClusterId(e.target.value)}
+              onChange={(e) => {
+                setSelectedClusterId(e.target.value);
+                setCinemasPage(1);
+              }}
             >
               <option value="">Tất cả cụm rạp</option>
               {clusters.map((cl) => (
@@ -274,7 +309,10 @@ export function CinemasAdminPage({ accessToken } = {}) {
               aria-label="Lọc rạp theo trạng thái"
               className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
               value={cinemaStatusFilter}
-              onChange={(e) => setCinemaStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setCinemaStatusFilter(e.target.value);
+                setCinemasPage(1);
+              }}
             >
               <option value="">Tất cả trạng thái</option>
               <option value="ACTIVE">ACTIVE</option>
@@ -406,6 +444,34 @@ export function CinemasAdminPage({ accessToken } = {}) {
                 </li>
               ))}
             </ul>
+          )}
+          {cinemasTotalPages > 1 && (
+            <nav
+              aria-label="Phân trang rạp chiếu"
+              className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted"
+            >
+              <span>
+                Trang {cinemasPage} / {cinemasTotalPages}
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={cinemasPage <= 1}
+                  onClick={() => setCinemasPage((p) => Math.max(1, p - 1))}
+                >
+                  Trang trước
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={cinemasPage >= cinemasTotalPages}
+                  onClick={() => setCinemasPage((p) => Math.min(cinemasTotalPages, p + 1))}
+                >
+                  Trang sau
+                </Button>
+              </div>
+            </nav>
           )}
         </section>
       </div>

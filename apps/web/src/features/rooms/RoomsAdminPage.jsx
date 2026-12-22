@@ -22,19 +22,28 @@ const createRoomSchema = z
 
 export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
   const queryClient = useQueryClient();
+  const [pageState, setPageState] = useState({ cinemaId, page: 1 });
   const [statusFilter, setStatusFilter] = useState('');
   const [actionError, setActionError] = useState('');
+
+  const page = pageState.cinemaId === cinemaId ? pageState.page : 1;
+  const setPage = (next) =>
+    setPageState((prev) => {
+      const current = prev.cinemaId === cinemaId ? prev.page : 1;
+      const resolved = typeof next === 'function' ? next(current) : next;
+      return { cinemaId, page: resolved };
+    });
 
   const roomsQuery = useQuery({
     queryKey: roomQueryKeys.byCinema(
       cinemaId,
-      { page: 1, pageSize: 50, status: statusFilter || undefined },
+      { page, pageSize: 50, status: statusFilter || undefined },
       accessToken,
     ),
     queryFn: () =>
       listCinemaRooms(
         cinemaId,
-        { page: 1, pageSize: 50, status: statusFilter || undefined },
+        { page, pageSize: 50, status: statusFilter || undefined },
         accessToken,
       ),
     enabled: Boolean(cinemaId),
@@ -83,6 +92,7 @@ export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
   }
 
   const rooms = roomsQuery.data?.data ?? [];
+  const totalPages = roomsQuery.data?.meta?.totalPages ?? 1;
 
   return (
     <section className="space-y-5 rounded-xl border border-border bg-surface p-5">
@@ -99,7 +109,10 @@ export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
           aria-label="Lọc phòng theo trạng thái"
           className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
         >
           <option value="">Tất cả trạng thái</option>
           <option value="ACTIVE">ACTIVE</option>
@@ -231,6 +244,34 @@ export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
             </article>
           ))}
         </div>
+      )}
+      {totalPages > 1 && (
+        <nav
+          aria-label="Phân trang phòng chiếu"
+          className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted"
+        >
+          <span>
+            Trang {page} / {totalPages}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Trang trước
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Trang sau
+            </Button>
+          </div>
+        </nav>
       )}
     </section>
   );

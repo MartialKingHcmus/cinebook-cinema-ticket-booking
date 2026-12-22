@@ -137,4 +137,65 @@ describe('CinemasAdminPage', () => {
       ).toBe(true);
     });
   });
+
+  it('supports multi-page pagination and resets to page 1 when filters change', async () => {
+    const requestedUrls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes('/admin/cinema-clusters')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'r1' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      const isPage2 = urlStr.includes('page=2');
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: isPage2
+                ? '30000000-0000-4000-8000-000000000099'
+                : '30000000-0000-4000-8000-000000000001',
+              clusterId: '20000000-0000-4000-8000-000000000001',
+              name: isPage2 ? 'Cinebook Trang 2' : 'Cinebook Trang 1',
+              address: '123 Nguyễn Trãi',
+              phone: null,
+              status: 'ACTIVE',
+            },
+          ],
+          meta: {
+            page: isPage2 ? 2 : 1,
+            pageSize: 50,
+            totalItems: 75,
+            totalPages: 2,
+            requestId: 'r2',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<CinemasAdminPage accessToken="admin-jwt" />);
+
+    expect(await screen.findByText('Cinebook Trang 1')).toBeTruthy();
+    expect(screen.getByText('Trang 1 / 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+    expect(await screen.findByText('Cinebook Trang 2')).toBeTruthy();
+    expect(screen.getByText('Trang 2 / 2')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Lọc rạp theo trạng thái'), {
+      target: { value: 'ACTIVE' },
+    });
+
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('page=1') && u.includes('status=ACTIVE'))).toBe(
+        true,
+      );
+    });
+  });
 });
