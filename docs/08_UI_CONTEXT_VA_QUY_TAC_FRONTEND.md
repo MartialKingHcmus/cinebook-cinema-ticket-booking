@@ -1,6 +1,8 @@
 # UI context và quy tắc Front-end cho Cinebook
 
-Tài liệu này là hợp đồng làm UI chung cho người và AI. Đọc cùng yêu cầu gốc mục 1, 2.3, 3.3, 3.4 và quy tắc `06`. Các giá trị hình ảnh cụ thể (màu, font, bán kính) **chưa được chọn trong đề gốc**; nhóm chốt một lần ở token/style PR trước khi triển khai hàng loạt. Không tự tạo năm phong cách cho năm feature.
+> **UI.1 DESIGN BASELINE APPROVED:** TV1 approved the ten visual decisions and the final SeatView refinement in the UI Context v2 record. This freezes the prototype visual direction. Future UI.2 specifications, production route/component contracts, and product implementation remain PROPOSED.
+
+Tài liệu này là hợp đồng UI chung cho người và AI. Đọc cùng yêu cầu gốc và quy tắc 06. Mười quyết định hình ảnh UI.1 cùng SeatView cuối đã được TV1 APPROVED. Chi tiết token production, app shell, API client, route và contract feature vẫn theo trạng thái PROPOSED/owner review được ghi riêng; không tạo năm phong cách cho năm feature.
 
 ## 1. Trải nghiệm và phạm vi
 
@@ -48,9 +50,9 @@ Tài liệu này là hợp đồng làm UI chung cho người và AI. Đọc cù
 - Dùng `Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' })` và `Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', ... })` qua helper chung; không tự cộng 7 giờ hoặc format khác nhau từng feature.
 - Trước PR UI: chụp ít nhất mobile và desktop (admin: tablet và desktop), kiểm tra keyboard, loading/error/empty, form validation, dữ liệu dài, email tiếng Việt, và luồng liên quan. Ghi ảnh/test trong PR. TV1 duy trì ví dụ app shell và token để agent có mẫu thực tế.
 
-## 6. Những lựa chọn cần chốt khi có mã nguồn
+## 6. Quyết định UI.1 đã duyệt và lựa chọn triển khai còn mở
 
-- Màu thương hiệu, font, icon, token spacing/breakpoint và bản thiết kế tham chiếu nếu nhóm có.
+- Bảng màu và font UI.1 đã được duyệt; ánh xạ token production, bộ icon, spacing/breakpoint và nguồn thiết kế tham khảo mới thuộc UI.2.
 - Chính sách persist draft checkout, polling interval, thông báo khi hold hết hạn.
 - Cấu trúc route/URL thực tế, Query key factory và response envelope sau khi API contract được duyệt.
 
@@ -78,3 +80,10 @@ Code hiện có: `apps/web/src/app/router.jsx` chỉ mount home, `providers.jsx`
 **Query key factory:** `['movies', {q, genreId, page}]`, `['showtimes', {cinemaId, date, format}]`, `['showtimeSeats', showtimeId]`, `['booking', bookingCode]`, `['myBookings', filters]`, `['reports', kind, filters]`; object params được normalize/sort để cùng URL cho cùng key. Mutation hold/booking/payment/check-in invalidates đúng seat map, booking, tickets, reports liên quan; không cache QR token trong persistent storage. Không polling toàn app: seat map chỉ polling khi trang mở, interval 5 giây khi ở màn hình chọn ghế và tab hiển thị, refetch sau hold/release. TV4/TV1 review cách tích hợp.
 
 **Token tối thiểu đã có trong `styles/index.css`:** `background`, `foreground`, `surface`, `muted`, `primary`, `destructive`, `border`, `focus`, `seat-available/selected/held/booked/blocked`. Dùng token hiện có; chưa thêm theme/font/breakpoint mới. Shared UI đang có Button, AsyncState và RouteError; chỉ đưa component mới vào `components/ui` sau khi ≥2 feature dùng thật. React Hook Form + Zod cho form, lỗi gần input, label, trạng thái submit; mọi trang dữ liệu cần loading/error/empty. TV1 và owner UI review route tree, query keys, interval và layout trước khi coi đây là contract Accepted.
+
+
+### UI.1 visual and artwork baseline — APPROVED
+
+TV1 đã duyệt baseline hình ảnh UI.1 và phần tinh chỉnh SeatView cuối. Artwork phim hư cấu hiện dùng typography và hình CSS tự tạo. Chỉ thêm ảnh ngoài sau khi xác minh nguồn và quyền sử dụng. SeatView là phối cảnh 2.5D minh họa, không theo tỷ lệ; khán phòng luôn tối trong cả Dark và Light. Bảng quyết định và checklist nghiệm thu nằm trong UI Context v2.
+
+Bàn giao prototype theo [hướng dẫn ZIP portable trong UI Context v2](UI_CONTEXT_V2_PROPOSED.md#prototype-zip-portable). Dùng tài liệu trong repository làm tham chiếu chung; nhận ZIP riêng từ TV1 và mở theo đường dẫn tương đối sau khi giải nén.
