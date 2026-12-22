@@ -720,6 +720,7 @@ export function createShowtimesService({
           }
 
           let previousRuleKey = null;
+          let stabilizedRuleIds = [];
           let stabilized = false;
           for (let check = 0; check < MAX_PRICING_LOCK_RECHECKS; check++) {
             const selectedRules = await assertValidPricingForActiveSeats(trx, {
@@ -729,7 +730,8 @@ export function createShowtimesService({
               activeSeats,
               atTime: publishNow,
             });
-            const ruleKey = selectedRules.map((rule) => rule.id).join(',');
+            const ruleIds = selectedRules.map((rule) => rule.id);
+            const ruleKey = ruleIds.join(',');
             const afterPricingNow = await repository.getServerNow(trx);
             if (afterPricingNow.getTime() >= startMs) {
               throw new ShowtimeHttpError({
@@ -740,6 +742,7 @@ export function createShowtimesService({
             }
             if (previousRuleKey !== null && ruleKey === previousRuleKey) {
               publishNow = afterPricingNow;
+              stabilizedRuleIds = ruleIds;
               stabilized = true;
               break;
             }
@@ -757,6 +760,7 @@ export function createShowtimesService({
 
           const published = await repository.publishShowtimeIfSellable(trx, showtimeId, {
             sellableSeatCount,
+            pricingRuleIds: stabilizedRuleIds,
           });
           if (!published) {
             throw new ShowtimeHttpError({

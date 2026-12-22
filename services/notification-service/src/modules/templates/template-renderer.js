@@ -1,0 +1,198 @@
+import { z } from 'zod';
+
+const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+const PLACEHOLDER_PATTERN = /\{\{([a-zA-Z0-9_]+)\}\}/g;
+const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const MAX_PG_INT = 2_147_483_647;
+
+const vietnamDateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: VIETNAM_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const nonEmptyTextSchema = z.string().trim().min(1);
+
+const recipientNameSchema = z.string().transform(sanitizeInlineText).pipe(nonEmptyTextSchema);
+
+const isoUtcSchema = z.iso
+  .datetime()
+  .regex(ISO_UTC_PATTERN, 'Must be an ISO-8601 UTC timestamp ending in Z');
+
+const actionUrlSchema = z
+  .string()
+  // Reject raw whitespace and controls before URL parsing can silently remove them.
+  .refine((value) => !/\s/.test(value) && stripControlCharacters(value) === value)
+  .url()
+  .refine(
+    (value) => value.startsWith('http://') || value.startsWith('https://'),
+    'Must use http or https protocol',
+  );
+
+const authPayloadSchema = z
+  .object({
+    actionUrl: actionUrlSchema,
+    expiresAt: isoUtcSchema,
+  })
+  .strict();
+
+const bookingTicketsPayloadSchema = z
+  .object({
+    bookingCode: nonEmptyTextSchema,
+    movieTitle: nonEmptyTextSchema,
+    cinemaName: nonEmptyTextSchema,
+    roomName: nonEmptyTextSchema,
+    showtimeStartIso: isoUtcSchema,
+    seats: z.array(nonEmptyTextSchema).min(1),
+    combos: z.array(
+      z
+        .object({
+          name: nonEmptyTextSchema,
+          quantity: z.number().int().min(1).max(MAX_PG_INT),
+        })
+        .strict(),
+    ),
+    totalVnd: z.number().int().min(1).max(MAX_PG_INT),
+    tickets: z
+      .array(
+        z
+          .object({
+            ticketCode: nonEmptyTextSchema,
+            seatCode: nonEmptyTextSchema,
+            qrToken: nonEmptyTextSchema,
+          })
+          .strict(),
+      )
+      .min(1),
+  })
+  .strict();
+
+const templateDefinitionSchema = z.object({
+  code: z.enum(['VERIFY_EMAIL', 'PASSWORD_RESET', 'BOOKING_TICKETS_QR']),
+  subject_template: nonEmptyTextSchema,
+  body_template: nonEmptyTextSchema,
+});
+
+function stripControlCharacters(value) {
+  let result = '';
+  for (const ch of String(value)) {
+    const code = ch.charCodeAt(0);
+    if (code === 10 || code === 13) {
+      result += ' ';
+    } else if (code >= 32 && code !== 127) {
+      result += ch;
+    }
+  }
+  return result;
+}
+
+export function sanitizeInlineText(value) {
+  return stripControlCharacters(value).replace(/\s+/g, ' ').trim();
+}
+
+export function formatVietnamDateTime(isoUtc) {
+  const parsed = isoUtcSchema.parse(isoUtc);
+  const parts = Object.fromEntries(
+    vietnamDateTimeFormatter.formatToParts(new Date(parsed)).map((part) => [part.type, part.value]),
+  );
+  return `${parts.hour}:${parts.minute} ${parts.day}/${parts.month}/${parts.year} (GMT+7)`;
+}
+
+export function formatVndAmount(amountVnd) {
+  const validAmount = z.number().int().min(1).max(MAX_PG_INT).parse(amountVnd);
+  return String(validAmount).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+export function formatSeatList(seats) {
+  const validSeats = z.array(nonEmptyTextSchema).min(1).parse(seats);
+  return validSeats.map((seat) => sanitizeInlineText(seat)).join(', ');
+}
+
+export function formatComboList(combos) {
+  const validCombos = bookingTicketsPayloadSchema.shape.combos.parse(combos);
+  if (validCombos.length === 0) {
+    return 'Không có';
+  }
+  return validCombos
+    .map((combo) => `${sanitizeInlineText(combo.name)} x${combo.quantity}`)
+    .join(', ');
+}
+
+export function formatTicketList(tickets) {
+  const validTickets = bookingTicketsPayloadSchema.shape.tickets.parse(tickets);
+  // Render only human-readable seat and ticket labels; qrToken is reserved for QR image generation.
+  return validTickets
+    .map(
+      (ticket) =>
+        `- Ghế ${sanitizeInlineText(ticket.seatCode)} | Mã vé: ${sanitizeInlineText(ticket.ticketCode)}`,
+    )
+    .join('\n');
+}
+
+function parseTemplate(templateText, values, isSubject = false) {
+  // Capturing split alternates literal text and placeholder keys. Braces are reserved in templates.
+  const parts = templateText.split(PLACEHOLDER_PATTERN);
+  for (const [index, key] of parts.entries()) {
+    if (index % 2 === 0) {
+      if (/[{}]/.test(key)) {
+        throw new Error('Malformed template placeholder');
+      }
+      continue;
+    }
+    if (!Object.hasOwn(values, key)) {
+      throw new Error(`Unknown template placeholder: ${key}`);
+    }
+    if (isSubject && key === 'actionUrl') {
+      throw new Error('Action URLs are only allowed in the email body');
+    }
+  }
+  return parts;
+}
+
+function interpolateTemplate(parts, values) {
+  return parts.map((part, index) => (index % 2 === 0 ? part : values[part])).join('');
+}
+
+function buildVariables(code, recipientName, payload) {
+  const cleanRecipientName = recipientNameSchema.parse(recipientName);
+
+  if (code === 'VERIFY_EMAIL' || code === 'PASSWORD_RESET') {
+    const parsed = authPayloadSchema.parse(payload);
+    return {
+      recipientName: cleanRecipientName,
+      actionUrl: parsed.actionUrl,
+      expiresAt: formatVietnamDateTime(parsed.expiresAt),
+    };
+  }
+
+  const parsed = bookingTicketsPayloadSchema.parse(payload);
+  return {
+    recipientName: cleanRecipientName,
+    bookingCode: sanitizeInlineText(parsed.bookingCode),
+    movieTitle: sanitizeInlineText(parsed.movieTitle),
+    cinemaName: sanitizeInlineText(parsed.cinemaName),
+    roomName: sanitizeInlineText(parsed.roomName),
+    showtimeStartIso: formatVietnamDateTime(parsed.showtimeStartIso),
+    seats: formatSeatList(parsed.seats),
+    combos: formatComboList(parsed.combos),
+    totalVnd: formatVndAmount(parsed.totalVnd),
+    tickets: formatTicketList(parsed.tickets),
+  };
+}
+
+export function renderPlainTextEmail({ template, recipientName, payload }) {
+  const validTemplate = templateDefinitionSchema.parse(template);
+  const variables = buildVariables(validTemplate.code, recipientName, payload);
+
+  const subjectParts = parseTemplate(validTemplate.subject_template, variables, true);
+  const bodyParts = parseTemplate(validTemplate.body_template, variables);
+
+  return {
+    subject: sanitizeInlineText(interpolateTemplate(subjectParts, variables)),
+    text: interpolateTemplate(bodyParts, variables),
+  };
+}

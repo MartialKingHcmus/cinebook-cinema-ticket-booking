@@ -252,10 +252,28 @@ export async function updateShowtime(trx, showtimeId, patch) {
   return updated ?? null;
 }
 
-export async function publishShowtimeIfSellable(trx, showtimeId, { sellableSeatCount }) {
-  const [updated] = await trx('showtimes')
+export async function publishShowtimeIfSellable(
+  trx,
+  showtimeId,
+  { sellableSeatCount, pricingRuleIds = [] },
+) {
+  const query = trx('showtimes')
     .where({ id: showtimeId, status: 'draft' })
-    .andWhereRaw('clock_timestamp() < start_at')
+    .andWhereRaw('clock_timestamp() < start_at');
+  if (pricingRuleIds.length > 0) {
+    query.andWhereRaw(
+      `NOT EXISTS (
+        SELECT 1 FROM pricing_rules
+        WHERE id = ANY(?::uuid[])
+          AND (
+            status <> 'ACTIVE'
+            OR (valid_to IS NOT NULL AND clock_timestamp() >= valid_to)
+          )
+      )`,
+      [pricingRuleIds],
+    );
+  }
+  const [updated] = await query
     .update({
       status: 'on_sale',
       sellable_seat_count: sellableSeatCount,

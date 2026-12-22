@@ -771,6 +771,216 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       expect(await db('showtime_seats').where({ showtime_id: pastDraft.id })).toHaveLength(0);
     });
 
+    it('rejects publish and rolls back C12 when server clock crosses start_at during final pricing FOR SHARE wait (F01)', async () => {
+      const draft = await service().createShowtime(actor, {
+        ...payload,
+        startAt: '2029-06-22T12:00:00.000Z',
+      });
+      const globalRule = await db('pricing_rules')
+        .where({ scope_type: 'GLOBAL', status: 'ACTIVE' })
+        .first();
+      expect(globalRule).toBeDefined();
+
+      // Set start_at 400ms in the future so publish starts legally in the future, then crosses start_at while blocked on pricing_rules.
+      await db('showtimes')
+        .where({ id: draft.id })
+        .update({
+          start_at: db.raw("clock_timestamp() + interval '400 milliseconds'"),
+          end_at: db.raw("clock_timestamp() + interval '120 minutes'"),
+          occupied_until_at: db.raw("clock_timestamp() + interval '135 minutes'"),
+        });
+
+      const cinemaRuleId = randomUUID();
+      await db('pricing_rules').insert({
+        id: cinemaRuleId,
+        name: 'F01 Start Boundary Rule',
+        scope_type: 'CINEMA',
+        scope_id: draft.cinemaId,
+        seat_type_id: globalRule.seat_type_id,
+        format: draft.format,
+        price_vnd: 120000,
+        priority: 100,
+        status: 'INACTIVE',
+      });
+
+      await withShowtimeRace(db, async (race) => {
+        const seatInitDone = race.gate(),
+          blockerHeld = race.gate(),
+          releaseBlocker = race.gate(),
+          waitingOnPricing = race.gate();
+        let startedInFuture = false;
+
+        const activator = race.track(
+          (async () => {
+            await seatInitDone.promise;
+            await db('pricing_rules').where({ id: cinemaRuleId }).update({ status: 'ACTIVE' });
+            return db.transaction(async (trx) => {
+              await trx('pricing_rules').where({ id: cinemaRuleId }).forUpdate().first();
+              blockerHeld.resolve(await backendPid(trx));
+              await releaseBlocker.promise;
+            });
+          })(),
+        );
+
+        const publish = race.track(
+          service(
+            {},
+            {
+              seatSetAdapter: {
+                async initializeShowtimeSeats(trx, args) {
+                  const {
+                    rows: [check],
+                  } = await trx.raw(
+                    'SELECT clock_timestamp() < start_at AS in_future FROM showtimes WHERE id = ?',
+                    [draft.id],
+                  );
+                  startedInFuture = Boolean(check?.in_future);
+                  const res = await seats.initializeShowtimeSeats(trx, args);
+                  seatInitDone.resolve();
+                  await blockerHeld.promise;
+                  waitingOnPricing.resolve(await backendPid(trx));
+                  return res;
+                },
+              },
+            },
+          ).publishShowtime(actor, draft.id),
+        );
+
+        const blocker = await race.ready(blockerHeld, activator);
+        const waiter = await race.ready(waitingOnPricing, publish);
+        await race.blocked(blocker, waiter);
+
+        // Wait deterministically on PostgreSQL clock_timestamp() until start_at is crossed before releasing the pricing lock.
+        for (let i = 0; i < 100; i++) {
+          const {
+            rows: [row],
+          } = await db.raw(
+            'SELECT clock_timestamp() >= start_at AS crossed FROM showtimes WHERE id = ?',
+            [draft.id],
+          );
+          if (row?.crossed) break;
+          await new Promise((r) => setTimeout(r, 15));
+        }
+
+        releaseBlocker.resolve();
+        await activator;
+
+        expect(startedInFuture).toBe(true);
+        await expect(publish).rejects.toMatchObject({
+          status: 409,
+          code: 'SHOWTIME_NOT_SELLABLE',
+        });
+        const row = await db('showtimes').where({ id: draft.id }).first();
+        expect(row.status).toBe('draft');
+        expect(row.sellable_seat_count).toBeNull();
+        expect(await db('showtime_seats').where({ showtime_id: draft.id })).toHaveLength(0);
+      });
+    });
+
+    it('rejects publish and rolls back C12 when pricing_rules.valid_to expires during final pricing FOR SHARE wait (F01)', async () => {
+      const draft = await service().createShowtime(actor, {
+        ...payload,
+        startAt: '2029-06-23T12:00:00.000Z',
+      });
+      const globalRule = await db('pricing_rules')
+        .where({ scope_type: 'GLOBAL', status: 'ACTIVE' })
+        .first();
+      expect(globalRule).toBeDefined();
+
+      const expiringRuleId = randomUUID();
+      const {
+        rows: [{ expiry }],
+      } = await db.raw("SELECT (clock_timestamp() + interval '500 milliseconds')::text AS expiry");
+      await db('pricing_rules')
+        .where({ seat_type_id: globalRule.seat_type_id, status: 'ACTIVE' })
+        .update({ valid_to: expiry });
+      await db('pricing_rules').insert({
+        id: expiringRuleId,
+        name: 'F01 Expiring ValidTo Rule',
+        scope_type: 'CINEMA',
+        scope_id: draft.cinemaId,
+        seat_type_id: globalRule.seat_type_id,
+        format: draft.format,
+        price_vnd: 120000,
+        priority: 100,
+        valid_to: expiry,
+        status: 'INACTIVE',
+      });
+
+      await withShowtimeRace(db, async (race) => {
+        const seatInitDone = race.gate(),
+          blockerHeld = race.gate(),
+          releaseBlocker = race.gate(),
+          waitingOnPricing = race.gate();
+        let validBeforeWait = false;
+
+        const activator = race.track(
+          (async () => {
+            await seatInitDone.promise;
+            await db('pricing_rules').where({ id: expiringRuleId }).update({ status: 'ACTIVE' });
+            return db.transaction(async (trx) => {
+              await trx('pricing_rules').where({ id: expiringRuleId }).forUpdate().first();
+              blockerHeld.resolve(await backendPid(trx));
+              await releaseBlocker.promise;
+            });
+          })(),
+        );
+
+        const publish = race.track(
+          service(
+            {},
+            {
+              seatSetAdapter: {
+                async initializeShowtimeSeats(trx, args) {
+                  const res = await seats.initializeShowtimeSeats(trx, args);
+                  seatInitDone.resolve();
+                  await blockerHeld.promise;
+                  const {
+                    rows: [check],
+                  } = await trx.raw(
+                    'SELECT clock_timestamp() < valid_to AS still_valid FROM pricing_rules WHERE id = ?',
+                    [expiringRuleId],
+                  );
+                  validBeforeWait = Boolean(check?.still_valid);
+                  waitingOnPricing.resolve(await backendPid(trx));
+                  return res;
+                },
+              },
+            },
+          ).publishShowtime(actor, draft.id),
+        );
+
+        const blocker = await race.ready(blockerHeld, activator);
+        const waiter = await race.ready(waitingOnPricing, publish);
+        await race.blocked(blocker, waiter);
+
+        // Wait deterministically on PostgreSQL clock_timestamp() until valid_to is crossed before releasing the pricing lock.
+        for (let i = 0; i < 100; i++) {
+          const {
+            rows: [row],
+          } = await db.raw(
+            'SELECT clock_timestamp() >= valid_to AS expired FROM pricing_rules WHERE id = ?',
+            [expiringRuleId],
+          );
+          if (row?.expired) break;
+          await new Promise((r) => setTimeout(r, 15));
+        }
+
+        releaseBlocker.resolve();
+        await activator;
+
+        expect(validBeforeWait).toBe(true);
+        await expect(publish).rejects.toMatchObject({
+          status: 409,
+          code: 'SHOWTIME_NOT_SELLABLE',
+        });
+        const row = await db('showtimes').where({ id: draft.id }).first();
+        expect(row.status).toBe('draft');
+        expect(row.sellable_seat_count).toBeNull();
+        expect(await db('showtime_seats').where({ showtime_id: draft.id })).toHaveLength(0);
+      });
+    });
+
     it('drains tasks and releases gates when an assertion or readiness query fails', async () => {
       let settled = false;
       await expect(

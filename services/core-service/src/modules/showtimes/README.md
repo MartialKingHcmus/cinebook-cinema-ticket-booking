@@ -20,7 +20,7 @@ Quản lý lịch chiếu (`showtimes`), lọc lịch chiếu công khai theo ph
 
 ## Bảng dữ liệu và protocol khóa
 
-C11 thuộc TV3, giữ nguyên migration đã merge. PR #22 đồng bộ `develop` (`10af84d`, đã gồm PR #17 TV2, PR #24 M06.1, PR #16 Movie/Genre và PR #27 GOV.1) để regression dùng service/repository thật của TV2/TV3 trên schema C01–C16.
+C11 thuộc TV3, giữ nguyên migration đã merge. PR #22 đồng bộ `develop` (`9ad11ac`, đã gồm PR #17 TV2, PR #24 M06.1, PR #16 Movie/Genre, PR #27 GOV.1, PR #25 Pricing & Combo, PR #30 M06.2 và các PR UI/docs) để regression dùng service/repository thật của TV2/TV3 trên schema C01–C16.
 
 Protocol khóa đã thống nhất với TV1, TV2 và TV4: `movies → cinema_clusters → cinemas → rooms → showtimes → showtime_seats → seat_holds → bookings → tickets`. Nhiều ID cùng lớp tăng dần; khóa cả source/target khi chuyển movie/room/cinema.
 
@@ -28,7 +28,7 @@ Protocol khóa đã thống nhất với TV1, TV2 và TV4: `movies → cinema_cl
 - Chỉ dùng Movie đã thực sự khóa, không nhận row được insert sau lúc truy vấn lock bị thiếu. Sau khi chờ khóa, đọc lại status/duration, hierarchy/scope, format và layout. Kiểm tra quan hệ cinema–cluster/room–cinema sau khi khóa. PATCH/publish kiểm lại `movie_id`/`cinema_id`/`room_id` sau showtime lock.
 - Khi lock set thay đổi, rollback toàn transaction rồi thử lại tối đa 3 lần từ Movie. Không lấy thêm room/movie lock sau showtime. Hết retry trả `503 DEPENDENCY_UNAVAILABLE`, không commit mutation dở dang.
 - Phòng được giữ trong suốt publish và adapter initialization. Các pricing rule được chọn giữ `FOR SHARE`, ổn định tối đa 3 lần kiểm tra nếu rule chọn thay đổi trong lúc chờ khóa, và đối chiếu lại `clock_timestamp() < start_at` trước khi ghi trạng thái.
-- Ghi trạng thái mở bán bằng guarded update (`WHERE id = ? AND status = 'draft' AND clock_timestamp() < start_at`) để bảo đảm không chuyển `on_sale` khi đã chạm/quá `start_at` sau lock wait. Không dùng thời điểm bắt đầu transaction.
+- Ghi trạng thái mở bán bằng guarded update (`WHERE id = ? AND status = 'draft' AND clock_timestamp() < start_at` kèm `NOT EXISTS` kiểm các `pricing_rules` đã chọn vẫn `ACTIVE` và `clock_timestamp() < valid_to`) để bảo đảm không chuyển `on_sale` khi đã chạm/quá `start_at` hoặc `valid_to` sau lock wait. Không dùng thời điểm bắt đầu transaction.
 - Ranh giới với Seat Reservations (TV4 PR #23): Seat Reservations khóa `movies (FOR SHARE) -> rooms (FOR SHARE) -> showtimes (FOR SHARE)` trước `showtime_seats (FOR UPDATE) -> seat_holds (FOR UPDATE)`, cùng chiều với TV3 và không tạo lock inversion.
 
 ## Integration adapters và runtime readiness
