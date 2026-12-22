@@ -151,6 +151,70 @@ describe('Notification plain-text template renderer', () => {
     expect(text).toContain('- Ghế A01 | Mã vé: TK11111111');
   });
 
+  const authInput = {
+    template: {
+      code: 'VERIFY_EMAIL',
+      subject_template: '{{recipientName}}',
+      body_template: '{{recipientName}}{{expiresAt}}',
+    },
+    recipientName: 'A',
+    payload: {
+      actionUrl: 'http://localhost:5173/verify?token=fixture',
+      expiresAt: '2026-12-11T13:00:00.123456Z',
+    },
+  };
+
+  it.each(['subject_template', 'body_template'])(
+    'validates original placeholders in %s',
+    (field) => {
+      const render = (placeholder) =>
+        renderPlainTextEmail({
+          ...authInput,
+          template: { ...authInput.template, [field]: 'OK {{recipientName}} ' + placeholder },
+          payload: { ...authInput.payload, expiresAt: '2026-12-11T13:00:00Z' },
+        });
+      for (const malformed of [
+        '{{ actionUrl }}',
+        '{{}}',
+        '{{bad-key}}',
+        '{{name}',
+        'name}}',
+        '{{{recipientName}}}',
+        '{{a{{recipientName}}b}}',
+      ]) {
+        expect(() => render(malformed)).toThrow('Malformed template placeholder');
+      }
+      for (const unknown of ['{{toString}}', '{{bookingCode}}']) {
+        expect(() => render(unknown)).toThrow('Unknown template placeholder');
+      }
+    },
+  );
+
+  it('keeps placeholder-like recipient data literal in both fields and accepts UTC fractions', () => {
+    const recipientName = 'A {{actionUrl}} {{ bad }} {{unknown}}';
+    expect(renderPlainTextEmail({ ...authInput, recipientName })).toEqual({
+      subject: recipientName,
+      text: recipientName + '20:00 11/12/2026 (GMT+7)',
+    });
+  });
+
+  it('requires a non-empty display name, web URL and UTC date-time with seconds', () => {
+    expect(renderPlainTextEmail(authInput).subject).toBe('A');
+    for (const recipientName of ['', '   ', '\u0000']) {
+      expect(() => renderPlainTextEmail({ ...authInput, recipientName })).toThrow();
+    }
+    for (const invalid of [
+      { actionUrl: '/verify' },
+      { actionUrl: 'ftp://example.test/verify' },
+      { expiresAt: '2026-12-11T13:00Z' },
+      { expiresAt: '2026-12-11T13:00:00+00:00' },
+    ]) {
+      expect(() =>
+        renderPlainTextEmail({ ...authInput, payload: { ...authInput.payload, ...invalid } }),
+      ).toThrow();
+    }
+  });
+
   it('prevents second-order placeholder expansion and strips CRLF header injection', async () => {
     const templates = await loadSeededTemplates();
     const { subject, text } = renderPlainTextEmail({
@@ -168,6 +232,36 @@ describe('Notification plain-text template renderer', () => {
     expect(subject).toBe('Xin chào Bcc: attacker@example.invalid');
     expect(subject).not.toMatch(/[\r\n]/);
     expect(text).toContain('Chào Khách {{actionUrl}} Injected,');
+  });
+
+  it('rejects malformed action links and preserves encoded token characters', async () => {
+    const { VERIFY_EMAIL: template } = await loadSeededTemplates();
+    const render = (actionUrl) =>
+      renderPlainTextEmail({
+        template,
+        recipientName: 'Demo',
+        payload: { actionUrl, expiresAt: '2026-12-11T13:00:00Z' },
+      });
+
+    for (const token of ['a\nb', 'a\rb', 'a\tb', 'a b', 'a\u0000b']) {
+      expect(() => render('https://web.example.test/verify?token=' + token)).toThrow();
+    }
+    const url = 'https://web.example.test/verify?token=a%2Bb%3D';
+    expect(render(url).text).toContain(url);
+  });
+
+  it('keeps action links out of the subject even if the template is misconfigured', async () => {
+    const templates = await loadSeededTemplates();
+    expect(() =>
+      renderPlainTextEmail({
+        template: { ...templates.PASSWORD_RESET, subject_template: '{{actionUrl}}' },
+        recipientName: 'Demo',
+        payload: {
+          actionUrl: 'https://web.example.test/reset?token=fixture',
+          expiresAt: '2026-12-11T13:00:00Z',
+        },
+      }),
+    ).toThrow('Action URLs are only allowed in the email body');
   });
 
   it('rejects unknown placeholders, extra payload fields and invalid payloads', async () => {
