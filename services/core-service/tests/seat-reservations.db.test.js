@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createSeatReservationsModule } from '../src/modules/seat-reservations/index.js';
+import {
+  createSeatReservationsModule,
+  createTv2PricingProvider,
+} from '../src/modules/seat-reservations/index.js';
+import { createPricingRepository } from '../src/modules/pricing/pricing.repository.js';
+import { createPricingService } from '../src/modules/pricing/pricing.service.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
 const HOLD_SECRET = 'pg-test-hold-secret-at-least-16-chars';
@@ -197,6 +202,8 @@ async function seedShowtimeFixtures(db, { showtimeStatus = 'on_sale' } = {}) {
     roomId,
     movieId,
     showtimeId,
+    vipTypeId,
+    coupleTypeId,
     seatA1Id,
     seatA2Id,
     seatA3Id,
@@ -207,8 +214,11 @@ async function seedShowtimeFixtures(db, { showtimeStatus = 'on_sale' } = {}) {
   };
 }
 
-function createTestApp(db, { guestMaxActiveHolds = 3 } = {}) {
-  const pricingProvider = {
+function createTestApp(
+  db,
+  { guestMaxActiveHolds = 3, pricingProvider: customPricingProvider } = {},
+) {
+  const pricingProvider = customPricingProvider ?? {
     async quoteShowtimeSeats() {
       return [
         { seatType: 'VIP', priceVnd: 115000 },
@@ -259,7 +269,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       try {
         await schema.db.migrate.latest(migrationOptions(schema.name));
         const fixtures = await seedShowtimeFixtures(schema.db, options);
-        const testEnv = createTestApp(schema.db, options);
+        const testEnv = createTestApp(schema.db, {
+          ...options,
+          pricingProvider: options.createPricingProvider?.(schema.db) ?? options.pricingProvider,
+        });
         if (options.initializeSeats !== false) {
           await schema.db.transaction((trx) =>
             testEnv.service.initializeShowtimeSeats(trx, {
@@ -1080,5 +1093,97 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         await assertConsistentUnexpiredShowtimeState(db, fixtures.showtimeId);
       });
     }, 15000);
+
+    it('integrates live TV2 pricingService from PR #25 via createTv2PricingProvider on PostgreSQL 17', async () => {
+      await withFreshShowtime(
+        async ({ app, db, fixtures }) => {
+          // 1. Fail-closed when pricing_rules has no active rule for requested seat types -> 422 PRICING_RULE_NOT_FOUND.
+          const missingRuleRes = await request(app).get(
+            `/api/v1/showtimes/${fixtures.showtimeId}/seats`,
+          );
+          expect(missingRuleRes.status).toBe(422);
+          expect(missingRuleRes.body.error.code).toBe('PRICING_RULE_NOT_FOUND');
+
+          // 2. Seed GLOBAL + CINEMA IMAX override pricing_rules (including odd-VND COUPLE rule).
+          const cinemaVipRuleId = randomUUID();
+          await db('pricing_rules').insert([
+            {
+              id: randomUUID(),
+              name: 'Global VIP',
+              scope_type: 'GLOBAL',
+              scope_id: null,
+              seat_type_id: fixtures.vipTypeId,
+              format: null,
+              price_vnd: 115000,
+              valid_from: null,
+              valid_to: null,
+              priority: 0,
+              status: 'ACTIVE',
+            },
+            {
+              id: cinemaVipRuleId,
+              name: 'Nguyen Trai IMAX VIP Override',
+              scope_type: 'CINEMA',
+              scope_id: fixtures.cinemaId,
+              seat_type_id: fixtures.vipTypeId,
+              format: 'IMAX',
+              price_vnd: 145000,
+              valid_from: null,
+              valid_to: null,
+              priority: 10,
+              status: 'ACTIVE',
+            },
+            {
+              id: randomUUID(),
+              name: 'Global Odd Couple',
+              scope_type: 'GLOBAL',
+              scope_id: null,
+              seat_type_id: fixtures.coupleTypeId,
+              format: null,
+              price_vnd: 220001,
+              valid_from: null,
+              valid_to: null,
+              priority: 0,
+              status: 'ACTIVE',
+            },
+          ]);
+
+          const pricedRes = await request(app).get(
+            `/api/v1/showtimes/${fixtures.showtimeId}/seats`,
+          );
+          expect(pricedRes.status).toBe(200);
+          const seats = pricedRes.body.data.seatMap.seats;
+          const a1 = seats.find((s) => s.seatCode === 'A01');
+          const b1 = seats.find((s) => s.seatCode === 'B01');
+          const b2 = seats.find((s) => s.seatCode === 'B02');
+          expect(a1.priceVnd).toBe(145000);
+          expect(b1.groupPriceVnd).toBe(220001);
+          expect(b1.priceVnd).toBe(110001);
+          expect(b2.priceVnd).toBe(110000);
+
+          const etag1 = pricedRes.headers.etag;
+          expect(etag1).toBeTruthy();
+
+          // 3. Updating TV2 pricing rule invalidates seat-map ETag even when seat statuses do not change.
+          await db('pricing_rules').where({ id: cinemaVipRuleId }).update({ price_vnd: 155000 });
+          const afterPriceChange = await request(app)
+            .get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`)
+            .set('If-None-Match', etag1);
+          expect(afterPriceChange.status).toBe(200);
+          expect(afterPriceChange.headers.etag).not.toBe(etag1);
+          expect(
+            afterPriceChange.body.data.seatMap.seats.find((s) => s.seatCode === 'A01').priceVnd,
+          ).toBe(155000);
+        },
+        {
+          createPricingProvider: (schemaDb) =>
+            createTv2PricingProvider({
+              pricingService: createPricingService({
+                repository: createPricingRepository(schemaDb),
+              }),
+            }),
+        },
+      );
+    });
   },
 );
