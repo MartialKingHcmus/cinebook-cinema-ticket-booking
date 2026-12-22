@@ -695,9 +695,9 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         scope_type: 'CINEMA',
         scope_id: draft.cinemaId,
         seat_type_id: globalRule.seat_type_id,
-        format: null,
+        format: draft.format,
         price_vnd: 120000,
-        priority: 10,
+        priority: 100,
         status: 'INACTIVE',
       });
 
