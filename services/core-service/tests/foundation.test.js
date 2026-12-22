@@ -46,6 +46,10 @@ describe('Core foundation contracts', () => {
       .send('{bad json');
     expect(response.status).toBe(400);
     expect(response.body.error.message).toBe('Invalid request');
+    expect(response.body.error.code).toBe('INVALID_REQUEST');
+    expect(response.body.error.details).toEqual([]);
+    expect(response.body.error.requestId).toBe(response.headers['x-request-id']);
+    expect(response.headers['cache-control']).toBe('no-store');
     expect(JSON.stringify(response.body)).not.toContain('SyntaxError');
   });
 });
