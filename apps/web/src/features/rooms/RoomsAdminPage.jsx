@@ -22,11 +22,21 @@ const createRoomSchema = z
 
 export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
   const queryClient = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState('');
   const [actionError, setActionError] = useState('');
 
   const roomsQuery = useQuery({
-    queryKey: roomQueryKeys.byCinema(cinemaId, { page: 1, pageSize: 50 }),
-    queryFn: () => listCinemaRooms(cinemaId, { page: 1, pageSize: 50 }, accessToken),
+    queryKey: roomQueryKeys.byCinema(
+      cinemaId,
+      { page: 1, pageSize: 50, status: statusFilter || undefined },
+      accessToken,
+    ),
+    queryFn: () =>
+      listCinemaRooms(
+        cinemaId,
+        { page: 1, pageSize: 50, status: statusFilter || undefined },
+        accessToken,
+      ),
     enabled: Boolean(cinemaId),
   });
 
@@ -76,11 +86,25 @@ export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
 
   return (
     <section className="space-y-5 rounded-xl border border-border bg-surface p-5">
-      <header>
-        <h2 className="text-xl font-bold text-foreground">Quản lý Phòng chiếu ({rooms.length})</h2>
-        <p className="text-sm text-muted">
-          Cấu hình định dạng chiếu hỗ trợ và trạng thái hoạt động của từng phòng.
-        </p>
+      <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-xl font-bold text-foreground">
+            Quản lý Phòng chiếu ({rooms.length})
+          </h2>
+          <p className="text-sm text-muted">
+            Cấu hình định dạng chiếu hỗ trợ và trạng thái hoạt động của từng phòng.
+          </p>
+        </div>
+        <select
+          aria-label="Lọc phòng theo trạng thái"
+          className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="">Tất cả trạng thái</option>
+          <option value="ACTIVE">ACTIVE</option>
+          <option value="INACTIVE">INACTIVE</option>
+        </select>
       </header>
 
       {actionError && (
@@ -193,6 +217,7 @@ export function RoomsAdminPage({ cinemaId, accessToken, onSelectRoom } = {}) {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={toggleStatusMutation.isPending}
                   onClick={() =>
                     toggleStatusMutation.mutate({
                       id: room.id,

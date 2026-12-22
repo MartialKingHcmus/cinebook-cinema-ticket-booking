@@ -1,8 +1,14 @@
 import { apiRequest } from '../../lib/api-client.js';
+import { getAuthCacheScope } from '../cinemas/cinemas.api.js';
 
 export const comboQueryKeys = {
   all: ['tv2-combos'],
-  list: (params = {}) => ['tv2-combos', 'list', params],
+  list: (params = {}, accessToken) => [
+    'tv2-combos',
+    getAuthCacheScope(accessToken),
+    'list',
+    params,
+  ],
 };
 
 export function listCombos(params = {}, accessToken) {

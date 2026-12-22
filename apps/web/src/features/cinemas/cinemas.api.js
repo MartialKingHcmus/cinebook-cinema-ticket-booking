@@ -1,9 +1,31 @@
 import { apiRequest } from '../../lib/api-client.js';
 
+export function getAuthCacheScope(accessToken) {
+  if (!accessToken || typeof accessToken !== 'string') {
+    return 'public';
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < accessToken.length; i += 1) {
+    hash ^= accessToken.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `auth:${(hash >>> 0).toString(16)}`;
+}
+
 export const cinemaQueryKeys = {
   all: ['tv2-cinemas'],
-  clusters: (params = {}) => ['tv2-cinemas', 'clusters', params],
-  cinemas: (params = {}) => ['tv2-cinemas', 'list', params],
+  clusters: (params = {}, accessToken) => [
+    'tv2-cinemas',
+    getAuthCacheScope(accessToken),
+    'clusters',
+    params,
+  ],
+  cinemas: (params = {}, accessToken) => [
+    'tv2-cinemas',
+    getAuthCacheScope(accessToken),
+    'list',
+    params,
+  ],
 };
 
 function buildSearchParams(params) {

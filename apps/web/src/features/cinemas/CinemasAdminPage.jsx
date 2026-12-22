@@ -31,22 +31,32 @@ const createCinemaSchema = z.object({
 export function CinemasAdminPage({ accessToken } = {}) {
   const queryClient = useQueryClient();
   const [selectedClusterId, setSelectedClusterId] = useState('');
+  const [cinemaStatusFilter, setCinemaStatusFilter] = useState('');
   const [actionError, setActionError] = useState('');
 
   const clustersQuery = useQuery({
-    queryKey: cinemaQueryKeys.clusters({ page: 1, pageSize: 50 }),
+    queryKey: cinemaQueryKeys.clusters({ page: 1, pageSize: 50 }, accessToken),
     queryFn: () => listAdminClusters({ page: 1, pageSize: 50 }, accessToken),
   });
 
   const cinemasQuery = useQuery({
-    queryKey: cinemaQueryKeys.cinemas({
-      page: 1,
-      pageSize: 50,
-      clusterId: selectedClusterId || undefined,
-    }),
+    queryKey: cinemaQueryKeys.cinemas(
+      {
+        page: 1,
+        pageSize: 50,
+        clusterId: selectedClusterId || undefined,
+        status: cinemaStatusFilter || undefined,
+      },
+      accessToken,
+    ),
     queryFn: () =>
       listCinemas(
-        { page: 1, pageSize: 50, clusterId: selectedClusterId || undefined },
+        {
+          page: 1,
+          pageSize: 50,
+          clusterId: selectedClusterId || undefined,
+          status: cinemaStatusFilter || undefined,
+        },
         accessToken,
       ),
   });
@@ -227,6 +237,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={toggleClusterStatusMutation.isPending}
                       onClick={() =>
                         toggleClusterStatusMutation.mutate({
                           id: cluster.id,
@@ -258,6 +269,16 @@ export function CinemasAdminPage({ accessToken } = {}) {
                   {cl.name}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Lọc rạp theo trạng thái"
+              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
+              value={cinemaStatusFilter}
+              onChange={(e) => setCinemaStatusFilter(e.target.value)}
+            >
+              <option value="">Tất cả trạng thái</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="INACTIVE">INACTIVE</option>
             </select>
           </div>
 
@@ -371,6 +392,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={toggleCinemaStatusMutation.isPending}
                       onClick={() =>
                         toggleCinemaStatusMutation.mutate({
                           id: cinema.id,

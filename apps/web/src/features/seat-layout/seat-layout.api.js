@@ -1,8 +1,9 @@
 import { apiRequest } from '../../lib/api-client.js';
+import { getAuthCacheScope } from '../cinemas/cinemas.api.js';
 
 export const seatLayoutQueryKeys = {
   all: ['tv2-seat-layout'],
-  room: (roomId) => ['tv2-seat-layout', roomId],
+  room: (roomId, accessToken) => ['tv2-seat-layout', getAuthCacheScope(accessToken), roomId],
 };
 
 export function getRoomSeats(roomId, accessToken) {

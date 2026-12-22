@@ -41,7 +41,7 @@ export function PricingAdminPage({ accessToken } = {}) {
   const [quoteFormat, setQuoteFormat] = useState('2D');
 
   const rulesQuery = useQuery({
-    queryKey: pricingQueryKeys.rules({ page: 1, pageSize: 50 }),
+    queryKey: pricingQueryKeys.rules({ page: 1, pageSize: 50 }, accessToken),
     queryFn: () => listPricingRules({ page: 1, pageSize: 50 }, accessToken),
   });
 
@@ -94,6 +94,7 @@ export function PricingAdminPage({ accessToken } = {}) {
   const quoteMutation = useMutation({
     mutationFn: () =>
       quoteSeatPrices({ cinemaId: quoteCinemaId, format: quoteFormat }, accessToken),
+    onSuccess: () => setActionError(''),
     onError: (err) => setActionError(err.message),
   });
 
@@ -312,6 +313,7 @@ export function PricingAdminPage({ accessToken } = {}) {
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={toggleStatusMutation.isPending}
                     onClick={() =>
                       toggleStatusMutation.mutate({
                         id: rule.id,

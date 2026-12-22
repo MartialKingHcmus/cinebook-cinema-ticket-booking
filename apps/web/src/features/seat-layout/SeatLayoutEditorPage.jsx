@@ -28,13 +28,18 @@ function seatStyle(seat, isAnchor) {
 export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const queryClient = useQueryClient();
   const [tool, setTool] = useState('NORMAL');
-  const [draft, setDraft] = useState(null);
-  const [coupleAnchor, setCoupleAnchor] = useState(null);
+  const [draftState, setDraftState] = useState(null);
+  const [anchorState, setAnchorState] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
+  const draft = draftState?.roomId === roomId ? draftState.layout : null;
+  const coupleAnchor = anchorState?.roomId === roomId ? anchorState.seat : null;
+  const setDraft = (layout) => setDraftState(layout ? { roomId, layout } : null);
+  const setCoupleAnchor = (seat) => setAnchorState(seat ? { roomId, seat } : null);
+
   const layoutQuery = useQuery({
-    queryKey: seatLayoutQueryKeys.room(roomId),
+    queryKey: seatLayoutQueryKeys.room(roomId, accessToken),
     queryFn: () => getRoomSeats(roomId, accessToken),
     enabled: Boolean(roomId),
   });
@@ -49,7 +54,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
       setCoupleAnchor(null);
       setErrorMessage('');
       setFeedback('Đã lưu sơ đồ ghế thành công.');
-      queryClient.invalidateQueries({ queryKey: seatLayoutQueryKeys.room(roomId) });
+      queryClient.invalidateQueries({ queryKey: seatLayoutQueryKeys.room(roomId, accessToken) });
     },
     onError: (err) => {
       setFeedback('');

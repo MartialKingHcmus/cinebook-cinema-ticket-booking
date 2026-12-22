@@ -39,11 +39,16 @@ const createComboSchema = z
 
 export function CombosAdminPage({ accessToken } = {}) {
   const queryClient = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState('');
   const [actionError, setActionError] = useState('');
 
   const combosQuery = useQuery({
-    queryKey: comboQueryKeys.list({ page: 1, pageSize: 50 }),
-    queryFn: () => listCombos({ page: 1, pageSize: 50 }, accessToken),
+    queryKey: comboQueryKeys.list(
+      { page: 1, pageSize: 50, status: statusFilter || undefined },
+      accessToken,
+    ),
+    queryFn: () =>
+      listCombos({ page: 1, pageSize: 50, status: statusFilter || undefined }, accessToken),
   });
 
   const form = useForm({
@@ -215,7 +220,19 @@ export function CombosAdminPage({ accessToken } = {}) {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Danh sách combo ({combos.length})</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">Danh sách combo ({combos.length})</h2>
+          <select
+            aria-label="Lọc combo theo trạng thái"
+            className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="">Tất cả trạng thái</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="INACTIVE">INACTIVE</option>
+          </select>
+        </div>
         {combosQuery.isLoading ? (
           <LoadingState label="Đang tải combo…" />
         ) : combosQuery.isError ? (
@@ -250,6 +267,7 @@ export function CombosAdminPage({ accessToken } = {}) {
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={toggleStatusMutation.isPending}
                     onClick={() =>
                       toggleStatusMutation.mutate({
                         id: combo.id,

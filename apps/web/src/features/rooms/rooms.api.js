@@ -1,8 +1,14 @@
 import { apiRequest } from '../../lib/api-client.js';
+import { getAuthCacheScope } from '../cinemas/cinemas.api.js';
 
 export const roomQueryKeys = {
   all: ['tv2-rooms'],
-  byCinema: (cinemaId, params = {}) => ['tv2-rooms', cinemaId, params],
+  byCinema: (cinemaId, params = {}, accessToken) => [
+    'tv2-rooms',
+    getAuthCacheScope(accessToken),
+    cinemaId,
+    params,
+  ],
 };
 
 export function listCinemaRooms(cinemaId, params = {}, accessToken) {
