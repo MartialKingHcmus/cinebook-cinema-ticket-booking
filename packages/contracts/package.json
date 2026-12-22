@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.js"
+    ".": "./src/index.js",
+    "./request-context": "./src/request-context.js"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^8.0.0",
