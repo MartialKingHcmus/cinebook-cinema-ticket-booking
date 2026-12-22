@@ -408,6 +408,78 @@ describe('GOV.2 credential separation — unit tests', () => {
     await assertRejectsCode(() => queued.promise, 'GOV2_POOL_DESTROYED');
   });
 
+  it('keeps the event loop alive while awaiting bounded acquire timeout and clears timer on abort/destroy', async () => {
+    const runnerModuleUrl = new URL('./migration-runner.js', import.meta.url).href;
+    const runIsolatedScript = (source) => {
+      const started = Date.now();
+      const res = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+      return {
+        status: res.status,
+        stdout: res.stdout ?? '',
+        stderr: res.stderr ?? '',
+        elapsedMs: Date.now() - started,
+      };
+    };
+
+    const timeoutRes = runIsolatedScript(`
+      import { EventEmitter } from 'node:events';
+      import { createPinnedSessionPool } from ${JSON.stringify(runnerModuleUrl)};
+      const conn = Object.assign(new EventEmitter(), { async query() { return { rows: [] }; } });
+      const pool = createPinnedSessionPool(conn, { acquireTimeoutMs: 60 });
+      await pool.acquire().promise;
+      try {
+        await pool.acquire().promise;
+        process.exit(2);
+      } catch (err) {
+        console.log('TIMEOUT_CODE=' + err.code);
+      }
+    `);
+    assert.equal(
+      timeoutRes.status,
+      0,
+      `Expected clean exit on bounded timeout, got status=${timeoutRes.status} stderr=${timeoutRes.stderr}`,
+    );
+    assert.match(timeoutRes.stdout, /TIMEOUT_CODE=GOV2_SINGLE_SESSION_BUSY/);
+
+    const abortAndDestroyRes = runIsolatedScript(`
+      import { EventEmitter } from 'node:events';
+      import { createPinnedSessionPool } from ${JSON.stringify(runnerModuleUrl)};
+      const conn = Object.assign(new EventEmitter(), { async query() { return { rows: [] }; } });
+      const pool = createPinnedSessionPool(conn, { acquireTimeoutMs: 30000 });
+      await pool.acquire().promise;
+      const aborted = pool.acquire();
+      setImmediate(() => aborted.abort());
+      try {
+        await aborted.promise;
+        process.exit(2);
+      } catch (err) {
+        console.log('ABORT_CODE=' + err.code);
+      }
+      const destroyedWaiter = pool.acquire();
+      setImmediate(() => { void pool.destroy(); });
+      try {
+        await destroyedWaiter.promise;
+        process.exit(3);
+      } catch (err) {
+        console.log('DESTROY_CODE=' + err.code);
+      }
+    `);
+    assert.equal(
+      abortAndDestroyRes.status,
+      0,
+      `Expected fast clean exit after abort/destroy, got status=${abortAndDestroyRes.status} stderr=${abortAndDestroyRes.stderr}`,
+    );
+    assert.match(abortAndDestroyRes.stdout, /ABORT_CODE=GOV2_ACQUIRE_ABORTED/);
+    assert.match(abortAndDestroyRes.stdout, /DESTROY_CODE=GOV2_POOL_DESTROYED/);
+    assert.ok(
+      abortAndDestroyRes.elapsedMs < 5000,
+      `Expected cleared timers not to block exit, elapsed=${abortAndDestroyRes.elapsedMs}ms`,
+    );
+  });
+
   it('F03: strips raw cause/stack/url/arbitrary props, sanitizes nested recovery & circular objects, and preserves A1/A2 metadata', () => {
     const s1 = 'F03_Sentinel_Pass_1!';
     const s2 = 'F03_Sentinel_Bearer_2';

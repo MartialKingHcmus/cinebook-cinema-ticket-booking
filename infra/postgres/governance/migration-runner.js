@@ -445,7 +445,8 @@ export function createPinnedSessionPool(
           ),
         );
       }, acquireTimeoutMs);
-      waiter.timer.unref?.();
+      // Keep the timeout timer referenced while the waiter is active so the event loop stays alive
+      // until acquireTimeoutMs rejects or clearWaiter clears it on settlement/abort/destroy.
       waiters.push(waiter);
     });
 
