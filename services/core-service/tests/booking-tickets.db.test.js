@@ -1,0 +1,739 @@
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  createBookingTicketsModule,
+  deriveQrToken,
+  hashQrToken,
+} from '../src/modules/booking-tickets/index.js';
+import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
+
+const QR_SECRET_V1 = 'pg-test-qr-secret-v1-at-least-16-chars';
+const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
+
+const allDiscoveredMigrations = new Map(
+  Object.entries(
+    import.meta.glob('../src/db/migrations/2026121400[0-9][0-9]_*.js', { eager: true }),
+  )
+    .map(([path, mod]) => [path.split('/').at(-1), mod])
+    .sort(([a], [b]) => a.localeCompare(b)),
+);
+const allMigrations = [...allDiscoveredMigrations.keys()];
+
+function migrationOptions(schemaName) {
+  return {
+    schemaName,
+    migrationSource: {
+      getMigrations: () => allMigrations,
+      getMigrationName: (name) => name,
+      getMigration: (name) => allDiscoveredMigrations.get(name),
+    },
+  };
+}
+
+async function seedBookingTicketsFixtures(db) {
+  const customer1Id = randomUUID();
+  const customer2Id = randomUUID();
+  const staffAId = randomUUID();
+  const clusterAId = randomUUID();
+  const clusterBId = randomUUID();
+  const cinemaAId = randomUUID();
+  const cinemaBId = randomUUID();
+  const roomAId = randomUUID();
+  const roomBId = randomUUID();
+  const vipTypeId = randomUUID();
+  const seatF05Id = randomUUID();
+  const seatF06Id = randomUUID();
+  const seatB01Id = randomUUID();
+  const pricingRuleId = randomUUID();
+  const comboId = randomUUID();
+  const movieId = randomUUID();
+  const showtimeCheckInId = randomUUID();
+  const showtimeFutureId = randomUUID();
+  const showtimeOtherClusterId = randomUUID();
+
+  await db('users').insert([
+    {
+      id: customer1Id,
+      email: 'cust1@example.com',
+      password_hash: 'fixture-hash',
+      full_name: 'Nguyen Van An',
+      phone: '0901234567',
+      status: 'ACTIVE',
+    },
+    {
+      id: customer2Id,
+      email: 'cust2@example.com',
+      password_hash: 'fixture-hash',
+      full_name: 'Tran Thi Binh',
+      phone: null,
+      status: 'ACTIVE',
+    },
+    {
+      id: staffAId,
+      email: 'staffa@example.com',
+      password_hash: 'fixture-hash',
+      full_name: 'Staff Cluster A',
+      status: 'ACTIVE',
+    },
+  ]);
+
+  await db('cinema_clusters').insert([
+    { id: clusterAId, code: `CLA-${clusterAId.slice(0, 6)}`, name: 'Cluster A' },
+    { id: clusterBId, code: `CLB-${clusterBId.slice(0, 6)}`, name: 'Cluster B' },
+  ]);
+
+  await db('user_cluster_assignments').insert({
+    id: randomUUID(),
+    user_id: staffAId,
+    cluster_id: clusterAId,
+    assignment_role: 'staff',
+    active: true,
+  });
+
+  await db('cinemas').insert([
+    { id: cinemaAId, cluster_id: clusterAId, name: 'Cinebook Nguyen Du', address: '116 Nguyen Du' },
+    { id: cinemaBId, cluster_id: clusterBId, name: 'Cinebook Thu Duc', address: '240 Vo Van Ngan' },
+  ]);
+
+  await db('rooms').insert([
+    {
+      id: roomAId,
+      cinema_id: cinemaAId,
+      name: 'Phong 01',
+      screen_type: '2D',
+      supported_formats: ['2D'],
+      total_rows: 1,
+      total_cols: 2,
+    },
+    {
+      id: roomBId,
+      cinema_id: cinemaBId,
+      name: 'Phong 02',
+      screen_type: '2D',
+      supported_formats: ['2D'],
+      total_rows: 1,
+      total_cols: 1,
+    },
+  ]);
+
+  await db('seat_types').insert({ id: vipTypeId, code: 'VIP', name: 'VIP' });
+  await db('seats').insert([
+    {
+      id: seatF05Id,
+      room_id: roomAId,
+      seat_type_id: vipTypeId,
+      row_label: 'F',
+      seat_number: 5,
+      seat_code: 'F05',
+      display_order: 1,
+      position_x: 0,
+      position_y: 0,
+      status: 'ACTIVE',
+    },
+    {
+      id: seatF06Id,
+      room_id: roomAId,
+      seat_type_id: vipTypeId,
+      row_label: 'F',
+      seat_number: 6,
+      seat_code: 'F06',
+      display_order: 2,
+      position_x: 1,
+      position_y: 0,
+      status: 'ACTIVE',
+    },
+    {
+      id: seatB01Id,
+      room_id: roomBId,
+      seat_type_id: vipTypeId,
+      row_label: 'B',
+      seat_number: 1,
+      seat_code: 'B01',
+      display_order: 1,
+      position_x: 0,
+      position_y: 0,
+      status: 'ACTIVE',
+    },
+  ]);
+
+  await db('pricing_rules').insert({
+    id: pricingRuleId,
+    name: 'VIP Default',
+    scope_type: 'GLOBAL',
+    seat_type_id: vipTypeId,
+    price_vnd: 115000,
+    status: 'ACTIVE',
+  });
+
+  await db('combos').insert({
+    id: comboId,
+    name: 'Combo Bap Nuoc 1',
+    price_vnd: 65000,
+    status: 'ACTIVE',
+  });
+
+  await db('movies').insert({
+    id: movieId,
+    title: 'Dune: Part Two',
+    slug: `dune-${movieId.slice(0, 8)}`,
+    duration_minutes: 120,
+    status: 'now_showing',
+  });
+
+  const nowMs = Date.now();
+  // Check-in open showtime: starts in 30 minutes (within 60-minute lead window).
+  const checkInStart = new Date(nowMs + 30 * 60 * 1000);
+  const checkInEnd = new Date(checkInStart.getTime() + 120 * 60 * 1000);
+  // Future showtime: starts in 4 hours (outside check-in window, eligible for 2h cancel cutoff).
+  const futureStart = new Date(nowMs + 4 * 60 * 60 * 1000);
+  const futureEnd = new Date(futureStart.getTime() + 120 * 60 * 1000);
+
+  await db('showtimes').insert([
+    {
+      id: showtimeCheckInId,
+      movie_id: movieId,
+      cinema_id: cinemaAId,
+      room_id: roomAId,
+      format: '2D',
+      start_at: checkInStart.toISOString(),
+      end_at: checkInEnd.toISOString(),
+      buffer_minutes: 15,
+      occupied_until_at: new Date(checkInEnd.getTime() + 15 * 60 * 1000).toISOString(),
+      sellable_seat_count: 2,
+      status: 'on_sale',
+      created_by: customer1Id,
+    },
+    {
+      id: showtimeFutureId,
+      movie_id: movieId,
+      cinema_id: cinemaAId,
+      room_id: roomAId,
+      format: '2D',
+      start_at: futureStart.toISOString(),
+      end_at: futureEnd.toISOString(),
+      buffer_minutes: 15,
+      occupied_until_at: new Date(futureEnd.getTime() + 15 * 60 * 1000).toISOString(),
+      sellable_seat_count: 2,
+      status: 'on_sale',
+      created_by: customer1Id,
+    },
+    {
+      id: showtimeOtherClusterId,
+      movie_id: movieId,
+      cinema_id: cinemaBId,
+      room_id: roomBId,
+      format: '2D',
+      start_at: checkInStart.toISOString(),
+      end_at: checkInEnd.toISOString(),
+      buffer_minutes: 15,
+      occupied_until_at: new Date(checkInEnd.getTime() + 15 * 60 * 1000).toISOString(),
+      sellable_seat_count: 1,
+      status: 'on_sale',
+      created_by: customer1Id,
+    },
+  ]);
+
+  await db('showtime_seats').insert([
+    { showtime_id: showtimeCheckInId, seat_id: seatF05Id, status: 'AVAILABLE' },
+    { showtime_id: showtimeCheckInId, seat_id: seatF06Id, status: 'AVAILABLE' },
+    { showtime_id: showtimeFutureId, seat_id: seatF05Id, status: 'AVAILABLE' },
+    { showtime_id: showtimeFutureId, seat_id: seatF06Id, status: 'AVAILABLE' },
+    { showtime_id: showtimeOtherClusterId, seat_id: seatB01Id, status: 'AVAILABLE' },
+  ]);
+
+  // Seed holds (CONVERTED for booked seats, EXPIRED for stale pending booking).
+  const holdCustCheckInId = randomUUID();
+  const holdGuestFutureId = randomUUID();
+  const holdExpiredPendingId = randomUUID();
+  const activeCreatedAt = new Date(nowMs - 2 * 60 * 1000).toISOString();
+  const activeExpiresAt = new Date(nowMs + 5 * 60 * 1000).toISOString();
+  const expiredCreatedAt = new Date(nowMs - 10 * 60 * 1000).toISOString();
+  const expiredExpiresAt = new Date(nowMs - 3 * 60 * 1000).toISOString();
+  await db('seat_holds').insert([
+    {
+      id: holdCustCheckInId,
+      showtime_id: showtimeCheckInId,
+      actor_type: 'CUSTOMER',
+      user_id: customer1Id,
+      status: 'CONVERTED',
+      created_at: activeCreatedAt,
+      expires_at: activeExpiresAt,
+    },
+    {
+      id: holdGuestFutureId,
+      showtime_id: showtimeFutureId,
+      actor_type: 'GUEST',
+      client_ip_hash: 'a'.repeat(64),
+      status: 'CONVERTED',
+      created_at: activeCreatedAt,
+      expires_at: activeExpiresAt,
+    },
+    {
+      id: holdExpiredPendingId,
+      showtime_id: showtimeFutureId,
+      actor_type: 'CUSTOMER',
+      user_id: customer1Id,
+      status: 'EXPIRED',
+      created_at: expiredCreatedAt,
+      expires_at: expiredExpiresAt,
+    },
+  ]);
+
+  // 1. Confirmed customer booking in check-in window.
+  const bookingCustId = randomUUID();
+  const bsCustId = randomUUID();
+  const ticketCustId = randomUUID();
+  const ticketCustQr = deriveQrToken(ticketCustId, 1, QR_SECRET_V1);
+
+  // 2. Confirmed guest booking on future showtime (outside check-in window, with combo).
+  const bookingGuestId = randomUUID();
+  const bsGuestId = randomUUID();
+  const ticketGuestId = randomUUID();
+  const ticketGuestQr = deriveQrToken(ticketGuestId, 1, QR_SECRET_V1);
+
+  // 3. Stale PENDING_PAYMENT customer booking whose expires_at is in the past -> effective EXPIRED.
+  const bookingStalePendingId = randomUUID();
+  const bsStalePendingId = randomUUID();
+
+  await db('bookings').insert([
+    {
+      id: bookingCustId,
+      booking_code: 'CBKCUSTCHECK1',
+      hold_id: holdCustCheckInId,
+      user_id: customer1Id,
+      showtime_id: showtimeCheckInId,
+      showtime_start_at: checkInStart.toISOString(),
+      showtime_end_at: checkInEnd.toISOString(),
+      status: 'CONFIRMED',
+      notification_status: 'SENT',
+      subtotal_vnd: 115000,
+      total_vnd: 115000,
+      expires_at: new Date(nowMs + 5 * 60 * 1000).toISOString(),
+      confirmed_at: new Date(nowMs - 60 * 1000).toISOString(),
+    },
+    {
+      id: bookingGuestId,
+      booking_code: 'CBK9F4K2M8',
+      hold_id: holdGuestFutureId,
+      user_id: null,
+      guest_name: 'Nguyen Van Khach',
+      guest_email: 'khach@example.com',
+      guest_phone: '0987654321',
+      showtime_id: showtimeFutureId,
+      showtime_start_at: futureStart.toISOString(),
+      showtime_end_at: futureEnd.toISOString(),
+      status: 'CONFIRMED',
+      notification_status: 'SENT',
+      subtotal_vnd: 180000,
+      total_vnd: 180000,
+      expires_at: new Date(nowMs + 5 * 60 * 1000).toISOString(),
+      confirmed_at: new Date(nowMs - 60 * 1000).toISOString(),
+    },
+    {
+      id: bookingStalePendingId,
+      booking_code: 'CBKSTALE0001',
+      hold_id: holdExpiredPendingId,
+      user_id: customer1Id,
+      showtime_id: showtimeFutureId,
+      showtime_start_at: futureStart.toISOString(),
+      showtime_end_at: futureEnd.toISOString(),
+      status: 'PENDING_PAYMENT',
+      payment_url: 'https://pay.example.test/stale',
+      subtotal_vnd: 115000,
+      total_vnd: 115000,
+      expires_at: new Date(nowMs - 60 * 1000).toISOString(),
+    },
+  ]);
+
+  await db('showtime_seats')
+    .where({ showtime_id: showtimeCheckInId, seat_id: seatF05Id })
+    .update({ status: 'BOOKED', current_booking_id: bookingCustId });
+  await db('showtime_seats')
+    .where({ showtime_id: showtimeFutureId, seat_id: seatF06Id })
+    .update({ status: 'BOOKED', current_booking_id: bookingGuestId });
+
+  await db('booking_seats').insert([
+    {
+      id: bsCustId,
+      booking_id: bookingCustId,
+      showtime_id: showtimeCheckInId,
+      seat_id: seatF05Id,
+      seat_code_snapshot: 'F05',
+      seat_type_snapshot: 'VIP',
+      price_vnd: 115000,
+      pricing_rule_id: pricingRuleId,
+    },
+    {
+      id: bsGuestId,
+      booking_id: bookingGuestId,
+      showtime_id: showtimeFutureId,
+      seat_id: seatF06Id,
+      seat_code_snapshot: 'F06',
+      seat_type_snapshot: 'VIP',
+      price_vnd: 115000,
+      pricing_rule_id: pricingRuleId,
+    },
+    {
+      id: bsStalePendingId,
+      booking_id: bookingStalePendingId,
+      showtime_id: showtimeFutureId,
+      seat_id: seatF05Id,
+      seat_code_snapshot: 'F05',
+      seat_type_snapshot: 'VIP',
+      price_vnd: 115000,
+      pricing_rule_id: pricingRuleId,
+    },
+  ]);
+
+  await db('booking_combos').insert({
+    booking_id: bookingGuestId,
+    combo_id: comboId,
+    name_snapshot: 'Combo Bap Nuoc 1',
+    quantity: 1,
+    unit_price_vnd: 65000,
+  });
+
+  await db('tickets').insert([
+    {
+      id: ticketCustId,
+      booking_id: bookingCustId,
+      booking_seat_id: bsCustId,
+      showtime_id: showtimeCheckInId,
+      ticket_code: 'TKCUSTCHK01',
+      qr_token_hash: hashQrToken(ticketCustQr),
+      qr_key_version: 1,
+      status: 'VALID',
+    },
+    {
+      id: ticketGuestId,
+      booking_id: bookingGuestId,
+      booking_seat_id: bsGuestId,
+      showtime_id: showtimeFutureId,
+      ticket_code: 'TKGSTFUT001',
+      qr_token_hash: hashQrToken(ticketGuestQr),
+      qr_key_version: 1,
+      status: 'VALID',
+    },
+  ]);
+
+  return {
+    customer1Id,
+    customer2Id,
+    staffAId,
+    clusterAId,
+    clusterBId,
+    showtimeCheckInId,
+    showtimeFutureId,
+    showtimeOtherClusterId,
+    bookingCustId,
+    bookingGuestId,
+    bookingStalePendingId,
+    ticketCustId,
+    ticketCustCode: 'TKCUSTCHK01',
+    ticketCustQr,
+    ticketGuestId,
+    ticketGuestCode: 'TKGSTFUT001',
+    ticketGuestQr,
+  };
+}
+
+function createTestApp(db, fixtures) {
+  const usersByToken = new Map([
+    ['customer-1', { id: fixtures.customer1Id, roles: ['customer'] }],
+    ['customer-2', { id: fixtures.customer2Id, roles: ['customer'] }],
+    // Intentionally omit clusterIds here so DB fallback queries user_cluster_assignments!
+    ['staff-a', { id: fixtures.staffAId, roles: ['staff'] }],
+  ]);
+
+  const authenticate = (req, res, next) => {
+    const auth = req.get('Authorization');
+    if (!auth?.startsWith('Bearer ')) {
+      return res.status(401).json({
+        error: { code: 'UNAUTHENTICATED', message: 'Authentication required', requestId: req.id },
+      });
+    }
+    const actor = usersByToken.get(auth.slice('Bearer '.length));
+    if (!actor) {
+      return res.status(401).json({
+        error: { code: 'UNAUTHENTICATED', message: 'Invalid token', requestId: req.id },
+      });
+    }
+    req.user = actor;
+    return next();
+  };
+
+  const authorize =
+    (...allowed) =>
+    (req, res, next) => {
+      const set = new Set(allowed.map((r) => r.toUpperCase()));
+      const userRoles = (req.user?.roles ?? []).map((r) => String(r).toUpperCase());
+      if (!userRoles.some((r) => set.has(r))) {
+        return res.status(403).json({
+          error: { code: 'FORBIDDEN', message: 'Forbidden', requestId: req.id },
+        });
+      }
+      return next();
+    };
+
+  const mod = createBookingTicketsModule({
+    database: db,
+    qrSecrets: { 1: QR_SECRET_V1 },
+    authenticate,
+    authorize,
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.id = randomUUID();
+    next();
+  });
+  app.use('/api/v1', mod.publicRouter);
+  app.use('/api/v1', mod.customerRouter);
+  app.use('/api/v1', mod.staffRouter);
+  app.use((error, req, res, _next) => {
+    res.status(error.status ?? 500).json({
+      error: { code: error.code ?? 'INTERNAL_ERROR', message: error.message, requestId: req.id },
+    });
+  });
+
+  return { app, ...mod };
+}
+
+describe.skipIf(!databaseConfigured && !process.env.CI)(
+  'TV4 Booking Lookup, History, Ticket QR & Staff Check-in PostgreSQL 17 integration',
+  () => {
+    let context;
+
+    async function withFixtures(run) {
+      const schema = await context.createSchema();
+      try {
+        await schema.db.migrate.latest(migrationOptions(schema.name));
+        const fixtures = await seedBookingTicketsFixtures(schema.db);
+        const env = createTestApp(schema.db, fixtures);
+        await run({ db: schema.db, fixtures, ...env });
+      } finally {
+        await schema.close();
+      }
+    }
+
+    beforeAll(async () => {
+      context = await openIsolatedTestDatabase({
+        envName: 'CORE_TEST_DATABASE_URL',
+        expectedDatabase: 'cinebook_core_test',
+        schemaPrefix: 'tv4_tkt_',
+        requiredExtension: 'btree_gist',
+      });
+    }, 60000);
+
+    afterAll(async () => {
+      await context?.close();
+    }, 30000);
+
+    it('serves masked public lookup, effective EXPIRED customer history, and owner/guest QR tokens on PG17', async () => {
+      await withFixtures(async ({ app, db, fixtures }) => {
+        // 1. Public lookup masks PII and omits qrToken.
+        const pubRes = await request(app).get('/api/v1/bookings/CBK9F4K2M8');
+        expect(pubRes.status).toBe(200);
+        expect(pubRes.body.data.contactMasked).toEqual({
+          name: 'N*** Khach',
+          email: 'kh***@example.com',
+          phone: '******4321',
+        });
+        expect(pubRes.body.data.canCancel).toBe(true);
+        expect(pubRes.body.data.combos).toEqual([
+          { name: 'Combo Bap Nuoc 1', quantity: 1, unitPriceVnd: 65000 },
+        ]);
+        expect(pubRes.body.data.tickets).toEqual([
+          { ticketCode: fixtures.ticketGuestCode, seatCode: 'F06', status: 'VALID' },
+        ]);
+        expect(JSON.stringify(pubRes.body)).not.toContain('qrToken');
+
+        // 2. Customer history computes effective EXPIRED without FOR UPDATE write locks.
+        const expiredFilter = await request(app)
+          .get('/api/v1/users/me/bookings?status=EXPIRED')
+          .set('Authorization', 'Bearer customer-1');
+        expect(expiredFilter.status).toBe(200);
+        expect(expiredFilter.body.data).toHaveLength(1);
+        expect(expiredFilter.body.data[0]).toMatchObject({
+          bookingCode: 'CBKSTALE0001',
+          status: 'EXPIRED',
+          paymentUrl: null,
+        });
+
+        // Stale row in DB stays PENDING_PAYMENT (endpoint is strictly read-only).
+        const staleRow = await db('bookings').where({ id: fixtures.bookingStalePendingId }).first();
+        expect(staleRow.status).toBe('PENDING_PAYMENT');
+
+        const pendingFilter = await request(app)
+          .get('/api/v1/users/me/bookings?status=PENDING_PAYMENT')
+          .set('Authorization', 'Bearer customer-1');
+        expect(pendingFilter.status).toBe(200);
+        expect(pendingFilter.body.data).toHaveLength(0);
+
+        // 3. Customer & Guest QR ticket endpoints enforce ownership & case-insensitive email match.
+        const custTicket = await request(app)
+          .get(`/api/v1/tickets/${fixtures.ticketCustCode}`)
+          .set('Authorization', 'Bearer customer-1');
+        expect(custTicket.status).toBe(200);
+        expect(custTicket.body.data.qrToken).toBe(fixtures.ticketCustQr);
+
+        const idorTicket = await request(app)
+          .get(`/api/v1/tickets/${fixtures.ticketCustCode}`)
+          .set('Authorization', 'Bearer customer-2');
+        expect(idorTicket.status).toBe(404);
+
+        const guestTicket = await request(app)
+          .post(`/api/v1/tickets/${fixtures.ticketGuestCode}/access`)
+          .send({ bookingCode: 'CBK9F4K2M8', email: 'KHACH@example.com' });
+        expect(guestTicket.status).toBe(200);
+        expect(guestTicket.body.data.qrToken).toBe(fixtures.ticketGuestQr);
+
+        const wrongEmail = await request(app)
+          .post(`/api/v1/tickets/${fixtures.ticketGuestCode}/access`)
+          .send({ bookingCode: 'CBK9F4K2M8', email: 'other@example.com' });
+        expect(wrongEmail.status).toBe(404);
+      });
+    });
+
+    it('enforces staff cluster scope via user_cluster_assignments and atomic double check-in guard', async () => {
+      await withFixtures(async ({ app, db, fixtures }) => {
+        // Out-of-cluster showtime rejected with 403 FORBIDDEN on both attendees and check-ins.
+        const crossAttendees = await request(app)
+          .get(`/api/v1/staff/showtimes/${fixtures.showtimeOtherClusterId}/attendees`)
+          .set('Authorization', 'Bearer staff-a');
+        expect(crossAttendees.status).toBe(403);
+
+        const crossCheckIn = await request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({
+            showtimeId: fixtures.showtimeOtherClusterId,
+            qrToken: fixtures.ticketCustQr,
+          });
+        expect(crossCheckIn.status).toBe(403);
+
+        // Staff attendees excludes PENDING_PAYMENT/EXPIRED and omits qrToken.
+        const okAttendees = await request(app)
+          .get(`/api/v1/staff/showtimes/${fixtures.showtimeCheckInId}/attendees?q=F05`)
+          .set('Authorization', 'Bearer staff-a');
+        expect(okAttendees.status).toBe(200);
+        expect(okAttendees.body.data).toHaveLength(1);
+        expect(okAttendees.body.data[0].ticketCode).toBe(fixtures.ticketCustCode);
+        expect(JSON.stringify(okAttendees.body)).not.toContain('qrToken');
+
+        // Future showtime (> 60m before startAt) rejected with 422 CHECKIN_WINDOW_CLOSED.
+        const earlyCheckIn = await request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({
+            showtimeId: fixtures.showtimeFutureId,
+            qrToken: fixtures.ticketGuestQr,
+          });
+        expect(earlyCheckIn.status).toBe(422);
+        expect(earlyCheckIn.body.error.code).toBe('CHECKIN_WINDOW_CLOSED');
+
+        // Concurrent double QR check-in -> strictly one 200 and one 409 TICKET_ALREADY_USED.
+        const [r1, r2] = await Promise.all([
+          request(app)
+            .post('/api/v1/staff/check-ins')
+            .set('Authorization', 'Bearer staff-a')
+            .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr }),
+          request(app)
+            .post('/api/v1/staff/check-ins')
+            .set('Authorization', 'Bearer staff-a')
+            .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr }),
+        ]);
+
+        expect([r1.status, r2.status].sort((a, b) => a - b)).toEqual([200, 409]);
+        const failed = r1.status === 409 ? r1 : r2;
+        expect(failed.body.error.code).toBe('TICKET_ALREADY_USED');
+
+        const events = await db('booking_events').where({
+          booking_id: fixtures.bookingCustId,
+          event_type: 'TICKET_CHECKED_IN',
+        });
+        expect(events).toHaveLength(1);
+      });
+    });
+
+    it('serializes check-in on bookings FOR UPDATE with cancel/refund flow via pg_blocking_pids', async () => {
+      await withFixtures(async ({ app, db, fixtures }) => {
+        let resolveLocked;
+        let resolveCommit;
+        const lockedPromise = new Promise((r) => {
+          resolveLocked = r;
+        });
+        const commitPromise = new Promise((r) => {
+          resolveCommit = r;
+        });
+        let blockerPid = null;
+        let checkInPromise = null;
+
+        // Simulate concurrent UC-TV4-03C cancel locking bookings FOR UPDATE first -> refund PENDING.
+        const cancelTx = db.transaction(async (trx) => {
+          const [{ pid }] = (await trx.raw('SELECT pg_backend_pid() AS pid')).rows;
+          blockerPid = pid;
+          await trx('bookings').where({ id: fixtures.bookingCustId }).forUpdate().first();
+          resolveLocked();
+          await commitPromise;
+          await trx('bookings')
+            .where({ id: fixtures.bookingCustId })
+            .update({
+              refund_status: 'PENDING',
+              refund_reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+              refund_requested_at: trx.fn.now(),
+              refund_next_retry_at: new Date(Date.now() + 20_000).toISOString(),
+            });
+        });
+
+        try {
+          await lockedPromise;
+          let blockedOnBookings = false;
+          checkInPromise = request(app)
+            .post('/api/v1/staff/check-ins')
+            .set('Authorization', 'Bearer staff-a')
+            .send({
+              showtimeId: fixtures.showtimeCheckInId,
+              qrToken: fixtures.ticketCustQr,
+            })
+            .then((res) => res);
+
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline) {
+            const { rows } = await db.raw(
+              `
+                  SELECT pid, query
+                  FROM pg_stat_activity
+                  WHERE pid <> ?
+                    AND ? = ANY(pg_blocking_pids(pid))
+                    AND query LIKE '%bookings%'
+                  LIMIT 1
+                `,
+              [blockerPid, blockerPid],
+            );
+            if (rows.length > 0) {
+              blockedOnBookings = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+          expect(blockedOnBookings).toBe(true);
+        } finally {
+          resolveCommit();
+        }
+
+        await cancelTx;
+        const res = await checkInPromise;
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('REFUND_IN_PROGRESS');
+
+        const ticketRow = await db('tickets').where({ id: fixtures.ticketCustId }).first();
+        expect(ticketRow.status).toBe('VALID');
+        expect(ticketRow.checked_in_at).toBeNull();
+      });
+    }, 15000);
+  },
+);
