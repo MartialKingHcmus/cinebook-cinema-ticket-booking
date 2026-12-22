@@ -1,6 +1,6 @@
 import { it, expect, vi } from 'vitest';
 import { M02 } from '../../../docs/api-contracts/examples/merge-readiness-examples.json';
-import { sendTemplateEmail } from '../src/modules/templates/mail.js';
+import { sendTemplateEmail } from '../src/modules/templates/index.js';
 import { loadSeededTemplates } from './seeded-templates.js';
 
 async function setup(kind) {
@@ -16,23 +16,36 @@ async function setup(kind) {
     clock: () => Date.parse(M02.fixtureClockUtc),
   };
 }
+
 it.each(['verify', 'reset'])('checks %s expiry immediately before sending', async (kind) => {
   const input = await setup(kind);
   expect(await sendTemplateEmail(input)).toEqual({ outcome: 'SENT' });
+  expect(input.transport.sendMail).toHaveBeenCalledWith(
+    expect.objectContaining({
+      to: input.message.recipientEmail,
+      from: input.from,
+      attachments: [],
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    }),
+  );
   input.clock = () => Date.parse(input.message.payload.expiresAt);
   expect(await sendTemplateEmail(input)).toEqual({ outcome: 'EXPIRED' });
   expect(input.transport.sendMail).toHaveBeenCalledTimes(1);
 });
+
 it.each([
   'https://web.example.test.invalid',
   'https://name@web.example.test',
   'http://web.example.test',
+  'https://web.example.test\\bad',
 ])('blocks unsafe action link %s', async (origin) => {
   const input = await setup('reset');
   input.message.payload.actionUrl = origin + '/reset-password';
   await expect(sendTemplateEmail(input)).rejects.toThrow('Invalid action URL');
   expect(input.transport.sendMail).not.toHaveBeenCalled();
 });
+
 it('labels multiple ticket PNGs with their ticket and seat codes without printing QR tokens', async () => {
   const input = await setup('ticket');
   const { tickets } = input.message.payload;
@@ -49,6 +62,7 @@ it('labels multiple ticket PNGs with their ticket and seat codes without printin
   }
   expect(mail.attachments[0].content.equals(mail.attachments[1].content)).toBe(false);
 });
+
 it('does not expose SMTP errors or report rejected mail as sent', async () => {
   const input = await setup('reset');
   input.transport.sendMail
@@ -56,4 +70,27 @@ it('does not expose SMTP errors or report rejected mail as sent', async () => {
     .mockResolvedValueOnce({ accepted: [] });
   for (let attempt = 0; attempt < 2; attempt++)
     expect(await sendTemplateEmail(input)).toEqual({ outcome: 'SMTP_ERROR' });
+});
+
+it('rejects the entire email before sending if a later QR token is malformed', async () => {
+  const input = await setup('ticket');
+  input.message.payload.tickets.push({
+    ticketCode: 'TK2',
+    seatCode: 'F06',
+    qrToken: 'not-a-ticket',
+  });
+  await expect(sendTemplateEmail(input)).rejects.toThrow();
+  expect(input.transport.sendMail).not.toHaveBeenCalled();
+});
+
+it('rejects template mismatch and invalid envelope addresses before SMTP', async () => {
+  const input = await setup('verify');
+  const invalid = 'demo@example.test\r\nBcc: other@example.test';
+  await expect(sendTemplateEmail({ ...input, from: invalid })).rejects.toThrow();
+  await expect(
+    sendTemplateEmail({ ...input, message: { ...input.message, recipientEmail: invalid } }),
+  ).rejects.toThrow();
+  input.message.templateCode = 'PASSWORD_RESET';
+  await expect(sendTemplateEmail(input)).rejects.toThrow('Template mismatch');
+  expect(input.transport.sendMail).not.toHaveBeenCalled();
 });

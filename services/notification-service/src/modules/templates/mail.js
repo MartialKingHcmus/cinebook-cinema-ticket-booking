@@ -2,6 +2,8 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { renderPlainTextEmail } from './template-renderer.js';
 
+const qrTokenSchema = z.string().regex(/^CBK\.[A-Za-z0-9_-]+$/);
+
 function safeFileLabel(code) {
   return (
     code
@@ -17,6 +19,7 @@ function checkActionUrl(value, webOrigin) {
     url.origin !== new URL(webOrigin).origin ||
     url.username ||
     url.password ||
+    value.includes('\\') ||
     /[\s\p{Cc}]/u.test(value)
   ) {
     throw new Error('Invalid action URL');
@@ -34,15 +37,13 @@ export async function sendTemplateEmail({
 }) {
   const { recipientEmail, recipientName, templateCode, payload } = message;
   if (template.code !== templateCode) throw new Error('Template mismatch');
+  const sender = z.email().parse(from);
   const to = z.email().parse(recipientEmail);
   const mail = renderPlainTextEmail({ template, recipientName, payload });
   const attachments = [];
   if (templateCode === 'BOOKING_TICKETS_QR') {
     for (const [index, ticket] of payload.tickets.entries()) {
-      const token = z
-        .string()
-        .regex(/^CBK\.[A-Za-z0-9_-]+$/)
-        .parse(ticket.qrToken);
+      const token = qrTokenSchema.parse(ticket.qrToken);
       attachments.push({
         filename: `ticket-${index + 1}-${safeFileLabel(ticket.ticketCode)}-seat-${safeFileLabel(ticket.seatCode)}.png`,
         contentType: 'image/png',
@@ -56,7 +57,7 @@ export async function sendTemplateEmail({
   try {
     const result = await transport.sendMail({
       ...mail,
-      from: z.email().parse(from),
+      from: sender,
       to,
       attachments,
       disableFileAccess: true,
