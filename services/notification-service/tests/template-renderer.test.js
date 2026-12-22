@@ -166,6 +166,70 @@ describe('Notification plain-text template renderer', () => {
     expect(text).toContain('- Ghế A01 | Mã vé: TK11111111');
   });
 
+  const authInput = {
+    template: {
+      code: 'VERIFY_EMAIL',
+      subject_template: '{{recipientName}}',
+      body_template: '{{recipientName}}{{expiresAt}}',
+    },
+    recipientName: 'A',
+    payload: {
+      actionUrl: 'http://localhost:5173/verify?token=fixture',
+      expiresAt: '2026-12-11T13:00:00.123456Z',
+    },
+  };
+
+  it.each(['subject_template', 'body_template'])(
+    'validates original placeholders in %s',
+    (field) => {
+      const render = (placeholder) =>
+        renderPlainTextEmail({
+          ...authInput,
+          template: { ...authInput.template, [field]: 'OK {{recipientName}} ' + placeholder },
+          payload: { ...authInput.payload, expiresAt: '2026-12-11T13:00:00Z' },
+        });
+      for (const malformed of [
+        '{{ actionUrl }}',
+        '{{}}',
+        '{{bad-key}}',
+        '{{name}',
+        'name}}',
+        '{{{recipientName}}}',
+        '{{a{{recipientName}}b}}',
+      ]) {
+        expect(() => render(malformed)).toThrow('Malformed template placeholder');
+      }
+      for (const unknown of ['{{toString}}', '{{bookingCode}}']) {
+        expect(() => render(unknown)).toThrow('Unknown template placeholder');
+      }
+    },
+  );
+
+  it('keeps placeholder-like recipient data literal in both fields and accepts UTC fractions', () => {
+    const recipientName = 'A {{actionUrl}} {{ bad }} {{unknown}}';
+    expect(renderPlainTextEmail({ ...authInput, recipientName })).toEqual({
+      subject: recipientName,
+      text: recipientName + '20:00 11/12/2026 (GMT+7)',
+    });
+  });
+
+  it('requires a non-empty display name, web URL and UTC date-time with seconds', () => {
+    expect(renderPlainTextEmail(authInput).subject).toBe('A');
+    for (const recipientName of ['', '   ', '\u0000']) {
+      expect(() => renderPlainTextEmail({ ...authInput, recipientName })).toThrow();
+    }
+    for (const invalid of [
+      { actionUrl: '/verify' },
+      { actionUrl: 'ftp://example.test/verify' },
+      { expiresAt: '2026-12-11T13:00Z' },
+      { expiresAt: '2026-12-11T13:00:00+00:00' },
+    ]) {
+      expect(() =>
+        renderPlainTextEmail({ ...authInput, payload: { ...authInput.payload, ...invalid } }),
+      ).toThrow();
+    }
+  });
+
   it('prevents second-order placeholder expansion and strips CRLF header injection', async () => {
     const templates = await loadSeededTemplates();
     const { subject, text } = renderPlainTextEmail({

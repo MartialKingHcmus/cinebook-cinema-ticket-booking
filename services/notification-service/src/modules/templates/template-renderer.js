@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 const PLACEHOLDER_PATTERN = /\{\{([a-zA-Z0-9_]+)\}\}/g;
-const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const MAX_PG_INT = 2_147_483_647;
 
 const vietnamDateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
@@ -16,6 +16,8 @@ const vietnamDateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
 });
 
 const nonEmptyTextSchema = z.string().trim().min(1);
+
+const recipientNameSchema = z.string().transform(sanitizeInlineText).pipe(nonEmptyTextSchema);
 
 const isoUtcSchema = z.iso
   .datetime()
@@ -131,20 +133,32 @@ export function formatTicketList(tickets) {
     .join('\n');
 }
 
-function interpolateTemplate(templateText, values, isSubject = false) {
-  return templateText.replace(PLACEHOLDER_PATTERN, (_match, key) => {
-    if (isSubject && key === 'actionUrl') {
-      throw new Error('Action URLs are only allowed in the email body');
+function parseTemplate(templateText, values, isSubject = false) {
+  // Capturing split alternates literal text and placeholder keys. Braces are reserved in templates.
+  const parts = templateText.split(PLACEHOLDER_PATTERN);
+  for (const [index, key] of parts.entries()) {
+    if (index % 2 === 0) {
+      if (/[{}]/.test(key)) {
+        throw new Error('Malformed template placeholder');
+      }
+      continue;
     }
     if (!Object.hasOwn(values, key)) {
       throw new Error(`Unknown template placeholder: ${key}`);
     }
-    return values[key];
-  });
+    if (isSubject && key === 'actionUrl') {
+      throw new Error('Action URLs are only allowed in the email body');
+    }
+  }
+  return parts;
+}
+
+function interpolateTemplate(parts, values) {
+  return parts.map((part, index) => (index % 2 === 0 ? part : values[part])).join('');
 }
 
 function buildVariables(code, recipientName, payload) {
-  const cleanRecipientName = sanitizeInlineText(nonEmptyTextSchema.parse(recipientName));
+  const cleanRecipientName = recipientNameSchema.parse(recipientName);
 
   if (code === 'VERIFY_EMAIL' || code === 'PASSWORD_RESET') {
     const parsed = authPayloadSchema.parse(payload);
@@ -174,10 +188,11 @@ export function renderPlainTextEmail({ template, recipientName, payload }) {
   const validTemplate = templateDefinitionSchema.parse(template);
   const variables = buildVariables(validTemplate.code, recipientName, payload);
 
-  const subject = sanitizeInlineText(
-    interpolateTemplate(validTemplate.subject_template, variables, true),
-  );
-  const text = interpolateTemplate(validTemplate.body_template, variables);
+  const subjectParts = parseTemplate(validTemplate.subject_template, variables, true);
+  const bodyParts = parseTemplate(validTemplate.body_template, variables);
 
-  return { subject, text };
+  return {
+    subject: sanitizeInlineText(interpolateTemplate(subjectParts, variables)),
+    text: interpolateTemplate(bodyParts, variables),
+  };
 }
