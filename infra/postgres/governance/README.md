@@ -77,10 +77,16 @@ node --test infra/postgres/governance/provision.test.js
 | `credential-separation.test.js` | Unit tests + full PG 17 security matrix (`C01–C16`, `P01–P03`, `N01–N03`, seed cách ly, `NOINHERIT`, default-deny runtime, legacy ledger rejection & DBA transfer, concurrency, mid-migration rollback) + `GOV_REQUIRE_PG_TESTS=1`                                                                                                                                                                                                                                                                                                                                                         |
 
 ```powershell
-# GOV.2 full PostgreSQL 17 verification (local trước khi thêm CI step theo D6)
+# GOV.2 full PostgreSQL 17 verification (local)
 $env:GOV_REQUIRE_PG_TESTS = '1'
 $env:GOV_EPHEMERAL_PG_PACKAGE_JSON = '<path-to-exact-pinned-17.12.0-beta.19-package.json>'
 node --test infra/postgres/governance/credential-separation.test.js
 ```
 
-> **Lưu ý ranh giới GOV.2:** `compose.yaml`, `.github/workflows/ci.yml`, `knexfile.js` legacy, các file migration/seed và root lockfile giữ nguyên cho tới **GOV.3**. Quyền DML 37 bảng thuộc **GOV.4**; runtime mặc định vẫn bị từ chối DML trên bảng nghiệp vụ mới sau migration.
+**Mandatory Linux Security CI (`gov2-credential-separation-gate` trong `.github/workflows/ci.yml`):**
+
+- Chạy song song cùng `checks` và `gov1-security-gate` trên `push` (`main`/`develop`) và `pull_request` (`main`/`develop`) tại `ubuntu-24.04` (`timeout-minutes: 10`), giữ nguyên không sửa `gov1-security-gate`, audit hay coverage.
+- Dùng `npm ci` cho workspace root + cài riêng `ci-fixture` tại `${{ runner.temp }}/gov2-pg17`, xác thực exact version pin `embedded-postgres@17.12.0-beta.19` và `@embedded-postgres/linux-x64@17.12.0-beta.19`.
+- Chạy `GOV_REQUIRE_PG_TESTS=1` với `--test-reporter=tap`, kiểm fail-closed output không rỗng (`^1\.\.\d+`), `tests >= 30`, `pass === tests`, `fail === 0`, `cancelled === 0`, `skipped === 0` (chặn `# SKIP`/`# TODO`/`not ok`), dọn fixture ở `if: always()`.
+
+> **Lưu ý ranh giới GOV.2:** `compose.yaml`, `knexfile.js` legacy, các file migration/seed và `package-lock.json` gốc giữ nguyên cho tới **GOV.3**; việc bật required check trên GitHub branch protection vẫn chờ cấu hình sau merge. Quyền DML 37 bảng thuộc **GOV.4**; runtime mặc định vẫn bị từ chối DML trên bảng nghiệp vụ mới sau migration.

@@ -870,7 +870,7 @@ export async function verifyPostMigrationOwnership(client, profile) {
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_roles r ON r.oid = c.relowner
       WHERE n.nspname = ANY($1::text[])
-        AND c.relkind IN ('r', 'p', 'S', 'v', 'm')
+        AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')
       ORDER BY n.nspname, c.relname
     `,
     [[BUSINESS_SCHEMA, METADATA_SCHEMA]],
