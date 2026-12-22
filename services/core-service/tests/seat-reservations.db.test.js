@@ -374,7 +374,15 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(created.body.data.holdToken).toBeNull();
         const hold1Id = created.body.data.holdId;
 
-        // Idempotent replay with same key returns 200 and same holdId.
+        const holdBeforeReplay = await db('seat_holds').where({ id: hold1Id }).first();
+        expect(
+          new Date(holdBeforeReplay.expires_at).getTime() -
+            new Date(holdBeforeReplay.created_at).getTime(),
+        ).toBe(7 * 60 * 1000);
+
+        await new Promise((resolve) => setTimeout(resolve, 120));
+
+        // Idempotent replay with same key returns 200, same holdId, and does NOT extend 7-min TTL.
         const replayed = await request(app)
           .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
           .set('X-Test-User-Id', fixtures.user1Id)
@@ -382,6 +390,18 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .send({ seatIds: [fixtures.seatA2Id, fixtures.seatA1Id] });
         expect(replayed.status).toBe(200);
         expect(replayed.body.data.holdId).toBe(hold1Id);
+        expect(replayed.body.data.expiresAt).toBe(created.body.data.expiresAt);
+
+        const holdAfterReplay = await db('seat_holds').where({ id: hold1Id }).first();
+        expect(new Date(holdAfterReplay.expires_at).toISOString()).toBe(
+          new Date(holdBeforeReplay.expires_at).toISOString(),
+        );
+        const seatAfterReplay = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA1Id })
+          .first();
+        expect(new Date(seatAfterReplay.hold_expires_at).toISOString()).toBe(
+          new Date(holdBeforeReplay.expires_at).toISOString(),
+        );
 
         // Same key with different payload returns 409 IDEMPOTENCY_CONFLICT.
         const mismatch = await request(app)
