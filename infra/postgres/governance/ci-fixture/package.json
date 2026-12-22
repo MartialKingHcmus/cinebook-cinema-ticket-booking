@@ -1,0 +1,11 @@
+{
+  "name": "cinebook-gov1-ci-fixture",
+  "private": true,
+  "description": "Isolated exact-pinned PostgreSQL 17 ephemeral fixture for GOV.1 mandatory security CI",
+  "dependencies": {
+    "embedded-postgres": "17.12.0-beta.19"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/linux-x64": "17.12.0-beta.19"
+  }
+}
