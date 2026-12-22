@@ -252,6 +252,19 @@ export async function updateShowtime(trx, showtimeId, patch) {
   return updated ?? null;
 }
 
+export async function publishShowtimeIfSellable(trx, showtimeId, { sellableSeatCount }) {
+  const [updated] = await trx('showtimes')
+    .where({ id: showtimeId, status: 'draft' })
+    .andWhereRaw('clock_timestamp() < start_at')
+    .update({
+      status: 'on_sale',
+      sellable_seat_count: sellableSeatCount,
+      updated_at: trx.fn.now(),
+    })
+    .returning('*');
+  return updated ?? null;
+}
+
 export async function listActiveRoomSeatsWithTypes(trx, roomId) {
   return trx('seats')
     .join('seat_types', 'seat_types.id', 'seats.seat_type_id')

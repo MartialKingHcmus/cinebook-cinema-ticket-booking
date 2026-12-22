@@ -158,11 +158,14 @@ export function createShowtimesService({
     }
   }
 
+  const MAX_PRICING_LOCK_RECHECKS = 3;
+
   async function assertValidPricingForActiveSeats(
     trx,
     { cinemaId, clusterId, format, activeSeats, atTime },
   ) {
-    const distinctSeatTypeIds = [...new Set(activeSeats.map((seat) => seat.seat_type_id))];
+    const distinctSeatTypeIds = [...new Set(activeSeats.map((seat) => seat.seat_type_id))].sort();
+    const selectedRules = [];
     for (const seatTypeId of distinctSeatTypeIds) {
       const rule = await repository.findEffectivePricingRule(trx, {
         cinemaId,
@@ -178,7 +181,9 @@ export function createShowtimesService({
           message: 'Suất chiếu không đủ điều kiện mở bán.',
         });
       }
+      selectedRules.push(rule);
     }
+    return selectedRules;
   }
 
   return {
@@ -692,8 +697,12 @@ export function createShowtimesService({
             showtime: existing,
             activeSeats,
           });
+          const expectedSellableSeatCount = activeSeats.length;
           const sellableSeatCount = seatInitResult?.sellableSeatCount;
-          if (!Number.isInteger(sellableSeatCount) || sellableSeatCount <= 0) {
+          if (
+            !Number.isInteger(sellableSeatCount) ||
+            sellableSeatCount !== expectedSellableSeatCount
+          ) {
             throw new ShowtimeHttpError({
               status: 409,
               code: 'SHOWTIME_NOT_SELLABLE',
@@ -701,7 +710,7 @@ export function createShowtimesService({
             });
           }
 
-          const publishNow = await repository.getServerNow(trx);
+          let publishNow = await repository.getServerNow(trx);
           if (publishNow.getTime() >= startMs) {
             throw new ShowtimeHttpError({
               status: 409,
@@ -709,17 +718,53 @@ export function createShowtimesService({
               message: 'Suất chiếu không đủ điều kiện mở bán.',
             });
           }
-          await assertValidPricingForActiveSeats(trx, {
-            cinemaId: existing.cinema_id,
-            clusterId: cinema.cluster_id,
-            format: existing.format,
-            activeSeats,
-            atTime: publishNow,
+
+          let previousRuleKey = null;
+          let stabilized = false;
+          for (let check = 0; check < MAX_PRICING_LOCK_RECHECKS; check++) {
+            const selectedRules = await assertValidPricingForActiveSeats(trx, {
+              cinemaId: existing.cinema_id,
+              clusterId: cinema.cluster_id,
+              format: existing.format,
+              activeSeats,
+              atTime: publishNow,
+            });
+            const ruleKey = selectedRules.map((rule) => rule.id).join(',');
+            const afterPricingNow = await repository.getServerNow(trx);
+            if (afterPricingNow.getTime() >= startMs) {
+              throw new ShowtimeHttpError({
+                status: 409,
+                code: 'SHOWTIME_NOT_SELLABLE',
+                message: 'Suất chiếu không đủ điều kiện mở bán.',
+              });
+            }
+            if (previousRuleKey !== null && ruleKey === previousRuleKey) {
+              publishNow = afterPricingNow;
+              stabilized = true;
+              break;
+            }
+            previousRuleKey = ruleKey;
+            publishNow = afterPricingNow;
+          }
+
+          if (!stabilized) {
+            throw new ShowtimeHttpError({
+              status: 409,
+              code: 'SHOWTIME_NOT_SELLABLE',
+              message: 'Suất chiếu không đủ điều kiện mở bán.',
+            });
+          }
+
+          const published = await repository.publishShowtimeIfSellable(trx, showtimeId, {
+            sellableSeatCount,
           });
-          const published = await repository.updateShowtime(trx, showtimeId, {
-            status: 'on_sale',
-            sellable_seat_count: sellableSeatCount,
-          });
+          if (!published) {
+            throw new ShowtimeHttpError({
+              status: 409,
+              code: 'SHOWTIME_NOT_SELLABLE',
+              message: 'Suất chiếu không đủ điều kiện mở bán.',
+            });
+          }
 
           return toShowtimeAdminDto(
             { ...published, movie_status: movie.status, cluster_id: cinema.cluster_id },

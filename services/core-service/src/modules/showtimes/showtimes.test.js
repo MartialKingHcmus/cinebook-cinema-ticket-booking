@@ -1,5 +1,5 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   computeShowtimeWindow,
   deriveBookability,
@@ -21,7 +21,11 @@ import {
   showtimeIdParamsSchema,
 } from './showtimes.schema.js';
 import { createManagerShowtimesRouter } from './showtimes.routes.js';
-import { toShowtimeAdminDto, toShowtimePublicDto } from './showtimes.service.js';
+import {
+  createShowtimesService,
+  toShowtimeAdminDto,
+  toShowtimePublicDto,
+} from './showtimes.service.js';
 
 const MOVIE_ID = '10000000-0000-4000-8000-000000000001';
 const CINEMA_ID = '30000000-0000-4000-8000-000000000001';
@@ -323,5 +327,174 @@ describe('showtimes Zod schemas & DTO allowlists', () => {
     );
     expect(doc.paths['/api/v1/showtimes'].get.security).toEqual([]);
     expect(doc.paths['/api/v1/manager/showtimes'].post.security).toEqual([{ BearerAuth: [] }]);
+  });
+
+  describe('publishShowtime F01 clock boundary & F02 capacity snapshot invariant', () => {
+    const CLUSTER_ID = '20000000-0000-4000-8000-000000000001';
+    const SEAT_TYPE_ID = '70000000-0000-4000-8000-000000000001';
+    const ADMIN = { id: USER_ID, roles: ['admin'], clusterIds: [] };
+
+    function createPublishHarness({
+      serverNowSequence = [
+        new Date('2029-06-15T11:59:59.000Z'),
+        new Date('2029-06-15T11:59:59.100Z'),
+        new Date('2029-06-15T11:59:59.200Z'),
+        new Date('2029-06-15T11:59:59.300Z'),
+      ],
+      ruleSequence = [{ id: 'rule-1' }],
+      sellableSeatCount = 2,
+      guardedPublishResult,
+    } = {}) {
+      let nowIndex = 0;
+      let ruleIndex = 0;
+      const existingRow = {
+        id: SHOWTIME_ID,
+        movie_id: MOVIE_ID,
+        cinema_id: CINEMA_ID,
+        room_id: ROOM_ID,
+        format: '2D',
+        start_at: new Date('2029-06-15T12:00:00.000Z'),
+        end_at: new Date('2029-06-15T14:00:00.000Z'),
+        buffer_minutes: 15,
+        occupied_until_at: new Date('2029-06-15T14:15:00.000Z'),
+        sellable_seat_count: null,
+        status: 'draft',
+        created_by: USER_ID,
+        created_at: new Date('2029-06-01T00:00:00.000Z'),
+        updated_at: new Date('2029-06-01T00:00:00.000Z'),
+      };
+      const fakeDb = { transaction: async (fn) => fn({}) };
+      const movieRow = {
+        id: MOVIE_ID,
+        status: 'now_showing',
+        duration_minutes: 120,
+      };
+      const cinemaRow = {
+        id: CINEMA_ID,
+        cluster_id: CLUSTER_ID,
+        cinema_status: 'ACTIVE',
+        cluster_status: 'ACTIVE',
+      };
+      const roomRow = {
+        id: ROOM_ID,
+        cinema_id: CINEMA_ID,
+        room_status: 'ACTIVE',
+        supported_formats: ['2D'],
+      };
+      const fakeRepo = {
+        findShowtimeScopeRow: vi.fn().mockResolvedValue({
+          id: SHOWTIME_ID,
+          movie_id: MOVIE_ID,
+          cinema_id: CINEMA_ID,
+          room_id: ROOM_ID,
+          cluster_id: CLUSTER_ID,
+        }),
+        lockScheduleResources: vi.fn().mockResolvedValue({
+          movies: [movieRow],
+          cinemaIds: [CINEMA_ID],
+          roomIds: [ROOM_ID],
+        }),
+        findCinemaWithCluster: vi.fn().mockResolvedValue(cinemaRow),
+        findRoomWithCinema: vi.fn().mockResolvedValue(roomRow),
+        lockShowtimeById: vi.fn().mockResolvedValue(existingRow),
+        getServerNow: vi.fn().mockImplementation(async () => {
+          const val = serverNowSequence[Math.min(nowIndex, serverNowSequence.length - 1)];
+          nowIndex++;
+          return val;
+        }),
+        findOverlappingShowtime: vi.fn().mockResolvedValue(null),
+        listActiveRoomSeatsWithTypes: vi.fn().mockResolvedValue([
+          { id: 'seat-1', seat_type_id: SEAT_TYPE_ID, seat_type_code: 'NORMAL', status: 'ACTIVE' },
+          { id: 'seat-2', seat_type_id: SEAT_TYPE_ID, seat_type_code: 'NORMAL', status: 'ACTIVE' },
+        ]),
+        findEffectivePricingRule: vi.fn().mockImplementation(async () => {
+          const val = ruleSequence[Math.min(ruleIndex, ruleSequence.length - 1)];
+          ruleIndex++;
+          return val;
+        }),
+        publishShowtimeIfSellable: vi
+          .fn()
+          .mockResolvedValue(
+            guardedPublishResult === undefined
+              ? { ...existingRow, status: 'on_sale', sellable_seat_count: sellableSeatCount }
+              : guardedPublishResult,
+          ),
+      };
+      const service = createShowtimesService({
+        database: fakeDb,
+        repository: fakeRepo,
+        seatSetAdapter: {
+          initializeShowtimeSeats: vi.fn().mockResolvedValue({ sellableSeatCount }),
+        },
+      });
+      return { service, fakeRepo };
+    }
+
+    it('rejects positive sellableSeatCount that differs from eligible activeSeats.length (F02)', async () => {
+      const { service, fakeRepo } = createPublishHarness({ sellableSeatCount: 1 });
+      await expect(service.publishShowtime(ADMIN, SHOWTIME_ID)).rejects.toMatchObject({
+        status: 409,
+        code: 'SHOWTIME_NOT_SELLABLE',
+      });
+      expect(fakeRepo.publishShowtimeIfSellable).not.toHaveBeenCalled();
+
+      const overCount = createPublishHarness({ sellableSeatCount: 3 });
+      await expect(overCount.service.publishShowtime(ADMIN, SHOWTIME_ID)).rejects.toMatchObject({
+        status: 409,
+        code: 'SHOWTIME_NOT_SELLABLE',
+      });
+      expect(overCount.fakeRepo.publishShowtimeIfSellable).not.toHaveBeenCalled();
+    });
+
+    it('rejects publish when server clock crosses start_at during final pricing check or guarded update (F01)', async () => {
+      const crossedDuringPricing = createPublishHarness({
+        serverNowSequence: [
+          new Date('2029-06-15T11:59:59.000Z'), // initial
+          new Date('2029-06-15T11:59:59.500Z'), // before final pricing
+          new Date('2029-06-15T12:00:00.000Z'), // after pricing FOR SHARE wait -> >= start_at
+        ],
+      });
+      await expect(
+        crossedDuringPricing.service.publishShowtime(ADMIN, SHOWTIME_ID),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: 'SHOWTIME_NOT_SELLABLE',
+      });
+      expect(crossedDuringPricing.fakeRepo.publishShowtimeIfSellable).not.toHaveBeenCalled();
+
+      const guardedRejected = createPublishHarness({ guardedPublishResult: null });
+      await expect(
+        guardedRejected.service.publishShowtime(ADMIN, SHOWTIME_ID),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: 'SHOWTIME_NOT_SELLABLE',
+      });
+      expect(guardedRejected.fakeRepo.publishShowtimeIfSellable).toHaveBeenCalledTimes(1);
+    });
+
+    it('stabilizes when selected pricing rule changes once during lock wait, and rejects if unstable (F01)', async () => {
+      const switchedOnce = createPublishHarness({
+        ruleSequence: [
+          { id: 'rule-old' }, // initial check
+          { id: 'rule-old' }, // final check 1
+          { id: 'rule-new' }, // final check 2 (selected rule changed)
+          { id: 'rule-new' }, // final check 3 (stabilized)
+        ],
+      });
+      const published = await switchedOnce.service.publishShowtime(ADMIN, SHOWTIME_ID);
+      expect(published.status).toBe('on_sale');
+      expect(switchedOnce.fakeRepo.publishShowtimeIfSellable).toHaveBeenCalledTimes(1);
+
+      const neverStabilizes = createPublishHarness({
+        ruleSequence: [{ id: 'rule-1' }, { id: 'rule-1' }, { id: 'rule-2' }, { id: 'rule-3' }],
+      });
+      await expect(
+        neverStabilizes.service.publishShowtime(ADMIN, SHOWTIME_ID),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: 'SHOWTIME_NOT_SELLABLE',
+      });
+      expect(neverStabilizes.fakeRepo.publishShowtimeIfSellable).not.toHaveBeenCalled();
+    });
   });
 });
