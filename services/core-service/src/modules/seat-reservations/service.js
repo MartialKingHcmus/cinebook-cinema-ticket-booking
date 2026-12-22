@@ -1,10 +1,14 @@
 import { DomainError } from './errors.js';
 import { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
 import {
+  GUEST_SESSION_TTL_MS,
   computeSeatMapEtag,
   deriveHoldToken,
   hashClientIp,
   hashCreateHoldRequest,
+  hashGuestSessionId,
+  issueGuestSessionCookie,
+  verifyGuestSessionCookie,
   verifyHoldToken,
 } from './tokens.js';
 
@@ -165,10 +169,29 @@ export function createSeatReservationsService({
   store,
   pricingProvider,
   holdSecret,
+  guestSessionSecret = null,
   ipHashPepper,
   holdKeyVersion = 1,
   guestMaxActiveHolds = 3,
+  guestSessionTtlMs = GUEST_SESSION_TTL_MS,
 }) {
+  function verifyGuestSession(cookieValue, now = new Date()) {
+    return verifyGuestSessionCookie(cookieValue, {
+      holdSecret,
+      guestSessionSecret,
+      now,
+    });
+  }
+
+  function issueGuestSession(now = new Date()) {
+    return issueGuestSessionCookie({
+      keyVersion: holdKeyVersion,
+      ttlMs: guestSessionTtlMs,
+      holdSecret,
+      guestSessionSecret,
+      now,
+    });
+  }
   async function getSeatMap({ showtimeId, ifNoneMatch }) {
     if (!pricingProvider || typeof pricingProvider.quoteShowtimeSeats !== 'function') {
       throw new DomainError(503, 'PRICING_UNAVAILABLE', 'Seat pricing provider is unavailable');
@@ -236,14 +259,34 @@ export function createSeatReservationsService({
     idempotencyKey,
     userId,
     clientIp,
+    guestSessionCookie = null,
   }) {
     const actorType = userId ? 'CUSTOMER' : 'GUEST';
-    const actorKey = userId ? `customer:${userId}` : `guest:${clientIpHashFor(clientIp)}`;
+    let guestSessionHash = null;
+    if (actorType === 'GUEST') {
+      const verifiedSession = verifyGuestSession(guestSessionCookie);
+      if (!verifiedSession.valid) {
+        throw new DomainError(
+          401,
+          'GUEST_SESSION_REQUIRED',
+          verifiedSession.reason === 'EXPIRED'
+            ? 'Guest session has expired; reload seat map to continue'
+            : 'Valid guest session is required to hold seats',
+        );
+      }
+      guestSessionHash = hashGuestSessionId(verifiedSession.sessionId, ipHashPepper);
+    }
+
     const clientIpHash = actorType === 'GUEST' ? hashClientIp(clientIp, ipHashPepper) : null;
+    const actorKey =
+      actorType === 'CUSTOMER' ? `customer:${userId}` : `guest_sid:${guestSessionHash}`;
     const requestHash = hashCreateHoldRequest({ showtimeId, seatIds, replaceHoldId });
 
     return store.withTransaction(async (tx) => {
       if (actorType === 'GUEST') {
+        if (typeof tx.acquireGuestSessionAdvisoryLock === 'function') {
+          await tx.acquireGuestSessionAdvisoryLock(guestSessionHash);
+        }
         await tx.acquireGuestIpAdvisoryLock(clientIpHash);
       } else if (typeof tx.acquireCustomerShowtimeAdvisoryLock === 'function') {
         await tx.acquireCustomerShowtimeAdvisoryLock(userId, showtimeId);
@@ -416,10 +459,6 @@ export function createSeatReservationsService({
         hold: formatHoldResponse(createdHold, holdSecret),
       };
     });
-
-    function clientIpHashFor(ip) {
-      return hashClientIp(ip, ipHashPepper);
-    }
   }
 
   async function runWithLockSetRetry(operation) {
@@ -507,6 +546,9 @@ export function createSeatReservationsService({
   }
 
   return {
+    guestSessionTtlMs,
+    verifyGuestSession,
+    issueGuestSession,
     getSeatMap,
     createSeatHold,
     releaseSeatHold,

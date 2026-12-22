@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { DomainError } from './errors.js';
-import { computeCustomerAdvisoryLockKey, computeGuestAdvisoryLockKey } from './tokens.js';
+import {
+  computeCustomerAdvisoryLockKey,
+  computeGuestAdvisoryLockKey,
+  computeGuestSessionAdvisoryLockKey,
+} from './tokens.js';
 
 const HOLD_TTL_MS = 7 * 60 * 1000;
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -147,6 +151,11 @@ export function createPostgresSeatReservationStore(db) {
       async getClock() {
         const res = await trx.raw('SELECT clock_timestamp() AS now');
         return new Date(res.rows[0].now);
+      },
+
+      async acquireGuestSessionAdvisoryLock(guestSessionHash) {
+        const { namespace, key } = computeGuestSessionAdvisoryLockKey(guestSessionHash);
+        await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [namespace, key]);
       },
 
       async acquireGuestIpAdvisoryLock(clientIpHash) {

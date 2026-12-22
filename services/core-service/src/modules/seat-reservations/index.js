@@ -8,16 +8,29 @@ export { createTv2PricingProvider } from './pricing-adapter.js';
 export { createPostgresSeatReservationStore } from './repository.js';
 export { createSeatReservationsRouter } from './router.js';
 export { createSeatReservationsService } from './service.js';
-export { computeSeatMapEtag, deriveHoldToken, hashClientIp, verifyHoldToken } from './tokens.js';
+export {
+  GUEST_SESSION_COOKIE_NAME,
+  GUEST_SESSION_TTL_MS,
+  computeSeatMapEtag,
+  deriveHoldToken,
+  hashClientIp,
+  hashGuestSessionId,
+  issueGuestSessionCookie,
+  verifyGuestSessionCookie,
+  verifyHoldToken,
+} from './tokens.js';
 
 export function createSeatReservationsModule({
   database,
   pricingProvider,
   optionalAuthenticate,
   holdSecret,
+  guestSessionSecret = null,
   ipHashPepper,
   holdKeyVersion = 1,
   guestMaxActiveHolds = 3,
+  guestSessionTtlMs = undefined,
+  cookieSecure = process.env.NODE_ENV === 'production',
 }) {
   if (typeof optionalAuthenticate !== 'function') {
     throw new TypeError('createSeatReservationsModule requires an optionalAuthenticate middleware');
@@ -32,10 +45,16 @@ export function createSeatReservationsModule({
     store,
     pricingProvider,
     holdSecret,
+    guestSessionSecret,
     ipHashPepper,
     holdKeyVersion,
     guestMaxActiveHolds,
+    guestSessionTtlMs,
   });
-  const router = createSeatReservationsRouter({ service, optionalAuthenticate });
+  const router = createSeatReservationsRouter({
+    service,
+    optionalAuthenticate,
+    cookieSecure,
+  });
   return { store, service, router };
 }
