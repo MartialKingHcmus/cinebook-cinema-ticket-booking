@@ -24,7 +24,8 @@ Bộ tài liệu gồm yêu cầu gốc, phân công TV1–TV5, quy tắc chung,
 | `05_THANH_VIEN_5_PAYMENT_NOTIFICATION_REPORTS.md` | Nhiệm vụ TV5: Payment Service, Notification Service, báo cáo và tích hợp. |
 | `06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md` | Quy tắc chung: ownership, cấu trúc thư mục, API contract, database, security, test, Git/PR/commit, Docker, kế hoạch. |
 | `07_DANH_GIA_PHAN_CONG_VA_DO_PHU_YEU_CAU.md` | Đối chiếu yêu cầu với owner, rủi ro phân công, bằng chứng cần bàn giao và ưu tiên trong 160 giờ. |
-| `08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md` | UI context, design system, state/route/API client, accessibility và quy tắc giao diện cho thành viên/AI. |
+| [08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md) | Baseline hình ảnh UI.1 đã duyệt; quy tắc ownership, state/route/API và accessibility cho frontend. |
+| [UI_CONTEXT_V2_PROPOSED.md](UI_CONTEXT_V2_PROPOSED.md) | Ghi nhận 10 quyết định UI.1 và SeatView cuối đã APPROVED; UI.2 và triển khai production vẫn PROPOSED. |
 | `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md` | Các quyết định kỹ thuật TV1 đã chốt cho ID, API, scope, booking/payment, UI và CI; kèm đầu ra Giai đoạn 1 còn phải thực hiện. |
 | `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` | Đối chiếu yêu cầu/tiêu chí chấm với owner, minh chứng cần lưu và kiến thức mỗi TV phải giải thích khi bảo vệ. |
 | [`requirements/tv3-user-stories-use-cases.md`](requirements/tv3-user-stories-use-cases.md) | Bản Draft user stories/use cases TV3: actor, luồng chính/lỗi, tiêu chí nghiệm thu, điểm còn mở và review trước khi chốt contract. |
@@ -38,15 +39,19 @@ Bộ tài liệu gồm yêu cầu gốc, phân công TV1–TV5, quy tắc chung,
 
 ## Cách sử dụng
 
-1. Cả nhóm đọc `00_YEU_CAU_DO_AN_GOC_DAY_DU.md` để nắm yêu cầu nguyên gốc.
-2. Cả nhóm đọc quyết định đã chốt trong `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`, quy tắc `06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md` và UI context `08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md` trước khi code; agent đọc `AGENTS.md`.
+1. Cả nhóm đọc 00_YEU_CAU_DO_AN_GOC_DAY_DU.md để nắm yêu cầu nguyên gốc.
+2. Cả nhóm đọc quyết định nền trong 09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md, quy tắc chung 06_QUY_TAC_CHUNG_NHOM_GIT_API_DATABASE.md và UI context 08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md trước khi code; agent đọc AGENTS.md. Các quyết định hình ảnh UI.1 đã duyệt được ghi trong UI_CONTEXT_V2_PROPOSED.md.
 3. Mỗi thành viên đọc file nhiệm vụ tương ứng.
-4. Trước khi triển khai các module có phụ thuộc, chốt API contract và dữ liệu trong file chung hoặc `docs/api-contracts/`.
-5. Khi có quyết định kiến trúc mới, cập nhật `docs/adr/` và thông báo toàn nhóm.
-6. Dùng `07_DANH_GIA_PHAN_CONG_VA_DO_PHU_YEU_CAU.md` để kiểm tra owner, việc tích hợp và bằng chứng nộp; tài liệu chỉ phân công, chưa chứng minh đã triển khai.
-7. Mỗi TV dùng `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` để chuẩn bị minh chứng và phần trả lời; cập nhật link PR/test/ảnh/số đo thật khi hoàn thành.
+4. Trước khi triển khai module có phụ thuộc, chốt API contract và dữ liệu trong tài liệu chung hoặc docs/api-contracts/.
+5. Khi có quyết định kiến trúc mới, cập nhật docs/adr/ và thông báo toàn nhóm.
+6. Dùng 07_DANH_GIA_PHAN_CONG_VA_DO_PHU_YEU_CAU.md để kiểm tra owner, việc tích hợp và minh chứng cần bàn giao; tài liệu phân công không tự chứng minh đã triển khai.
+7. Mỗi TV dùng 10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md để chuẩn bị minh chứng và câu trả lời; cập nhật link PR/test/ảnh/số đo thật khi hoàn thành.
 
 ## Phân biệt yêu cầu gốc và đề xuất triển khai
 
 - File `00_...` là nội dung nguồn được chuyển từ ảnh sang Markdown.
 - Các file phân công và quy tắc chung có phần hướng dẫn triển khai. Quyết định nền tại `09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md` đã được TV1 chốt; endpoint, DTO, migration và mock cụ thể trong file phân công vẫn là gợi ý cho đến khi provider/consumer duyệt contract. Yêu cầu gốc tại `00_...` giữ nguyên.
+
+## Bàn giao prototype UI.1
+
+Xem [hướng dẫn Prototype ZIP portable](UI_CONTEXT_V2_PROPOSED.md#prototype-zip-portable) để nhận gói từ TV1, kiểm tra hash và mở trên máy khác. Các file Markdown trong repository là tài liệu dùng chung. Tệp cinebook-ui1-final-approved.zip được TV1 chia sẻ riêng; đường dẫn D:/ trên máy TV1 chỉ là thông tin local, không phải link tải. ZIP không được đưa vào repository.
