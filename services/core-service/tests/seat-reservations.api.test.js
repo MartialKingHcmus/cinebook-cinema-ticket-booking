@@ -909,4 +909,129 @@ describe('seat-reservations API & concurrency scenarios', () => {
       .send({ seatIds: [SEAT_F05] });
     expect(retried.status).toBe(201);
   });
+
+  it('rejects missing, malformed, and non-v4 UUID Idempotency-Key headers with 400 INVALID_REQUEST', async () => {
+    const store = createInMemoryStore('2026-12-14T10:00:00.000Z');
+    const { app } = createTestApp(store);
+
+    const missing = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .send({ seatIds: [SEAT_F05] });
+    expect(missing.status).toBe(400);
+    expect(missing.body.error.code).toBe('INVALID_REQUEST');
+    expect(missing.body.error.details[0].issue).toBe('Idempotency-Key header is required');
+
+    for (const badKey of [
+      '',
+      'not-a-uuid',
+      '01937651-0001-7000-8000-000000000010', // UUIDv7
+      '550e8400-e29b-11d4-a716-446655440000', // UUIDv1
+      '00000000-0000-0000-0000-000000000000', // nil UUID
+    ]) {
+      const res = await request(app)
+        .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+        .set('Authorization', `Bearer user:${USER_1}`)
+        .set('Idempotency-Key', badKey)
+        .send({ seatIds: [SEAT_F05] });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_REQUEST');
+      expect(store.state.seatHolds.size).toBe(0);
+    }
+  });
+
+  it('maps createSeatHold and releaseSeatHold retry exhaustion to controlled 409 SEAT_CONFLICT without 500 or partial mutations', async () => {
+    // 1. Failure-injection on createSeatHold: always returns lockSetChanged -> retries 3 attempts, rolls back, returns 409.
+    const createStore = createInMemoryStore('2026-12-14T10:00:00.000Z');
+    const origCreateWithTx = createStore.withTransaction;
+    let createTxAttempts = 0;
+    createStore.withTransaction = (cb) => {
+      createTxAttempts += 1;
+      return origCreateWithTx(async (tx) =>
+        cb({
+          ...tx,
+          async lockShowtimeScopeForHold() {
+            return { lockSetChanged: true };
+          },
+        }),
+      );
+    };
+    const { app: createApp } = createTestApp(createStore);
+
+    const createExhausted = await request(createApp)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(createTxAttempts).toBe(3);
+    expect(createExhausted.status).toBe(409);
+    expect(createExhausted.body.error.code).toBe('SEAT_CONFLICT');
+    expect(createStore.state.seatHolds.size).toBe(0);
+    expect(createStore.state.showtimeSeats.get(SEAT_F05).status).toBe('AVAILABLE');
+
+    // 2. Failure-injection on releaseSeatHold:
+    //    2a. Exhausted mismatch -> retries 3 attempts, rolls back, returns 409 SEAT_CONFLICT (never 500) and keeps hold ACTIVE.
+    const releaseStore = createInMemoryStore('2026-12-14T10:00:00.000Z');
+    const { app: releaseApp } = createTestApp(releaseStore);
+    const created = await request(releaseApp)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [SEAT_F05] });
+    expect(created.status).toBe(201);
+    const holdId = created.body.data.holdId;
+
+    const origReleaseWithTx = releaseStore.withTransaction;
+    let releaseAttempts = 0;
+    let injectMismatches = 99;
+    releaseStore.withTransaction = (cb) => {
+      releaseAttempts += 1;
+      return origReleaseWithTx(async (tx) =>
+        cb({
+          ...tx,
+          async lockHoldForUpdate(id) {
+            const hold = await tx.lockHoldForUpdate(id);
+            if (hold && injectMismatches > 0) {
+              injectMismatches -= 1;
+              return { ...hold, seatIds: [SEAT_F06] };
+            }
+            return hold;
+          },
+        }),
+      );
+    };
+
+    const releaseExhausted = await request(releaseApp)
+      .delete(`/api/v1/seat-holds/${holdId}`)
+      .set('Authorization', `Bearer user:${USER_1}`);
+    expect(releaseAttempts).toBe(3);
+    expect(releaseExhausted.status).toBe(409);
+    expect(releaseExhausted.body.error.code).toBe('SEAT_CONFLICT');
+    expect(releaseStore.state.seatHolds.get(holdId).status).toBe('ACTIVE');
+    expect(releaseStore.state.showtimeSeats.get(SEAT_F05)).toMatchObject({
+      status: 'HELD',
+      currentHoldId: holdId,
+    });
+    expect(releaseStore.state.events.filter((e) => e.type === 'SEAT_HOLD_RELEASED')).toHaveLength(
+      0,
+    );
+
+    //    2b. Transient mismatch (1 failed attempt, then succeeds on attempt 2) -> returns 204 and releases cleanly.
+    releaseAttempts = 0;
+    injectMismatches = 1;
+    const releaseRecovered = await request(releaseApp)
+      .delete(`/api/v1/seat-holds/${holdId}`)
+      .set('Authorization', `Bearer user:${USER_1}`);
+    expect(releaseAttempts).toBe(2);
+    expect(releaseRecovered.status).toBe(204);
+    expect(releaseStore.state.seatHolds.get(holdId).status).toBe('RELEASED');
+    expect(releaseStore.state.showtimeSeats.get(SEAT_F05)).toMatchObject({
+      status: 'AVAILABLE',
+      currentHoldId: null,
+      holdExpiresAt: null,
+    });
+    expect(releaseStore.state.events.filter((e) => e.type === 'SEAT_HOLD_RELEASED')).toHaveLength(
+      1,
+    );
+  });
 });

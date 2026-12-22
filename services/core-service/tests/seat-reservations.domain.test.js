@@ -40,11 +40,30 @@ describe('seat-reservations schemas and couple seat rules', () => {
     expect(validReplace.success).toBe(true);
   });
 
-  it('validates Idempotency-Key and holdToken headers', () => {
+  it('validates Idempotency-Key as strict UUIDv4 and holdToken headers', () => {
     expect(
-      idempotencyKeyHeaderSchema.safeParse('01937651-0001-7000-8000-000000000010').success,
+      idempotencyKeyHeaderSchema.safeParse('550e8400-e29b-41d4-a716-446655440000').success,
     ).toBe(true);
-    expect(idempotencyKeyHeaderSchema.safeParse('not-a-uuid').success).toBe(false);
+    expect(
+      idempotencyKeyHeaderSchema.safeParse('550E8400-E29B-41D4-A716-446655440000').success,
+    ).toBe(true);
+
+    const missingResult = idempotencyKeyHeaderSchema.safeParse(undefined);
+    expect(missingResult.success).toBe(false);
+    expect(missingResult.error.issues[0].message).toBe('Idempotency-Key header is required');
+
+    for (const invalidKey of [
+      '',
+      'not-a-uuid',
+      '01937651-0001-7000-8000-000000000010', // UUIDv7
+      '550e8400-e29b-11d4-a716-446655440000', // UUIDv1
+      '550e8400-e29b-31d4-a716-446655440000', // UUIDv3
+      '550e8400-e29b-51d4-a716-446655440000', // UUIDv5
+      '00000000-0000-0000-0000-000000000000', // nil UUID
+    ]) {
+      expect(idempotencyKeyHeaderSchema.safeParse(invalidKey).success).toBe(false);
+    }
+
     expect(holdTokenSchema.safeParse('hld_v1.dGhpcy1pcy1hLXRlc3QtdG9rZW4').success).toBe(true);
     expect(holdTokenSchema.safeParse('bad-token').success).toBe(false);
   });
