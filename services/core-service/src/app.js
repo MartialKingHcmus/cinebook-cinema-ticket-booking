@@ -9,6 +9,8 @@ import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
 import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
+import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
+import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
 import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
 import { logger } from './shared/logger.js';
@@ -66,6 +68,9 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.use('/api/v1/cinemas', createPublicCinemasRouter({ database }));
   app.use('/api/v1', createPublicRoomsRouter({ database }));
   app.use('/api/v1', createPublicSeatsRouter({ database }));
+  // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
+  app.use('/api/v1/movies', createPublicMoviesRouter({ database }));
+  app.use('/api/v1/genres', createPublicGenresRouter({ database }));
   app.use((req, res) =>
     res
       .status(404)
