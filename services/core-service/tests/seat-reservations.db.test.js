@@ -3,8 +3,10 @@ import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  GUEST_SESSION_COOKIE_NAME,
   createSeatReservationsModule,
   createTv2PricingProvider,
+  issueGuestSessionCookie,
 } from '../src/modules/seat-reservations/index.js';
 import { createPricingRepository } from '../src/modules/pricing/pricing.repository.js';
 import { createPricingService } from '../src/modules/pricing/pricing.service.js';
@@ -216,7 +218,7 @@ async function seedShowtimeFixtures(db, { showtimeStatus = 'on_sale' } = {}) {
 
 function createTestApp(
   db,
-  { guestMaxActiveHolds = 3, pricingProvider: customPricingProvider } = {},
+  { guestMaxActiveHolds = 3, pricingProvider: customPricingProvider, trustProxy } = {},
 ) {
   const pricingProvider = customPricingProvider ?? {
     async quoteShowtimeSeats() {
@@ -246,6 +248,9 @@ function createTestApp(
   });
 
   const app = express();
+  if (trustProxy !== undefined) {
+    app.set('trust proxy', trustProxy);
+  }
   app.use(express.json());
   app.use((req, _res, next) => {
     req.id = randomUUID();
@@ -257,6 +262,16 @@ function createTestApp(
   });
 
   return { app, ...mod };
+}
+
+async function bootstrapGuestCookie(app, showtimeId) {
+  const res = await request(app).get(`/api/v1/showtimes/${showtimeId}/seats`);
+  expect(res.status).toBe(200);
+  const raw = (res.headers['set-cookie'] ?? []).find((entry) =>
+    entry.startsWith(`${GUEST_SESSION_COOKIE_NAME}=`),
+  );
+  expect(raw).toBeTruthy();
+  return raw.split(';')[0];
 }
 
 describe.skipIf(!databaseConfigured && !process.env.CI)(
@@ -335,6 +350,11 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(res1.body.data.showtime.cinemaName).toBe('Cinebook Nguyễn Trãi');
         expect(res1.body.data.showtime.roomName).toBe('Phòng 01 IMAX');
         expect(res1.headers.etag).toBeTruthy();
+        expect(res1.headers['cache-control']).toBe('private, no-store');
+        const guestCookie = (res1.headers['set-cookie'] ?? [])
+          .find((entry) => entry.startsWith(`${GUEST_SESSION_COOKIE_NAME}=`))
+          ?.split(';')[0];
+        expect(guestCookie).toBeTruthy();
 
         const b1 = res1.body.data.seatMap.seats.find((s) => s.seatCode === 'B01');
         const b2 = res1.body.data.seatMap.seats.find((s) => s.seatCode === 'B02');
@@ -344,6 +364,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         const res304 = await request(app)
           .get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`)
+          .set('Cookie', guestCookie)
           .set('If-None-Match', res1.headers.etag);
         expect(res304.status).toBe(304);
 
@@ -476,11 +497,15 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
     });
 
-    it('enforces guest token checks, IP quota advisory lock, and expired hold reclaim', async () => {
+    it('enforces guest session + token checks, IP quota advisory lock, and expired hold reclaim', async () => {
       await withFreshShowtime(
         async ({ app, db, fixtures }) => {
+          const guestCookie1 = await bootstrapGuestCookie(app, fixtures.showtimeId);
+          const guestCookie2 = await bootstrapGuestCookie(app, fixtures.showtimeId);
+
           const guestHold1 = await request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', guestCookie1)
             .set('X-Forwarded-For', '203.0.113.10')
             .set('Idempotency-Key', randomUUID())
             .send({ seatIds: [fixtures.seatA1Id] });
@@ -493,9 +518,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             .set('X-Hold-Token', 'hld_v1.invalidtokenvalue123456');
           expect(badDel.status).toBe(404);
 
-          // Spoofed X-Forwarded-For must NOT bypass guestMaxActiveHolds = 1 when trust proxy is off.
+          // Spoofed X-Forwarded-For + second Guest session must NOT bypass guestMaxActiveHolds = 1 when trust proxy is off.
           const overQuota = await request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', guestCookie2)
             .set('X-Forwarded-For', '198.51.100.99')
             .set('Idempotency-Key', randomUUID())
             .send({ seatIds: [fixtures.seatA2Id] });
@@ -506,6 +532,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           const replaceKey = randomUUID();
           const replaced = await request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', guestCookie1)
             .set('X-Forwarded-For', '203.0.113.10')
             .set('Idempotency-Key', replaceKey)
             .send({
@@ -518,6 +545,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           // Replaying replace Idempotency-Key with wrong replaceHoldToken must NOT leak new holdToken.
           const badReplay = await request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', guestCookie1)
             .set('Idempotency-Key', replaceKey)
             .send({
               seatIds: [fixtures.seatA2Id],
@@ -603,14 +631,19 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           expect([c1.status, c2.status].sort((a, b) => a - b)).toEqual([200, 201]);
           expect(c1.body.data.holdId).toBe(c2.body.data.holdId);
 
+          const guestCookie1 = await bootstrapGuestCookie(app, fixtures.showtimeId);
+          const guestCookie2 = await bootstrapGuestCookie(app, fixtures.showtimeId);
+
           const [g1, g2] = await Promise.all([
             request(app)
               .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+              .set('Cookie', guestCookie1)
               .set('X-Forwarded-For', '203.0.113.55')
               .set('Idempotency-Key', randomUUID())
               .send({ seatIds: [fixtures.seatA2Id] }),
             request(app)
               .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+              .set('Cookie', guestCookie2)
               .set('X-Forwarded-For', '203.0.113.55')
               .set('Idempotency-Key', randomUUID())
               .send({ seatIds: [fixtures.seatA3Id] }),
@@ -1031,8 +1064,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
       // Case 3A: Guest concurrent DELETE vs replaceHold vs User2 CREATE.
       await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const guestCookie = await bootstrapGuestCookie(app, fixtures.showtimeId);
         const guestHold = await request(app)
           .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('Cookie', guestCookie)
           .set('Idempotency-Key', randomUUID())
           .send({ seatIds: [fixtures.seatA1Id, fixtures.seatA2Id] });
         expect(guestHold.status).toBe(201);
@@ -1043,6 +1078,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             .set('X-Hold-Token', guestHold.body.data.holdToken),
           request(app)
             .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', guestCookie)
             .set('Idempotency-Key', randomUUID())
             .send({
               seatIds: [fixtures.seatA2Id, fixtures.seatA3Id],
@@ -1183,6 +1219,83 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
               }),
             }),
         },
+      );
+    });
+
+    it('enforces F01 guest session ownership on PG17: rejects missing/expired cookies, blocks same-NAT replay hijack, and deduplicates concurrent two-IP requests', async () => {
+      await withFreshShowtime(
+        async ({ app, db, fixtures }) => {
+          // 1. Missing, tampered, and expired cbk_guest_sid rejected with 401 GUEST_SESSION_REQUIRED.
+          const missingRes = await request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] });
+          expect(missingRes.status).toBe(401);
+          expect(missingRes.body.error.code).toBe('GUEST_SESSION_REQUIRED');
+
+          const expiredCookie = issueGuestSessionCookie({
+            now: new Date(Date.now() - 25 * 60 * 60 * 1000),
+            holdSecret: HOLD_SECRET,
+          }).cookieValue;
+          const expiredRes = await request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', `${GUEST_SESSION_COOKIE_NAME}=${expiredCookie}`)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] });
+          expect(expiredRes.status).toBe(401);
+          expect(expiredRes.body.error.code).toBe('GUEST_SESSION_REQUIRED');
+
+          // 2. Concurrent requests with SAME cbk_guest_sid and Idempotency-Key from TWO DIFFERENT IPs -> [200, 201], single hold, no 23505/500.
+          const guestCookie1 = await bootstrapGuestCookie(app, fixtures.showtimeId);
+          const sharedKey = randomUUID();
+          const [ip1Res, ip2Res] = await Promise.all([
+            request(app)
+              .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+              .set('Cookie', guestCookie1)
+              .set('X-Forwarded-For', '203.0.113.10')
+              .set('Idempotency-Key', sharedKey)
+              .send({ seatIds: [fixtures.seatA1Id] }),
+            request(app)
+              .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+              .set('Cookie', guestCookie1)
+              .set('X-Forwarded-For', '198.51.100.20')
+              .set('Idempotency-Key', sharedKey)
+              .send({ seatIds: [fixtures.seatA1Id] }),
+          ]);
+          expect([ip1Res.status, ip2Res.status].sort((a, b) => a - b)).toEqual([200, 201]);
+          expect(ip1Res.body.data.holdId).toBe(ip2Res.body.data.holdId);
+          expect(ip1Res.body.data.holdToken).toBe(ip2Res.body.data.holdToken);
+          expect(ip1Res.body.data.expiresAt).toBe(ip2Res.body.data.expiresAt);
+
+          const createdHolds = await db('seat_holds').where({ showtime_id: fixtures.showtimeId });
+          expect(createdHolds).toHaveLength(1);
+          const holdRowBeforeReplay = createdHolds[0];
+
+          // 3. Another Guest session behind the SAME IP sending the SAME key & payload MUST NOT steal holdToken.
+          const guestCookie2 = await bootstrapGuestCookie(app, fixtures.showtimeId);
+          const natHijackRes = await request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('Cookie', guestCookie2)
+            .set('X-Forwarded-For', '203.0.113.10')
+            .set('Idempotency-Key', sharedKey)
+            .send({ seatIds: [fixtures.seatA1Id] });
+          expect(natHijackRes.status).toBe(409);
+          expect(natHijackRes.body.error.code).toBe('SEAT_CONFLICT');
+          expect(natHijackRes.body.data).toBeUndefined();
+
+          // 4. Verify TTL 7-min was not extended across multi-IP replay, and raw session ID never leaked into DB.
+          const idempRows = await db('idempotency_keys').where({
+            operation: 'CREATE_HOLD',
+            idempotency_key: sharedKey,
+          });
+          expect(idempRows).toHaveLength(1);
+          expect(idempRows[0].actor_key).toMatch(/^guest_sid:[0-9a-f]{64}$/);
+          const holdRowAfter = await db('seat_holds').where({ id: holdRowBeforeReplay.id }).first();
+          expect(new Date(holdRowAfter.expires_at).toISOString()).toBe(
+            new Date(holdRowBeforeReplay.expires_at).toISOString(),
+          );
+        },
+        { trustProxy: 'loopback' },
       );
     });
   },
