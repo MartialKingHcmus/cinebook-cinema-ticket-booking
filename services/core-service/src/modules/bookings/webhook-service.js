@@ -3,6 +3,7 @@ import { DomainError } from './errors.js';
 import { generateTicketCode, hashQrToken, verifyWebhookSignature } from './crypto.js';
 import {
   buildBookingTicketsEmailRequest,
+  classifyNotificationDeliveryFailure,
   isValidNotificationAck,
   resolveQrSecret,
 } from './notification-payload.js';
@@ -22,6 +23,7 @@ export function createWebhookService({
   qrSecret,
   qrSecrets,
   qrKeyVersion = 1,
+  maxNotifyRetries = 5,
   onAsyncRefundNeeded = async () => {},
   onSendBookingTicketsEmail = async () => {},
   onOpsAlert = () => {},
@@ -231,12 +233,9 @@ export function createWebhookService({
           });
 
           const snapshot = await tx.readBookingTicketEmailSnapshot(booking.id);
-          const emailRequest = buildBookingTicketsEmailRequest({
-            snapshot,
-            qrSecrets,
-            qrSecret,
-            qrKeyVersion,
-          });
+          if (typeof tx.saveBookingTicketEmailSnapshot === 'function') {
+            await tx.saveBookingTicketEmailSnapshot(booking.id, snapshot, now);
+          }
 
           return {
             duplicate: false,
@@ -244,7 +243,7 @@ export function createWebhookService({
             eventId: event.eventId,
             emailNotificationJob: {
               bookingId: booking.id,
-              request: emailRequest,
+              snapshot,
             },
           };
         }
@@ -340,8 +339,14 @@ export function createWebhookService({
 
     if (outcome.emailNotificationJob) {
       try {
+        const emailRequest = buildBookingTicketsEmailRequest({
+          snapshot: outcome.emailNotificationJob.snapshot,
+          qrSecrets,
+          qrSecret,
+          qrKeyVersion,
+        });
         const ack = await Promise.resolve(
-          onSendBookingTicketsEmail(outcome.emailNotificationJob.request, {
+          onSendBookingTicketsEmail(emailRequest, {
             bookingId: outcome.emailNotificationJob.bookingId,
             idempotencyKey: `notify:booking-confirmed:${outcome.emailNotificationJob.bookingId}`,
           }),
@@ -370,9 +375,68 @@ export function createWebhookService({
               });
             })
             .catch(() => {});
+        } else {
+          await store
+            .withTransaction(async (tx) => {
+              const lockedBooking = await tx.lockBookingForUpdate(
+                outcome.emailNotificationJob.bookingId,
+              );
+              if (
+                !lockedBooking ||
+                lockedBooking.status !== 'CONFIRMED' ||
+                !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
+              ) {
+                return;
+              }
+              const now = await tx.getClock();
+              const decision = classifyNotificationDeliveryFailure(
+                new Error('Invalid notification acknowledgement'),
+                {
+                  retryCount: lockedBooking.notificationRetryCount,
+                  maxNotifyRetries,
+                  now,
+                },
+              );
+              await tx.updateBookingNotificationState({
+                bookingId: lockedBooking.id,
+                notificationStatus: decision.terminal ? 'FAILED' : lockedBooking.notificationStatus,
+                notificationRetryCount: lockedBooking.notificationRetryCount,
+                notificationNextRetryAt: decision.nextRetryAt,
+                notificationId: lockedBooking.notificationId,
+                now,
+              });
+            })
+            .catch(() => {});
         }
-      } catch {
-        // Initial notification failure leaves retry scheduled for sweeper without failing webhook ACK.
+      } catch (error) {
+        await store
+          .withTransaction(async (tx) => {
+            const lockedBooking = await tx.lockBookingForUpdate(
+              outcome.emailNotificationJob.bookingId,
+            );
+            if (
+              !lockedBooking ||
+              lockedBooking.status !== 'CONFIRMED' ||
+              !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
+            ) {
+              return;
+            }
+            const now = await tx.getClock();
+            const decision = classifyNotificationDeliveryFailure(error, {
+              retryCount: lockedBooking.notificationRetryCount,
+              maxNotifyRetries,
+              now,
+            });
+            await tx.updateBookingNotificationState({
+              bookingId: lockedBooking.id,
+              notificationStatus: decision.terminal ? 'FAILED' : lockedBooking.notificationStatus,
+              notificationRetryCount: lockedBooking.notificationRetryCount,
+              notificationNextRetryAt: decision.nextRetryAt,
+              notificationId: lockedBooking.notificationId,
+              now,
+            });
+          })
+          .catch(() => {});
       }
     }
 
@@ -385,7 +449,7 @@ export function createWebhookService({
             onOpsAlert({
               code: 'ASYNC_REFUND_DISPATCH_FAILED',
               bookingId: refundJob.bookingId,
-              error: error?.message ?? 'Async refund dispatch failed',
+              errorCode: error?.code ?? 'INTERNAL_ERROR',
             });
           });
       });

@@ -24,24 +24,54 @@ export function createRefundService({
   refundSlaMs = DEFAULT_REFUND_SLA_MS,
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
 }) {
-  async function resolvePaymentIdIfMissing(booking) {
-    if (booking.paymentId) return booking.paymentId;
-    const found = await paymentClient.getPaymentByBookingReference(booking.bookingCode);
-    if (!found?.paymentId) return null;
-    await store.withTransaction(async (tx) => {
-      await tx.backfillBookingPaymentCoalesce({
-        bookingId: booking.id,
+  async function resolvePaymentIdIfMissing({
+    bookingId,
+    bookingCode,
+    currentPaymentId,
+    currentPaymentUrl,
+  }) {
+    if (currentPaymentId) {
+      return { status: 'RESOLVED', paymentId: currentPaymentId };
+    }
+    const found = await paymentClient.getPaymentByBookingReference(bookingCode);
+    if (!found?.paymentId) {
+      return { status: 'MISSING', paymentId: null };
+    }
+    const persisted = await store.withTransaction(async (tx) => {
+      const updated = await tx.backfillBookingPaymentCoalesce({
+        bookingId,
         paymentId: found.paymentId,
-        paymentUrl: found.paymentUrl ?? booking.paymentUrl ?? null,
+        paymentUrl: found.paymentUrl ?? currentPaymentUrl ?? null,
       });
+      if (updated?.paymentId && updated.paymentId !== found.paymentId) {
+        const now = await tx.getClock();
+        await tx.insertBookingEvent?.({
+          bookingId,
+          ticketId: null,
+          eventType: 'PAYMENT_ID_MISMATCH_ON_REFUND_LOOKUP',
+          payload: {
+            persistedPaymentId: updated.paymentId,
+            lookupPaymentId: found.paymentId,
+          },
+          createdAt: now,
+        });
+      }
+      return updated;
     });
-    return found.paymentId;
+
+    if (!persisted?.paymentId) {
+      return { status: 'MISSING', paymentId: null };
+    }
+    if (persisted.paymentId !== found.paymentId) {
+      return { status: 'CONFLICT', paymentId: null, booking: persisted };
+    }
+    return { status: 'RESOLVED', paymentId: persisted.paymentId };
   }
 
   async function applyRefundSuccess({ bookingId, attempt, refundResponse }) {
     return store.withTransaction(async (tx) => {
       const unlocked = await tx.readBookingSummaryUnlocked(bookingId);
-      if (!unlocked) return null;
+      if (!unlocked) return { applied: false, alreadySucceeded: false, booking: null };
 
       if (unlocked.status === 'CONFIRMED') {
         const seatIds = [...unlocked.seatIds].sort();
@@ -49,12 +79,18 @@ export function createRefundService({
         const booking = await tx.lockBookingForUpdate(bookingId);
         await tx.lockTicketsByBookingForUpdate(bookingId);
 
-        if (!booking || booking.refundAttempt !== attempt || booking.refundStatus === 'SUCCEEDED') {
-          return booking;
+        if (!booking) {
+          return { applied: false, alreadySucceeded: false, booking: null };
+        }
+        if (booking.status === 'CANCELLED' && booking.refundStatus === 'SUCCEEDED') {
+          return { applied: false, alreadySucceeded: true, booking };
+        }
+        if (booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
+          return { applied: false, alreadySucceeded: false, booking };
         }
 
         const now = await tx.getClock();
-        return tx.completeConfirmedBookingRefund({
+        const completed = await tx.completeConfirmedBookingRefund({
           bookingId: booking.id,
           showtimeId: booking.showtimeId,
           seatIds,
@@ -62,19 +98,27 @@ export function createRefundService({
           refundedAmountVnd: refundResponse.amountVnd,
           now,
         });
+        return { applied: true, alreadySucceeded: false, booking: completed };
       }
 
       const booking = await tx.lockBookingForUpdate(bookingId);
-      if (!booking || booking.refundAttempt !== attempt || booking.refundStatus === 'SUCCEEDED') {
-        return booking;
+      if (!booking) {
+        return { applied: false, alreadySucceeded: false, booking: null };
+      }
+      if (booking.refundStatus === 'SUCCEEDED') {
+        return { applied: false, alreadySucceeded: true, booking };
+      }
+      if (booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
+        return { applied: false, alreadySucceeded: false, booking };
       }
 
       const now = await tx.getClock();
-      return tx.completeNonConfirmedBookingRefund({
+      const completed = await tx.completeNonConfirmedBookingRefund({
         bookingId: booking.id,
         refundId: refundResponse.refundId,
         now,
       });
+      return { applied: true, alreadySucceeded: false, booking: completed };
     });
   }
 
@@ -82,31 +126,34 @@ export function createRefundService({
     return store.withTransaction(async (tx) => {
       const booking = await tx.lockBookingForUpdate(bookingId);
       if (!booking || booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
-        return booking;
+        return { applied: false, booking };
       }
       const now = await tx.getClock();
       if (booking.status === 'CONFIRMED') {
         // Sweeper must NEVER auto-retry CONFIRMED + FAILED.
-        return tx.markBookingRefundFailed({
+        const failed = await tx.markBookingRefundFailed({
           bookingId: booking.id,
           errorCode: reasonCode,
           nextRetryAt: null,
           now,
         });
+        return { applied: true, booking: failed };
       }
       if (booking.refundAttempt >= maxLateRefundAttempts) {
-        return tx.markBookingRefundManualReview({
+        const manual = await tx.markBookingRefundManualReview({
           bookingId: booking.id,
           errorCode: reasonCode,
           now,
         });
+        return { applied: true, booking: manual };
       }
-      return tx.markBookingRefundFailed({
+      const failed = await tx.markBookingRefundFailed({
         bookingId: booking.id,
         errorCode: reasonCode,
         nextRetryAt: new Date(now.getTime() + REFUND_RETRY_DELAY_MS),
         now,
       });
+      return { applied: true, booking: failed };
     });
   }
 
@@ -114,7 +161,7 @@ export function createRefundService({
     return store.withTransaction(async (tx) => {
       const booking = await tx.lockBookingForUpdate(bookingId);
       if (!booking || booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
-        return booking;
+        return { applied: false, booking };
       }
       const now = await tx.getClock();
       const requestedAtMs = booking.refundRequestedAt
@@ -123,20 +170,38 @@ export function createRefundService({
       const slaExceeded = now.getTime() - requestedAtMs > refundSlaMs;
 
       if (forceManualReview || slaExceeded) {
-        return tx.markBookingRefundManualReview({
+        const manual = await tx.markBookingRefundManualReview({
           bookingId: booking.id,
           errorCode,
           now,
         });
+        return { applied: true, booking: manual };
       }
 
-      return tx.updateBookingRefundSchedule({
+      const pending = await tx.updateBookingRefundSchedule({
         bookingId: booking.id,
         nextRetryAt: new Date(now.getTime() + REFUND_RETRY_DELAY_MS),
         lastError: errorCode,
         now,
       });
+      return { applied: true, booking: pending };
     });
+  }
+
+  function mapRefundOutcomeFromPersisted(booking, { fallbackOutcome = 'STALE' } = {}) {
+    if (!booking) {
+      return { outcome: fallbackOutcome, booking: null };
+    }
+    if (booking.refundStatus === 'SUCCEEDED') {
+      return { outcome: 'REFUNDED', booking };
+    }
+    if (booking.refundStatus === 'MANUAL_REVIEW') {
+      return { outcome: 'MANUAL_REVIEW', booking };
+    }
+    if (booking.refundStatus === 'PENDING') {
+      return { outcome: 'PENDING', booking };
+    }
+    return { outcome: fallbackOutcome, booking };
   }
 
   async function executeRefundAttempt({
@@ -159,18 +224,33 @@ export function createRefundService({
     }
 
     try {
-      const resolvedPaymentId =
-        paymentId ?? (await resolvePaymentIdIfMissing({ id: bookingId, bookingCode }));
-      if (!resolvedPaymentId) {
-        const updated = await applyAmbiguousOrConflict({
+      const lookup = await resolvePaymentIdIfMissing({
+        bookingId,
+        bookingCode,
+        currentPaymentId: paymentId,
+      });
+      if (lookup.status === 'CONFLICT') {
+        const conflictResult = await applyAmbiguousOrConflict({
+          bookingId,
+          attempt,
+          forceManualReview: true,
+          errorCode: 'PAYMENT_ID_MISMATCH',
+        });
+        return mapRefundOutcomeFromPersisted(conflictResult.booking, {
+          fallbackOutcome: 'MANUAL_REVIEW',
+        });
+      }
+      if (lookup.status !== 'RESOLVED') {
+        const missingResult = await applyAmbiguousOrConflict({
           bookingId,
           attempt,
           forceManualReview: false,
           errorCode: 'PAYMENT_ID_UNAVAILABLE',
         });
-        return { outcome: 'PENDING', booking: updated };
+        return mapRefundOutcomeFromPersisted(missingResult.booking, { fallbackOutcome: 'PENDING' });
       }
 
+      const resolvedPaymentId = lookup.paymentId;
       const response = await paymentClient.refundPayment(
         resolvedPaymentId,
         {
@@ -190,33 +270,41 @@ export function createRefundService({
           amountVnd,
         })
       ) {
-        const updated = await applyAmbiguousOrConflict({
+        const invalidResult = await applyAmbiguousOrConflict({
           bookingId,
           attempt,
           forceManualReview: true,
           errorCode: 'INVALID_REFUND_RESPONSE',
         });
-        return { outcome: 'MANUAL_REVIEW', booking: updated };
+        return mapRefundOutcomeFromPersisted(invalidResult.booking, {
+          fallbackOutcome: 'MANUAL_REVIEW',
+        });
       }
 
-      const completed = await applyRefundSuccess({
+      const successResult = await applyRefundSuccess({
         bookingId,
         attempt,
         refundResponse: response,
       });
-      return { outcome: 'REFUNDED', booking: completed, refundResponse: response };
+      if (successResult.applied || successResult.alreadySucceeded) {
+        return { outcome: 'REFUNDED', booking: successResult.booking, refundResponse: response };
+      }
+      return mapRefundOutcomeFromPersisted(successResult.booking, { fallbackOutcome: 'STALE' });
     } catch (error) {
       const status = error?.status ?? 500;
       const code = error?.code ?? 'REFUND_TRANSPORT_ERROR';
 
       // STEP03B: ONLY definite REFUND_REJECTED transitions to FAILED.
       if (status === 409 && code === 'REFUND_REJECTED') {
-        const failed = await applyDefiniteRejection({
+        const rejectResult = await applyDefiniteRejection({
           bookingId,
           attempt,
           reasonCode: code,
         });
-        return { outcome: 'REJECTED', booking: failed, error };
+        if (rejectResult.applied) {
+          return { outcome: 'REJECTED', booking: rejectResult.booking, error };
+        }
+        return mapRefundOutcomeFromPersisted(rejectResult.booking, { fallbackOutcome: 'STALE' });
       }
 
       const forceManualReview = code === 'IDEMPOTENCY_CONFLICT';
@@ -226,10 +314,7 @@ export function createRefundService({
         forceManualReview,
         errorCode: code,
       });
-      return {
-        outcome: pendingOrManual?.refundStatus === 'MANUAL_REVIEW' ? 'MANUAL_REVIEW' : 'PENDING',
-        booking: pendingOrManual,
-      };
+      return mapRefundOutcomeFromPersisted(pendingOrManual.booking, { fallbackOutcome: 'PENDING' });
     }
   }
 
@@ -364,14 +449,14 @@ export function createRefundService({
       reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
     });
 
-    if (result.outcome === 'REFUNDED') {
+    if (result.booking?.status === 'CANCELLED' && result.booking?.refundStatus === 'SUCCEEDED') {
       return {
         statusCode: 200,
         data: {
           bookingCode: result.booking.bookingCode,
           status: 'CANCELLED',
           refundStatus: 'SUCCEEDED',
-          refundedAmountVnd: result.refundResponse.amountVnd,
+          refundedAmountVnd: result.booking.refundAmountVnd ?? result.booking.totalVnd,
           cancelledAt: result.booking.cancelledAt,
         },
       };
@@ -386,13 +471,18 @@ export function createRefundService({
       );
     }
 
+    const persistedRefundStatus =
+      result.booking?.refundStatus === 'MANUAL_REVIEW' ? 'MANUAL_REVIEW' : 'PENDING';
     return {
       statusCode: 202,
       data: {
-        bookingCode: claim.booking.bookingCode,
+        bookingCode: result.booking?.bookingCode ?? claim.booking.bookingCode,
         status: 'CONFIRMED',
-        refundStatus: result.booking?.refundStatus ?? 'PENDING',
-        message: 'Refund is being processed, please check back shortly',
+        refundStatus: persistedRefundStatus,
+        message:
+          persistedRefundStatus === 'MANUAL_REVIEW'
+            ? 'Refund requires manual reconciliation; automatic retry has stopped'
+            : 'Refund is being processed, please check back shortly',
       },
     };
   }

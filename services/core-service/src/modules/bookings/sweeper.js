@@ -1,4 +1,8 @@
-﻿import { buildBookingTicketsEmailRequest, isValidNotificationAck } from './notification-payload.js';
+﻿import {
+  buildBookingTicketsEmailRequest,
+  classifyNotificationDeliveryFailure,
+  isValidNotificationAck,
+} from './notification-payload.js';
 
 const DEFAULT_BATCH_LIMIT = 25;
 const DEFAULT_REFUND_SLA_MS = 5 * 60 * 1000;
@@ -207,16 +211,19 @@ export function createBookingSweeper({
           return null;
         }
 
-        const snapshot = await tx.readBookingTicketEmailSnapshot(booking.id);
-        return snapshot
-          ? buildBookingTicketsEmailRequest({ snapshot, qrSecrets, qrSecret, qrKeyVersion })
-          : null;
+        return tx.readBookingTicketEmailSnapshot(booking.id);
       });
 
       if (!emailPayload) continue;
 
       try {
-        const ack = await notificationClient.sendBookingTicketsEmail(emailPayload, {
+        const emailRequest = buildBookingTicketsEmailRequest({
+          snapshot: emailPayload,
+          qrSecrets,
+          qrSecret,
+          qrKeyVersion,
+        });
+        const ack = await notificationClient.sendBookingTicketsEmail(emailRequest, {
           idempotencyKey: `notify:booking-confirmed:${bookingId}`,
         });
         if (!isValidNotificationAck(ack)) {
@@ -241,7 +248,7 @@ export function createBookingSweeper({
             now,
           });
         });
-      } catch {
+      } catch (error) {
         await store.withTransaction(async (tx) => {
           const booking = await tx.lockBookingForUpdate(bookingId);
           if (
@@ -253,12 +260,16 @@ export function createBookingSweeper({
           }
           const now = await tx.getClock();
           const nextRetries = booking.notificationRetryCount + 1;
-          const exhausted = nextRetries >= maxNotifyRetries;
+          const decision = classifyNotificationDeliveryFailure(error, {
+            retryCount: nextRetries,
+            maxNotifyRetries,
+            now,
+          });
           await tx.updateBookingNotificationState({
             bookingId: booking.id,
             notificationStatus: 'FAILED',
             notificationRetryCount: nextRetries,
-            notificationNextRetryAt: exhausted ? null : new Date(now.getTime() + 60_000),
+            notificationNextRetryAt: decision.nextRetryAt,
             notificationId: booking.notificationId,
             now,
           });

@@ -9,6 +9,10 @@ import {
   verifyWebhookSignature,
 } from '../src/modules/bookings/index.js';
 import { DomainError } from '../src/modules/bookings/errors.js';
+import {
+  classifyNotificationDeliveryFailure,
+  parseRetryAfterMs,
+} from '../src/modules/bookings/notification-payload.js';
 import { evaluateCheckoutPricing } from '../src/modules/bookings/pricing.js';
 import {
   bookingCodeParamSchema,
@@ -329,5 +333,64 @@ describe('bookings schemas, crypto and M03 pricing rules', () => {
         acceptedTotalVnd: 220000,
       }),
     ).toThrowError(expect.objectContaining({ status: 500, code: 'INTERNAL_ERROR' }));
+  });
+
+  it('classifies notification §4.4 permanent 4xx stops, 429 Retry-After delays, and bounded exponential backoff', () => {
+    const now = new Date('2026-12-23T10:00:00.000Z');
+
+    for (const status of [400, 401, 403, 404, 409, 422]) {
+      const permanent = classifyNotificationDeliveryFailure(
+        Object.assign(new Error('client error'), { status }),
+        { retryCount: 0, maxNotifyRetries: 5, now },
+      );
+      expect(permanent).toEqual({
+        permanent: true,
+        terminal: true,
+        nextRetryAt: null,
+        delayMs: null,
+      });
+    }
+
+    const rateLimited = classifyNotificationDeliveryFailure(
+      Object.assign(new Error('rate limited'), {
+        status: 429,
+        headers: { 'retry-after': '120' },
+      }),
+      { retryCount: 0, maxNotifyRetries: 5, now },
+    );
+    expect(rateLimited.permanent).toBe(false);
+    expect(rateLimited.terminal).toBe(false);
+    expect(rateLimited.delayMs).toBe(120_000);
+    expect(rateLimited.nextRetryAt.toISOString()).toBe('2026-12-23T10:02:00.000Z');
+
+    expect(
+      parseRetryAfterMs(
+        { headers: { 'Retry-After': 'Wed, 23 Dec 2026 10:05:00 GMT' } },
+        now.getTime(),
+      ),
+    ).toBe(300_000);
+
+    const b1 = classifyNotificationDeliveryFailure(
+      Object.assign(new Error('503'), { status: 503 }),
+      { retryCount: 1, maxNotifyRetries: 5, now },
+    );
+    const b2 = classifyNotificationDeliveryFailure(
+      Object.assign(new Error('503'), { status: 503 }),
+      { retryCount: 2, maxNotifyRetries: 5, now },
+    );
+    expect(b1.delayMs).toBe(120_000);
+    expect(b2.delayMs).toBe(240_000);
+
+    const exhausted = classifyNotificationDeliveryFailure(new Error('timeout'), {
+      retryCount: 5,
+      maxNotifyRetries: 5,
+      now,
+    });
+    expect(exhausted).toEqual({
+      permanent: false,
+      terminal: true,
+      nextRetryAt: null,
+      delayMs: null,
+    });
   });
 });
