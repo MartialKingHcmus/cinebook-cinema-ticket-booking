@@ -124,14 +124,25 @@ export const bookingCheckoutDtoSchema = z.object({
     .nullable(),
 });
 
-export const cancelBookingResultDtoSchema = z.object({
+export const cancelBookingSucceededDtoSchema = z.object({
   bookingCode: z.string(),
-  status: z.enum(['CONFIRMED', 'CANCELLED']),
-  refundStatus: z.enum(['NONE', 'PENDING', 'SUCCEEDED', 'FAILED', 'MANUAL_REVIEW']),
-  refundedAmountVnd: z.number().int().positive().nullable().optional(),
-  cancelledAt: z.string().nullable().optional(),
-  message: z.string().optional(),
+  status: z.literal('CANCELLED'),
+  refundStatus: z.literal('SUCCEEDED'),
+  refundedAmountVnd: z.number().int().positive(),
+  cancelledAt: z.string(),
 });
+
+export const cancelBookingPendingDtoSchema = z.object({
+  bookingCode: z.string(),
+  status: z.literal('CONFIRMED'),
+  refundStatus: z.enum(['PENDING', 'MANUAL_REVIEW']),
+  message: z.string(),
+});
+
+export const cancelBookingResultDtoSchema = z.union([
+  cancelBookingSucceededDtoSchema,
+  cancelBookingPendingDtoSchema,
+]);
 
 export const webhookAckDtoSchema = z.object({
   received: z.literal(true),
@@ -215,13 +226,18 @@ export function registerBookingsOpenApi(registry) {
       200: {
         description: 'Booking cancelled and refunded (or already cancelled)',
         content: {
-          'application/json': { schema: createSuccessResponseSchema(cancelBookingResultDtoSchema) },
+          'application/json': {
+            schema: createSuccessResponseSchema(cancelBookingSucceededDtoSchema),
+          },
         },
       },
       202: {
-        description: 'Refund queued in PENDING or MANUAL_REVIEW awaiting reconciliation',
+        description:
+          'Refund queued (PENDING) or escalated for manual reconciliation (MANUAL_REVIEW)',
         content: {
-          'application/json': { schema: createSuccessResponseSchema(cancelBookingResultDtoSchema) },
+          'application/json': {
+            schema: createSuccessResponseSchema(cancelBookingPendingDtoSchema),
+          },
         },
       },
       400: {

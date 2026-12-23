@@ -12,7 +12,9 @@ import {
   createRefundService,
   createWebhookService,
   deriveHoldToken,
+  deriveQrToken,
   DomainError,
+  hashQrToken,
 } from '../src/modules/bookings/index.js';
 
 const HOLD_SECRET = 'test-hold-secret-at-least-16-chars';
@@ -492,7 +494,21 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
                 : null;
               b.notificationId = notificationId;
             },
+            async saveBookingTicketEmailSnapshot(bookingId, emailSnapshot) {
+              state.events.push({
+                type: 'BOOKING_TICKETS_EMAIL_SNAPSHOT',
+                bookingId,
+                payload: structuredClone(emailSnapshot),
+              });
+            },
             async readBookingTicketEmailSnapshot(bookingId) {
+              const saved = state.events.find(
+                (evt) =>
+                  evt.type === 'BOOKING_TICKETS_EMAIL_SNAPSHOT' && evt.bookingId === bookingId,
+              );
+              if (saved) {
+                return structuredClone(saved.payload);
+              }
               const b = state.bookings.get(bookingId);
               if (!b) return null;
               const tickets = [...state.tickets.values()]
@@ -503,9 +519,9 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
                 bookingCode: b.bookingCode,
                 recipientEmail: b.guestEmail ?? 'customer@example.test',
                 recipientName: b.guestName ?? 'Customer',
-                movieTitle: 'Dune: Part Two',
-                cinemaName: 'Cinebook Nguyen Du',
-                roomName: 'Phong 02',
+                movieTitle: state.movieTitle ?? 'Dune: Part Two',
+                cinemaName: state.cinemaName ?? 'Cinebook Nguyen Du',
+                roomName: state.roomName ?? 'Phong 02',
                 showtimeStartIso: b.showtimeStartAt,
                 seats: [...b.seatLines.map((s) => s.seatCode)].sort(),
                 combos: [],
@@ -951,6 +967,7 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
       ticketCode: 'TKCRASH01',
       seatCode: 'F05',
       qrKeyVersion: 1,
+      qrTokenHash: hashQrToken(deriveQrToken(crashedTicketId, 1, QR_SECRET)),
       status: 'VALID',
     });
 
@@ -1253,5 +1270,368 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
     await vi.waitFor(() => {
       expect(store.state.bookings.get(lateBookingId).refundStatus).toBe('SUCCEEDED');
     });
+  });
+
+  it('enforces §4.4 immutable first-send snapshot, permanent 4xx stop, 429 Retry-After 120s, and bounded backoff', async () => {
+    // 1. 429 with Retry-After: 120 on initial webhook -> preserves schedule >= 120s; mutating source metadata never alters retry payload
+    const store = createBookingMemoryStore('2026-12-18T08:00:00.000Z');
+    const guestHoldToken = deriveHoldToken(HOLD_ID, 1, HOLD_SECRET);
+    const paymentId = randomUUID();
+    const sent = [];
+    let attemptNum = 0;
+
+    const notificationClient = {
+      sendBookingTicketsEmail: vi.fn(async (payload, meta) => {
+        attemptNum += 1;
+        sent.push({ payload: structuredClone(payload), meta });
+        if (attemptNum === 1) {
+          throw Object.assign(new Error('429 rate limited'), {
+            status: 429,
+            headers: { 'retry-after': '120' },
+          });
+        }
+        return {
+          notificationId: '01937652-9999-4677-8a11-223344556600',
+          status: 'QUEUED',
+        };
+      }),
+    };
+
+    const { app, sweeper } = createHarness(store, {
+      paymentClient: {
+        createPayment: async () => ({ paymentId, paymentUrl: 'https://pay.test/ok' }),
+        refundPayment: async () => ({}),
+      },
+      notificationClient,
+    });
+
+    const created = await request(app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', guestHoldToken)
+      .send({
+        holdId: HOLD_ID,
+        acceptedTotalVnd: 230000,
+        comboItems: [],
+        contact: {
+          guestName: 'Nguyen Van A',
+          guestEmail: 'khachhang@example.com',
+          guestPhone: '0901234567',
+        },
+      });
+    const bookingId = created.body.data.bookingId;
+
+    const evId = randomUUID();
+    const whSigned = buildWebhookHeaders(
+      {
+        eventId: evId,
+        eventType: 'PAYMENT_SUCCEEDED',
+        occurredAt: '2026-12-18T08:01:00.000Z',
+        bookingReference: created.body.data.bookingCode,
+        paymentId,
+        status: 'SUCCEEDED',
+        amountVnd: 230000,
+      },
+      Math.floor(Date.now() / 1000),
+    );
+    const whRes = await request(app)
+      .post('/internal/payment-events')
+      .set('Content-Type', 'application/json')
+      .set('X-Webhook-Timestamp', whSigned.headers['X-Webhook-Timestamp'])
+      .set('X-Webhook-Event-Id', evId)
+      .set('X-Webhook-Signature', whSigned.headers['X-Webhook-Signature'])
+      .send(whSigned.rawBody);
+    expect(whRes.status).toBe(200);
+
+    const b1 = store.state.bookings.get(bookingId);
+    expect(b1.status).toBe('CONFIRMED');
+    expect(Date.parse(b1.notificationNextRetryAt) - Date.parse('2026-12-18T08:00:00.000Z')).toBe(
+      120_000,
+    );
+
+    // Mutate mutable metadata & guest contact on booking after confirm
+    store.state.movieTitle = 'Renamed Movie Title';
+    b1.guestEmail = 'mutated@example.com';
+
+    // +70s: still respects Retry-After 120s -> sweeper does NOT run yet
+    store.advanceClockMs(70_000);
+    expect(await sweeper.processNotificationRetries()).toBe(0);
+
+    // +130s: sweeper sends IDENTICAL payload & key -> persists QUEUED
+    store.advanceClockMs(60_000);
+    expect(await sweeper.processNotificationRetries()).toBe(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].meta.idempotencyKey).toBe(sent[0].meta.idempotencyKey);
+    expect(sent[1].payload).toEqual(sent[0].payload);
+    expect(sent[1].payload.payload.movieTitle).toBe('Dune: Part Two');
+    expect(b1.notificationStatus).toBe('QUEUED');
+
+    // 2. Permanent 409 on initial webhook stops retries immediately without changing CONFIRMED
+    const store2 = createBookingMemoryStore('2026-12-18T08:00:00.000Z');
+    const h2 = createHarness(store2, {
+      paymentClient: {
+        createPayment: async () => ({ paymentId, paymentUrl: 'https://pay.test/409' }),
+        refundPayment: async () => ({}),
+      },
+      notificationClient: {
+        sendBookingTicketsEmail: vi.fn(async () => {
+          throw Object.assign(new Error('409 idempotency conflict'), { status: 409 });
+        }),
+      },
+    });
+    const c2 = await request(h2.app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', guestHoldToken)
+      .send({
+        holdId: HOLD_ID,
+        acceptedTotalVnd: 230000,
+        comboItems: [],
+        contact: {
+          guestName: 'Nguyen Van B',
+          guestEmail: 'b@example.com',
+          guestPhone: '0901234568',
+        },
+      });
+    const ev409 = randomUUID();
+    const wh409 = buildWebhookHeaders(
+      {
+        eventId: ev409,
+        eventType: 'PAYMENT_SUCCEEDED',
+        occurredAt: '2026-12-18T08:01:00.000Z',
+        bookingReference: c2.body.data.bookingCode,
+        paymentId,
+        status: 'SUCCEEDED',
+        amountVnd: 230000,
+      },
+      Math.floor(Date.now() / 1000),
+    );
+    const res409 = await request(h2.app)
+      .post('/internal/payment-events')
+      .set('Content-Type', 'application/json')
+      .set('X-Webhook-Timestamp', wh409.headers['X-Webhook-Timestamp'])
+      .set('X-Webhook-Event-Id', ev409)
+      .set('X-Webhook-Signature', wh409.headers['X-Webhook-Signature'])
+      .send(wh409.rawBody);
+    expect(res409.status).toBe(200);
+    const b2 = store2.state.bookings.get(c2.body.data.bookingId);
+    expect(b2.status).toBe('CONFIRMED');
+    expect(b2.notificationStatus).toBe('FAILED');
+    expect(b2.notificationNextRetryAt).toBeNull();
+    store2.advanceClockMs(120_000);
+    expect(await h2.sweeper.processNotificationRetries()).toBe(0);
+  });
+
+  it('R38-F02-R01 & R38-F03-R01/R02: isolates sweeper candidate errors, fails closed on conflicting payment backfill, and ignores stale refund responses', async () => {
+    // 1. Sweeper per-candidate isolation: bad hash on candidate 1 must NOT block candidate 2
+    const store = createBookingMemoryStore('2026-12-18T08:00:00.000Z');
+    const bBadId = randomUUID();
+    const bGoodId = randomUUID();
+    const tBadId = randomUUID();
+    const tGoodId = randomUUID();
+    const dueIso = '2026-12-18T07:59:00.000Z';
+
+    for (const [bId, bCode, tId, tCode, hash] of [
+      [bBadId, 'CBKBADHASH1', tBadId, 'TKBAD001', '0'.repeat(64)],
+      [
+        bGoodId,
+        'CBKGOOD001',
+        tGoodId,
+        'TKGOOD01',
+        hashQrToken(deriveQrToken(tGoodId, 1, QR_SECRET)),
+      ],
+    ]) {
+      store.state.bookings.set(bId, {
+        id: bId,
+        bookingCode: bCode,
+        holdId: HOLD_ID,
+        userId: USER_1,
+        guestName: null,
+        guestEmail: null,
+        guestPhone: null,
+        showtimeId: SHOWTIME_ID,
+        showtimeStartAt: '2026-12-18T13:00:00.000Z',
+        showtimeEndAt: '2026-12-18T15:25:00.000Z',
+        status: 'CONFIRMED',
+        refundStatus: 'NONE',
+        refundAttempt: 0,
+        refundRequestedAt: null,
+        refundNextRetryAt: null,
+        refundReason: null,
+        refundAmountVnd: null,
+        refundId: null,
+        lastRefundError: null,
+        notificationStatus: 'NONE',
+        notificationRetryCount: 0,
+        notificationResendCount: 0,
+        notificationNextRetryAt: dueIso,
+        paymentId: randomUUID(),
+        paymentUrl: null,
+        notificationId: null,
+        subtotalVnd: 115000,
+        totalVnd: 115000,
+        expiresAt: '2026-12-18T08:07:00.000Z',
+        confirmedAt: '2026-12-18T07:58:00.000Z',
+        cancelledAt: null,
+        seatIds: [SEAT_F05],
+        seatLines: [{ id: randomUUID(), seatId: SEAT_F05, seatCode: 'F05', priceVnd: 115000 }],
+        combos: [],
+      });
+      store.state.tickets.set(tId, {
+        id: tId,
+        bookingId: bId,
+        ticketCode: tCode,
+        seatCode: 'F05',
+        qrKeyVersion: 1,
+        qrTokenHash: hash,
+        status: 'VALID',
+      });
+    }
+
+    const goodNtfId = randomUUID();
+    const { sweeper } = createHarness(store, {
+      paymentClient: { createPayment: async () => ({}), refundPayment: async () => ({}) },
+      notificationClient: {
+        sendBookingTicketsEmail: vi.fn(async () => ({
+          notificationId: goodNtfId,
+          status: 'QUEUED',
+        })),
+      },
+    });
+    expect(await sweeper.processNotificationRetries()).toBe(2);
+    expect(store.state.bookings.get(bBadId).notificationStatus).toBe('FAILED');
+    expect(store.state.bookings.get(bGoodId).notificationStatus).toBe('QUEUED');
+    expect(store.state.bookings.get(bGoodId).notificationId).toBe(goodNtfId);
+
+    // 2. R38-F03-R01: conflicting concurrent backfill -> MANUAL_REVIEW without calling refundPayment
+    const conflictBookingId = randomUUID();
+    store.state.bookings.set(conflictBookingId, {
+      id: conflictBookingId,
+      bookingCode: 'CBKCONFL01',
+      holdId: HOLD_ID,
+      userId: USER_1,
+      guestName: null,
+      guestEmail: null,
+      guestPhone: null,
+      showtimeId: SHOWTIME_ID,
+      showtimeStartAt: '2026-12-18T13:00:00.000Z',
+      showtimeEndAt: '2026-12-18T15:25:00.000Z',
+      status: 'CONFIRMED',
+      refundStatus: 'PENDING',
+      refundAttempt: 1,
+      refundRequestedAt: '2026-12-18T08:00:00.000Z',
+      refundNextRetryAt: '2026-12-18T08:00:20.000Z',
+      refundReason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+      refundAmountVnd: null,
+      refundId: null,
+      lastRefundError: null,
+      notificationStatus: 'QUEUED',
+      notificationRetryCount: 0,
+      notificationResendCount: 0,
+      notificationNextRetryAt: null,
+      paymentId: null,
+      paymentUrl: null,
+      notificationId: randomUUID(),
+      subtotalVnd: 115000,
+      totalVnd: 115000,
+      expiresAt: '2026-12-18T08:07:00.000Z',
+      confirmedAt: '2026-12-18T07:58:00.000Z',
+      cancelledAt: null,
+      seatIds: [SEAT_F05],
+      seatLines: [{ id: randomUUID(), seatId: SEAT_F05, seatCode: 'F05', priceVnd: 115000 }],
+      combos: [],
+    });
+
+    const refundSpy = vi.fn();
+    const rsConflict = createRefundService({
+      store,
+      paymentClient: {
+        getPaymentByBookingReference: vi.fn(async () => {
+          // Concurrent process persisted a DIFFERENT paymentId first before COALESCE runs
+          store.state.bookings.get(conflictBookingId).paymentId = randomUUID();
+          return { paymentId: randomUUID() };
+        }),
+        refundPayment: refundSpy,
+      },
+    });
+    const conflictRes = await rsConflict.executeRefundAttempt({
+      bookingId: conflictBookingId,
+      bookingCode: 'CBKCONFL01',
+      paymentId: null,
+      amountVnd: 115000,
+      attempt: 1,
+      reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+    });
+    expect(conflictRes.outcome).toBe('MANUAL_REVIEW');
+    expect(refundSpy).not.toHaveBeenCalled();
+    expect(store.state.bookings.get(conflictBookingId).refundStatus).toBe('MANUAL_REVIEW');
+
+    // 3. R38-F03-R02: stale attempt-1 success/rejection arriving while attempt 2 is active must NOT return REFUNDED or REJECTED
+    const staleBookingId = randomUUID();
+    const stalePaymentId = randomUUID();
+    store.state.bookings.set(staleBookingId, {
+      id: staleBookingId,
+      bookingCode: 'CBKSTALE01',
+      holdId: HOLD_ID,
+      userId: USER_1,
+      guestName: null,
+      guestEmail: null,
+      guestPhone: null,
+      showtimeId: SHOWTIME_ID,
+      showtimeStartAt: '2026-12-18T13:00:00.000Z',
+      showtimeEndAt: '2026-12-18T15:25:00.000Z',
+      status: 'CONFIRMED',
+      refundStatus: 'PENDING',
+      refundAttempt: 1,
+      refundRequestedAt: '2026-12-18T08:00:00.000Z',
+      refundNextRetryAt: '2026-12-18T08:00:20.000Z',
+      refundReason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+      refundAmountVnd: null,
+      refundId: null,
+      lastRefundError: null,
+      notificationStatus: 'QUEUED',
+      notificationRetryCount: 0,
+      notificationResendCount: 0,
+      notificationNextRetryAt: null,
+      paymentId: stalePaymentId,
+      paymentUrl: null,
+      notificationId: randomUUID(),
+      subtotalVnd: 115000,
+      totalVnd: 115000,
+      expiresAt: '2026-12-18T08:07:00.000Z',
+      confirmedAt: '2026-12-18T07:58:00.000Z',
+      cancelledAt: null,
+      seatIds: [SEAT_F05],
+      seatLines: [{ id: randomUUID(), seatId: SEAT_F05, seatCode: 'F05', priceVnd: 115000 }],
+      combos: [],
+    });
+
+    const rsStale = createRefundService({
+      store,
+      paymentClient: {
+        refundPayment: async (_pid, body) => {
+          // Before response settles, attempt-2 started on this booking
+          store.state.bookings.get(staleBookingId).refundAttempt = 2;
+          return {
+            status: 'REFUNDED',
+            refundId: randomUUID(),
+            paymentId: stalePaymentId,
+            bookingReference: body.bookingReference,
+            amountVnd: body.amountVnd,
+          };
+        },
+      },
+    });
+    const staleOutcome = await rsStale.executeRefundAttempt({
+      bookingId: staleBookingId,
+      bookingCode: 'CBKSTALE01',
+      paymentId: stalePaymentId,
+      amountVnd: 115000,
+      attempt: 1,
+      reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+    });
+    expect(staleOutcome.outcome).toBe('PENDING');
+    expect(store.state.bookings.get(staleBookingId).status).toBe('CONFIRMED');
+    expect(store.state.bookings.get(staleBookingId).refundAttempt).toBe(2);
   });
 });

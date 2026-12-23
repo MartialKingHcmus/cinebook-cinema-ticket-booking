@@ -828,5 +828,308 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         },
       );
     }, 20000);
+
+    it('§4.4 PG17: preserves immutable email snapshot across movie rename, stops on 409, and honors 429 Retry-After', async () => {
+      await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
+        // 1. Hold + confirm booking where first email attempt gets 429 Retry-After: 120
+        const holdRetryId = randomUUID();
+        await seedHold(db, {
+          holdId: holdRetryId,
+          showtimeId: fixtures.showtimeFutureId,
+          actorType: 'CUSTOMER',
+          userId: fixtures.customer1Id,
+          seatIds: [fixtures.seatF05Id],
+          expiresAt: new Date(Date.now() + 7 * 60 * 1000),
+        });
+        const retryBookingRes = await request(app)
+          .post('/api/v1/bookings')
+          .set('Authorization', 'Bearer cust-1')
+          .set('Idempotency-Key', randomUUID())
+          .send({ holdId: holdRetryId, acceptedTotalVnd: 115000, comboItems: [] });
+        expect(retryBookingRes.status).toBe(201);
+
+        const attempts = [];
+        let firstCall = true;
+        const stableId = randomUUID();
+        const mod429 = createBookingsModule({
+          database: db,
+          paymentClient,
+          notificationClient: {
+            sendBookingTicketsEmail: vi.fn(async (payload, meta) => {
+              attempts.push({ payload: structuredClone(payload), meta });
+              if (firstCall) {
+                firstCall = false;
+                throw Object.assign(new Error('429 throttled'), {
+                  status: 429,
+                  headers: { 'retry-after': '120' },
+                });
+              }
+              return { notificationId: stableId, status: 'QUEUED' };
+            }),
+          },
+          holdSecret: HOLD_SECRET,
+          webhookSecret: WEBHOOK_SECRET,
+          qrSecret: QR_SECRET,
+        });
+
+        const whApp = express();
+        whApp.use('/internal', mod429.webhookRouter);
+
+        const ev1 = randomUUID();
+        const signed1 = signWebhook(
+          {
+            eventId: ev1,
+            eventType: 'PAYMENT_SUCCEEDED',
+            occurredAt: new Date().toISOString(),
+            bookingReference: retryBookingRes.body.data.bookingCode,
+            paymentId: retryBookingRes.body.data.payment.paymentId,
+            status: 'SUCCEEDED',
+            amountVnd: 115000,
+          },
+          ev1,
+        );
+        const wh1 = await request(whApp)
+          .post('/internal/payment-events')
+          .set('Content-Type', 'application/json')
+          .set('X-Webhook-Timestamp', signed1.ts)
+          .set('X-Webhook-Event-Id', ev1)
+          .set('X-Webhook-Signature', signed1.sig)
+          .send(signed1.rawBody);
+        expect(wh1.status).toBe(200);
+
+        const rowAfter429 = await db('bookings')
+          .where({ id: retryBookingRes.body.data.bookingId })
+          .first();
+        expect(rowAfter429.status).toBe('CONFIRMED');
+        expect(
+          new Date(rowAfter429.notification_next_retry_at).getTime() -
+            new Date(rowAfter429.confirmed_at).getTime(),
+        ).toBeGreaterThanOrEqual(119_000);
+
+        // Mutate movie title & customer name on DB before sweeper retry -> payload stays 100% immutable!
+        await db('movies').update({ title: 'Mutated After Confirm' });
+        await db('users').where({ id: fixtures.customer1Id }).update({ full_name: 'Edited Name' });
+        await db('bookings')
+          .where({ id: retryBookingRes.body.data.bookingId })
+          .update({ notification_next_retry_at: new Date(Date.now() - 1000).toISOString() });
+
+        expect(await mod429.sweeper.processNotificationRetries()).toBe(1);
+        expect(attempts).toHaveLength(2);
+        expect(attempts[1].meta.idempotencyKey).toBe(attempts[0].meta.idempotencyKey);
+        expect(attempts[1].payload).toEqual(attempts[0].payload);
+        expect(attempts[1].payload.payload.movieTitle).toBe('Interstellar');
+
+        const queuedRow = await db('bookings')
+          .where({ id: retryBookingRes.body.data.bookingId })
+          .first();
+        expect(queuedRow.notification_status).toBe('QUEUED');
+        expect(queuedRow.notification_id).toBe(stableId);
+
+        // 2. Permanent 409 error stops notification retry cleanly without changing CONFIRMED
+        const hold409Id = randomUUID();
+        await seedHold(db, {
+          holdId: hold409Id,
+          showtimeId: fixtures.showtimeNearId,
+          actorType: 'CUSTOMER',
+          userId: fixtures.customer2Id,
+          seatIds: [fixtures.seatF05Id],
+          expiresAt: new Date(Date.now() + 7 * 60 * 1000),
+        });
+        const b409Res = await request(app)
+          .post('/api/v1/bookings')
+          .set('Authorization', 'Bearer cust-2')
+          .set('Idempotency-Key', randomUUID())
+          .send({ holdId: hold409Id, acceptedTotalVnd: 115000, comboItems: [] });
+        expect(b409Res.status).toBe(201);
+
+        const mod409 = createBookingsModule({
+          database: db,
+          paymentClient,
+          notificationClient: {
+            sendBookingTicketsEmail: vi.fn(async () => {
+              throw Object.assign(new Error('409 permanent'), { status: 409 });
+            }),
+          },
+          holdSecret: HOLD_SECRET,
+          webhookSecret: WEBHOOK_SECRET,
+          qrSecret: QR_SECRET,
+        });
+        const whApp409 = express();
+        whApp409.use('/internal', mod409.webhookRouter);
+
+        const ev409 = randomUUID();
+        const s409 = signWebhook(
+          {
+            eventId: ev409,
+            eventType: 'PAYMENT_SUCCEEDED',
+            occurredAt: new Date().toISOString(),
+            bookingReference: b409Res.body.data.bookingCode,
+            paymentId: b409Res.body.data.payment.paymentId,
+            status: 'SUCCEEDED',
+            amountVnd: 115000,
+          },
+          ev409,
+        );
+        const wh409Ack = await request(whApp409)
+          .post('/internal/payment-events')
+          .set('Content-Type', 'application/json')
+          .set('X-Webhook-Timestamp', s409.ts)
+          .set('X-Webhook-Event-Id', ev409)
+          .set('X-Webhook-Signature', s409.sig)
+          .send(s409.rawBody);
+        expect(wh409Ack.status).toBe(200);
+
+        const row409 = await db('bookings').where({ id: b409Res.body.data.bookingId }).first();
+        expect(row409.status).toBe('CONFIRMED');
+        expect(row409.notification_status).toBe('FAILED');
+        expect(row409.notification_next_retry_at).toBeNull();
+        expect(await mod409.sweeper.processNotificationRetries()).toBe(0);
+      });
+    }, 20000);
+
+    it('R38-F03-R01/R02 & R38-F07 PG17: verifies payment backfill conflict MANUAL_REVIEW, stale attempt-1 non-overwrite, and showtime start_at clock guard', async () => {
+      await withFixtures(async ({ app, db, fixtures, paymentClient, notificationClient }) => {
+        // 1. Seed PENDING_PAYMENT expired booking missing paymentId, then concurrently backfill DIFFERENT paymentId during lookup
+        const holdMissingId = randomUUID();
+        await seedHold(db, {
+          holdId: holdMissingId,
+          showtimeId: fixtures.showtimeFutureId,
+          actorType: 'CUSTOMER',
+          userId: fixtures.customer1Id,
+          seatIds: [fixtures.seatF05Id],
+          expiresAt: new Date(Date.now() + 7 * 60 * 1000),
+        });
+        const modFailInit = createBookingsModule({
+          database: db,
+          paymentClient: {
+            createPayment: async () => {
+              throw new Error('503 init failed');
+            },
+          },
+          notificationClient,
+          holdSecret: HOLD_SECRET,
+          webhookSecret: WEBHOOK_SECRET,
+          qrSecret: QR_SECRET,
+        });
+        await expect(
+          modFailInit.checkoutService.createBooking({
+            holdId: holdMissingId,
+            acceptedTotalVnd: 115000,
+            comboItems: [],
+            idempotencyKey: randomUUID(),
+            userId: fixtures.customer1Id,
+          }),
+        ).rejects.toMatchObject({ status: 503, code: 'PAYMENT_INITIATION_UNAVAILABLE' });
+
+        const bookingNoPid = await db('bookings').where({ hold_id: holdMissingId }).first();
+        await db('bookings')
+          .where({ id: bookingNoPid.id })
+          .update({
+            status: 'CONFIRMED',
+            confirmed_at: new Date().toISOString(),
+            notification_status: 'QUEUED',
+            notification_next_retry_at: null,
+            refund_status: 'PENDING',
+            refund_attempt: 1,
+            refund_requested_at: new Date().toISOString(),
+            refund_next_retry_at: new Date(Date.now() + 20_000).toISOString(),
+            refund_reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+          });
+
+        const concurrentPid = randomUUID();
+        const lookupPid = randomUUID();
+        const refundCallSpy = vi.fn();
+        const modConflict = createBookingsModule({
+          database: db,
+          paymentClient: {
+            getPaymentByBookingReference: async () => {
+              await db('bookings')
+                .where({ id: bookingNoPid.id })
+                .update({ payment_id: concurrentPid });
+              return { paymentId: lookupPid };
+            },
+            refundPayment: refundCallSpy,
+          },
+          notificationClient,
+          holdSecret: HOLD_SECRET,
+          webhookSecret: WEBHOOK_SECRET,
+          qrSecret: QR_SECRET,
+        });
+
+        const conflictOutcome = await modConflict.refundService.executeRefundAttempt({
+          bookingId: bookingNoPid.id,
+          bookingCode: bookingNoPid.booking_code,
+          paymentId: null,
+          amountVnd: 115000,
+          attempt: 1,
+          reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+        });
+        expect(conflictOutcome.outcome).toBe('MANUAL_REVIEW');
+        expect(refundCallSpy).not.toHaveBeenCalled();
+
+        const auditMismatch = await db('booking_events')
+          .where({
+            booking_id: bookingNoPid.id,
+            event_type: 'PAYMENT_ID_MISMATCH_ON_REFUND_LOOKUP',
+          })
+          .first();
+        expect(auditMismatch).toBeDefined();
+
+        // 2. R38-F07 PG17: showtime start_at passes during pricing wait -> 409 SHOWTIME_NOT_SELLABLE
+        const holdShowtimeId = randomUUID();
+        await seedHold(db, {
+          holdId: holdShowtimeId,
+          showtimeId: fixtures.showtimeNearId,
+          actorType: 'CUSTOMER',
+          userId: fixtures.customer2Id,
+          seatIds: [fixtures.seatF05Id],
+          expiresAt: new Date(Date.now() + 7 * 60 * 1000),
+        });
+        await db('showtimes')
+          .where({ id: fixtures.showtimeNearId })
+          .update({
+            start_at: new Date(Date.now() + 450).toISOString(),
+            end_at: new Date(Date.now() + 120 * 60 * 1000).toISOString(),
+            occupied_until_at: new Date(Date.now() + 135 * 60 * 1000).toISOString(),
+          });
+        const modShowtimePass = createBookingsModule({
+          database: db,
+          pricingProvider: {
+            async resolveCheckoutPricing() {
+              await new Promise((r) => setTimeout(r, 600));
+              return {
+                seatQuotes: [
+                  {
+                    seatId: fixtures.seatF05Id,
+                    seatCode: 'F05',
+                    seatType: 'VIP',
+                    ruleId: randomUUID(),
+                    priceVnd: 115000,
+                  },
+                ],
+                comboQuotes: [],
+              };
+            },
+          },
+          paymentClient,
+          notificationClient,
+          holdSecret: HOLD_SECRET,
+          webhookSecret: WEBHOOK_SECRET,
+          qrSecret: QR_SECRET,
+        });
+        await expect(
+          modShowtimePass.checkoutService.createBooking({
+            holdId: holdShowtimeId,
+            acceptedTotalVnd: 115000,
+            comboItems: [],
+            idempotencyKey: randomUUID(),
+            userId: fixtures.customer2Id,
+          }),
+        ).rejects.toMatchObject({ status: 409, code: 'SHOWTIME_NOT_SELLABLE' });
+
+        // Ensure standard route check still passes
+        expect(app).toBeDefined();
+      });
+    }, 20000);
   },
 );

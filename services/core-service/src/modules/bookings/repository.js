@@ -746,7 +746,65 @@ export function createPostgresBookingStore(db) {
         });
       },
 
+      async saveBookingTicketEmailSnapshot(bookingId, snapshot, now) {
+        await trx('booking_events').insert({
+          booking_id: bookingId,
+          ticket_id: null,
+          event_type: 'BOOKING_TICKETS_EMAIL_SNAPSHOT',
+          payload: JSON.stringify({
+            bookingCode: snapshot.bookingCode,
+            recipientEmail: snapshot.recipientEmail,
+            recipientName: snapshot.recipientName,
+            movieTitle: snapshot.movieTitle,
+            cinemaName: snapshot.cinemaName,
+            roomName: snapshot.roomName,
+            showtimeStartIso: snapshot.showtimeStartIso,
+            seats: snapshot.seats,
+            combos: snapshot.combos,
+            totalVnd: snapshot.totalVnd,
+            tickets: snapshot.tickets.map((t) => ({
+              id: t.id ?? t.ticketId,
+              ticketCode: t.ticketCode,
+              seatCode: t.seatCode,
+              qrKeyVersion: Number(t.qrKeyVersion ?? 1),
+            })),
+          }),
+          created_at: now,
+        });
+      },
+
       async readBookingTicketEmailSnapshot(bookingId) {
+        const persisted = await trx('booking_events')
+          .select('payload')
+          .where({ booking_id: bookingId, event_type: 'BOOKING_TICKETS_EMAIL_SNAPSHOT' })
+          .orderBy('created_at', 'asc')
+          .first();
+        if (persisted?.payload) {
+          const parsedPayload =
+            typeof persisted.payload === 'string'
+              ? JSON.parse(persisted.payload)
+              : persisted.payload;
+          const persistedTicketRows = await trx('tickets')
+            .select('id', 'qr_token_hash as qrTokenHash', 'qr_key_version as qrKeyVersion')
+            .where({ booking_id: bookingId });
+          const ticketMetaById = new Map(persistedTicketRows.map((row) => [row.id, row]));
+          return {
+            bookingId,
+            ...parsedPayload,
+            tickets: (parsedPayload.tickets ?? []).map((t) => {
+              const id = t.id ?? t.ticketId;
+              const dbRow = ticketMetaById.get(id);
+              return {
+                id,
+                ticketCode: t.ticketCode,
+                seatCode: t.seatCode,
+                qrKeyVersion: Number(dbRow?.qrKeyVersion ?? t.qrKeyVersion ?? 1),
+                qrTokenHash: dbRow?.qrTokenHash ?? t.qrTokenHash ?? null,
+              };
+            }),
+          };
+        }
+
         const row = await trx('bookings as b')
           .join('showtimes as st', 'st.id', 'b.showtime_id')
           .join('movies as m', 'm.id', 'st.movie_id')
@@ -777,6 +835,7 @@ export function createPostgresBookingStore(db) {
             't.id',
             't.ticket_code as ticketCode',
             't.qr_key_version as qrKeyVersion',
+            't.qr_token_hash as qrTokenHash',
             'bs.seat_code_snapshot as seatCode',
           )
           .where('t.booking_id', bookingId)

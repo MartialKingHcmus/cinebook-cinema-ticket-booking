@@ -1,5 +1,9 @@
 import { DomainError } from './errors.js';
-import { deriveQrToken } from './crypto.js';
+import { deriveQrToken, hashQrToken } from './crypto.js';
+
+const BASE_NOTIFY_BACKOFF_MS = 60_000;
+const MAX_NOTIFY_BACKOFF_MS = 30 * 60_000;
+const DEFAULT_MAX_NOTIFY_RETRIES = 5;
 
 export function resolveQrSecret({ qrSecrets, qrSecret, keyVersion = 1, defaultKeyVersion = 1 }) {
   let candidate;
@@ -29,6 +33,78 @@ export function isValidNotificationAck(ack) {
     ack.notificationId.length > 0 &&
     ['QUEUED', 'SENT'].includes(ack.status),
   );
+}
+
+export function parseRetryAfterMs(error, nowMs = Date.now()) {
+  if (!error || typeof error !== 'object') return null;
+
+  if (Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0) {
+    return error.retryAfterMs;
+  }
+  if (Number.isFinite(error.retryAfterSeconds) && error.retryAfterSeconds >= 0) {
+    return error.retryAfterSeconds * 1000;
+  }
+
+  const headerValue =
+    error.retryAfter ??
+    (typeof error.headers?.get === 'function'
+      ? error.headers.get('retry-after')
+      : (error.headers?.['retry-after'] ?? error.headers?.['Retry-After'])) ??
+    (typeof error.response?.headers?.get === 'function'
+      ? error.response.headers.get('retry-after')
+      : (error.response?.headers?.['retry-after'] ?? error.response?.headers?.['Retry-After']));
+
+  if (headerValue == null) return null;
+  const trimmed = String(headerValue).trim();
+  if (!trimmed) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return Math.round(Number(trimmed) * 1000);
+  }
+
+  const targetMs = Date.parse(trimmed);
+  if (Number.isFinite(targetMs)) {
+    return Math.max(0, targetMs - nowMs);
+  }
+
+  return null;
+}
+
+export function classifyNotificationDeliveryFailure(
+  error,
+  { retryCount = 0, maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES, now = new Date() } = {},
+) {
+  const rawStatus = error?.status ?? error?.statusCode ?? error?.response?.status;
+  const status =
+    rawStatus !== undefined && rawStatus !== null && Number.isInteger(Number(rawStatus))
+      ? Number(rawStatus)
+      : null;
+
+  const isPermanent4xx =
+    status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  if (isPermanent4xx || retryCount >= maxNotifyRetries) {
+    return {
+      permanent: isPermanent4xx,
+      terminal: true,
+      nextRetryAt: null,
+      delayMs: null,
+    };
+  }
+
+  const expBackoffMs = Math.min(
+    BASE_NOTIFY_BACKOFF_MS * 2 ** Math.max(0, retryCount),
+    MAX_NOTIFY_BACKOFF_MS,
+  );
+  const retryAfterMs = parseRetryAfterMs(error, now.getTime());
+  const rawDelayMs = retryAfterMs !== null ? Math.max(expBackoffMs, retryAfterMs) : expBackoffMs;
+  const delayMs = Math.min(Math.max(0, rawDelayMs), MAX_NOTIFY_BACKOFF_MS);
+
+  return {
+    permanent: false,
+    terminal: false,
+    nextRetryAt: new Date(now.getTime() + delayMs),
+    delayMs,
+  };
 }
 
 export function buildBookingTicketsEmailRequest({
@@ -67,6 +143,13 @@ export function buildBookingTicketsEmailRequest({
       defaultKeyVersion: qrKeyVersion,
     });
     const qrToken = ticket.qrToken ?? deriveQrToken(ticket.id ?? ticket.ticketId, version, secret);
+    if (!ticket.qrTokenHash || hashQrToken(qrToken) !== ticket.qrTokenHash) {
+      throw new DomainError(
+        503,
+        'QR_SIGNING_UNAVAILABLE',
+        'QR signing key mismatch or unavailable for ticket verification',
+      );
+    }
     return {
       ticketCode: ticket.ticketCode,
       seatCode: ticket.seatCode,
