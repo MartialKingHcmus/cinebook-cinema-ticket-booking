@@ -51,6 +51,9 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
     if (roles.has('ADMIN')) {
       return scope;
     }
+    if (!roles.has('STAFF') && !roles.has('MANAGER')) {
+      throw new AppError(403, 'FORBIDDEN', 'Staff or manager role required');
+    }
 
     let allowedClusterIds = Array.isArray(actor?.clusterIds)
       ? actor.clusterIds.map((id) => String(id))
@@ -63,7 +66,10 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
       actor?.id &&
       typeof repository.listStaffUserActiveClusterIds === 'function'
     ) {
-      allowedClusterIds = await repository.listStaffUserActiveClusterIds(actor.id);
+      const assignmentRoles = ['STAFF', 'MANAGER']
+        .filter((role) => roles.has(role))
+        .map((role) => role.toLowerCase());
+      allowedClusterIds = await repository.listStaffUserActiveClusterIds(actor.id, assignmentRoles);
     }
 
     if (!allowedClusterIds || !allowedClusterIds.includes(scope.clusterId)) {

@@ -265,10 +265,17 @@ export function createPostgresBookingTicketsRepository(db) {
         .first();
     },
 
-    async listStaffUserActiveClusterIds(userId) {
+    async listStaffUserActiveClusterIds(userId, assignmentRoles = ['staff', 'manager']) {
+      const normalizedRoles = Array.isArray(assignmentRoles)
+        ? assignmentRoles.map((role) => String(role).toLowerCase()).filter(Boolean)
+        : ['staff', 'manager'];
+      if (normalizedRoles.length === 0) {
+        return [];
+      }
       const rows = await db('user_cluster_assignments')
         .select('cluster_id as clusterId')
-        .where({ user_id: userId, assignment_role: 'staff', active: true });
+        .where({ user_id: userId, active: true })
+        .whereIn('assignment_role', normalizedRoles);
       return rows.map((row) => row.clusterId);
     },
 

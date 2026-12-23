@@ -1,4 +1,5 @@
 import express from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import {
   AppError,
   formatZodValidationDetails,
@@ -38,15 +39,43 @@ function handleRouterError(error, res, req, next) {
   return next(error);
 }
 
+function createDefaultPublicRateLimiter(scopeName, { windowMs = 60_000, limit = 30 } = {}) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => `${scopeName}:${ipKeyGenerator(req.ip || 'unknown')}`,
+    handler: (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      return sendErrorResponse(res, req, 429, 'RATE_LIMITED', 'Too many requests');
+    },
+  });
+}
+
+function resolvePublicLimiters(rateLimitMiddleware, scopeName) {
+  if (rateLimitMiddleware === false) {
+    return [];
+  }
+  if (typeof rateLimitMiddleware === 'function') {
+    return [rateLimitMiddleware];
+  }
+  if (Array.isArray(rateLimitMiddleware)) {
+    return rateLimitMiddleware;
+  }
+  return [createDefaultPublicRateLimiter(scopeName)];
+}
+
 export function createPublicBookingTicketsRouter({ service, rateLimitMiddleware } = {}) {
   if (!service) {
     throw new TypeError('createPublicBookingTicketsRouter requires a service');
   }
 
   const router = express.Router();
-  const limiters = typeof rateLimitMiddleware === 'function' ? [rateLimitMiddleware] : [];
+  const lookupLimiters = resolvePublicLimiters(rateLimitMiddleware, 'public-booking-lookup');
+  const guestAccessLimiters = resolvePublicLimiters(rateLimitMiddleware, 'guest-ticket-access');
 
-  router.get('/bookings/:bookingCode', ...limiters, async (req, res, next) => {
+  router.get('/bookings/:bookingCode', ...lookupLimiters, async (req, res, next) => {
     try {
       const { bookingCode } = parseOrThrow(
         bookingCodeParamSchema,
@@ -62,7 +91,7 @@ export function createPublicBookingTicketsRouter({ service, rateLimitMiddleware 
     }
   });
 
-  router.post('/tickets/:ticketCode/access', ...limiters, async (req, res, next) => {
+  router.post('/tickets/:ticketCode/access', ...guestAccessLimiters, async (req, res, next) => {
     try {
       const { ticketCode } = parseOrThrow(
         ticketCodeParamSchema,
@@ -147,7 +176,7 @@ export function createStaffBookingTicketsRouter({ service, authenticate, authori
   }
 
   const router = express.Router();
-  const guards = [authenticate, requireVerifiedActor, authorize('STAFF', 'ADMIN')];
+  const guards = [authenticate, requireVerifiedActor, authorize('STAFF', 'MANAGER', 'ADMIN')];
 
   router.get('/staff/showtimes/:showtimeId/attendees', ...guards, async (req, res, next) => {
     try {

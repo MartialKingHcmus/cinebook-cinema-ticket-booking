@@ -51,10 +51,10 @@ export function maskName(name) {
     return '***';
   }
   const parts = name.trim().split(/\s+/);
+  const firstChar = Array.from(parts[0])[0] ?? '*';
   if (parts.length === 1) {
-    return `${parts[0][0]}***`;
+    return `${firstChar}***`;
   }
-  const firstChar = parts[0][0];
   const lastWord = parts.at(-1);
   return `${firstChar}*** ${lastWord}`;
 }
@@ -64,10 +64,10 @@ export function maskEmail(email) {
   const trimmed = email.trim();
   const atIdx = trimmed.indexOf('@');
   if (atIdx <= 0 || atIdx === trimmed.length - 1) return '***';
-  const local = trimmed.slice(0, atIdx);
+  const localChars = Array.from(trimmed.slice(0, atIdx));
   const domain = trimmed.slice(atIdx + 1);
-  const visibleCount = local.length >= 3 ? 2 : 1;
-  return `${local.slice(0, visibleCount)}***@${domain}`;
+  const visibleCount = localChars.length >= 3 ? 2 : 1;
+  return `${localChars.slice(0, visibleCount).join('')}***@${domain}`;
 }
 
 export function maskPhone(phone) {
