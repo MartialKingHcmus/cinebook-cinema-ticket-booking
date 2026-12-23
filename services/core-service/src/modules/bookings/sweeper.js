@@ -1,0 +1,266 @@
+﻿const DEFAULT_BATCH_LIMIT = 25;
+const DEFAULT_REFUND_SLA_MS = 5 * 60 * 1000;
+const DEFAULT_MAX_LATE_REFUND_ATTEMPTS = 5;
+const DEFAULT_MAX_NOTIFY_RETRIES = 5;
+const RETRY_STEP_DELAY_MS = 20 * 1000;
+
+export function createBookingSweeper({
+  store,
+  refundService,
+  notificationClient,
+  batchLimit = DEFAULT_BATCH_LIMIT,
+  refundSlaMs = DEFAULT_REFUND_SLA_MS,
+  maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
+  maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES,
+}) {
+  async function expirePendingBookings() {
+    const candidateIds = await store.findExpiredPendingBookingIds(batchLimit);
+    let expiredCount = 0;
+
+    for (const bookingId of candidateIds) {
+      const changed = await store.withTransaction(async (tx) => {
+        const unlocked = await tx.readBookingSummaryUnlocked(bookingId);
+        if (!unlocked || unlocked.status !== 'PENDING_PAYMENT') return false;
+
+        const seatIds = [...unlocked.seatIds].sort();
+        await tx.lockShowtimeSeats(unlocked.showtimeId, seatIds);
+        await tx.lockHoldForUpdate(unlocked.holdId);
+        const booking = await tx.lockBookingForUpdate(bookingId);
+        const now = await tx.getClock();
+
+        if (!booking || booking.status !== 'PENDING_PAYMENT') return false;
+        if (Date.parse(booking.expiresAt) > now.getTime()) return false;
+
+        await tx.expirePendingBookingAndHoldCas({
+          bookingId: booking.id,
+          holdId: booking.holdId,
+          showtimeId: booking.showtimeId,
+          seatIds,
+          now,
+        });
+        return true;
+      });
+      if (changed) expiredCount += 1;
+    }
+
+    return expiredCount;
+  }
+
+  async function expireActiveSeatHolds() {
+    const candidateIds = await store.findExpiredActiveHoldIds(batchLimit);
+    let expiredCount = 0;
+
+    for (const holdId of candidateIds) {
+      const changed = await store.withTransaction(async (tx) => {
+        const unlocked = await tx.readHoldSummaryUnlocked(holdId);
+        if (!unlocked || unlocked.status !== 'ACTIVE') return false;
+
+        const seatIds = [...unlocked.seatIds].sort();
+        await tx.lockShowtimeSeats(unlocked.showtimeId, seatIds);
+        const hold = await tx.lockHoldForUpdate(holdId);
+        const now = await tx.getClock();
+
+        if (!hold || hold.status !== 'ACTIVE') return false;
+        if (Date.parse(hold.expiresAt) > now.getTime()) return false;
+
+        await tx.expireHoldAndReleaseSeatsCas({
+          showtimeId: hold.showtimeId,
+          holdId: hold.id,
+          seatIds,
+          now,
+        });
+        return true;
+      });
+      if (changed) expiredCount += 1;
+    }
+
+    return expiredCount;
+  }
+
+  async function processRefundRetries() {
+    const candidateIds = await store.findRefundRetryCandidateIds(batchLimit);
+    let processedCount = 0;
+
+    for (const bookingId of candidateIds) {
+      const action = await store.withTransaction(async (tx) => {
+        const booking = await tx.lockBookingForUpdate(bookingId);
+        if (!booking || !booking.refundNextRetryAt) return null;
+
+        const now = await tx.getClock();
+        if (Date.parse(booking.refundNextRetryAt) > now.getTime()) return null;
+
+        // Guard: NEVER auto-retry CONFIRMED + FAILED in sweeper.
+        if (booking.status === 'CONFIRMED' && booking.refundStatus === 'FAILED') {
+          await tx.updateBookingRefundSchedule({
+            bookingId: booking.id,
+            nextRetryAt: null,
+            lastError: booking.lastRefundError,
+            now,
+          });
+          return null;
+        }
+
+        if (booking.refundStatus === 'PENDING') {
+          const requestedMs = booking.refundRequestedAt
+            ? Date.parse(booking.refundRequestedAt)
+            : now.getTime();
+          if (now.getTime() - requestedMs > refundSlaMs) {
+            await tx.markBookingRefundManualReview({
+              bookingId: booking.id,
+              errorCode: 'REFUND_SLA_EXCEEDED',
+              now,
+            });
+            return null;
+          }
+
+          await tx.updateBookingRefundSchedule({
+            bookingId: booking.id,
+            nextRetryAt: new Date(now.getTime() + RETRY_STEP_DELAY_MS),
+            lastError: booking.lastRefundError,
+            now,
+          });
+
+          return {
+            bookingId: booking.id,
+            bookingCode: booking.bookingCode,
+            paymentId: booking.paymentId,
+            amountVnd: booking.totalVnd,
+            attempt: booking.refundAttempt,
+            reason: booking.refundReason ?? 'LATE_PAYMENT_AFTER_HOLD_EXPIRY',
+          };
+        }
+
+        if (
+          booking.refundStatus === 'FAILED' &&
+          (booking.status === 'EXPIRED' || booking.status === 'PAYMENT_FAILED')
+        ) {
+          if (booking.refundAttempt >= maxLateRefundAttempts) {
+            await tx.markBookingRefundManualReview({
+              bookingId: booking.id,
+              errorCode: 'REFUND_MAX_RETRIES_EXCEEDED',
+              now,
+            });
+            return null;
+          }
+
+          const nextAttempt = booking.refundAttempt + 1;
+          const claimed = await tx.claimLateBookingRefund({
+            bookingId: booking.id,
+            refundAttempt: nextAttempt,
+            nextRetryAt: new Date(now.getTime() + RETRY_STEP_DELAY_MS),
+            now,
+          });
+          return {
+            bookingId: claimed.id,
+            bookingCode: claimed.bookingCode,
+            paymentId: claimed.paymentId,
+            amountVnd: claimed.totalVnd,
+            attempt: claimed.refundAttempt,
+            reason: claimed.refundReason ?? 'LATE_PAYMENT_AFTER_HOLD_EXPIRY',
+          };
+        }
+
+        return null;
+      });
+
+      if (action) {
+        await refundService.executeRefundAttempt(action);
+        processedCount += 1;
+      }
+    }
+
+    return processedCount;
+  }
+
+  async function processNotificationRetries() {
+    const candidateIds = await store.findNotificationRetryCandidateIds(batchLimit);
+    let processedCount = 0;
+
+    for (const bookingId of candidateIds) {
+      const emailPayload = await store.withTransaction(async (tx) => {
+        const booking = await tx.lockBookingForUpdate(bookingId);
+        if (!booking || !booking.notificationNextRetryAt) return null;
+
+        const now = await tx.getClock();
+        if (Date.parse(booking.notificationNextRetryAt) > now.getTime()) return null;
+        if (
+          booking.status !== 'CONFIRMED' ||
+          ['QUEUED', 'SENT'].includes(booking.notificationStatus)
+        ) {
+          return null;
+        }
+
+        if (booking.notificationRetryCount >= maxNotifyRetries) {
+          await tx.updateBookingNotificationState({
+            bookingId: booking.id,
+            notificationStatus: 'FAILED',
+            notificationRetryCount: booking.notificationRetryCount,
+            notificationNextRetryAt: null,
+            notificationId: booking.notificationId,
+            now,
+          });
+          return null;
+        }
+
+        return tx.readBookingTicketEmailSnapshot(booking.id);
+      });
+
+      if (!emailPayload) continue;
+
+      try {
+        const ack = await notificationClient.sendBookingTicketsEmail(emailPayload, {
+          idempotencyKey: `notify:booking-confirmed:${bookingId}`,
+        });
+        await store.withTransaction(async (tx) => {
+          const booking = await tx.lockBookingForUpdate(bookingId);
+          if (!booking) return;
+          const now = await tx.getClock();
+          await tx.updateBookingNotificationState({
+            bookingId: booking.id,
+            notificationStatus: 'QUEUED',
+            notificationRetryCount: booking.notificationRetryCount,
+            notificationNextRetryAt: null,
+            notificationId: ack?.notificationId ?? booking.notificationId,
+            now,
+          });
+        });
+      } catch {
+        await store.withTransaction(async (tx) => {
+          const booking = await tx.lockBookingForUpdate(bookingId);
+          if (!booking) return;
+          const now = await tx.getClock();
+          const nextRetries = booking.notificationRetryCount + 1;
+          const exhausted = nextRetries >= maxNotifyRetries;
+          await tx.updateBookingNotificationState({
+            bookingId: booking.id,
+            notificationStatus: 'FAILED',
+            notificationRetryCount: nextRetries,
+            notificationNextRetryAt: exhausted ? null : new Date(now.getTime() + 60_000),
+            notificationId: booking.notificationId,
+            now,
+          });
+        });
+      }
+
+      processedCount += 1;
+    }
+
+    return processedCount;
+  }
+
+  async function runCycle() {
+    const expiredBookings = await expirePendingBookings();
+    const expiredHolds = await expireActiveSeatHolds();
+    const refundRetries = await processRefundRetries();
+    const notifyRetries = await processNotificationRetries();
+    return { expiredBookings, expiredHolds, refundRetries, notifyRetries };
+  }
+
+  return {
+    expirePendingBookings,
+    expireActiveSeatHolds,
+    processRefundRetries,
+    processNotificationRetries,
+    runCycle,
+  };
+}

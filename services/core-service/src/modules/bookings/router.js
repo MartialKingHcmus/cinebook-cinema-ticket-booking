@@ -1,0 +1,209 @@
+﻿import express from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import {
+  DomainError,
+  formatZodValidationDetails,
+  resolveRequestId,
+  sendErrorResponse,
+} from './errors.js';
+import {
+  bookingCodeParamSchema,
+  cancelBookingBodySchema,
+  createBookingBodySchema,
+  idempotencyKeyHeaderSchema,
+} from './schemas.js';
+
+function noopOptionalAuth(_req, _res, next) {
+  next();
+}
+
+function createDefaultCancelRateLimiter({ windowMs = 60_000, limit = 30 } = {}) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => `booking-cancel:${ipKeyGenerator(req.ip || 'unknown')}`,
+    handler: (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      return sendErrorResponse(res, req, 429, 'RATE_LIMITED', 'Too many requests');
+    },
+  });
+}
+
+function resolveCancelLimiters(rateLimitMiddleware) {
+  if (rateLimitMiddleware === false) return [];
+  if (typeof rateLimitMiddleware === 'function') return [rateLimitMiddleware];
+  if (Array.isArray(rateLimitMiddleware)) return rateLimitMiddleware;
+  return [createDefaultCancelRateLimiter()];
+}
+
+export function createBookingsRouter({
+  checkoutService,
+  refundService,
+  optionalAuthenticate = noopOptionalAuth,
+  rateLimitMiddleware,
+}) {
+  const router = express.Router();
+  const cancelLimiters = resolveCancelLimiters(rateLimitMiddleware);
+
+  router.post('/bookings', optionalAuthenticate, async (req, res, next) => {
+    try {
+      const parsedKey = idempotencyKeyHeaderSchema.safeParse(req.get('Idempotency-Key'));
+      if (!parsedKey.success) {
+        return sendErrorResponse(
+          res,
+          req,
+          400,
+          'INVALID_REQUEST',
+          'Valid Idempotency-Key header is required',
+          formatZodValidationDetails(parsedKey.error),
+        );
+      }
+
+      const parsedBody = createBookingBodySchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        return sendErrorResponse(
+          res,
+          req,
+          422,
+          'VALIDATION_ERROR',
+          'Invalid booking request body',
+          formatZodValidationDetails(parsedBody.error),
+        );
+      }
+
+      const result = await checkoutService.createBooking({
+        holdId: parsedBody.data.holdId,
+        acceptedTotalVnd: parsedBody.data.acceptedTotalVnd,
+        comboItems: parsedBody.data.comboItems,
+        contact: parsedBody.data.contact,
+        idempotencyKey: parsedKey.data,
+        userId: req.user?.id ?? null,
+        holdToken: req.get('X-Hold-Token') ?? null,
+      });
+
+      res.set('Cache-Control', 'no-store');
+      return res.status(result.replayed ? 200 : 201).json({
+        data: result.booking,
+        meta: { requestId: resolveRequestId(req) },
+      });
+    } catch (error) {
+      if (error instanceof DomainError) {
+        return sendErrorResponse(res, req, error.status, error.code, error.message, error.details);
+      }
+      return next(error);
+    }
+  });
+
+  router.post(
+    '/bookings/:bookingCode/cancel',
+    ...cancelLimiters,
+    optionalAuthenticate,
+    async (req, res, next) => {
+      try {
+        const parsedParams = bookingCodeParamSchema.safeParse(req.params);
+        if (!parsedParams.success) {
+          return sendErrorResponse(
+            res,
+            req,
+            400,
+            'INVALID_REQUEST',
+            'Invalid bookingCode parameter',
+            formatZodValidationDetails(parsedParams.error),
+          );
+        }
+
+        const parsedBody = cancelBookingBodySchema.safeParse(req.body ?? {});
+        if (!parsedBody.success) {
+          return sendErrorResponse(
+            res,
+            req,
+            422,
+            'VALIDATION_ERROR',
+            'Invalid cancellation request body',
+            formatZodValidationDetails(parsedBody.error),
+          );
+        }
+
+        const result = await refundService.requestCancellation({
+          bookingCode: parsedParams.data.bookingCode,
+          userId: req.user?.id ?? null,
+          email: parsedBody.data.email ?? null,
+        });
+
+        res.set('Cache-Control', 'no-store');
+        return res.status(result.statusCode).json({
+          data: result.data,
+          meta: { requestId: resolveRequestId(req) },
+        });
+      } catch (error) {
+        if (error instanceof DomainError) {
+          return sendErrorResponse(
+            res,
+            req,
+            error.status,
+            error.code,
+            error.message,
+            error.details,
+          );
+        }
+        return next(error);
+      }
+    },
+  );
+
+  return router;
+}
+
+export function createPaymentWebhookRouter({ webhookService }) {
+  const router = express.Router();
+
+  router.post(
+    '/payment-events',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    async (req, res, next) => {
+      try {
+        const rawBody = Buffer.isBuffer(req.rawBody)
+          ? req.rawBody
+          : Buffer.isBuffer(req.body)
+            ? req.body
+            : typeof req.body === 'string'
+              ? req.body
+              : null;
+        if (rawBody === null) {
+          return sendErrorResponse(
+            res,
+            req,
+            400,
+            'INVALID_REQUEST',
+            'Webhook endpoint requires raw JSON request body',
+          );
+        }
+        const result = await webhookService.handlePaymentEvent({
+          rawBody,
+          headers: req.headers,
+        });
+        res.set('Cache-Control', 'no-store');
+        return res.status(200).json({
+          data: result,
+          meta: { requestId: resolveRequestId(req) },
+        });
+      } catch (error) {
+        if (error instanceof DomainError) {
+          return sendErrorResponse(
+            res,
+            req,
+            error.status,
+            error.code,
+            error.message,
+            error.details,
+          );
+        }
+        return next(error);
+      }
+    },
+  );
+
+  return router;
+}
