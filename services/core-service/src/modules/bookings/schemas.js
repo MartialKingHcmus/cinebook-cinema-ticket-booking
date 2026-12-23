@@ -249,7 +249,8 @@ export function registerBookingsOpenApi(registry) {
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       409: {
-        description: 'Cutoff passed, ticket checked in, or refund rejected/in progress',
+        description:
+          'Cutoff passed, ticket checked in, refund rejected/in progress, or REFUND_STATE_CONFLICT (refresh booking state without replaying cancel)',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       429: {

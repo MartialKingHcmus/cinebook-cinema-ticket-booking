@@ -1,0 +1,272 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Cinebook payment review only", "version": "0.1.0-draft" },
+  "servers": [{ "url": "/" }],
+  "components": {
+    "securitySchemes": {
+      "serviceBearer": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "schemas": {},
+    "parameters": {}
+  },
+  "paths": {
+    "/internal/payments/facts/batch": {
+      "post": {
+        "operationId": "batchPaymentFacts",
+        "summary": "Reconcile captures and refunds by booking reference",
+        "description": "Draft. Ed25519 token from core-service for payment-service. Scope payments:facts:read, lifetime at most 60 seconds.",
+        "security": [{ "serviceBearer": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv4 or UUIDv7 (M06.2)."
+            },
+            "required": true,
+            "description": "UUIDv4 or UUIDv7 (M06.2).",
+            "name": "X-Request-Id",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bookingReferences": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16,
+                      "pattern": "^[^\\s]+$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true
+                  }
+                },
+                "required": ["bookingReferences"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One entry per requested reference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bookingReference": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16,
+                            "pattern": "^[^\\s]+$"
+                          },
+                          "facts": {
+                            "type": ["array", "null"],
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": { "type": "string", "enum": ["CAPTURE", "REFUND"] },
+                                "factId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "Payment ID for a capture or refund ID for a refund. Deduplicate by kind and ID."
+                                },
+                                "occurredAt": { "type": "string", "format": "date-time" },
+                                "amountVnd": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 2147483647
+                                }
+                              },
+                              "required": ["kind", "factId", "occurredAt", "amountVnd"],
+                              "additionalProperties": false
+                            },
+                            "description": "Empty for a known payment without a capture. Null for an unknown reference. Do not publish incomplete totals."
+                          }
+                        },
+                        "required": ["bookingReference", "facts"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv4 or UUIDv7 (M06.2)."
+                        }
+                      },
+                      "required": ["requestId"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["data", "meta"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": ["INVALID_REQUEST", "VALIDATION_ERROR"]
+                        },
+                        "message": { "type": "string" },
+                        "details": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": { "type": "string" },
+                              "issue": { "type": "string" }
+                            },
+                            "required": ["path", "issue"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "requestId": { "type": "string" }
+                      },
+                      "required": ["code", "message", "details", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid service token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
+                        "details": {},
+                        "requestId": { "type": "string" }
+                      },
+                      "required": ["code", "message", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid batch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": ["INVALID_REQUEST", "VALIDATION_ERROR"]
+                        },
+                        "message": { "type": "string" },
+                        "details": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": { "type": "string" },
+                              "issue": { "type": "string" }
+                            },
+                            "required": ["path", "issue"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "requestId": { "type": "string" }
+                      },
+                      "required": ["code", "message", "details", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
+                        "details": {},
+                        "requestId": { "type": "string" }
+                      },
+                      "required": ["code", "message", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
+                        "details": {},
+                        "requestId": { "type": "string" }
+                      },
+                      "required": ["code", "message", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

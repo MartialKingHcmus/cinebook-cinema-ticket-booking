@@ -195,6 +195,9 @@ export function createRefundService({
     if (booking.refundStatus === 'SUCCEEDED') {
       return { outcome: 'REFUNDED', booking };
     }
+    if (booking.refundStatus === 'FAILED') {
+      return { outcome: 'FAILED', booking };
+    }
     if (booking.refundStatus === 'MANUAL_REVIEW') {
       return { outcome: 'MANUAL_REVIEW', booking };
     }
@@ -462,7 +465,7 @@ export function createRefundService({
       };
     }
 
-    if (result.outcome === 'REJECTED') {
+    if (result.outcome === 'REJECTED' || result.booking?.refundStatus === 'FAILED') {
       throw new DomainError(
         409,
         'REFUND_REJECTED',
@@ -471,20 +474,38 @@ export function createRefundService({
       );
     }
 
-    const persistedRefundStatus =
-      result.booking?.refundStatus === 'MANUAL_REVIEW' ? 'MANUAL_REVIEW' : 'PENDING';
-    return {
-      statusCode: 202,
-      data: {
-        bookingCode: result.booking?.bookingCode ?? claim.booking.bookingCode,
-        status: 'CONFIRMED',
-        refundStatus: persistedRefundStatus,
-        message:
-          persistedRefundStatus === 'MANUAL_REVIEW'
-            ? 'Refund requires manual reconciliation; automatic retry has stopped'
-            : 'Refund is being processed, please check back shortly',
-      },
-    };
+    if (result.booking?.refundStatus === 'MANUAL_REVIEW') {
+      return {
+        statusCode: 202,
+        data: {
+          bookingCode: result.booking.bookingCode ?? claim.booking.bookingCode,
+          status: 'CONFIRMED',
+          refundStatus: 'MANUAL_REVIEW',
+          message: 'Refund requires manual reconciliation; automatic retry has stopped',
+        },
+      };
+    }
+
+    if (result.booking?.refundStatus === 'PENDING') {
+      const hasScheduledRetry = result.booking.refundNextRetryAt !== null;
+      return {
+        statusCode: 202,
+        data: {
+          bookingCode: result.booking.bookingCode ?? claim.booking.bookingCode,
+          status: 'CONFIRMED',
+          refundStatus: 'PENDING',
+          message: hasScheduledRetry
+            ? 'Refund is being processed, please check back shortly'
+            : 'Refund is pending reconciliation; automatic retry is not scheduled',
+        },
+      };
+    }
+
+    throw new DomainError(
+      409,
+      'REFUND_STATE_CONFLICT',
+      'Refund state changed concurrently; please refresh booking status',
+    );
   }
 
   return {

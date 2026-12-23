@@ -747,6 +747,9 @@ export function createPostgresBookingStore(db) {
       },
 
       async saveBookingTicketEmailSnapshot(bookingId, snapshot, now) {
+        if (!snapshot || !snapshot.bookingCode || !Array.isArray(snapshot.tickets)) {
+          return;
+        }
         await trx('booking_events').insert({
           booking_id: bookingId,
           ticket_id: null,
@@ -773,38 +776,61 @@ export function createPostgresBookingStore(db) {
         });
       },
 
+      // Retry retrieval strictly reads the immutable BOOKING_TICKETS_EMAIL_SNAPSHOT
+      // and never silently rebuilds a mutable payload under the same idempotency key.
       async readBookingTicketEmailSnapshot(bookingId) {
         const persisted = await trx('booking_events')
           .select('payload')
           .where({ booking_id: bookingId, event_type: 'BOOKING_TICKETS_EMAIL_SNAPSHOT' })
           .orderBy('created_at', 'asc')
           .first();
-        if (persisted?.payload) {
-          const parsedPayload =
+        if (!persisted?.payload) {
+          return null;
+        }
+        let parsedPayload;
+        try {
+          parsedPayload =
             typeof persisted.payload === 'string'
               ? JSON.parse(persisted.payload)
               : persisted.payload;
-          const persistedTicketRows = await trx('tickets')
-            .select('id', 'qr_token_hash as qrTokenHash', 'qr_key_version as qrKeyVersion')
-            .where({ booking_id: bookingId });
-          const ticketMetaById = new Map(persistedTicketRows.map((row) => [row.id, row]));
-          return {
-            bookingId,
-            ...parsedPayload,
-            tickets: (parsedPayload.tickets ?? []).map((t) => {
-              const id = t.id ?? t.ticketId;
-              const dbRow = ticketMetaById.get(id);
-              return {
-                id,
-                ticketCode: t.ticketCode,
-                seatCode: t.seatCode,
-                qrKeyVersion: Number(dbRow?.qrKeyVersion ?? t.qrKeyVersion ?? 1),
-                qrTokenHash: dbRow?.qrTokenHash ?? t.qrTokenHash ?? null,
-              };
-            }),
-          };
+        } catch {
+          return null;
+        }
+        if (
+          !parsedPayload ||
+          typeof parsedPayload !== 'object' ||
+          !parsedPayload.bookingCode ||
+          !parsedPayload.recipientEmail ||
+          !parsedPayload.recipientName ||
+          !Array.isArray(parsedPayload.tickets) ||
+          parsedPayload.tickets.length === 0
+        ) {
+          return null;
         }
 
+        const persistedTicketRows = await trx('tickets')
+          .select('id', 'qr_token_hash as qrTokenHash', 'qr_key_version as qrKeyVersion')
+          .where({ booking_id: bookingId });
+        const ticketMetaById = new Map(persistedTicketRows.map((row) => [row.id, row]));
+        return {
+          bookingId,
+          ...parsedPayload,
+          tickets: parsedPayload.tickets.map((t) => {
+            const id = t.id ?? t.ticketId;
+            const dbRow = ticketMetaById.get(id);
+            return {
+              id,
+              ticketCode: t.ticketCode,
+              seatCode: t.seatCode,
+              qrKeyVersion: Number(dbRow?.qrKeyVersion ?? t.qrKeyVersion ?? 1),
+              qrTokenHash: dbRow?.qrTokenHash ?? t.qrTokenHash ?? null,
+            };
+          }),
+        };
+      },
+
+      // Initial snapshot creation at booking confirmation time only.
+      async buildInitialBookingTicketEmailSnapshot(bookingId) {
         const row = await trx('bookings as b')
           .join('showtimes as st', 'st.id', 'b.showtime_id')
           .join('movies as m', 'm.id', 'st.movie_id')

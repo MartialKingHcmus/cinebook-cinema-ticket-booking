@@ -542,6 +542,17 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           expect(conflictCancel.body.error.code).toBe('REFUND_IN_PROGRESS');
         }
         expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+        expect(paymentClient.refundPayment).toHaveBeenCalledWith(
+          created.payment.paymentId,
+          {
+            bookingReference: created.bookingCode,
+            amountVnd: created.totalVnd,
+            reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+          },
+          {
+            idempotencyKey: `refund:booking:${created.bookingId}:attempt-1`,
+          },
+        );
 
         // Sequential retry after completion is idempotent 200 without calling refundPayment again.
         const c3 = await request(app)
@@ -550,6 +561,17 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(c3.status).toBe(200);
         expect(c3.body.data.status).toBe('CANCELLED');
         expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+        expect(paymentClient.refundPayment).toHaveBeenCalledWith(
+          created.payment.paymentId,
+          {
+            bookingReference: created.bookingCode,
+            amountVnd: created.totalVnd,
+            reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+          },
+          {
+            idempotencyKey: `refund:booking:${created.bookingId}:attempt-1`,
+          },
+        );
 
         const seatsReleased = await db('showtime_seats')
           .where({ showtime_id: fixtures.showtimeFutureId })
@@ -743,9 +765,19 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           expect(crossStatuses).toEqual([201, 409]);
           const winRes = crossA.status === 201 ? crossA : crossB;
           const conflictRes = crossA.status === 409 ? crossA : crossB;
+          const losingHoldId = crossA.status === 409 ? holdA : holdB;
           expect(conflictRes.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
           bookingCheckoutDtoSchema.parse(winRes.body.data);
           expect(winRes.body.data.seats[0]).not.toHaveProperty('ruleId');
+
+          // Losing hold must NOT be converted and only 1 booking / 1 payment creation occurred
+          const losingHoldRow = await db('seat_holds').where({ id: losingHoldId }).first();
+          expect(losingHoldRow.status).toBe('ACTIVE');
+          const losingHoldBookings = await db('bookings').where({ hold_id: losingHoldId });
+          expect(losingHoldBookings).toHaveLength(0);
+          const custBookings = await db('bookings').where({ user_id: fixtures.customer1Id });
+          expect(custBookings).toHaveLength(1);
+          expect(paymentClient.createPayment).toHaveBeenCalledTimes(1);
 
           // Confirm winning booking via /internal/payment-events -> persists notification_status = QUEUED & notification_id
           const evId = randomUUID();
@@ -778,7 +810,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           expect(confirmedRow.notification_status).toBe('QUEUED');
           expect(confirmedRow.notification_id).toBe(emails[0].notificationId);
 
-          // Slow pricing provider causes hold expiry via real PG17 clock_timestamp() during quote evaluation -> final clock guard rejects 409 HOLD_EXPIRED
+          // Deterministic PG17 clock boundary: hold expires during quote evaluation -> 409 HOLD_EXPIRED
           const expiringHoldId = randomUUID();
           await seedHold(db, {
             holdId: expiringHoldId,
@@ -786,13 +818,13 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             actorType: 'CUSTOMER',
             userId: fixtures.customer2Id,
             seatIds: [fixtures.seatJ01Id],
-            expiresAt: new Date(Date.now() + 500),
+            expiresAt: new Date(Date.now() + 250),
           });
           const delayedMod = createBookingsModule({
             database: db,
             pricingProvider: {
               async resolveCheckoutPricing() {
-                await new Promise((resolve) => setTimeout(resolve, 650));
+                await new Promise((resolve) => setTimeout(resolve, 350));
                 return {
                   seatQuotes: [
                     {
@@ -924,6 +956,28 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .first();
         expect(queuedRow.notification_status).toBe('QUEUED');
         expect(queuedRow.notification_id).toBe(stableId);
+
+        // R38-F02-R03: deleting BOOKING_TICKETS_EMAIL_SNAPSHOT must NOT fall back to mutable tables on retry
+        await db('booking_events')
+          .where({
+            booking_id: retryBookingRes.body.data.bookingId,
+            event_type: 'BOOKING_TICKETS_EMAIL_SNAPSHOT',
+          })
+          .del();
+        await db('bookings')
+          .where({ id: retryBookingRes.body.data.bookingId })
+          .update({
+            notification_status: 'FAILED',
+            notification_retry_count: 1,
+            notification_next_retry_at: new Date(Date.now() - 1000).toISOString(),
+          });
+        expect(await mod429.sweeper.processNotificationRetries()).toBe(1);
+        expect(attempts).toHaveLength(2);
+        const failedMissingSnapRow = await db('bookings')
+          .where({ id: retryBookingRes.body.data.bookingId })
+          .first();
+        expect(failedMissingSnapRow.notification_status).toBe('FAILED');
+        expect(failedMissingSnapRow.notification_retry_count).toBe(2);
 
         // 2. Permanent 409 error stops notification retry cleanly without changing CONFIRMED
         const hold409Id = randomUUID();
@@ -1088,7 +1142,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         await db('showtimes')
           .where({ id: fixtures.showtimeNearId })
           .update({
-            start_at: new Date(Date.now() + 450).toISOString(),
+            start_at: new Date(Date.now() + 250).toISOString(),
             end_at: new Date(Date.now() + 120 * 60 * 1000).toISOString(),
             occupied_until_at: new Date(Date.now() + 135 * 60 * 1000).toISOString(),
           });
@@ -1096,7 +1150,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           database: db,
           pricingProvider: {
             async resolveCheckoutPricing() {
-              await new Promise((r) => setTimeout(r, 600));
+              await new Promise((r) => setTimeout(r, 350));
               return {
                 seatQuotes: [
                   {
