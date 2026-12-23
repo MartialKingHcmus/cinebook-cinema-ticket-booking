@@ -11,7 +11,7 @@ const { M02 } = createRequire(import.meta.url)(
 );
 const schedule = { leaseMs: 2000, timeoutMs: 1000, maxAgeMs: 86400000, backoffMs: [1000] };
 const ring = () => ({ current: 1, keys: new Map([[1, randomBytes(32)]]) });
-async function fixture(db, kind = 'verify') {
+export async function fixture(db, kind = 'verify') {
   await seed(db);
   const keys = { payload: ring(), fingerprint: ring() };
   const { body, headers } = structuredClone(M02[kind].request);

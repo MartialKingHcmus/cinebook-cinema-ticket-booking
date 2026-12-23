@@ -67,11 +67,15 @@ export function finishEmail(db, job, outcome, policy) {
       .first();
     if (!row) return 'SUPERSEDED';
     const now = await databaseTime(tx);
+    // A worker can lose its lease while it is waiting for SMTP or for this row lock.
+    if (row.next_retry_at <= now) return 'SUPERSEDED';
     const sent = outcome === 'SENT';
     const status = sent ? 'SENT' : 'FAILED';
-    await tx('notification_attempts')
+    const finished = await tx('notification_attempts')
       .where({ notification_id: row.id, attempt_number: job.attempt, status: 'PENDING' })
       .update({ status, error_code: sent ? null : outcome, finished_at: now });
+    // QUEUED also covers backoff. Only the first completion may schedule a retry.
+    if (finished !== 1) return 'SUPERSEDED';
     const delay = policy.backoffMs[job.attempt - 1];
     if (
       !sent &&
