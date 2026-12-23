@@ -146,6 +146,25 @@ describe('Customer Movie Discovery & Search UI', () => {
     expect(onSelectSuggestion).toHaveBeenCalledWith(
       expect.objectContaining({ id: MOVIE_ID_1, title: 'Dune: Hành Tinh Cát' }),
     );
+
+    // Clear button meets 44px target size and resets input (R47-F04).
+    const clearBtn = screen.getByRole('button', { name: 'Xóa từ khóa tìm kiếm' });
+    expect(clearBtn.className).toContain('min-h-11');
+    expect(clearBtn.className).toContain('min-w-11');
+    fireEvent.click(clearBtn);
+    expect(input.value).toBe('');
+
+    // Pointer click activates option directly; Escape/blur closes listbox cleanly.
+    fireEvent.change(input, { target: { value: 'Du' } });
+    const clickOption = await screen.findByRole('option', { name: /Dune: Hành Tinh Cát/ });
+    fireEvent.mouseDown(clickOption);
+    fireEvent.click(clickOption);
+    expect(onSelectSuggestion).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(input, { target: { value: 'Du' } });
+    expect(await screen.findByRole('option', { name: /Dune: Hành Tinh Cát/ })).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('shows error state with retry and empty state on catalog page', async () => {

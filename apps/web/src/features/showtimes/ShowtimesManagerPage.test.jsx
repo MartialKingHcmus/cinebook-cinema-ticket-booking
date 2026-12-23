@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getShowtimeAuthScope, showtimeQueryKeys } from './showtimes.api.js';
+import { normalizeAuthCacheScope, showtimeQueryKeys } from './showtimes.api.js';
 import { ShowtimesManagerPage } from './ShowtimesManagerPage.jsx';
 
 const MOVIE_ID = '10000000-0000-4000-8000-000000000001';
@@ -23,12 +23,16 @@ function renderWithQuery(ui) {
 }
 
 describe('TV3 Backoffice Manager UI (Showtimes)', () => {
-  it('isolates manager showtime query keys by auth scope without leaking tokens', () => {
-    const keyA = showtimeQueryKeys.managerList({ page: 1 }, 'manager-jwt-1');
-    const keyB = showtimeQueryKeys.managerList({ page: 1 }, 'manager-jwt-2');
-    expect(getShowtimeAuthScope()).toBe('public');
+  it('isolates manager showtime query keys by explicit session cacheScope and skips fetches when unauthenticated (R47-F03)', () => {
+    const keyA = showtimeQueryKeys.managerList({ page: 1 }, 'manager-session-1');
+    const keyB = showtimeQueryKeys.managerList({ page: 1 }, 'manager-session-2');
+    expect(normalizeAuthCacheScope()).toBe('unauthenticated');
     expect(keyA).not.toEqual(keyB);
-    expect(JSON.stringify(keyA)).not.toContain('manager-jwt-1');
+    expect(keyA).toContain('session:manager-session-1');
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    renderWithQuery(<ShowtimesManagerPage />);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('creates a draft showtime with +07:00 offset, handles SHOWTIME_OVERLAP, and publishes a draft', async () => {

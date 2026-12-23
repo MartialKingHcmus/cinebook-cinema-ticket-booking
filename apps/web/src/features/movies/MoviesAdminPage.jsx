@@ -110,7 +110,24 @@ function buildMoviePayload(values, selectedGenreIds) {
   };
 }
 
-export function MoviesAdminPage({ accessToken } = {}) {
+function mapMovieErrorMessage(error, fallback) {
+  switch (error?.code) {
+    case 'SLUG_CONFLICT':
+      return 'Slug phim đã tồn tại.';
+    case 'MOVIE_IN_USE':
+      return 'Phim đang có suất chiếu tham chiếu — không thể đổi thời lượng/slug, ẩn phim còn suất tương lai hoặc xóa phim còn suất chiếu.';
+    case 'MOVIE_DELETE_NOT_ALLOWED':
+      return 'Chỉ được xóa phim ở trạng thái ẩn (hidden).';
+    case 'REFERENCE_INVALID':
+      return 'Một hoặc nhiều thể loại được chọn không tồn tại.';
+    case 'RESOURCE_NOT_FOUND':
+      return 'Không tìm thấy phim.';
+    default:
+      return error?.message || fallback;
+  }
+}
+
+export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   const filterStatusId = useId();
   const filterSearchId = useId();
   const titleId = useId();
@@ -158,9 +175,11 @@ export function MoviesAdminPage({ accessToken } = {}) {
     pageSize: 20,
   };
 
+  const hasAuth = Boolean(accessToken);
   const moviesQuery = useQuery({
-    queryKey: movieQueryKeys.adminList(listParams, accessToken),
+    queryKey: movieQueryKeys.adminList(listParams, cacheScope),
     queryFn: () => fetchAdminMovies(listParams, accessToken),
+    enabled: hasAuth,
   });
 
   const saveMutation = useMutation({
@@ -181,13 +200,10 @@ export function MoviesAdminPage({ accessToken } = {}) {
       queryClient.invalidateQueries({ queryKey: ['tv3', 'movies'] });
     },
     onError: (error) => {
-      const message =
-        error?.code === 'MOVIE_IN_USE'
-          ? 'Phim đang có suất chiếu tham chiếu — không thể đổi thời lượng/slug hoặc ẩn phim còn suất tương lai.'
-          : error?.code === 'CONFLICT'
-            ? 'Slug phim đã tồn tại.'
-            : error?.message || 'Không thể lưu phim.';
-      setFeedback({ type: 'error', message });
+      setFeedback({
+        type: 'error',
+        message: mapMovieErrorMessage(error, 'Không thể lưu phim.'),
+      });
     },
   });
 
@@ -201,10 +217,7 @@ export function MoviesAdminPage({ accessToken } = {}) {
     onError: (error) => {
       setFeedback({
         type: 'error',
-        message:
-          error?.code === 'MOVIE_IN_USE'
-            ? 'Chỉ được xóa phim ở trạng thái ẩn và không còn thể loại hay suất chiếu lịch sử.'
-            : error?.message || 'Không thể xóa phim.',
+        message: mapMovieErrorMessage(error, 'Không thể xóa phim.'),
       });
       setConfirmDeleteId(null);
     },

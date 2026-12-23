@@ -137,16 +137,23 @@ export function MovieSearchBox({
               onFocus={() => {
                 if (inputValue.trim().length >= 2) setIsOpen(true);
               }}
+              onBlur={(event) => {
+                // Close dropdown cleanly when Tab/Shift+Tab moves focus outside the search widget.
+                if (containerRef.current && !containerRef.current.contains(event.relatedTarget)) {
+                  setIsOpen(false);
+                  setActiveIndex(-1);
+                }
+              }}
               onKeyDown={handleKeyDown}
               placeholder="Nhập tên phim (tối thiểu 2 ký tự để gợi ý)…"
-              className="min-h-11 w-full rounded-lg border border-border bg-surface py-2 pl-9 pr-9 text-sm text-foreground placeholder:text-muted"
+              className="min-h-11 w-full rounded-lg border border-border bg-surface py-2 pl-9 pr-12 text-sm text-foreground placeholder:text-muted"
             />
             {inputValue && (
               <button
                 type="button"
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={handleClear}
-                className="absolute right-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted hover:text-foreground"
+                className="absolute right-0 inline-flex h-11 w-11 min-h-11 min-w-11 items-center justify-center rounded-md text-muted hover:text-foreground"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
@@ -185,17 +192,18 @@ export function MovieSearchBox({
             suggestions.map((movie, index) => {
               const isSelected = index === activeIndex;
               return (
-                <button
+                <div
                   key={movie.id}
                   id={`${listboxId}-opt-${movie.id}`}
-                  type="button"
                   role="option"
                   aria-selected={isSelected}
                   onMouseDown={(event) => {
+                    // Preserve combobox focus so click/tap activates reliably on mouse and touch.
                     event.preventDefault();
-                    handleSelect(movie);
                   }}
-                  className={`flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors ${
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => handleSelect(movie)}
+                  className={`flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-sm transition-colors ${
                     isSelected
                       ? 'bg-background font-semibold text-primary'
                       : 'text-foreground hover:bg-background'
@@ -219,7 +227,7 @@ export function MovieSearchBox({
                     </span>
                   )}
                   <span className="truncate">{movie.title}</span>
-                </button>
+                </div>
               );
             })}
         </div>

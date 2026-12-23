@@ -39,6 +39,21 @@ function slugifyVietnamese(value) {
     .replace(/^-+|-+$/g, '');
 }
 
+function mapGenreErrorMessage(error, fallback) {
+  switch (error?.code) {
+    case 'SLUG_CONFLICT':
+      return 'Slug thể loại đã tồn tại.';
+    case 'GENRE_NAME_CONFLICT':
+      return 'Tên thể loại đã tồn tại.';
+    case 'GENRE_IN_USE':
+      return 'Không thể xóa thể loại đang được gán cho phim.';
+    case 'RESOURCE_NOT_FOUND':
+      return 'Không tìm thấy thể loại.';
+    default:
+      return error?.message || fallback;
+  }
+}
+
 export function GenresAdminPage({ accessToken } = {}) {
   const nameId = useId();
   const slugId = useId();
@@ -81,10 +96,7 @@ export function GenresAdminPage({ accessToken } = {}) {
     onError: (error) => {
       setFeedback({
         type: 'error',
-        message:
-          error?.code === 'CONFLICT'
-            ? 'Tên hoặc slug thể loại đã tồn tại.'
-            : error?.message || 'Không thể lưu thể loại.',
+        message: mapGenreErrorMessage(error, 'Không thể lưu thể loại.'),
       });
     },
   });
@@ -99,10 +111,7 @@ export function GenresAdminPage({ accessToken } = {}) {
     onError: (error) => {
       setFeedback({
         type: 'error',
-        message:
-          error?.code === 'GENRE_IN_USE'
-            ? 'Không thể xóa thể loại đang được gán cho phim.'
-            : error?.message || 'Không thể xóa thể loại.',
+        message: mapGenreErrorMessage(error, 'Không thể xóa thể loại.'),
       });
       setConfirmDeleteId(null);
     },

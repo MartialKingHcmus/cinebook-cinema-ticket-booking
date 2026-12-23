@@ -13,20 +13,19 @@ export const SHOWTIME_STATUS_LABELS = {
 };
 
 export const UNAVAILABLE_REASON_LABELS = {
-  MOVIE_NOT_PUBLIC: 'Phim ngừng chiếu',
-  SHOWTIME_COMPLETED: 'Đã kết thúc',
-  SHOWTIME_STARTED: 'Đã bắt đầu chiếu',
-  SHOWTIME_NOT_ON_SALE: 'Chưa mở bán',
+  CATALOG_UNAVAILABLE: 'Phim ngừng chiếu',
+  COMPLETED: 'Đã kết thúc',
+  STARTED: 'Đã bắt đầu chiếu',
+  NOT_ON_SALE: 'Chưa mở bán',
 };
 
-export function getShowtimeAuthScope(accessToken) {
-  if (!accessToken || typeof accessToken !== 'string') return 'public';
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < accessToken.length; i += 1) {
-    hash ^= accessToken.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+// DEFERRED (UI.5 Auth handoff): Pass a stable caller-supplied actor/session cacheScope
+// from TV1 Auth context. Never hash raw JWTs as a cache isolation mechanism.
+export function normalizeAuthCacheScope(cacheScope) {
+  if (typeof cacheScope !== 'string' || cacheScope.trim().length === 0) {
+    return 'unauthenticated';
   }
-  return `auth:${(hash >>> 0).toString(16)}`;
+  return `session:${cacheScope.trim()}`;
 }
 
 export const showtimeQueryKeys = {
@@ -42,15 +41,27 @@ export const showtimeQueryKeys = {
     params,
   ],
   detail: (showtimeId) => ['tv3', 'showtimes', 'public', 'detail', showtimeId],
-  managerList: (params = {}, accessToken) => [
+  managerList: (params = {}, cacheScope) => [
     'tv3',
     'showtimes',
-    getShowtimeAuthScope(accessToken),
+    normalizeAuthCacheScope(cacheScope),
     'manager-list',
     params,
   ],
+  managerCinemas: (cacheScope) => [
+    'tv3',
+    'showtimes',
+    normalizeAuthCacheScope(cacheScope),
+    'manager-cinemas',
+  ],
+  managerRooms: (cinemaId, cacheScope) => [
+    'tv3',
+    'showtimes',
+    normalizeAuthCacheScope(cacheScope),
+    'manager-rooms',
+    cinemaId,
+  ],
   publicCinemas: () => ['tv3', 'showtimes', 'public-cinemas'],
-  cinemaRooms: (cinemaId) => ['tv3', 'showtimes', 'cinema-rooms', cinemaId],
 };
 
 function buildQuery(params = {}) {
@@ -128,9 +139,19 @@ export function fetchPublicShowtimes({
   );
 }
 
+export function getVietnamDateKey(isoValue) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(isoValue));
+}
+
 export function fetchMovieShowtimes(
   movieId,
   {
+    cinemaId,
     date,
     format,
     timeFrom,
@@ -144,6 +165,7 @@ export function fetchMovieShowtimes(
 ) {
   return apiRequest(
     `/movies/${encodeURIComponent(movieId)}/showtimes${buildQuery({
+      cinemaId: cinemaId || undefined,
       date: date || undefined,
       format: format || undefined,
       timeFrom: date && timeFrom ? timeFrom : undefined,
@@ -194,8 +216,12 @@ export function fetchPublicCinemasForFilter() {
   return apiRequest('/cinemas?page=1&pageSize=100');
 }
 
-export function fetchRoomsByCinema(cinemaId) {
-  return apiRequest(`/cinemas/${encodeURIComponent(cinemaId)}/rooms?page=1&pageSize=100`);
+// Manager scope note (DEFERRED until UI.5/TV2 auth-scoped endpoints are wired):
+// accepts accessToken so the server can apply cluster scope once TV1 mounts auth.
+export function fetchRoomsByCinema(cinemaId, { accessToken } = {}) {
+  return apiRequest(`/cinemas/${encodeURIComponent(cinemaId)}/rooms?page=1&pageSize=100`, {
+    accessToken,
+  });
 }
 
 export function fetchManagerShowtimes(

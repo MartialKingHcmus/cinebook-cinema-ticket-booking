@@ -13,14 +13,13 @@ export const MOVIE_STATUS_LABELS = {
   hidden: 'Đang ẩn',
 };
 
-export function getCatalogAuthScope(accessToken) {
-  if (!accessToken || typeof accessToken !== 'string') return 'public';
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < accessToken.length; i += 1) {
-    hash ^= accessToken.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+// DEFERRED (UI.5 Auth handoff): Pass a stable caller-supplied actor/session cacheScope
+// from TV1 Auth context. Never hash raw JWTs as a cache isolation mechanism.
+export function normalizeCatalogCacheScope(cacheScope) {
+  if (typeof cacheScope !== 'string' || cacheScope.trim().length === 0) {
+    return 'unauthenticated';
   }
-  return `auth:${(hash >>> 0).toString(16)}`;
+  return `session:${cacheScope.trim()}`;
 }
 
 export const movieQueryKeys = {
@@ -35,17 +34,17 @@ export const movieQueryKeys = {
     q,
     limit,
   ],
-  adminList: (params = {}, accessToken) => [
+  adminList: (params = {}, cacheScope) => [
     'tv3',
     'movies',
-    getCatalogAuthScope(accessToken),
+    normalizeCatalogCacheScope(cacheScope),
     'admin-list',
     params,
   ],
-  adminDetail: (movieId, accessToken) => [
+  adminDetail: (movieId, cacheScope) => [
     'tv3',
     'movies',
-    getCatalogAuthScope(accessToken),
+    normalizeCatalogCacheScope(cacheScope),
     'admin-detail',
     movieId,
   ],

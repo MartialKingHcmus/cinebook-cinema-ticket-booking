@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GenresAdminPage } from './GenresAdminPage.jsx';
-import { getCatalogAuthScope, movieQueryKeys } from './movies.api.js';
+import { movieQueryKeys, normalizeCatalogCacheScope } from './movies.api.js';
 import { MoviesAdminPage } from './MoviesAdminPage.jsx';
 
 const MOVIE_ID = '10000000-0000-4000-8000-000000000001';
@@ -22,14 +22,14 @@ function renderWithQuery(ui) {
 }
 
 describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
-  it('isolates admin movie query keys by auth scope without exposing raw tokens', () => {
-    const publicScope = getCatalogAuthScope();
-    const adminA = movieQueryKeys.adminList({ page: 1 }, 'secret-token-alpha');
-    const adminB = movieQueryKeys.adminList({ page: 1 }, 'secret-token-beta');
+  it('isolates admin movie query keys by explicit session cacheScope without hashing raw tokens (R47-F03)', () => {
+    expect(normalizeCatalogCacheScope()).toBe('unauthenticated');
+    const adminA = movieQueryKeys.adminList({ page: 1 }, 'actor-a');
+    const adminB = movieQueryKeys.adminList({ page: 1 }, 'actor-b');
 
-    expect(publicScope).toBe('public');
     expect(adminA).not.toEqual(adminB);
-    expect(JSON.stringify(adminA)).not.toContain('secret-token-alpha');
+    expect(adminA).toContain('session:actor-a');
+    expect(adminB).toContain('session:actor-b');
   });
 
   it('creates a genre, validates slug format, and surfaces GENRE_IN_USE on delete', async () => {
@@ -84,6 +84,66 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' }));
     expect(await screen.findByText('Không thể xóa thể loại đang được gán cho phim.')).toBeTruthy();
+  });
+
+  it('maps canonical SLUG_CONFLICT, GENRE_NAME_CONFLICT and MOVIE_DELETE_NOT_ALLOWED codes (R47-F06)', async () => {
+    let genreErrorCode = 'SLUG_CONFLICT';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      if (init.method === 'POST' && String(url).includes('/admin/genres')) {
+        return new Response(JSON.stringify({ error: { code: genreErrorCode, message: 'err' } }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (init.method === 'DELETE' && String(url).includes('/admin/movies/')) {
+        return new Response(
+          JSON.stringify({ error: { code: 'MOVIE_DELETE_NOT_ALLOWED', message: 'not allowed' } }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (String(url).includes('/genres')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0, requestId: 'r-g' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: MOVIE_ID,
+              title: 'Phim Đang Chiếu',
+              slug: 'phim-dang-chieu',
+              durationMinutes: 120,
+              status: 'now_showing',
+              genres: [],
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<GenresAdminPage accessToken="admin-jwt" />);
+    fireEvent.change(screen.getByLabelText('Tên thể loại'), { target: { value: 'Tâm lý' } });
+    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'tam-ly' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
+    expect(await screen.findByText('Slug thể loại đã tồn tại.')).toBeTruthy();
+
+    genreErrorCode = 'GENRE_NAME_CONFLICT';
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
+    expect(await screen.findByText('Tên thể loại đã tồn tại.')).toBeTruthy();
+
+    cleanup();
+    renderWithQuery(<MoviesAdminPage accessToken="admin-jwt" cacheScope="admin-1" />);
+    expect(await screen.findByText('Phim Đang Chiếu')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' }));
+    expect(await screen.findByText('Chỉ được xóa phim ở trạng thái ẩn (hidden).')).toBeTruthy();
   });
 
   it('lists hidden movies in admin table and surfaces MOVIE_IN_USE on protected edit', async () => {
@@ -146,7 +206,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          'Phim đang có suất chiếu tham chiếu — không thể đổi thời lượng/slug hoặc ẩn phim còn suất tương lai.',
+          'Phim đang có suất chiếu tham chiếu — không thể đổi thời lượng/slug, ẩn phim còn suất tương lai hoặc xóa phim còn suất chiếu.',
         ),
       ).toBeTruthy();
     });

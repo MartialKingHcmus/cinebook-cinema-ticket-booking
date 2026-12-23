@@ -12,6 +12,7 @@ import {
   fetchMovieShowtimes,
   fetchPublicCinemasForFilter,
   fetchPublicShowtimes,
+  getVietnamDateKey,
   getVietnamDateOptions,
   showtimeQueryKeys,
   validateTimeWindow,
@@ -84,6 +85,7 @@ export function ShowtimesDiscoverySection({
   });
 
   const queryParams = {
+    cinemaId: movieId && effectiveCinemaId ? effectiveCinemaId : undefined,
     date: filters.date || undefined,
     format: filters.format || undefined,
     timeFrom: filters.date && filters.timeFrom ? filters.timeFrom : undefined,
@@ -116,29 +118,31 @@ export function ShowtimesDiscoverySection({
     return map;
   }, [cinemas]);
 
-  // When scoped to a movie AND user also selects a cinema filter, narrow client-side since OP-06 takes movieId in path.
-  const showtimes = useMemo(() => {
-    const rawItems = showtimesQuery.data?.data ?? [];
-    if (movieId && effectiveCinemaId) {
-      return rawItems.filter((item) => item.cinemaId === effectiveCinemaId);
-    }
-    return rawItems;
-  }, [movieId, effectiveCinemaId, showtimesQuery.data]);
+  // Server-side filtering applies before count/pagination for all three endpoints (OP-05, OP-06, OP-07).
+  const showtimes = useMemo(() => showtimesQuery.data?.data ?? [], [showtimesQuery.data]);
 
+  // Group by both cinemaId AND Vietnam calendar date (Asia/Ho_Chi_Minh) so multi-day results never mix dates.
   const groupedByCinema = useMemo(() => {
     const groups = new Map();
     for (const item of showtimes) {
-      const key = item.cinemaId;
+      const vnDateKey = getVietnamDateKey(item.startAt);
+      const key = `${item.cinemaId}::${vnDateKey}`;
       if (!groups.has(key)) {
         groups.set(key, {
-          cinemaId: key,
-          cinemaName: cinemaNameById.get(key) || `Rạp ${key.slice(0, 8)}`,
+          key,
+          cinemaId: item.cinemaId,
+          cinemaName: cinemaNameById.get(item.cinemaId) || `Rạp ${item.cinemaId.slice(0, 8)}`,
+          vnDateKey,
           items: [],
         });
       }
       groups.get(key).items.push(item);
     }
-    return [...groups.values()];
+    return [...groups.values()].sort((a, b) => {
+      const dateCmp = a.vnDateKey.localeCompare(b.vnDateKey);
+      if (dateCmp !== 0) return dateCmp;
+      return a.cinemaName.localeCompare(b.cinemaName, 'vi');
+    });
   }, [showtimes, cinemaNameById]);
 
   const meta = showtimesQuery.data?.meta ?? {
@@ -332,7 +336,7 @@ export function ShowtimesDiscoverySection({
           <div className="space-y-4">
             {groupedByCinema.map((group) => (
               <article
-                key={group.cinemaId}
+                key={group.key}
                 className="space-y-3 rounded-lg border border-border bg-surface p-4"
               >
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">

@@ -87,7 +87,12 @@ const EMPTY_FORM = {
   startLocal: '',
 };
 
-export function ShowtimesManagerPage({ accessToken } = {}) {
+export function ShowtimesManagerPage({
+  accessToken,
+  cacheScope,
+  listManagerCinemas,
+  listManagerRooms,
+} = {}) {
   const movieIdField = useId();
   const cinemaIdField = useId();
   const roomIdField = useId();
@@ -120,22 +125,35 @@ export function ShowtimesManagerPage({ accessToken } = {}) {
 
   const watchedCinemaId = useWatch({ control, name: 'cinemaId' });
 
+  const hasAuth = Boolean(accessToken);
+
   const moviesQuery = useQuery({
     queryKey: movieQueryKeys.list({ page: 1, pageSize: 100 }),
     queryFn: () => fetchPublicMovies({ page: 1, pageSize: 100 }),
+    enabled: hasAuth,
     staleTime: 60_000,
   });
 
+  // DEFERRED (UI.5 Auth & TV2 scope handoff): inject authenticated cluster-scoped
+  // listManagerCinemas/listManagerRooms once TV1/TV2 expose them. Do not rely on
+  // unscoped public lists as authoritative assigned-cluster options.
   const cinemasQuery = useQuery({
-    queryKey: showtimeQueryKeys.publicCinemas(),
-    queryFn: fetchPublicCinemasForFilter,
+    queryKey: showtimeQueryKeys.managerCinemas(cacheScope),
+    queryFn: () =>
+      typeof listManagerCinemas === 'function'
+        ? listManagerCinemas({ accessToken })
+        : fetchPublicCinemasForFilter(),
+    enabled: hasAuth,
     staleTime: 5 * 60_000,
   });
 
   const roomsQuery = useQuery({
-    queryKey: showtimeQueryKeys.cinemaRooms(watchedCinemaId),
-    queryFn: () => fetchRoomsByCinema(watchedCinemaId),
-    enabled: Boolean(watchedCinemaId),
+    queryKey: showtimeQueryKeys.managerRooms(watchedCinemaId, cacheScope),
+    queryFn: () =>
+      typeof listManagerRooms === 'function'
+        ? listManagerRooms(watchedCinemaId, { accessToken })
+        : fetchRoomsByCinema(watchedCinemaId, { accessToken }),
+    enabled: hasAuth && Boolean(watchedCinemaId),
     staleTime: 60_000,
   });
 
@@ -148,8 +166,9 @@ export function ShowtimesManagerPage({ accessToken } = {}) {
   };
 
   const showtimesQuery = useQuery({
-    queryKey: showtimeQueryKeys.managerList(listParams, accessToken),
+    queryKey: showtimeQueryKeys.managerList(listParams, cacheScope),
     queryFn: () => fetchManagerShowtimes(listParams, accessToken),
+    enabled: hasAuth,
   });
 
   const saveMutation = useMutation({
