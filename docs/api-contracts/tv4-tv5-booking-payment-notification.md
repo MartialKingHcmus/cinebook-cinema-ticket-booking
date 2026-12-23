@@ -154,7 +154,7 @@ Theo [`09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md`](../09_QUYET_DINH_KY_THUAT_GIAI_DO
 | Core (TV1/TV4) → Notification (TV5) | `POST /internal/notifications/email`, `GET /internal/notifications/:id`                                                                                    | **Service Token JWT (EdDSA/Ed25519)** | `Authorization: Bearer <token>`, `iss: "core-service"`, `aud: "notification-service"`, `scope: "notifications:send"` hoặc `"notifications:read"`, `exp` tối đa **60 giây**. Dùng cặp khóa Ed25519 riêng với JWT người dùng. |
 | Core Reports (TV5) → Payment (TV5)  | `POST /internal/payments/facts/batch`                                                                                                                      | **Service Token JWT (EdDSA/Ed25519)** | Scope `payments:facts:read`, `aud: "payment-service"`, `exp` tối đa 60 giây; do TV5 sở hữu hai đầu theo hợp đồng Reports.                                                                                                   |
 
-> **Timeout & Retry chuẩn:** Mọi HTTP call liên service đặt timeout **5.000 ms** (cấu hình qua env), truyền `X-Request-Id` xuyên 3 service để truy vết log, không ghi log secret/API key/token.
+> **Timeout & Retry chuẩn:** Mọi HTTP call liên service đặt timeout **5.000 ms** (cấu hình qua env), truyền `X-Request-Id` xuyên 3 service theo nền tảng tracing & safe logging M06.2 ([soa-and-compose.md §2](../architecture/soa-and-compose.md#2-chiều-gọi-liên-dịch-vụ-xác-thực-và-truy-vết): chỉ giữ incoming ID sau xác thực internal; mặc định UUIDv4/v7, legacy `req_...` chỉ opt-in nơi contract cho phép; log route template + metadata lỗi an toàn + redact field nhạy cảm đã biết, không thay thế việc tránh log PII tự do). Xác thực internal thật và shared HTTP client (M06.5) **còn chờ triển khai**.
 
 ---
 
@@ -507,5 +507,5 @@ Ví dụ request email vé:
 - [ ] **M02 · TV5:** Xác nhận ba schema template, scope, lưu key và ACK `202`, lỗi validation, dừng email Auth hết hạn và retry SMTP/Mailpit.
 - [ ] **M02 · TV1/TV4:** Xác nhận key ổn định và ranh giới retry phía Core. TV1 duyệt hai payload Auth, TV4 duyệt snapshot vé, resend và xử lý timeout sau commit.
 - [ ] **M03 · TV2/TV4/TV5:** TV2 duyệt giá thành phần 0 VND, TV4 duyệt guard tổng server trước khi tạo booking/payment, TV5 duyệt giới hạn dương và fixture hai phía.
-- [ ] **TV1 (Võ Minh Khoa):** Xác nhận chuẩn `Service Token JWT (EdDSA/Ed25519)` (`iss`, `aud`, `scope`, `exp ≤ 60s`), `X-Request-Id`, và cặp khóa/env names trong `.env.example`.
+- [ ] **TV1 (Võ Minh Khoa):** Xác nhận chuẩn `Service Token JWT (EdDSA/Ed25519)` (`iss`, `aud`, `scope`, `exp ≤ 60s`) và cặp khóa/env names trong `.env.example`. _(M06.2 mới triển khai nền tảng tracing & safe logging; xác thực internal thật và tích hợp HTTP client liên dịch vụ M06.5 vẫn đang chờ.)_
 - [ ] **TV4 + TV5:** Xác nhận trang kết quả thanh toán (UI của TV5) chỉ hiển thị trạng thái bằng cách refetch `GET /api/v1/bookings/:bookingCode` từ Core API.
