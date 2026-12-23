@@ -111,10 +111,17 @@ export function createSeatReservationsRouter({
           maxAge: service.guestSessionTtlMs ?? GUEST_SESSION_TTL_MS,
         });
         res.setHeader('Cache-Control', 'private, no-store');
-        return res.status(200).json({
+        // Send JSON directly via res.end() to bypass Express automatic req.fresh -> 304 conversion during guest bootstrap.
+        const bootstrapPayload = JSON.stringify({
           data: result.data,
           meta: { requestId: resolveRequestId(req) },
         });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Length', Buffer.byteLength(bootstrapPayload, 'utf8'));
+        if (req.method === 'HEAD') {
+          return res.status(200).end();
+        }
+        return res.status(200).end(bootstrapPayload);
       }
 
       res.setHeader('Cache-Control', 'private, no-cache');

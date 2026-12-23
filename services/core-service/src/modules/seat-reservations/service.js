@@ -33,6 +33,24 @@ function sameIdSet(left, right) {
   return right.every((id) => setLeft.has(id));
 }
 
+function normalizeWeakEtag(tag) {
+  return tag.startsWith('W/') ? tag.slice(2) : tag;
+}
+
+function matchesIfNoneMatch(ifNoneMatchHeader, currentEtag) {
+  if (typeof ifNoneMatchHeader !== 'string' || ifNoneMatchHeader.trim().length === 0) {
+    return false;
+  }
+  const normalizedTarget = normalizeWeakEtag(currentEtag.trim());
+  for (const rawCandidate of ifNoneMatchHeader.split(',')) {
+    const candidate = rawCandidate.trim();
+    if (candidate === '*' || normalizeWeakEtag(candidate) === normalizedTarget) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function getSeatQuoteOrThrow(seat, quoteMap) {
   const quote = quoteMap.get(seat.seatId) ?? quoteMap.get(seat.seatType);
   if (!quote || typeof quote !== 'object') {
@@ -223,7 +241,7 @@ export function createSeatReservationsService({
     const pricedSeats = buildSeatPrices(seatMap.seats, quoteMap);
     const etag = computeSeatMapEtag(showtimeId, pricedSeats, seatMap.showtime.status);
 
-    if (ifNoneMatch && ifNoneMatch === etag) {
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
       return { notModified: true, etag };
     }
 
