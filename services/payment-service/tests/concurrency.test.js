@@ -141,19 +141,27 @@ describeRaces(
       }
       expect(await first).toBe('DELIVERED');
     });
-    it('does not overwrite a scheduled retry with another completion of the same attempt', async () => {
-      const db = getDb();
-      await capture(db);
-      const job = await claimDelivery(db, schedule);
-      const retry = { status: 'PENDING', nextRetryAt: new Date(job.now + 30000) };
-      expect(await finishDelivery(db, job, retry, 'HTTP_429')).toBe(1);
-      expect(await finishDelivery(db, job, { status: 'FAILED' }, 'TIMEOUT')).toBe(0);
-      expect(await db('webhook_deliveries').first()).toMatchObject({
-        status: 'PENDING',
-        last_error_code: 'HTTP_429',
-        next_retry_at: retry.nextRetryAt,
-      });
-    });
+    it.each([10000, 30000])(
+      'preserves a scheduled retry at +%i ms after a late result',
+      async (delay) => {
+        const db = getDb();
+        await capture(db);
+        const job = await claimDelivery(db, schedule);
+        const retry = { status: 'PENDING', nextRetryAt: new Date(job.now + delay) };
+        expect(await finishDelivery(db, job, retry, 'HTTP_429')).toBe(1);
+        expect(await finishDelivery(db, job, { status: 'FAILED' }, 'TIMEOUT')).toBe(0);
+        expect(await db('webhook_deliveries').first()).toMatchObject({
+          status: 'PENDING',
+          last_error_code: 'HTTP_429',
+          next_retry_at: retry.nextRetryAt,
+        });
+        await db('webhook_deliveries')
+          .where({ id: job.id })
+          .update({ next_retry_at: new Date(0) });
+        const next = await claimDelivery(db, schedule);
+        expect(await finishDelivery(db, next, { status: 'DELIVERED' }, null)).toBe(1);
+      },
+    );
     it('ignores expired worker completions before a new lease is taken', async () => {
       const db = getDb();
       await capture(db);
