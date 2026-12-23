@@ -929,13 +929,13 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16, Payment P01-P03, and Notification N01-N03', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16, Payment P01-P03, and Notification N01-N04', async (t) => {
     if (!requireCluster(t)) return;
 
     const specs = [
       ['core', coreDb, 30, 9, 16],
       ['payment', paymentDb, 4, 0, 3],
-      ['notification', notificationDb, 3, 0, 3],
+      ['notification', notificationDb, 3, 0, 4],
     ];
 
     for (const [service, dbName, expectedTables, expectedEnums, expectedMigrations] of specs) {
@@ -1359,7 +1359,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
         action: 'latest',
       }),
     ]);
-    assert.equal(r1.result.applied.length + r2.result.applied.length, 3);
+    assert.equal(r1.result.applied.length + r2.result.applied.length, 4);
 
     // 2. Contended advisory lock times out cleanly without touching ledger.
     const lockKey = `notification:${concDb}`;
