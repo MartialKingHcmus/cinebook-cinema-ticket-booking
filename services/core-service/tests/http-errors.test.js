@@ -783,6 +783,30 @@ describe('M06.3 createErrorMiddleware edge safety', () => {
       expect(() => {
         view.has = () => true;
       }).toThrow(TypeError);
+      expect(Reflect.setPrototypeOf(view, Set.prototype)).toBe(false);
+      expect(() => Object.defineProperty(view, 'has', { value: () => true })).toThrow(TypeError);
+
+      let capturedForEachTarget;
+      view.forEach((value, key, target) => {
+        expect(typeof value).toBe('string');
+        expect(key).toBe(value);
+        if (!capturedForEachTarget) capturedForEachTarget = target;
+      });
+      expect(capturedForEachTarget).toBe(view);
+      expect(() => capturedForEachTarget.add('SyntheticForEach')).toThrow(TypeError);
+      expect(() => Set.prototype.add.call(capturedForEachTarget, 'SyntheticForEach')).toThrow(
+        TypeError,
+      );
+
+      for (const iter of [view.values(), view.keys(), view[Symbol.iterator]()]) {
+        const first = iter.next();
+        expect(first.done).toBe(false);
+        expect(typeof first.value).toBe('string');
+      }
+      const firstEntry = view.entries().next();
+      expect(firstEntry.done).toBe(false);
+      expect(typeof firstEntry.value[0]).toBe('string');
+      expect(firstEntry.value[1]).toBe(firstEntry.value[0]);
     }
 
     expect(ALLOWED_DIAGNOSTIC_ERROR_NAMES.has(syntheticName)).toBe(false);
