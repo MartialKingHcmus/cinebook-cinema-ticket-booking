@@ -7,3 +7,4 @@ export {
   renderPlainTextEmail,
   sanitizeInlineText,
 } from './template-renderer.js';
+export { sendTemplateEmail } from './mail.js';
