@@ -243,10 +243,6 @@ erDiagram
     notification_messages {
         uuid id PK
         uuid template_id FK
-        timestamptz terminal_at
-        timestamptz pii_anonymized_at
-        integer fingerprint_key_version
-        integer fingerprint_format_version
     }
     notification_attempts {
         uuid id PK
@@ -336,12 +332,11 @@ Hai FK ở C16 dùng `(current_hold_id, showtime_id) → seat_holds(id, showtime
 
 ### Notification DB
 
-| Bậc | Owner | Tạo                                 | Tiền điều kiện       |
-| --- | ----- | ----------------------------------- | -------------------- |
-| N01 | TV5   | `notification_templates`            | Notification DB sạch |
-| N02 | TV5   | `notification_messages`             | N01                  |
-| N03 | TV5   | `notification_attempts`             | N02                  |
-| N04 | TV5   | `notification_messages` (retention) | N03, ADR-0001        |
+| Bậc | Owner | Tạo                      | Tiền điều kiện       |
+| --- | ----- | ------------------------ | -------------------- |
+| N01 | TV5   | `notification_templates` | Notification DB sạch |
+| N02 | TV5   | `notification_messages`  | N01                  |
+| N03 | TV5   | `notification_attempts`  | N02                  |
 
 ### Seed order
 

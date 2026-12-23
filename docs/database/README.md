@@ -61,9 +61,3 @@ TV3 xác nhận `pg_extension` có `btree_gist` và schema extension nằm trong
 ```bash
 npm run test -w @cinebook/core-service -- tests/tv1-auth-db.test.js
 ```
-
-### Notification N04
-
-Sau N03, `202612230001_add_notification_retention_metadata.js` bổ sung bốn cột và trigger bảo vệ metadata trên `notification_messages`, không thêm bảng hoặc cấp quyền. Xem [thiết kế](tv5-payment-notification-erd.md) và [ADR-0001](../adr/0001-notification-pii-retention.md).
-
-Dừng enqueue và worker trước khi đổi schema. Cả hai chiều khóa bảng trong transaction và yêu cầu bảng message trống. Nếu có dòng cũ, dừng để TV1 và TV5 đối soát fingerprint và mốc terminal theo ADR. Không xóa dữ liệu để vượt kiểm tra. Khi rollback, chờ xử lý xong attempt, dùng runtime tương thích và cần kế hoạch bảo toàn dữ liệu được TV1 duyệt nếu bảng có dữ liệu. Rollback không khôi phục PII đã che.
