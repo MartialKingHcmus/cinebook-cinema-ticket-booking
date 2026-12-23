@@ -1210,4 +1210,89 @@ describe('seat-reservations API & concurrency scenarios', () => {
     expect(g1RetryFromNewIp.body.data.holdToken).toBe(g1Create.body.data.holdToken);
     expect(g1RetryFromNewIp.body.data.expiresAt).toBe(g1Create.body.data.expiresAt);
   });
+
+  it('returns 200 JSON bootstrap for all 6 missing/tampered/expired guest cookie cases with matching or wildcard ETag, while preserving ETag/304 polling', async () => {
+    const store = createInMemoryStore('2026-12-14T10:00:00.000Z');
+    const { app } = createTestApp(store);
+
+    const baseline = await request(app).get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`);
+    expect(baseline.status).toBe(200);
+    const matchingEtag = baseline.headers.etag;
+    const validCookie = baseline.headers['set-cookie'][0].split(';')[0];
+
+    const tamperedCookieValue = `${GUEST_SESSION_COOKIE_NAME}=gsd_v1.550e8400-e29b-41d4-a716-446655440000.9999999999999.tamperedsig000000`;
+    const expiredCookieValue = `${GUEST_SESSION_COOKIE_NAME}=${
+      issueGuestSessionCookie({
+        now: new Date(Date.now() - 25 * 60 * 60 * 1000),
+        holdSecret: HOLD_SECRET,
+      }).cookieValue
+    }`;
+
+    const bootstrapCases = [
+      { label: 'missing + matching ETag', cookie: null, ifNoneMatch: matchingEtag },
+      { label: 'tampered + matching ETag', cookie: tamperedCookieValue, ifNoneMatch: matchingEtag },
+      { label: 'expired + matching ETag', cookie: expiredCookieValue, ifNoneMatch: matchingEtag },
+      { label: 'missing + wildcard ETag', cookie: null, ifNoneMatch: '*' },
+      { label: 'tampered + wildcard ETag', cookie: tamperedCookieValue, ifNoneMatch: '*' },
+      { label: 'expired + wildcard ETag', cookie: expiredCookieValue, ifNoneMatch: '*' },
+    ];
+
+    for (const testCase of bootstrapCases) {
+      let req = request(app)
+        .get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`)
+        .set('If-None-Match', testCase.ifNoneMatch);
+      if (testCase.cookie) {
+        req = req.set('Cookie', testCase.cookie);
+      }
+      const res = await req;
+      expect(res.status, testCase.label).toBe(200);
+      expect(res.headers['cache-control'], testCase.label).toBe('private, no-store');
+      expect(res.headers.vary, testCase.label).toContain('Origin');
+      expect(res.headers.vary, testCase.label).toContain('Cookie');
+      expect(res.headers.vary, testCase.label).toContain('Authorization');
+      expect(res.headers.etag, testCase.label).toBe(matchingEtag);
+      const mintedCookie = (res.headers['set-cookie'] ?? []).find((entry) =>
+        entry.startsWith(`${GUEST_SESSION_COOKIE_NAME}=`),
+      );
+      expect(mintedCookie, testCase.label).toBeTruthy();
+      expect(mintedCookie.split(';')[0], testCase.label).not.toBe(testCase.cookie);
+      expect(res.body?.data?.showtime?.id, testCase.label).toBe(SHOWTIME_ID);
+      expect(res.body?.data?.seatMap?.seats?.length, testCase.label).toBeGreaterThan(0);
+      expect(res.body?.meta?.requestId, testCase.label).toBeTruthy();
+    }
+
+    // Valid guest session AND authenticated caller keep ETag/304 behavior for matching, wildcard, multi-ETag, and non-matching.
+    for (const caller of [
+      { label: 'valid guest', headerName: 'Cookie', headerValue: validCookie },
+      {
+        label: 'authenticated customer',
+        headerName: 'Authorization',
+        headerValue: `Bearer user:${USER_1}`,
+      },
+    ]) {
+      for (const ifNoneMatch of [matchingEtag, '*', `"stale-other", ${matchingEtag}`]) {
+        const res304 = await request(app)
+          .get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`)
+          .set(caller.headerName, caller.headerValue)
+          .set('If-None-Match', ifNoneMatch);
+        expect(res304.status, `${caller.label} (${ifNoneMatch})`).toBe(304);
+        expect(res304.text).toBe('');
+        expect(res304.headers['cache-control']).toBe('private, no-cache');
+        expect(res304.headers.etag).toBe(matchingEtag);
+        expect(res304.headers.vary).toContain('Cookie');
+        expect(res304.headers.vary).toContain('Authorization');
+        expect(res304.headers['set-cookie']).toBeUndefined();
+      }
+
+      const res200 = await request(app)
+        .get(`/api/v1/showtimes/${SHOWTIME_ID}/seats`)
+        .set(caller.headerName, caller.headerValue)
+        .set('If-None-Match', '"non-matching-etag"');
+      expect(res200.status, `${caller.label} (non-matching)`).toBe(200);
+      expect(res200.headers['cache-control']).toBe('private, no-cache');
+      expect(res200.headers['set-cookie']).toBeUndefined();
+      expect(res200.body?.data?.seatMap?.seats?.length).toBeGreaterThan(0);
+      expect(res200.body?.meta?.requestId).toBeTruthy();
+    }
+  });
 });

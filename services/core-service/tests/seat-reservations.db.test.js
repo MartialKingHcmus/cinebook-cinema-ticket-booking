@@ -1298,5 +1298,77 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         { trustProxy: 'loopback' },
       );
     });
+
+    it('returns 200 JSON bootstrap on PG17 for missing/tampered/expired cbk_guest_sid with matching or wildcard ETag while keeping polling ETag/304', async () => {
+      await withFreshShowtime(async ({ app, fixtures }) => {
+        const baseline = await request(app).get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`);
+        expect(baseline.status).toBe(200);
+        const matchingEtag = baseline.headers.etag;
+        const validCookie = baseline.headers['set-cookie'][0].split(';')[0];
+
+        const tamperedCookie = `${GUEST_SESSION_COOKIE_NAME}=gsd_v1.550e8400-e29b-41d4-a716-446655440000.9999999999999.tamperedsig000000`;
+        const expiredCookie = `${GUEST_SESSION_COOKIE_NAME}=${
+          issueGuestSessionCookie({
+            now: new Date(Date.now() - 25 * 60 * 60 * 1000),
+            holdSecret: HOLD_SECRET,
+          }).cookieValue
+        }`;
+
+        for (const testCase of [
+          { cookie: null, ifNoneMatch: matchingEtag },
+          { cookie: tamperedCookie, ifNoneMatch: matchingEtag },
+          { cookie: expiredCookie, ifNoneMatch: matchingEtag },
+          { cookie: null, ifNoneMatch: '*' },
+          { cookie: tamperedCookie, ifNoneMatch: '*' },
+          { cookie: expiredCookie, ifNoneMatch: '*' },
+        ]) {
+          let req = request(app)
+            .get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`)
+            .set('If-None-Match', testCase.ifNoneMatch);
+          if (testCase.cookie) {
+            req = req.set('Cookie', testCase.cookie);
+          }
+          const res = await req;
+          expect(res.status).toBe(200);
+          expect(res.headers['cache-control']).toBe('private, no-store');
+          expect(res.headers.vary).toContain('Cookie');
+          expect(res.headers.vary).toContain('Authorization');
+          expect(res.headers.etag).toBe(matchingEtag);
+          expect(
+            (res.headers['set-cookie'] ?? []).find((entry) =>
+              entry.startsWith(`${GUEST_SESSION_COOKIE_NAME}=`),
+            ),
+          ).toBeTruthy();
+          expect(res.body?.data?.showtime?.id).toBe(fixtures.showtimeId);
+          expect(res.body?.data?.seatMap?.seats?.length).toBeGreaterThan(0);
+          expect(res.body?.meta?.requestId).toBeTruthy();
+        }
+
+        for (const caller of [
+          { headerName: 'Cookie', headerValue: validCookie },
+          { headerName: 'X-Test-User-Id', headerValue: fixtures.user1Id },
+        ]) {
+          for (const ifNoneMatch of [matchingEtag, '*', `"other-etag", ${matchingEtag}`]) {
+            const res304 = await request(app)
+              .get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`)
+              .set(caller.headerName, caller.headerValue)
+              .set('If-None-Match', ifNoneMatch);
+            expect(res304.status).toBe(304);
+            expect(res304.text).toBe('');
+            expect(res304.headers['cache-control']).toBe('private, no-cache');
+            expect(res304.headers['set-cookie']).toBeUndefined();
+          }
+
+          const res200 = await request(app)
+            .get(`/api/v1/showtimes/${fixtures.showtimeId}/seats`)
+            .set(caller.headerName, caller.headerValue)
+            .set('If-None-Match', '"non-matching-etag"');
+          expect(res200.status).toBe(200);
+          expect(res200.headers['cache-control']).toBe('private, no-cache');
+          expect(res200.headers['set-cookie']).toBeUndefined();
+          expect(res200.body?.meta?.requestId).toBeTruthy();
+        }
+      });
+    });
   },
 );
