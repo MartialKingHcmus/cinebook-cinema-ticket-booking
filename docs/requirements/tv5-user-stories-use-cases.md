@@ -23,7 +23,9 @@ Là khách, tôi muốn nhận đúng liên kết còn hiệu lực hoặc đún
 1. TV1 gửi VERIFY_EMAIL hoặc PASSWORD_RESET với key theo bản ghi token. TV4 gửi BOOKING_TICKETS_QR sau CONFIRMED với key theo booking. Gửi lại chủ động dùng key mới theo lần resend.
 2. Xác thực service và schema trước khi xét replay. Cùng key, cùng payload trả ACK ban đầu kể cả sau khi gửi hoặc hết hạn. Khác payload trả 409. Yêu cầu Auth mới sai origin hoặc hết hạn trả 422. Chỉ trả 202 sau commit.
 3. Worker kiểm hạn lại trước SMTP, tạo một ảnh QR mỗi vé, retry hữu hạn với lỗi tạm thời. Kiểm tra Mailpit, tắt SMTP thử lỗi và kiểm tra trạng thái cuối. Payload lưu mã hóa khi chờ và dọn ở trạng thái cuối. Không log email, tên, URL, token, QR.
-4. Dùng quyền đọc để tra trạng thái thực QUEUED, SENT hoặc FAILED. GET không trả payload. So sánh với ACK luôn là QUEUED. TV1 và TV4 cần xác nhận cách đối soát sau thời hạn lưu.
+4. Dùng quyền đọc để tra trạng thái thực QUEUED, SENT hoặc FAILED. GET không trả payload. So sánh với ACK luôn là QUEUED. Theo [ADR-0001](../adr/0001-notification-pii-retention.md), dòng terminal đủ điều kiện che PII sau 7 ngày, dọn attempts và message sau 30 ngày. Không lấy thời điểm tạo hoặc tuổi hàng đợi làm mốc.
+
+5. Vé đặt trước 45 ngày vẫn còn hiệu lực dù message cũ đã được dọn. Khi GET theo ID cũ trả 404, Core kiểm tra lại booking và vé hiện tại. Resend dùng key mới, không gửi vé của đơn đã hủy.
 
 ## Báo cáo · T5-04, M08
 
@@ -35,6 +37,6 @@ Là manager, tôi muốn xem số liệu của cụm được giao. Admin xem to
 
 ## Các điểm chờ xác nhận
 
-- TV1 và TV4 duyệt §4.4–4.5, hai scope send/read, TTL tối đa 60 giây, đề xuất bắt buộc iat để kiểm TTL, thời điểm kiểm replay và quy tắc resend. TV1 xác nhận khóa riêng, quyền dọn PII và cơ chế bảo vệ demo trước khi mount mock-result.
+- TV1 và TV4 duyệt §4.4–4.5, hai scope send/read, TTL tối đa 60 giây, đề xuất bắt buộc iat để kiểm TTL, thời điểm kiểm replay và tích hợp resend theo ADR-0001. TV1 xác nhận khóa riêng, quyền dọn PII và cơ chế bảo vệ demo trước khi mount mock-result.
 - TV4 xác nhận tham chiếu booking, callback trễ và refund. TV2 và TV3 xác nhận bộ lọc rạp, phim và snapshot. TV1 duyệt quyền Reports.
 - Đề xuất M08 để review cùng fixture TV5 gồm tối đa 100 reference khác nhau mỗi batch, mỗi reference có một dòng. Mảng facts rỗng nghĩa là chưa phát sinh thu, null nghĩa là không tìm thấy reference. Khoản thu dùng paymentId, khoản hoàn dùng refundId. Phân biệt theo loại và ID. Khi service tạm lỗi trả 503. Chưa chốt các trường này cho runtime.
