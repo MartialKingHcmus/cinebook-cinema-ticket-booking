@@ -22,7 +22,7 @@
 - **Quy ước lỗi sở hữu, phạm vi & Bảng mã `409 Conflict` chuẩn cho FE:**
   - IDOR / sai chủ sở hữu / sai `X-Hold-Token` trả **`404 Not Found`**; Staff ngoài `cluster` được gán trả **`403 Forbidden`**.
   - Mã đặt chỗ `bookingCode` sinh ngẫu nhiên tối thiểu `CBK` + 10 ký tự Base32 (≈ 50 bit entropy, vẫn gọn trong `varchar(16)`).
-  - Các mã `409 Conflict` tách rạch ròi theo hành động FE: `SEAT_CONFLICT` (refetch sơ đồ ghế), `IDEMPOTENCY_CONFLICT` (sinh `Idempotency-Key` mới), `HOLD_EXPIRED` (chọn ghế lại), `HOLD_ALREADY_CONVERTED` (chuyển sang booking hiện có), `CANCELLATION_CUTOFF_PASSED` / `TICKET_ALREADY_CHECKED_IN` / `REFUND_IN_PROGRESS` / `REFUND_REJECTED`.
+  - Các mã `409 Conflict` tách rạch ròi theo hành động FE: `SEAT_CONFLICT` (refetch sơ đồ ghế), `IDEMPOTENCY_CONFLICT` (sinh `Idempotency-Key` mới), `HOLD_EXPIRED` (chọn ghế lại), `HOLD_ALREADY_CONVERTED` (chuyển sang booking hiện có), `CANCELLATION_CUTOFF_PASSED` / `TICKET_ALREADY_CHECKED_IN` / `REFUND_IN_PROGRESS` / `REFUND_REJECTED`, và `REFUND_STATE_CONFLICT` (refresh trạng thái booking mới nhất từ server, không tự replay hủy hoặc tạo attempt mới).
 
 |   # | Method   | Path                                            | Quyền                           | UC liên quan |
 | --: | -------- | ----------------------------------------------- | ------------------------------- | ------------ |
@@ -489,7 +489,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Lỗi mẫu `409 Conflict` (quá cutoff 2 giờ, đã check-in, đang `PENDING` < 15s, hoặc TV5 từ chối hoàn tiền):**
+- **Lỗi mẫu `409 Conflict` (quá cutoff 2 giờ, đã check-in, đang `PENDING` < 15s, TV5 từ chối hoàn tiền `REFUND_REJECTED`, hoặc trạng thái hoàn tiền thay đổi đồng thời `REFUND_STATE_CONFLICT` — FE refresh trạng thái booking hiện tại, không tự replay hủy hoặc tạo attempt mới):**
 
 ```json
 {
