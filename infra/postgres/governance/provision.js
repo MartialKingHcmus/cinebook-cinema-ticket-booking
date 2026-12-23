@@ -96,6 +96,36 @@ function releaseExclusiveConnections(clients, taintSet = null) {
   }
 }
 
+export async function withExclusiveClient(client, operationName, fn) {
+  if (typeof fn !== 'function') {
+    throw new GovernanceError(
+      'GOV_INVALID_OPTION',
+      'withExclusiveClient requires a callback function',
+    );
+  }
+  const label =
+    typeof operationName === 'string' && operationName.trim() !== ''
+      ? operationName.trim()
+      : 'withExclusiveClient';
+  const reservedClients = acquireExclusiveConnections([client], label);
+  const ownedClient = reservedClients[0];
+  const taintSet = new Set();
+  try {
+    return await fn({
+      client: ownedClient,
+      taintSet,
+      markTainted: () => taintSet.add(ownedClient),
+    });
+  } catch (error) {
+    if (error?.connectionTainted === true) {
+      taintSet.add(ownedClient);
+    }
+    throw error;
+  } finally {
+    releaseExclusiveConnections(reservedClients, taintSet);
+  }
+}
+
 function normalizePgSqlState(error) {
   return typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : null;
 }
@@ -197,7 +227,7 @@ async function assertDedicatedIdleConnection(client, taintSet, contextLabel) {
   }
 }
 
-async function beginVerifiedTransaction(client, taintSet, contextLabel) {
+export async function beginVerifiedTransaction(client, taintSet, contextLabel) {
   await assertDedicatedIdleConnection(client, taintSet, contextLabel);
   try {
     await client.query('BEGIN');
@@ -212,7 +242,7 @@ async function beginVerifiedTransaction(client, taintSet, contextLabel) {
   }
 }
 
-async function safeRollback(client, taintSet) {
+export async function safeRollback(client, taintSet) {
   try {
     await client.query('ROLLBACK');
     return { confirmed: true, error: null };
@@ -225,7 +255,7 @@ async function safeRollback(client, taintSet) {
   }
 }
 
-function attachRollbackOutcome(error, rollbackResult) {
+export function attachRollbackOutcome(error, rollbackResult) {
   if (!error || typeof error !== 'object') {
     return error;
   }
@@ -243,7 +273,7 @@ function attachRollbackOutcome(error, rollbackResult) {
   return error;
 }
 
-async function commitVerifiedTransaction(client, taintSet, contextLabel) {
+export async function commitVerifiedTransaction(client, taintSet, contextLabel) {
   try {
     await client.query('COMMIT');
   } catch (commitError) {
