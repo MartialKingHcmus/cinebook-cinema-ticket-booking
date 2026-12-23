@@ -9,6 +9,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "migrate:latest": "knex migrate:latest --knexfile knexfile.js",
+    "migrate:governed": "node ../../infra/postgres/governance/migrate-cli.js --service notification --action latest",
     "seed:run": "knex seed:run --knexfile knexfile.js",
     "openapi:generate": "node scripts/generate-openapi.js",
     "openapi:check": "npm run openapi:generate && redocly lint .generated/openapi.json"
