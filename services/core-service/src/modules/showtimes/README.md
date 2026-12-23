@@ -20,7 +20,7 @@ Quản lý lịch chiếu (`showtimes`), lọc lịch chiếu công khai theo ph
 
 ## Bảng dữ liệu và protocol khóa
 
-C11 thuộc TV3, giữ nguyên migration đã merge. PR #22 đồng bộ `develop` (`d452753`, đã gồm PR #17 TV2, PR #24 M06.1, PR #16 Movie/Genre, PR #27 GOV.1, PR #25 Pricing & Combo, PR #30 M06.2, PR #36 GOV.2 và các PR UI/docs) để regression dùng service/repository thật của TV2/TV3 trên schema C01–C16.
+C11 thuộc TV3, giữ nguyên migration đã merge. PR #22 đồng bộ `develop` (`e938441`, đã gồm PR #17 TV2, PR #24 M06.1, PR #16 Movie/Genre, PR #27 GOV.1, PR #25 Pricing & Combo, PR #30 M06.2, PR #36 GOV.2, PR #23 Seat Reservations và các PR UI/docs) để regression dùng service/repository thật của TV2/TV3/TV4 trên schema C01–C16.
 
 Protocol khóa đã thống nhất với TV1, TV2 và TV4: `movies → cinema_clusters → cinemas → rooms → showtimes → showtime_seats → seat_holds → bookings → tickets`. Nhiều ID cùng lớp tăng dần; khóa cả source/target khi chuyển movie/room/cinema.
 
