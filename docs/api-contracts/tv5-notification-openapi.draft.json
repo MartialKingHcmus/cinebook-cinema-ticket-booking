@@ -1,21 +1,10 @@
 {
   "openapi": "3.1.0",
-  "info": {
-    "title": "Cinebook notification review only",
-    "version": "0.1.0-draft"
-  },
-  "servers": [
-    {
-      "url": "/"
-    }
-  ],
+  "info": { "title": "Cinebook notification review only", "version": "0.1.0-draft" },
+  "servers": [{ "url": "/" }],
   "components": {
     "securitySchemes": {
-      "serviceBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT"
-      }
+      "serviceBearer": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
     },
     "schemas": {},
     "parameters": {}
@@ -26,25 +15,20 @@
         "operationId": "getNotificationStatus",
         "summary": "Read the current delivery status after enqueue",
         "description": "Draft. Ed25519 token from core-service for notification-service. Scope notifications:read, lifetime at most 60 seconds.",
-        "security": [
-          {
-            "serviceBearer": []
-          }
-        ],
+        "security": [{ "serviceBearer": [] }],
         "parameters": [
           {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
+            "schema": { "type": "string", "format": "uuid" },
             "required": true,
             "name": "id",
             "in": "path"
           },
           {
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "anyOf": [
+                { "type": "string", "format": "uuid" },
+                { "type": "string", "format": "uuid" }
+              ]
             },
             "required": true,
             "name": "X-Request-Id",
@@ -64,21 +48,10 @@
                         {
                           "type": "object",
                           "properties": {
-                            "notificationId": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "attemptCount": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "status": {
-                              "type": "string",
-                              "enum": ["QUEUED"]
-                            },
-                            "sentAt": {
-                              "type": "null"
-                            }
+                            "notificationId": { "type": "string", "format": "uuid" },
+                            "attemptCount": { "type": "integer", "minimum": 0 },
+                            "status": { "type": "string", "enum": ["QUEUED"] },
+                            "sentAt": { "type": "null" }
                           },
                           "required": ["notificationId", "attemptCount", "status", "sentAt"],
                           "additionalProperties": false
@@ -86,22 +59,10 @@
                         {
                           "type": "object",
                           "properties": {
-                            "notificationId": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "attemptCount": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "status": {
-                              "type": "string",
-                              "enum": ["SENT"]
-                            },
-                            "sentAt": {
-                              "type": "string",
-                              "format": "date-time"
-                            }
+                            "notificationId": { "type": "string", "format": "uuid" },
+                            "attemptCount": { "type": "integer", "minimum": 0 },
+                            "status": { "type": "string", "enum": ["SENT"] },
+                            "sentAt": { "type": "string", "format": "date-time" }
                           },
                           "required": ["notificationId", "attemptCount", "status", "sentAt"],
                           "additionalProperties": false
@@ -109,21 +70,10 @@
                         {
                           "type": "object",
                           "properties": {
-                            "notificationId": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "attemptCount": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "status": {
-                              "type": "string",
-                              "enum": ["FAILED"]
-                            },
-                            "sentAt": {
-                              "type": "null"
-                            }
+                            "notificationId": { "type": "string", "format": "uuid" },
+                            "attemptCount": { "type": "integer", "minimum": 0 },
+                            "status": { "type": "string", "enum": ["FAILED"] },
+                            "sentAt": { "type": "null" }
                           },
                           "required": ["notificationId", "attemptCount", "status", "sentAt"],
                           "additionalProperties": false
@@ -134,8 +84,10 @@
                       "type": "object",
                       "properties": {
                         "requestId": {
-                          "type": "string",
-                          "format": "uuid"
+                          "anyOf": [
+                            { "type": "string", "format": "uuid" },
+                            { "type": "string", "format": "uuid" }
+                          ]
                         }
                       },
                       "required": ["requestId"],
@@ -159,17 +111,25 @@
                       "type": "object",
                       "properties": {
                         "code": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": ["INVALID_REQUEST", "VALIDATION_ERROR"]
                         },
-                        "message": {
-                          "type": "string"
+                        "message": { "type": "string" },
+                        "details": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": { "type": "string" },
+                              "issue": { "type": "string" }
+                            },
+                            "required": ["path", "issue"],
+                            "additionalProperties": false
+                          }
                         },
-                        "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
-                      "required": ["code", "message", "requestId"]
+                      "required": ["code", "message", "details", "requestId"]
                     }
                   },
                   "required": ["error"]
@@ -187,16 +147,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }
@@ -216,16 +170,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }
@@ -245,16 +193,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }
@@ -274,16 +216,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }

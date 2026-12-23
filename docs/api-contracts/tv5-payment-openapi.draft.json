@@ -1,21 +1,10 @@
 {
   "openapi": "3.1.0",
-  "info": {
-    "title": "Cinebook payment review only",
-    "version": "0.1.0-draft"
-  },
-  "servers": [
-    {
-      "url": "/"
-    }
-  ],
+  "info": { "title": "Cinebook payment review only", "version": "0.1.0-draft" },
+  "servers": [{ "url": "/" }],
   "components": {
     "securitySchemes": {
-      "serviceBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT"
-      }
+      "serviceBearer": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
     },
     "schemas": {},
     "parameters": {}
@@ -26,16 +15,14 @@
         "operationId": "batchPaymentFacts",
         "summary": "Reconcile captures and refunds by booking reference",
         "description": "Draft. Ed25519 token from core-service for payment-service. Scope payments:facts:read, lifetime at most 60 seconds.",
-        "security": [
-          {
-            "serviceBearer": []
-          }
-        ],
+        "security": [{ "serviceBearer": [] }],
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "anyOf": [
+                { "type": "string", "format": "uuid" },
+                { "type": "string", "format": "uuid" }
+              ]
             },
             "required": true,
             "name": "X-Request-Id",
@@ -54,7 +41,8 @@
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 16
+                      "maxLength": 16,
+                      "pattern": "^[^\\s]+$"
                     },
                     "minItems": 1,
                     "maxItems": 100,
@@ -83,26 +71,21 @@
                           "bookingReference": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 16
+                            "maxLength": 16,
+                            "pattern": "^[^\\s]+$"
                           },
                           "facts": {
                             "type": ["array", "null"],
                             "items": {
                               "type": "object",
                               "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": ["CAPTURE", "REFUND"]
-                                },
+                                "kind": { "type": "string", "enum": ["CAPTURE", "REFUND"] },
                                 "factId": {
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "Payment ID for a capture or refund ID for a refund. Deduplicate by kind and ID."
                                 },
-                                "occurredAt": {
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
+                                "occurredAt": { "type": "string", "format": "date-time" },
                                 "amountVnd": {
                                   "type": "integer",
                                   "exclusiveMinimum": 0,
@@ -123,8 +106,10 @@
                       "type": "object",
                       "properties": {
                         "requestId": {
-                          "type": "string",
-                          "format": "uuid"
+                          "anyOf": [
+                            { "type": "string", "format": "uuid" },
+                            { "type": "string", "format": "uuid" }
+                          ]
                         }
                       },
                       "required": ["requestId"],
@@ -148,17 +133,25 @@
                       "type": "object",
                       "properties": {
                         "code": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": ["INVALID_REQUEST", "VALIDATION_ERROR"]
                         },
-                        "message": {
-                          "type": "string"
+                        "message": { "type": "string" },
+                        "details": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": { "type": "string" },
+                              "issue": { "type": "string" }
+                            },
+                            "required": ["path", "issue"],
+                            "additionalProperties": false
+                          }
                         },
-                        "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
-                      "required": ["code", "message", "requestId"]
+                      "required": ["code", "message", "details", "requestId"]
                     }
                   },
                   "required": ["error"]
@@ -176,16 +169,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }
@@ -206,17 +193,25 @@
                       "type": "object",
                       "properties": {
                         "code": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": ["INVALID_REQUEST", "VALIDATION_ERROR"]
                         },
-                        "message": {
-                          "type": "string"
+                        "message": { "type": "string" },
+                        "details": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": { "type": "string" },
+                              "issue": { "type": "string" }
+                            },
+                            "required": ["path", "issue"],
+                            "additionalProperties": false
+                          }
                         },
-                        "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
-                      "required": ["code", "message", "requestId"]
+                      "required": ["code", "message", "details", "requestId"]
                     }
                   },
                   "required": ["error"]
@@ -234,16 +229,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }
@@ -263,16 +252,10 @@
                     "error": {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
+                        "code": { "type": "string" },
+                        "message": { "type": "string" },
                         "details": {},
-                        "requestId": {
-                          "type": "string"
-                        }
+                        "requestId": { "type": "string" }
                       },
                       "required": ["code", "message", "requestId"]
                     }

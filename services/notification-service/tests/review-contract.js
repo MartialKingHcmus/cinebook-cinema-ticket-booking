@@ -1,6 +1,10 @@
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { z } from 'zod';
-import { errorResponseSchema } from '@cinebook/contracts';
+import {
+  createSuccessResponseSchema,
+  errorResponseSchema,
+  validationErrorResponseSchema,
+} from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 
 const id = z.uuid();
@@ -13,7 +17,10 @@ const data = z.discriminatedUnion('status', [
   baseStatus.extend({ status: z.literal('SENT'), sentAt: z.iso.datetime() }),
   baseStatus.extend({ status: z.literal('FAILED'), sentAt: z.null() }),
 ]);
-export const success = z.strictObject({ data, meta: z.strictObject({ requestId: z.uuid() }) });
+const traceId = z.union([z.uuidv4(), z.uuidv7()]);
+export const success = createSuccessResponseSchema(data)
+  .strict()
+  .extend({ meta: z.strictObject({ requestId: traceId }) });
 const json = (schema) => ({ 'application/json': { schema } });
 const failure = (description) => ({ description, content: json(errorResponseSchema) });
 const registry = new OpenAPIRegistry();
@@ -30,10 +37,10 @@ registry.registerPath({
   description:
     'Draft. Ed25519 token from core-service for notification-service. Scope notifications:read, lifetime at most 60 seconds.',
   security: [{ serviceBearer: [] }],
-  request: { headers: z.object({ 'X-Request-Id': z.uuid() }), params: z.object({ id }) },
+  request: { headers: z.object({ 'X-Request-Id': traceId }), params: z.object({ id }) },
   responses: {
     200: { description: 'Current status without payload or recipient', content: json(success) },
-    400: failure('Malformed request'),
+    400: { description: 'Malformed request', content: json(validationErrorResponseSchema) },
     401: failure('Invalid service token'),
     404: failure('Notification not found'),
     429: failure('Rate limited'),

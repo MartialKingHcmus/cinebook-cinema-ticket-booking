@@ -114,6 +114,9 @@
       "error": {
         "code": "VALIDATION_ERROR",
         "message": "Invalid booking references",
+        "details": [
+          { "path": "bookingReferences", "issue": "Expected 1 to 100 distinct booking references" }
+        ],
         "requestId": "01937651-8f2a-7c10-9a11-000000000101"
       }
     }

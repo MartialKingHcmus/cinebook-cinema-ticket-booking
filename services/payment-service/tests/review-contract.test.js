@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { errorResponseSchema } from '@cinebook/contracts';
+import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
 import { payment as fixture } from '../../../docs/api-contracts/examples/tv5-review.json';
 import { STEP03B_REFUND as refund } from '../../../docs/api-contracts/examples/merge-readiness-examples.json';
 import document from '../../../docs/api-contracts/tv5-payment-openapi.draft.json';
@@ -37,6 +37,15 @@ it('retains both movements after refund replay and distinguishes missing data fr
   expect(success.parse(fixture.rejectedRefund).data[0].facts).toEqual([captured]);
   expect(batch.safeParse({ bookingReferences: [] }).success).toBe(false);
   expect(batch.safeParse({ bookingReferences: ['same', 'same'] }).success).toBe(false);
-  errorResponseSchema.parse(fixture.invalid);
+  validationErrorResponseSchema.parse(fixture.invalid);
+  expect(batch.safeParse({ bookingReferences: [' '] }).success).toBe(false);
+  expect(
+    batch.safeParse({ bookingReferences: Array.from({ length: 101 }, (_, i) => String(i)) })
+      .success,
+  ).toBe(false);
+  expect(
+    validationErrorResponseSchema.safeParse({ error: { ...fixture.invalid.error, details: {} } })
+      .success,
+  ).toBe(false);
   errorResponseSchema.parse(fixture.unavailable);
 });

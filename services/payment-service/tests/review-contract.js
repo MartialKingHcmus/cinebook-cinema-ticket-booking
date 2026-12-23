@@ -1,9 +1,17 @@
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { z } from 'zod';
-import { errorResponseSchema } from '@cinebook/contracts';
+import {
+  createSuccessResponseSchema,
+  errorResponseSchema,
+  validationErrorResponseSchema,
+} from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 
-const reference = z.string().min(1).max(16);
+const reference = z
+  .string()
+  .min(1)
+  .max(16)
+  .regex(/^[^\s]+$/);
 const fact = z.strictObject({
   kind: z.enum(['CAPTURE', 'REFUND']),
   factId: z
@@ -31,7 +39,10 @@ const data = z.array(
       ),
   }),
 );
-export const success = z.strictObject({ data, meta: z.strictObject({ requestId: z.uuid() }) });
+const traceId = z.union([z.uuidv4(), z.uuidv7()]);
+export const success = createSuccessResponseSchema(data)
+  .strict()
+  .extend({ meta: z.strictObject({ requestId: traceId }) });
 const json = (schema) => ({ 'application/json': { schema } });
 const failure = (description) => ({ description, content: json(errorResponseSchema) });
 const registry = new OpenAPIRegistry();
@@ -49,14 +60,14 @@ registry.registerPath({
     'Draft. Ed25519 token from core-service for payment-service. Scope payments:facts:read, lifetime at most 60 seconds.',
   security: [{ serviceBearer: [] }],
   request: {
-    headers: z.object({ 'X-Request-Id': z.uuid() }),
+    headers: z.object({ 'X-Request-Id': traceId }),
     body: { required: true, content: json(batch) },
   },
   responses: {
     200: { description: 'One entry per requested reference', content: json(success) },
-    400: failure('Malformed request'),
+    400: { description: 'Malformed request', content: json(validationErrorResponseSchema) },
     401: failure('Invalid service token'),
-    422: failure('Invalid batch'),
+    422: { description: 'Invalid batch', content: json(validationErrorResponseSchema) },
     429: failure('Rate limited'),
     503: failure('Service unavailable'),
   },
