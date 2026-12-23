@@ -1,0 +1,266 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MovieDetailPage } from './MovieDetailPage.jsx';
+import { MovieSearchBox } from './MovieSearchBox.jsx';
+import { MoviesCatalogPage } from './MoviesCatalogPage.jsx';
+
+const MOVIE_ID_1 = '10000000-0000-4000-8000-000000000001';
+const MOVIE_ID_2 = '10000000-0000-4000-8000-000000000002';
+const GENRE_ID_1 = '20000000-0000-4000-8000-000000000001';
+const CINEMA_ID_1 = '30000000-0000-4000-8000-000000000001';
+const ROOM_ID_1 = '40000000-0000-4000-8000-000000000001';
+const SHOWTIME_ID_1 = '50000000-0000-4000-8000-000000000001';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function renderWithApp(ui, { initialEntries = ['/movies'] } = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('Customer Movie Discovery & Search UI', () => {
+  it('renders movie catalog cards with lazy 2:3 poster and typography fallback, and filters by status and genre', async () => {
+    const requestedUrls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes('/genres')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: GENRE_ID_1, name: 'Khoa học viễn tưởng', slug: 'sci-fi' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-g' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('status=coming_soon')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: MOVIE_ID_2,
+                title: 'Hành Tinh Sắp Chiếu',
+                slug: 'hanh-tinh-sap-chieu',
+                durationMinutes: 118,
+                posterUrl: null,
+                ageRating: 'T13',
+                releaseDate: '2027-01-15',
+                status: 'coming_soon',
+                genres: [{ id: GENRE_ID_1, name: 'Khoa học viễn tưởng', slug: 'sci-fi' }],
+              },
+            ],
+            meta: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1, requestId: 'r-m2' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: MOVIE_ID_1,
+              title: 'Dune: Hành Tinh Cát',
+              slug: 'dune-hanh-tinh-cat',
+              durationMinutes: 166,
+              posterUrl: 'https://example.com/dune.jpg',
+              ageRating: 'T16',
+              releaseDate: '2026-12-01',
+              status: 'now_showing',
+              genres: [{ id: GENRE_ID_1, name: 'Khoa học viễn tưởng', slug: 'sci-fi' }],
+            },
+          ],
+          meta: { page: 1, pageSize: 12, totalItems: 1, totalPages: 1, requestId: 'r-m1' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithApp(<MoviesCatalogPage />);
+
+    expect(await screen.findByText('Dune: Hành Tinh Cát')).toBeTruthy();
+    const img = screen.getByAltText('Poster phim Dune: Hành Tinh Cát');
+    expect(img.getAttribute('loading')).toBe('lazy');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sắp chiếu' }));
+    expect(await screen.findByRole('heading', { name: 'Hành Tinh Sắp Chiếu' })).toBeTruthy();
+    expect(screen.getByLabelText('Poster chữ thay thế cho phim Hành Tinh Sắp Chiếu')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Thể loại'), { target: { value: GENRE_ID_1 } });
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes(`genreId=${GENRE_ID_1}`))).toBe(true);
+    });
+  });
+
+  it('fetches autocomplete suggestions only when trimmed query has at least 2 characters and supports keyboard selection', async () => {
+    const requestedUrls = [];
+    const onSelectSuggestion = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      requestedUrls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: MOVIE_ID_1,
+              title: 'Dune: Hành Tinh Cát',
+              slug: 'dune-hanh-tinh-cat',
+              posterUrl: null,
+            },
+          ],
+          meta: { limit: 8, requestId: 'r-s1' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithApp(
+      <MovieSearchBox
+        debounceMs={0}
+        onSelectSuggestion={onSelectSuggestion}
+        onSubmitSearch={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByRole('combobox', { name: 'Tìm kiếm phim' });
+    fireEvent.change(input, { target: { value: 'D' } });
+    expect(requestedUrls).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: 'Du' } });
+    const option = await screen.findByRole('option', { name: /Dune: Hành Tinh Cát/ });
+    expect(option).toBeTruthy();
+    expect(requestedUrls.some((u) => u.includes('/movies/suggestions?q=Du&limit=8'))).toBe(true);
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelectSuggestion).toHaveBeenCalledWith(
+      expect.objectContaining({ id: MOVIE_ID_1, title: 'Dune: Hành Tinh Cát' }),
+    );
+  });
+
+  it('shows error state with retry and empty state on catalog page', async () => {
+    let shouldFail = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/genres')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0, requestId: 'r-g' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (shouldFail) {
+        return new Response(
+          JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ tạm thời' } }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [],
+          meta: { page: 1, pageSize: 12, totalItems: 0, totalPages: 0, requestId: 'r-m' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithApp(<MoviesCatalogPage />);
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Không tìm thấy phim phù hợp')).toBeTruthy();
+  });
+
+  it('renders MovieDetailPage with full details, safe trailer link, and embedded movie showtimes', async () => {
+    const requestedUrls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes(`/movies/${MOVIE_ID_1}/showtimes`)) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: SHOWTIME_ID_1,
+                movieId: MOVIE_ID_1,
+                cinemaId: CINEMA_ID_1,
+                roomId: ROOM_ID_1,
+                format: 'IMAX',
+                startAt: '2029-06-15T12:00:00.000Z',
+                endAt: '2029-06-15T14:46:00.000Z',
+                status: 'on_sale',
+                isBookable: true,
+                unavailableReason: null,
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-st' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/cinemas')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: CINEMA_ID_1, name: 'Cinebook Nguyễn Trãi', status: 'ACTIVE' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-c' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: {
+            id: MOVIE_ID_1,
+            title: 'Dune: Hành Tinh Cát',
+            slug: 'dune-hanh-tinh-cat',
+            durationMinutes: 166,
+            posterUrl: null,
+            ageRating: 'T16',
+            releaseDate: '2026-12-01',
+            status: 'now_showing',
+            genres: [{ id: GENRE_ID_1, name: 'Khoa học viễn tưởng', slug: 'sci-fi' }],
+            synopsis: 'Cuộc chiến trên hành tinh sa mạc Arrakis.',
+            director: 'Denis Villeneuve',
+            castNames: ['Timothée Chalamet', 'Zendaya'],
+            trailerUrl: 'https://example.com/trailer',
+          },
+          meta: { requestId: 'r-md' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithApp(
+      <Routes>
+        <Route path="/movies/:movieId" element={<MovieDetailPage />} />
+      </Routes>,
+      { initialEntries: [`/movies/${MOVIE_ID_1}`] },
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Dune: Hành Tinh Cát' })).toBeTruthy();
+    expect(screen.getByText('Denis Villeneuve')).toBeTruthy();
+    expect(screen.getByText('Timothée Chalamet, Zendaya')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Xem trailer/ }).getAttribute('href')).toBe(
+      'https://example.com/trailer',
+    );
+    expect(await screen.findByRole('heading', { name: 'Cinebook Nguyễn Trãi' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /IMAX/ })).toBeTruthy();
+
+    // Ensure OP-06 /movies/:movieId/showtimes never sends redundant movieId query param.
+    const showtimeReq = requestedUrls.find((u) => u.includes(`/movies/${MOVIE_ID_1}/showtimes`));
+    expect(showtimeReq).toBeTruthy();
+    expect(showtimeReq).not.toContain('movieId=');
+  });
+});

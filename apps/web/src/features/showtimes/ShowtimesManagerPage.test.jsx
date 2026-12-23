@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getShowtimeAuthScope, showtimeQueryKeys } from './showtimes.api.js';
+import { ShowtimesManagerPage } from './ShowtimesManagerPage.jsx';
+
+const MOVIE_ID = '10000000-0000-4000-8000-000000000001';
+const CINEMA_ID = '30000000-0000-4000-8000-000000000001';
+const ROOM_ID = '40000000-0000-4000-8000-000000000001';
+const SHOWTIME_ID = '50000000-0000-4000-8000-000000000001';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function renderWithQuery(ui) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe('TV3 Backoffice Manager UI (Showtimes)', () => {
+  it('isolates manager showtime query keys by auth scope without leaking tokens', () => {
+    const keyA = showtimeQueryKeys.managerList({ page: 1 }, 'manager-jwt-1');
+    const keyB = showtimeQueryKeys.managerList({ page: 1 }, 'manager-jwt-2');
+    expect(getShowtimeAuthScope()).toBe('public');
+    expect(keyA).not.toEqual(keyB);
+    expect(JSON.stringify(keyA)).not.toContain('manager-jwt-1');
+  });
+
+  it('creates a draft showtime with +07:00 offset, handles SHOWTIME_OVERLAP, and publishes a draft', async () => {
+    const requests = [];
+    let failCreateOverlap = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      const urlStr = String(url);
+      requests.push({
+        url: urlStr,
+        method: init.method ?? 'GET',
+        body: init.body ? JSON.parse(init.body) : null,
+      });
+
+      if (urlStr.includes('/movies')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: MOVIE_ID, title: 'Dune 2', durationMinutes: 166, status: 'now_showing' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes(`/cinemas/${CINEMA_ID}/rooms`)) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: ROOM_ID,
+                cinemaId: CINEMA_ID,
+                name: 'Phòng IMAX 01',
+                supportedFormats: ['2D', 'IMAX'],
+                status: 'ACTIVE',
+              },
+            ],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-r' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/cinemas')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: CINEMA_ID, name: 'Cinebook Nguyễn Trãi', status: 'ACTIVE' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-c' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (init.method === 'POST' && urlStr.endsWith('/publish')) {
+        return new Response(
+          JSON.stringify({
+            data: { id: SHOWTIME_ID, status: 'on_sale' },
+            meta: { requestId: 'r-pub' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (init.method === 'POST' && urlStr.includes('/manager/showtimes')) {
+        if (failCreateOverlap) {
+          return new Response(
+            JSON.stringify({
+              error: { code: 'SHOWTIME_OVERLAP', message: 'Overlap' },
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: { id: SHOWTIME_ID, status: 'draft' },
+            meta: { requestId: 'r-create' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: SHOWTIME_ID,
+              movieId: MOVIE_ID,
+              cinemaId: CINEMA_ID,
+              roomId: ROOM_ID,
+              format: 'IMAX',
+              startAt: '2029-06-15T12:00:00.000Z',
+              endAt: '2029-06-15T14:46:00.000Z',
+              bufferMinutes: 15,
+              occupiedUntilAt: '2029-06-15T15:01:00.000Z',
+              status: 'draft',
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-list' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<ShowtimesManagerPage accessToken="manager-jwt" />);
+    expect(await screen.findByText('Dune 2')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Phim'), { target: { value: MOVIE_ID } });
+    fireEvent.change(screen.getByLabelText('Rạp chiếu'), { target: { value: CINEMA_ID } });
+    expect(await screen.findByText('Phòng IMAX 01 (2D/IMAX)')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Phòng chiếu'), { target: { value: ROOM_ID } });
+    fireEvent.change(screen.getByLabelText('Định dạng'), { target: { value: 'IMAX' } });
+    fireEvent.change(screen.getByLabelText('Giờ bắt đầu (UTC+7)'), {
+      target: { value: '2029-06-15T19:00' },
+    });
+
+    // First submit hits 409 SHOWTIME_OVERLAP
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo suất nháp' }));
+    expect(
+      await screen.findByText('Phòng chiếu đã có lịch trùng (gồm 15 phút buffer dọn phòng).'),
+    ).toBeTruthy();
+
+    // Verify RFC 3339 +07:00 conversion
+    const createReq = requests.find(
+      (r) => r.method === 'POST' && r.url.includes('/manager/showtimes'),
+    );
+    expect(createReq?.body?.startAt).toBe('2029-06-15T19:00:00+07:00');
+
+    // Second submit succeeds
+    failCreateOverlap = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo suất nháp' }));
+    expect(await screen.findByText('Đã tạo suất chiếu nháp.')).toBeTruthy();
+
+    // Publish draft with inline confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận mở bán' }));
+    await waitFor(() => {
+      expect(screen.getByText('Đã mở bán suất chiếu thành công.')).toBeTruthy();
+    });
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.endsWith(`/${SHOWTIME_ID}/publish`)),
+    ).toBe(true);
+  });
+});
