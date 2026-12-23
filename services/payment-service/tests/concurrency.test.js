@@ -1,0 +1,171 @@
+import { randomUUID } from 'node:crypto';
+import { it, expect, vi } from 'vitest';
+import { race, describeRaces } from '../../../scripts/tv5-isolated-races.mjs';
+import {
+  createPayment,
+  refundPayment,
+  paymentFacts,
+} from '../src/modules/payments/ledger.service.js';
+import { simulatePayment } from '../src/modules/payments/gateway.service.js';
+import { claimDelivery, finishDelivery } from '../src/modules/webhooks/worker.repository.js';
+import { createDeliveryWorker } from '../src/modules/webhooks/worker.service.js';
+
+const migrations = import.meta.glob('../src/db/migrations/*.js', { eager: true });
+const schedule = { timeoutMs: 3000, leaseMs: 10000, windowMs: 60000, backoffMs: [1000] };
+function booking() {
+  const bookingId = randomUUID();
+  const body = {
+    bookingId,
+    bookingReference: bookingId.slice(0, 12),
+    currency: 'VND',
+    amountVnd: 95000,
+    expiresAt: new Date(Date.now() + 420000).toISOString(),
+  };
+  const create = (tx, overrides = {}) =>
+    createPayment(
+      tx,
+      { ...body, ...overrides },
+      'payment:booking:' + bookingId,
+      'https://web.example.test',
+    );
+  return { create, body };
+}
+async function capture(db) {
+  const { body, create } = booking();
+  const {
+    data: { paymentId },
+  } = await create(db);
+  const { event } = await simulatePayment(db, { paymentId, status: 'SUCCEEDED' });
+  const input = {
+    paymentId,
+    bookingReference: body.bookingReference,
+    amountVnd: body.amountVnd,
+    reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+  };
+  const refund = (tx, attempt = 1, patch = {}) =>
+    refundPayment(
+      tx,
+      { ...input, ...patch },
+      'refund:booking:' + body.bookingId + ':attempt-' + attempt,
+    );
+  return { input, refund, event };
+}
+describeRaces(
+  'payment',
+  Object.keys(migrations)
+    .sort()
+    .map((k) => migrations[k]),
+  (getDb) => {
+    it('creates only one charge and returns its ID to both sessions', async () => {
+      const db = getDb();
+      const results = await race(db, booking().create);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 201]);
+      expect(results[0].data).toEqual(results[1].data);
+      expect(await db('payment_transactions').pluck('id')).toEqual([results[0].data.paymentId]);
+    });
+    it('preserves the winning payload on conflicting creates', async () => {
+      const db = getDb();
+      const { create } = booking();
+      const results = await race(db, create, (tx) => create(tx, { amountVnd: 10000 }));
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+      const saved = await db('payment_transactions').first();
+      expect(saved.amount_vnd).toBe(results.find((r) => r.status === 201).data.amountVnd);
+    });
+    it('serializes conflicting gateway results and creates one delivery', async () => {
+      const db = getDb();
+      const {
+        data: { paymentId },
+      } = await booking().create(db);
+      const decide = (status) => (tx) => simulatePayment(tx, { paymentId, status });
+      const results = await race(db, decide('SUCCEEDED'), decide('FAILED'));
+      expect(results.map((r) => r.outcome).sort()).toEqual(['CONFLICT', 'RECORDED']);
+      const event = results.find((r) => r.event).event;
+      expect(await db('payment_events').pluck('event_id')).toEqual([event.eventId]);
+      expect(await db('webhook_deliveries').pluck('event_id')).toEqual([event.eventId]);
+      expect((await db('payment_transactions').first()).status).toBe(event.status);
+    });
+    it('replays one refund with one ledger movement under contention', async () => {
+      const db = getDb();
+      const { refund, input } = await capture(db);
+      const [a, b] = await race(db, refund);
+      expect(a.status).toBe(200);
+      expect(a).toEqual(b);
+      expect(await db('payment_refunds').pluck('id')).toEqual([a.data.refundId]);
+      const [{ facts }] = await paymentFacts(db, { bookingReferences: [input.bookingReference] });
+      expect(facts.map((f) => f.kind)).toEqual(['CAPTURE', 'REFUND']);
+    });
+    it.each(['attempt', 'body'])('blocks the losing refund with different %s', async (variant) => {
+      const db = getDb();
+      const { refund } = await capture(db);
+      const results = await race(db, refund, (tx) =>
+        variant === 'attempt'
+          ? refund(tx, 2)
+          : refund(tx, 1, { reason: 'LATE_PAYMENT_AFTER_HOLD_EXPIRY' }),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(results.find((r) => r.status === 409).code).toBe('IDEMPOTENCY_CONFLICT');
+      expect(await db('payment_refunds').pluck('status')).toEqual(['REFUNDED']);
+    });
+    it('locks one delivery per event and skips a competing claim', async () => {
+      const db = getDb();
+      await capture(db);
+      const claims = await race(db, (tx) => claimDelivery(tx, schedule));
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      expect((await db('webhook_deliveries').first()).attempt_count).toBe(1);
+    });
+    it('does not hold a transaction during HTTP or let another worker resend', async () => {
+      const db = getDb();
+      await capture(db);
+      const started = Promise.withResolvers(),
+        ack = Promise.withResolvers();
+      const send = vi.fn(() => {
+        started.resolve();
+        return ack.promise;
+      });
+      const config = {
+        db,
+        coreOrigin: 'https://core.example.test',
+        secret: randomUUID(),
+        schedule,
+        fetchImpl: send,
+      };
+      const first = createDeliveryWorker(config)();
+      try {
+        await started.promise;
+        await db.transaction((tx) => tx('webhook_deliveries').forUpdate().noWait().first());
+        expect(await createDeliveryWorker(config)()).toBe('IDLE');
+        expect(send).toHaveBeenCalledTimes(1);
+      } finally {
+        ack.resolve(new Response(null, { status: 200 }));
+        await first;
+      }
+      expect(await first).toBe('DELIVERED');
+    });
+    it('does not overwrite a scheduled retry with another completion of the same attempt', async () => {
+      const db = getDb();
+      await capture(db);
+      const job = await claimDelivery(db, schedule);
+      const retry = { status: 'PENDING', nextRetryAt: new Date(job.now + 30000) };
+      expect(await finishDelivery(db, job, retry, 'HTTP_429')).toBe(1);
+      expect(await finishDelivery(db, job, { status: 'FAILED' }, 'TIMEOUT')).toBe(0);
+      expect(await db('webhook_deliveries').first()).toMatchObject({
+        status: 'PENDING',
+        last_error_code: 'HTTP_429',
+        next_retry_at: retry.nextRetryAt,
+      });
+    });
+    it('ignores expired worker completions before a new lease is taken', async () => {
+      const db = getDb();
+      await capture(db);
+      const old = await claimDelivery(db, schedule);
+      old.leaseUntil = new Date(0);
+      await db('webhook_deliveries')
+        .where({ id: old.id })
+        .update({ next_retry_at: new Date(0) });
+      expect(await finishDelivery(db, old, { status: 'FAILED' }, 'TIMEOUT')).toBe(0);
+      const attempts = await race(db, (tx) => claimDelivery(tx, schedule));
+      expect(attempts.filter(Boolean)).toHaveLength(1);
+      expect(attempts.find(Boolean).attemptCount).toBe(2);
+    });
+  },
+);
