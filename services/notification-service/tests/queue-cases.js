@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { it, expect, vi } from 'vitest';
 import { sendTemplateEmail } from '../src/modules/templates/mail.js';
+import { loadConfig } from '../src/config/env.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { enqueueEmail, notificationStatus } from '../src/modules/notifications/queue.service.js';
 import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
@@ -25,6 +26,86 @@ export async function fixture(db, kind = 'verify') {
 }
 
 export function queueCases(getDb) {
+  it.each([
+    ['verify', 'https://web.example.test'],
+    ['reset', 'https://web.example.test/'],
+  ])(
+    'accepts %s links with WEB_ORIGIN %s throughout enqueue and delivery',
+    async (kind, configured) => {
+      const db = getDb();
+      const { keys, input, run } = await fixture(db, kind);
+      const { webOrigin } = loadConfig({
+        WEB_ORIGIN: configured,
+        NOTIFICATION_DATABASE_URL: 'postgresql://localhost/cinebook_notification_test',
+      });
+      const ack = await enqueueEmail({ db, keys, webOrigin }, input);
+      expect(ack.status).toBe(202);
+      expect(webOrigin).toBe('https://web.example.test');
+      expect(await enqueueEmail({ db, keys, webOrigin: configured }, input)).toEqual(ack);
+      const transport = {
+        sendMail: vi.fn().mockResolvedValue({ accepted: [input.message.recipientEmail] }),
+      };
+      expect(
+        await run((options) =>
+          sendTemplateEmail({
+            ...options,
+            webOrigin: configured,
+            transport,
+            from: 'sender@example.test',
+          }),
+        ),
+      ).toBe('SENT');
+      expect(transport.sendMail).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('checks raw origin configuration and rejects cross-origin links before storage', async () => {
+    const db = getDb();
+    const { keys, input, rows } = await fixture(db);
+    for (const webOrigin of [
+      'https://web.example.test/path/..',
+      'https://web.example.test/path',
+      'https://web.example.test//',
+      'https://web.example.test/?q=1',
+      'https://user@web.example.test',
+    ]) {
+      expect(() =>
+        loadConfig({
+          WEB_ORIGIN: webOrigin,
+          NOTIFICATION_DATABASE_URL: 'postgresql://localhost/cinebook_notification_test',
+        }),
+      ).toThrow();
+      expect((await enqueueEmail({ db, keys, webOrigin }, input)).status).toBe(422);
+    }
+    for (const webOrigin of [
+      'https://web.example.test:8443/',
+      'http://web.example.test/',
+      'https://web.example.test.invalid/',
+    ]) {
+      expect((await enqueueEmail({ db, keys, webOrigin }, input)).status).toBe(422);
+    }
+    expect(await rows()).toHaveLength(0);
+    expect(
+      (await enqueueEmail({ db, keys, webOrigin: 'https://web.example.test/' }, input)).status,
+    ).toBe(202);
+  });
+
+  it('keeps confirmation and explicit resend keys separate and replays each ACK', async () => {
+    const { enqueue, input, rows } = await fixture(getDb(), 'ticket');
+    const initial = input.key;
+    const bookingId = initial.split(':')[2];
+    expect(initial).toBe('notify:booking-confirmed:' + bookingId);
+    const ack = await enqueue();
+    expect(ack.status).toBe(202);
+    expect(await enqueue()).toEqual(ack);
+    input.key = 'notify:booking-resend:' + bookingId + ':1';
+    const resend = await enqueue();
+    expect(resend.status).toBe(202);
+    expect(resend.data.notificationId).not.toBe(ack.data.notificationId);
+    expect(await enqueue()).toEqual(resend);
+    input.key = 'notify:booking-resend:' + bookingId + ':0';
+    expect((await enqueue()).status).toBe(400);
+    expect(await rows()).toHaveLength(2);
+  });
   it.each(['verify', 'reset', 'ticket'])(
     'seals %s and erases its payload upon success',
     async (kind) => {
