@@ -1,5 +1,5 @@
 import express from 'express';
-import pinoHttp from 'pino-http';
+import { createApp } from '../src/app.js';
 import request from 'supertest';
 import { expect, it } from 'vitest';
 import { createLogger } from '../src/shared/logger.js';
@@ -12,9 +12,8 @@ it('keeps request correlation without credentials, URLs, SMTP errors or payloads
     },
   });
   logger.level = 'info';
-  const app = express();
-  app.use(pinoHttp({ logger, genReqId: () => 'trace-id' }));
-  app.get('/test', (req, res) => {
+  const internalRouter = express.Router();
+  internalRouter.get('/test', (req, res) => {
     req.log.warn(
       {
         err: new Error('private-marker'),
@@ -28,8 +27,13 @@ it('keeps request correlation without credentials, URLs, SMTP errors or payloads
     );
     res.status(503).end();
   });
-  await request(app)
-    .get('/test?token=private-marker')
+  const app = createApp({
+    logger,
+    internalRouter,
+    settings: { webOrigin: 'http://localhost:5173' },
+  });
+  const response = await request(app)
+    .get('/internal/test?token=private-marker')
     .set({
       'X-Api-Key': 'private-marker',
       Authorization: 'Bearer private-marker',
@@ -37,7 +41,8 @@ it('keeps request correlation without credentials, URLs, SMTP errors or payloads
       Cookie: 'token=private-marker',
     })
     .expect(503);
-  expect(output).toContain('trace-id');
+  expect(output).toContain(response.headers['x-request-id']);
+  expect(output).toContain('test failure');
   expect(output).toContain('"statusCode":503');
   expect(output).not.toContain('private-marker');
   expect(output).not.toContain('"stack"');
