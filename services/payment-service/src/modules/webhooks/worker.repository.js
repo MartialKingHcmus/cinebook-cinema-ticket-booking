@@ -28,6 +28,9 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
     await query.update({
       attempt_count: attemptCount,
       next_retry_at: leaseUntil,
+      // A live attempt has no outcome yet. A retry has a failure code even when
+      // its scheduled time happens to equal the previous lease deadline.
+      last_error_code: null,
       updated_at: now,
     });
     return {
@@ -43,23 +46,29 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
 }
 
 export function finishDelivery(db, job, plan, error) {
-  const now = db.raw('clock_timestamp()');
-  return (
-    db('webhook_deliveries')
-      // A scheduled retry is also PENDING. Only the still-live claim may replace it.
+  return db.transaction(async (tx) => {
+    const claim = await tx('webhook_deliveries')
       .where({
         id: job.id,
         status: 'PENDING',
         attempt_count: job.attemptCount,
         next_retry_at: job.leaseUntil,
       })
+      .whereNull('last_error_code')
+      .forUpdate()
+      .first('id');
+    if (!claim) return 0;
+    // Check the database clock after acquiring the lock, not before waiting.
+    const now = tx.raw('clock_timestamp()');
+    return tx('webhook_deliveries')
+      .where({ id: claim.id })
       .where('next_retry_at', '>', now)
       .update({
         status: plan.status,
         next_retry_at: plan.nextRetryAt ?? null,
         delivered_at: plan.status === 'DELIVERED' ? now : null,
-        last_error_code: error,
+        last_error_code: plan.status === 'DELIVERED' ? null : (error ?? 'DELIVERY_FAILED'),
         updated_at: now,
-      })
-  );
+      });
+  });
 }
