@@ -756,13 +756,16 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         ...payload,
         startAt: '2029-06-21T12:00:00.000Z',
       });
-      await db('showtimes')
-        .where({ id: pastDraft.id })
-        .update({
-          start_at: db.raw("clock_timestamp() - interval '1 second'"),
-          end_at: db.raw("clock_timestamp() + interval '119 minutes'"),
-          occupied_until_at: db.raw("clock_timestamp() + interval '134 minutes'"),
-        });
+      await db.raw(
+        `WITH base AS (SELECT clock_timestamp() - interval '1 second' AS stamp)
+         UPDATE showtimes
+         SET start_at = stamp,
+             end_at = stamp + interval '120 minutes',
+             occupied_until_at = stamp + interval '135 minutes'
+         FROM base
+         WHERE id = ?`,
+        [pastDraft.id],
+      );
       await expect(service().publishShowtime(actor, pastDraft.id)).rejects.toMatchObject({
         status: 409,
         code: 'SHOWTIME_NOT_SELLABLE',
@@ -781,14 +784,17 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         .first();
       expect(globalRule).toBeDefined();
 
-      // Set start_at 400ms in the future so publish starts legally in the future, then crosses start_at while blocked on pricing_rules.
-      await db('showtimes')
-        .where({ id: draft.id })
-        .update({
-          start_at: db.raw("clock_timestamp() + interval '400 milliseconds'"),
-          end_at: db.raw("clock_timestamp() + interval '120 minutes'"),
-          occupied_until_at: db.raw("clock_timestamp() + interval '135 minutes'"),
-        });
+      // Set start_at 750ms in the future using a single CTE timestamp so duration/buffer constraints hold and publish starts legally in the future, then crosses start_at while blocked on pricing_rules.
+      await db.raw(
+        `WITH base AS (SELECT clock_timestamp() + interval '750 milliseconds' AS stamp)
+         UPDATE showtimes
+         SET start_at = stamp,
+             end_at = stamp + interval '120 minutes',
+             occupied_until_at = stamp + interval '135 minutes'
+         FROM base
+         WHERE id = ?`,
+        [draft.id],
+      );
 
       const cinemaRuleId = randomUUID();
       await db('pricing_rules').insert({
@@ -851,16 +857,21 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         await race.blocked(blocker, waiter);
 
         // Wait deterministically on PostgreSQL clock_timestamp() until start_at is crossed before releasing the pricing lock.
-        for (let i = 0; i < 100; i++) {
+        let crossed = false;
+        for (let i = 0; i < 200; i++) {
           const {
             rows: [row],
           } = await db.raw(
             'SELECT clock_timestamp() >= start_at AS crossed FROM showtimes WHERE id = ?',
             [draft.id],
           );
-          if (row?.crossed) break;
+          if (row?.crossed) {
+            crossed = true;
+            break;
+          }
           await new Promise((r) => setTimeout(r, 15));
         }
+        expect(crossed).toBe(true);
 
         releaseBlocker.resolve();
         await activator;
@@ -890,7 +901,7 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       const expiringRuleId = randomUUID();
       const {
         rows: [{ expiry }],
-      } = await db.raw("SELECT (clock_timestamp() + interval '500 milliseconds')::text AS expiry");
+      } = await db.raw("SELECT (clock_timestamp() + interval '750 milliseconds')::text AS expiry");
       await db('pricing_rules')
         .where({ seat_type_id: globalRule.seat_type_id, status: 'ACTIVE' })
         .update({ valid_to: expiry });
@@ -955,16 +966,21 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         await race.blocked(blocker, waiter);
 
         // Wait deterministically on PostgreSQL clock_timestamp() until valid_to is crossed before releasing the pricing lock.
-        for (let i = 0; i < 100; i++) {
+        let expired = false;
+        for (let i = 0; i < 200; i++) {
           const {
             rows: [row],
           } = await db.raw(
             'SELECT clock_timestamp() >= valid_to AS expired FROM pricing_rules WHERE id = ?',
             [expiringRuleId],
           );
-          if (row?.expired) break;
+          if (row?.expired) {
+            expired = true;
+            break;
+          }
           await new Promise((r) => setTimeout(r, 15));
         }
+        expect(expired).toBe(true);
 
         releaseBlocker.resolve();
         await activator;
