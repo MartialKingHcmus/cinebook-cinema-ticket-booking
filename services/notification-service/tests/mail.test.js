@@ -94,3 +94,41 @@ it('rejects template mismatch and invalid envelope addresses before SMTP', async
   await expect(sendTemplateEmail(input)).rejects.toThrow('Template mismatch');
   expect(input.transport.sendMail).not.toHaveBeenCalled();
 });
+
+it.each([
+  'https://name:pass@web.example.test',
+  'https://@web.example.test',
+  'https://web.example.test/account',
+  'https://web.example.test/path/..',
+  'https://web.example.test/?q=1',
+  'https://web.example.test/#',
+  'https://web.example.test?',
+  'https://web.example.test\\',
+  'https://web.example.test\n',
+  'ftp://web.example.test',
+  'https://web.example.test:99999',
+  'invalid',
+  undefined,
+])('rejects invalid WEB_ORIGIN case %# before SMTP', async (webOrigin) => {
+  const input = await setup('verify');
+  await expect(sendTemplateEmail({ ...input, webOrigin })).rejects.toThrow('Invalid WEB_ORIGIN');
+  expect(input.transport.sendMail).not.toHaveBeenCalled();
+});
+
+it('accepts an origin with a port and root slash', async () => {
+  const input = await setup('reset');
+  input.webOrigin = 'http://localhost:5173/';
+  input.message.payload.actionUrl = 'http://localhost:5173/reset-password?token=fixture';
+  expect(await sendTemplateEmail(input)).toEqual({ outcome: 'SENT' });
+});
+
+it.each([NaN, Infinity, -Infinity, undefined, '0'])(
+  'rejects invalid clock case %# before SMTP',
+  async (now) => {
+    const input = await setup('reset');
+    await expect(sendTemplateEmail({ ...input, clock: () => now })).rejects.toThrow(
+      'Invalid clock',
+    );
+    expect(input.transport.sendMail).not.toHaveBeenCalled();
+  },
+);

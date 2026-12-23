@@ -13,10 +13,18 @@ function safeFileLabel(code) {
   );
 }
 
+// Validate the raw configuration before URL normalization removes paths or credentials.
+const webOriginSchema = z
+  .string()
+  .regex(/^https?:\/\/[^\s\p{Cc}\\/@?#]+\/?$/iu)
+  .url();
+
 function checkActionUrl(value, webOrigin) {
+  const configured = webOriginSchema.safeParse(webOrigin);
+  if (!configured.success) throw new Error('Invalid WEB_ORIGIN');
   const url = new URL(value);
   if (
-    url.origin !== new URL(webOrigin).origin ||
+    url.origin !== new URL(configured.data).origin ||
     url.username ||
     url.password ||
     value.includes('\\') ||
@@ -52,7 +60,9 @@ export async function sendTemplateEmail({
     }
   } else {
     checkActionUrl(payload.actionUrl, webOrigin);
-    if (Date.parse(payload.expiresAt) <= clock()) return { outcome: 'EXPIRED' };
+    const now = clock();
+    if (!Number.isFinite(now)) throw new Error('Invalid clock');
+    if (Date.parse(payload.expiresAt) <= now) return { outcome: 'EXPIRED' };
   }
   try {
     const result = await transport.sendMail({
