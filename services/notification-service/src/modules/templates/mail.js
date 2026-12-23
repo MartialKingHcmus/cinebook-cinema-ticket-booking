@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { checkActionUrl } from '../../config/web-origin.js';
 import { z } from 'zod';
 import { qrTokenSchema, renderPlainTextEmail } from './template-renderer.js';
 
@@ -9,27 +10,6 @@ function safeFileLabel(code) {
       .replace(/[^A-Za-z0-9_-]+/g, '_')
       .slice(0, 32) || 'NA'
   );
-}
-
-// Validate the raw configuration before URL normalization removes paths or credentials.
-const webOriginSchema = z
-  .string()
-  .regex(/^https?:\/\/[^\s\p{Cc}\\/@?#]+\/?$/iu)
-  .url();
-
-function checkActionUrl(value, webOrigin) {
-  const configured = webOriginSchema.safeParse(webOrigin);
-  if (!configured.success) throw new Error('Invalid WEB_ORIGIN');
-  const url = new URL(value);
-  if (
-    url.origin !== new URL(configured.data).origin ||
-    url.username ||
-    url.password ||
-    value.includes('\\') ||
-    /[\s\p{Cc}]/u.test(value)
-  ) {
-    throw new Error('Invalid action URL');
-  }
 }
 
 // Persist a category only. SMTP responses can contain addresses and provider text.

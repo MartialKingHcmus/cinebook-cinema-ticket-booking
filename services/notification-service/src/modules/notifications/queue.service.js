@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { checkActionUrl } from '../../config/web-origin.js';
 import { z } from 'zod';
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { isValidEmailStructure, renderPlainTextEmail } from '../templates/template-renderer.js';
@@ -57,9 +58,8 @@ export async function enqueueEmail({ db, keys, webOrigin }, { message, key, requ
       try {
         renderPlainTextEmail({ template, ...data });
         if (data.templateCode !== 'BOOKING_TICKETS_QR') {
-          const link = new URL(payload.actionUrl);
-          if (link.origin !== webOrigin || Date.parse(payload.expiresAt) <= now.getTime())
-            return invalid;
+          checkActionUrl(payload.actionUrl, webOrigin);
+          if (Date.parse(payload.expiresAt) <= now.getTime()) return invalid;
         }
       } catch {
         return invalid;
