@@ -18,6 +18,8 @@ it('keeps request correlation without credentials, URLs, SMTP errors or payloads
     req.log.warn(
       {
         err: new Error('private-marker'),
+        body: { event: 'private-marker' },
+        headers: { 'x-test': 'private-marker' },
         payload: { tickets: [{ qrToken: 'private-marker' }] },
         recipientEmail: 'private-marker',
         data: { actionUrl: 'private-marker' },

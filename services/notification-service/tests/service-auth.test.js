@@ -26,6 +26,11 @@ describe('Core service credentials', () => {
     expect(await check({}, privateKey, 'notifications:read')).toBe(false);
     expect(await check({ scope: 'other' }, privateKey, 'other')).toBe(false);
   });
+  it('rejects overlong and future service credentials', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(await check({ iat: now - 2, exp: now + 59 })).toBe(false);
+    expect(await check({ iat: now + 30, exp: now + 90 })).toBe(false);
+  });
   it.each([
     { iss: 'cinebook-core' },
     { aud: 'cinebook-web' },
