@@ -15,8 +15,9 @@
   - Thành công đơn lẻ: `{ "data": { ... }, "meta": { "requestId": "..." } }`
   - Thành công danh sách: `{ "data": [ ... ], "meta": { "page": 1, "pageSize": 20, "totalItems": 0, "totalPages": 0, "requestId": "..." } }`
   - Lỗi: `{ "error": { "code": "...", "message": "...", "details": {}, "requestId": "..." } }`
-- **Header idempotency & quyền sở hữu Guest hold:**
+- **Header idempotency, Guest session & quyền sở hữu Guest hold:**
   - `Idempotency-Key`: UUIDv4 do client sinh cho mỗi thao tác tạo mới (`POST /seat-holds`, `POST /bookings`).
+  - `cbk_guest_sid` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1`, host-only, `Secure` ở production, TTL 24 giờ độc lập với TTL hold 7 phút): cookie phiên Guest được cấp khi gọi `GET /api/v1/showtimes/:showtimeId/seats` ở trạng thái chưa đăng nhập. Guest `POST /seat-holds` bắt buộc có `cbk_guest_sid` hợp lệ còn hạn để gắn idempotency ownership theo phiên (IP hash chỉ dùng cho quota/rate limit, không làm bằng chứng sở hữu; không gia hạn TTL hold 7 phút khi replay). Thiếu/sai/hết hạn trả `401 GUEST_SESSION_REQUIRED` — đây là lỗi vòng đời Guest riêng, FE **không** kích hoạt refresh access token hoặc logout và **không** tự replay mutation có kết quả chưa xác định bằng session mới.
   - `X-Hold-Token`: chuỗi `holdToken` HMAC định dạng `hld_v1.<base64url>` trả từ `POST /seat-holds`, bắt buộc cho **Guest** khi gọi `DELETE /seat-holds/:holdId` hoặc `POST /bookings` (`replaceHoldToken` truyền trong body `POST /seat-holds`). Guest giữ nguyên luồng Guest checkout cho hold đã tạo.
 - **Quy ước lỗi sở hữu, phạm vi & Bảng mã `409 Conflict` chuẩn cho FE:**
   - IDOR / sai chủ sở hữu / sai `X-Hold-Token` trả **`404 Not Found`**; Staff ngoài `cluster` được gán trả **`403 Forbidden`**.
@@ -44,7 +45,8 @@
 
 ### 2.1. `GET /api/v1/showtimes/:showtimeId/seats` — Sơ đồ ghế & trạng thái theo suất
 
-- **Auth & Scope:** Public (`security: []`). Front-end khuyến nghị polling mỗi **4.000 ms** khi người dùng đang ở màn hình chọn ghế (có thể hỗ trợ `ETag` / `If-None-Match` trả `304 Not Modified` khi trạng thái ghế không đổi).
+- **Auth & Scope:** Public (`security: []`). Front-end khuyến nghị polling mỗi **5.000 ms** (5 giây, đồng bộ UI.1/UI.2) khi người dùng đang ở màn hình chọn ghế và tab hiển thị, đồng thời refetch ngay sau thao tác hold/release.
+- **Guest session bootstrap & Cache (`cbk_guest_sid`):** Khi người gọi là Guest (chưa đăng nhập và chưa có `cbk_guest_sid` hợp lệ còn hạn), server cấp cookie `cbk_guest_sid` ở response `200 OK` với `Cache-Control: private, no-store` (không trả `304` ở lần bootstrap). Các lần polling hợp lệ sau dùng `Cache-Control: private, no-cache`, bảo toàn `Vary` (`Cookie, Authorization`) và hỗ trợ `ETag` / `If-None-Match` (`304 Not Modified`).
 - **Quy ước giá ghế đôi (`COUPLE`):** `groupPriceVnd` là giá của cả cặp (`220000`), còn `priceVnd` trên mỗi ghế của cặp là đơn giá phân bổ (`groupPriceVnd / 2 = 110000`; nếu lẻ 1đ cộng phần dư vào ghế đầu của cặp) để tổng `booking_seats.price_vnd` luôn khớp tuyệt đối `subtotalVnd`.
 - **Path Params:** `showtimeId` (`uuid`).
 - **Response `200 OK`:**
@@ -121,7 +123,7 @@
 
 - **Auth & Scope:** Guest hoặc Customer (`Authorization: Bearer <JWT>` tùy chọn). Rate limit theo IP (và `userId` nếu đăng nhập).
 - **Guard dưới khóa:** Kiểm lại suất `on_sale`, `start_at` còn ở tương lai và ghế thuộc tập đã publish, còn khả dụng cho actor theo guard hiện tại. Kiểm nguyên cặp COUPLE và áp cùng thứ tự khóa khi replace/reclaim.
-- **Headers:** `Idempotency-Key: <uuidv4>` (bắt buộc).
+- **Headers & Cookie:** `Idempotency-Key: <uuidv4>` (bắt buộc). Nếu là Guest (không có `Authorization: Bearer <JWT>`), bắt buộc kèm cookie `cbk_guest_sid` hợp lệ còn hạn (lấy từ `GET /showtimes/:showtimeId/seats`); thiếu/sai/hết hạn trả `401 GUEST_SESSION_REQUIRED`. Quota `guestMaxActiveHolds` và rate limit vẫn tính theo `client_ip_hash`, tách biệt khỏi ownership phiên `cbk_guest_sid`.
 - **Request Body (Zod):**
   - `seatIds`: `array(uuid).min(1).max(8)` (không trùng lặp).
   - `replaceHoldId` & `replaceHoldToken`: tùy chọn cho Guest muốn đổi ghế nguyên tử; nếu truyền cái này phải có cái kia.
@@ -197,7 +199,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Lỗi khác:** `400` (param/JSON lỗi), `404` (`showtimeId`/`seatIds`/`replaceHoldId` không tồn tại hoặc sai `replaceHoldToken`), `429` (rate limit).
+- **Lỗi khác:** `400` (param/header `Idempotency-Key` không đúng UUIDv4/JSON lỗi), `401` (`UNAUTHORIZED` khi header `Authorization` không xác thực được hoặc `GUEST_SESSION_REQUIRED` khi Guest thiếu/sai/hết hạn cookie `cbk_guest_sid`), `404` (`showtimeId`/`seatIds`/`replaceHoldId` không tồn tại hoặc sai `replaceHoldToken`), `409` (`SHOWTIME_NOT_SELLABLE`, `SEAT_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `HOLD_ALREADY_CONVERTED`), `429` (`GUEST_HOLD_LIMIT_REACHED`).
 
 ---
 
