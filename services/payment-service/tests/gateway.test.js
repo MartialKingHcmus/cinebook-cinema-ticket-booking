@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { it, expect } from 'vitest';
 import { simulatePayment } from '../src/modules/payments/gateway.service.js';
+import { describeRaces, whileLocked } from '../../../scripts/tv5-isolated-races.mjs';
 import { describePaymentDatabase } from './payment-database.js';
 
 async function pending(db, expiresAt = db.raw("clock_timestamp() + interval '7 minutes'")) {
@@ -73,6 +74,7 @@ describePaymentDatabase('Standalone simulated gateway', (getDb) => {
     const db = getDb();
     const paymentId = await pending(db);
     await db.transaction(async (tx) => {
+      const previous = await tx('webhook_deliveries').orderBy('id').pluck('id');
       await tx.raw(
         'alter table webhook_deliveries add constraint simulate_outage check(false) not valid',
       );
@@ -83,7 +85,93 @@ describePaymentDatabase('Standalone simulated gateway', (getDb) => {
         'PENDING',
       ]);
       expect(await tx('payment_events').where({ transaction_id: paymentId })).toHaveLength(0);
+      expect(await tx('webhook_deliveries').orderBy('id').pluck('id')).toEqual(previous);
       await tx.raw('alter table webhook_deliveries drop constraint simulate_outage');
     });
   });
 });
+
+const migrations = import.meta.glob('../src/db/migrations/*.js', { eager: true });
+describeRaces(
+  'payment',
+  Object.keys(migrations)
+    .sort()
+    .map((name) => migrations[name]),
+  (getDb) => {
+    it.each([
+      ['SUCCEEDED', 'SUCCEEDED', 'REPLAY'],
+      ['FAILED', 'FAILED', 'REPLAY'],
+      ['SUCCEEDED', 'FAILED', 'CONFLICT'],
+      ['FAILED', 'SUCCEEDED', 'CONFLICT'],
+    ])('serializes %s followed by concurrent %s', async (winner, contender, outcome) => {
+      const db = getDb();
+      const paymentId = await pending(db);
+      let event;
+      const result = await whileLocked(
+        db,
+        async (tx) => {
+          const recorded = await simulatePayment(tx, { paymentId, status: winner });
+          expect(recorded.outcome).toBe('RECORDED');
+          event = recorded.event;
+        },
+        (tx) => simulatePayment(tx, { paymentId, status: contender }),
+      );
+      expect(result).toEqual({ outcome });
+      const payment = await db('payment_transactions').where({ id: paymentId }).first();
+      expect(payment.status).toBe(winner);
+      expect(payment.captured_at !== null).toBe(winner === 'SUCCEEDED');
+      expect(await db('payment_events').select('event_id', 'payload')).toEqual([
+        { event_id: event.eventId, payload: event },
+      ]);
+      expect(await db('webhook_deliveries').pluck('event_id')).toEqual([event.eventId]);
+    });
+
+    it('cannot capture after waiting across expires_at', async () => {
+      const db = getDb();
+      const paymentId = await pending(db, db.raw("clock_timestamp() + interval '1 second'"));
+      const result = await whileLocked(
+        db,
+        (tx) => tx('payment_transactions').where({ id: paymentId }).forUpdate().first(),
+        (tx) => simulatePayment(tx, { paymentId, status: 'SUCCEEDED' }),
+        async (tx) => {
+          const {
+            rows: [{ remaining }],
+          } = await tx.raw(
+            'select extract(epoch from expires_at - clock_timestamp())::float8 as remaining from payment_transactions where id = ?',
+            [paymentId],
+          );
+          expect(remaining).toBeGreaterThan(0);
+          await tx.raw('select pg_sleep(?)', [remaining + 0.02]);
+        },
+      );
+      expect(result).toEqual({ outcome: 'EXPIRED' });
+      expect(await db('payment_transactions').first()).toMatchObject({
+        status: 'PENDING',
+        captured_at: null,
+      });
+      expect(await db('payment_events')).toHaveLength(0);
+      expect(await db('webhook_deliveries')).toHaveLength(0);
+    });
+
+    it('rolls back a recorded outcome including the delivery and releases the lock', async () => {
+      const db = getDb();
+      const paymentId = await pending(db);
+      const input = { paymentId, status: 'SUCCEEDED' };
+      await expect(
+        db.transaction(async (tx) => {
+          expect((await simulatePayment(tx, input)).outcome).toBe('RECORDED');
+          expect(await tx('webhook_deliveries')).toHaveLength(1);
+          throw new Error('rollback after delivery');
+        }),
+      ).rejects.toThrow('rollback after delivery');
+      expect(await db('payment_transactions').first()).toMatchObject({
+        status: 'PENDING',
+        captured_at: null,
+      });
+      expect(await db('payment_events')).toHaveLength(0);
+      expect(await db('webhook_deliveries')).toHaveLength(0);
+      const { event } = await simulatePayment(db, input);
+      expect(await db('webhook_deliveries').pluck('event_id')).toEqual([event.eventId]);
+    });
+  },
+);
