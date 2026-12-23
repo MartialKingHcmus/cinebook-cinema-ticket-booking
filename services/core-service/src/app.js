@@ -27,6 +27,7 @@ import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
 import { createPublicPricingRouter } from './modules/pricing/pricing.routes.js';
 import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
+import { createPublicShowtimesRouter } from './modules/showtimes/showtimes.routes.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
 
@@ -128,6 +129,8 @@ export function createApp({
     '/api/v1/genres',
     ...withRouteBase('/api/v1/genres', createPublicGenresRouter({ database })),
   );
+  // TV3 public showtime routes (manager routes await TV1 runtime authenticate/authorize/scopeToCinema middlewares).
+  app.use('/api/v1', ...withRouteBase('/api/v1', createPublicShowtimesRouter({ database })));
   if (internalRouter) {
     app.use('/internal', ...withRouteBase('/internal', internalRouter));
   }
