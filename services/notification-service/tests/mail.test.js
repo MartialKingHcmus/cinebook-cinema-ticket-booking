@@ -72,6 +72,24 @@ it('does not expose SMTP errors or report rejected mail as sent', async () => {
     expect(await sendTemplateEmail(input)).toEqual({ outcome: 'SMTP_ERROR' });
 });
 
+it.each([
+  [{ responseCode: 550 }, 'SMTP_PERMANENT'],
+  [{ responseCode: 421 }, 'SMTP_ERROR'],
+  [{ code: 'ETIMEDOUT' }, 'SMTP_TIMEOUT'],
+])('returns only a safe category for SMTP failure %#', async (failure, outcome) => {
+  const input = await setup('verify');
+  input.transport.sendMail.mockRejectedValue({ ...failure, response: 'private' });
+  expect(await sendTemplateEmail(input)).toEqual({ outcome });
+});
+
+it('does not start SMTP after the worker times out during ticket preparation', async () => {
+  const input = await setup('ticket');
+  expect(await sendTemplateEmail({ ...input, signal: AbortSignal.abort() })).toEqual({
+    outcome: 'SMTP_TIMEOUT',
+  });
+  expect(input.transport.sendMail).not.toHaveBeenCalled();
+});
+
 it('rejects the entire email before sending if a later QR token is malformed', async () => {
   const input = await setup('ticket');
   input.message.payload.tickets.push({

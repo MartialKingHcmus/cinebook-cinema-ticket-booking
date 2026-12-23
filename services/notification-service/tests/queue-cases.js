@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { it, expect, vi } from 'vitest';
+import { sendTemplateEmail } from '../src/modules/templates/mail.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { enqueueEmail, notificationStatus } from '../src/modules/notifications/queue.service.js';
 import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
@@ -122,6 +123,85 @@ export function queueCases(getDb) {
     expect(await run(send)).toBe('FAILED');
     expect(send).not.toHaveBeenCalled();
     expect(await rows().first()).toMatchObject({ attempt_count: 0, payload_ciphertext: null });
+  });
+  it.each([
+    [550, 'FAILED', 'SMTP_PERMANENT'],
+    [451, 'QUEUED', 'SMTP_ERROR'],
+  ])(
+    'classifies SMTP %i and clears only terminal payloads',
+    async (responseCode, status, errorCode) => {
+      const db = getDb();
+      const { enqueue, run, rows } = await fixture(db);
+      await enqueue();
+      const transport = {
+        sendMail: vi.fn().mockRejectedValue(Object.assign(new Error('private'), { responseCode })),
+      };
+      expect(
+        await run((options) =>
+          sendTemplateEmail({
+            ...options,
+            transport,
+            from: 'sender@example.test',
+            webOrigin: 'https://web.example.test',
+          }),
+        ),
+      ).toBe(status);
+      expect(transport.sendMail).toHaveBeenCalledTimes(1);
+      const row = await rows().first();
+      expect(row.status).toBe(status);
+      expect(row.payload_ciphertext === null).toBe(status === 'FAILED');
+      expect(row.payload_key_version === null).toBe(status === 'FAILED');
+      expect(row.next_retry_at === null).toBe(status === 'FAILED');
+      expect(await db('notification_attempts').pluck('error_code')).toEqual([errorCode]);
+    },
+  );
+  it.each(['verify', 'ticket'])(
+    'checks the %s deadline again immediately before transport',
+    async (kind) => {
+      const db = getDb();
+      const { keys, enqueue, rows, input } = await fixture(db, kind);
+      if (kind === 'verify')
+        input.message.payload.expiresAt = new Date(Date.now() + 5000).toISOString();
+      await enqueue();
+      const transport = { sendMail: vi.fn() };
+      const clock = vi
+        .fn()
+        .mockReturnValueOnce(Date.now())
+        .mockReturnValue(Date.now() + 6000);
+      const worker = createEmailWorker({
+        db,
+        keys,
+        clock,
+        schedule: { ...schedule, leaseMs: 20000, maxAgeMs: kind === 'ticket' ? 5000 : 86400000 },
+        send: (options) =>
+          sendTemplateEmail({
+            ...options,
+            transport,
+            from: 'sender@example.test',
+            webOrigin: 'https://web.example.test',
+          }),
+      });
+      expect(await worker()).toBe('FAILED');
+      expect(clock).toHaveBeenCalledTimes(2);
+      expect(transport.sendMail).not.toHaveBeenCalled();
+      expect(await rows().first()).toMatchObject({
+        status: 'FAILED',
+        next_retry_at: null,
+        payload_ciphertext: null,
+        payload_key_version: null,
+      });
+      expect(await db('notification_attempts').pluck('error_code')).toEqual(['EXPIRED']);
+    },
+  );
+  it('does not hand an expired claim to a sender', async () => {
+    const db = getDb();
+    const { keys, enqueue } = await fixture(db);
+    await enqueue();
+    const send = vi.fn();
+    expect(
+      await createEmailWorker({ db, keys, schedule, send, clock: () => Date.now() + 86400001 })(),
+    ).toBe('FAILED');
+    expect(send).not.toHaveBeenCalled();
   });
   it('retries within budget without retaining raw errors', async () => {
     const db = getDb();

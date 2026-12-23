@@ -1,6 +1,22 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
+import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
 import { fingerprint, open, seal } from '../src/modules/notifications/payload.js';
+
+it.each([{ maxAgeMs: 86400001 }, { backoffMs: [1, 2, 3, 4, 5] }])(
+  'rejects policy outside MVP limits %#',
+  (overrides) => {
+    const schedule = {
+      timeoutMs: 1000,
+      leaseMs: 5000,
+      maxAgeMs: 86400000,
+      backoffMs: [1, 2, 3, 4],
+    };
+    const send = async () => ({ outcome: 'SENT' });
+    expect(() => createEmailWorker({ send, schedule })).not.toThrow();
+    expect(() => createEmailWorker({ send, schedule: { ...schedule, ...overrides } })).toThrow();
+  },
+);
 
 const ring = {
   keys: new Map([

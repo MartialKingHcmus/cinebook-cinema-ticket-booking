@@ -32,6 +32,13 @@ function checkActionUrl(value, webOrigin) {
   }
 }
 
+// Persist a category only. SMTP responses can contain addresses and provider text.
+export function smtpFailure(error) {
+  const code = error?.responseCode ?? error?.rejectedErrors?.[0]?.responseCode;
+  if (Number.isInteger(code) && code >= 500 && code < 600) return 'SMTP_PERMANENT';
+  return error?.code === 'ETIMEDOUT' ? 'SMTP_TIMEOUT' : 'SMTP_ERROR';
+}
+
 // One attempt only. Queue state, retry scheduling and payload disposal belong to the worker.
 export async function sendTemplateEmail({
   transport,
@@ -40,6 +47,8 @@ export async function sendTemplateEmail({
   template,
   message,
   clock = Date.now,
+  deadlineMs = Infinity,
+  signal,
 }) {
   const { recipientEmail, recipientName, templateCode, payload } = message;
   if (template.code !== templateCode) throw new Error('Template mismatch');
@@ -58,10 +67,14 @@ export async function sendTemplateEmail({
     }
   } else {
     checkActionUrl(payload.actionUrl, webOrigin);
-    const now = clock();
-    if (!Number.isFinite(now)) throw new Error('Invalid clock');
-    if (Date.parse(payload.expiresAt) <= now) return { outcome: 'EXPIRED' };
+    deadlineMs = Math.min(deadlineMs, Date.parse(payload.expiresAt));
   }
+  // Recheck after rendering and asynchronous QR generation, immediately before SMTP.
+  const now = clock();
+  if (!Number.isFinite(now) || !(deadlineMs === Infinity || Number.isFinite(deadlineMs)))
+    throw new Error('Invalid clock');
+  if (now >= deadlineMs) return { outcome: 'EXPIRED' };
+  if (signal?.aborted) return { outcome: 'SMTP_TIMEOUT' };
   try {
     const result = await transport.sendMail({
       ...mail,
@@ -72,9 +85,8 @@ export async function sendTemplateEmail({
       disableUrlAccess: true,
     });
     if (result.accepted?.includes(to)) return { outcome: 'SENT' };
-  } catch {
-    // SMTP errors can contain the recipient, the envelope or a remote response.
-    return { outcome: 'SMTP_ERROR' };
+    return { outcome: smtpFailure(result) };
+  } catch (error) {
+    return { outcome: smtpFailure(error) };
   }
-  return { outcome: 'SMTP_ERROR' };
 }
