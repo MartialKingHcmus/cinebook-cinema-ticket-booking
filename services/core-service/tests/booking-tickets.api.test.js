@@ -30,6 +30,7 @@ const QR_SECRET = 'test-qr-secret-v1-at-least-16-chars';
 const USER_1 = '01937610-0001-7000-8000-000000000001';
 const USER_2 = '01937610-0001-7000-8000-000000000002';
 const STAFF_CLUSTER_A = '01937610-0001-7000-8000-000000000099';
+const MANAGER_CLUSTER_A = '01937610-0001-7000-8000-000000000098';
 const CLUSTER_A = '01937640-1111-7000-8000-000000000001';
 const CLUSTER_B = '01937640-1111-7000-8000-000000000002';
 const SHOWTIME_A = '01937650-1111-7000-8000-000000000001';
@@ -362,6 +363,7 @@ function createTestApp(repository) {
     ['customer-1', { id: USER_1, roles: ['CUSTOMER'] }],
     ['customer-2', { id: USER_2, roles: ['CUSTOMER'] }],
     ['staff-a', { id: STAFF_CLUSTER_A, roles: ['STAFF'], clusterIds: [CLUSTER_A] }],
+    ['manager-a', { id: MANAGER_CLUSTER_A, roles: ['MANAGER'], clusterIds: [CLUSTER_A] }],
   ]);
 
   const authenticate = (req, res, next) => {
@@ -589,5 +591,63 @@ describe('booking-tickets API routes and wire contracts', () => {
     });
     const unmounted = await request(coreApp).get(`/api/v1/bookings/${randomUUID()}`);
     expect(unmounted.status).toBe(404);
+  });
+
+  it('allows MANAGER cluster access per registry and enforces service-level role check', async () => {
+    const repository = createMemoryRepository();
+    const { app, service } = createTestApp(repository);
+
+    const managerOk = await request(app)
+      .get(`/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`)
+      .set('Authorization', 'Bearer manager-a');
+    expect(managerOk.status).toBe(200);
+
+    const managerOut = await request(app)
+      .get(`/api/v1/staff/showtimes/${SHOWTIME_B}/attendees`)
+      .set('Authorization', 'Bearer manager-a');
+    expect(managerOut.status).toBe(403);
+
+    await expect(
+      service.listStaffShowtimeAttendees(
+        { id: USER_1, roles: ['CUSTOMER'], clusterIds: [CLUSTER_A] },
+        SHOWTIME_A,
+        { page: 1, pageSize: 20, sort: 'seatCode', order: 'asc' },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+
+  it('enforces built-in rate limits on public endpoints and ignores spoofed X-Forwarded-For', async () => {
+    const repository = createMemoryRepository();
+    const { app } = createTestApp(repository);
+
+    for (let i = 0; i < 30; i += 1) {
+      const ok = await request(app)
+        .get('/api/v1/bookings/CBK9F4K2M8')
+        .set('X-Forwarded-For', `198.51.100.${i + 1}`);
+      expect(ok.status).toBe(200);
+    }
+
+    const blockedLookup = await request(app)
+      .get('/api/v1/bookings/CBK9F4K2M8')
+      .set('X-Forwarded-For', '203.0.113.250');
+    expect(blockedLookup.status).toBe(429);
+    expect(blockedLookup.headers['cache-control']).toBe('no-store');
+    expect(errorResponseSchema.parse(blockedLookup.body).error.code).toBe('RATE_LIMITED');
+
+    for (let i = 0; i < 30; i += 1) {
+      const okGuest = await request(app)
+        .post('/api/v1/tickets/TK7M9P2Q8X/access')
+        .set('X-Forwarded-For', `198.51.101.${i + 1}`)
+        .send({ bookingCode: 'CBK9F4K2M8', email: 'khach@example.com' });
+      expect(okGuest.status).toBe(200);
+    }
+
+    const blockedGuest = await request(app)
+      .post('/api/v1/tickets/TK7M9P2Q8X/access')
+      .set('X-Forwarded-For', '203.0.113.251')
+      .send({ bookingCode: 'CBK9F4K2M8', email: 'khach@example.com' });
+    expect(blockedGuest.status).toBe(429);
+    expect(blockedGuest.headers['cache-control']).toBe('no-store');
+    expect(errorResponseSchema.parse(blockedGuest.body).error.code).toBe('RATE_LIMITED');
   });
 });

@@ -42,9 +42,13 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
   it('masks PII safely and escapes SQL LIKE literals', () => {
     expect(maskName('Nguyen Van A')).toBe('N*** A');
     expect(maskName('An')).toBe('A***');
+    expect(maskName('Đặng Hoàng')).toBe('Đ*** Hoàng');
+    expect(maskName('😀 An')).toBe('😀*** An');
+    expect(maskName('Ánh')).toBe('Á***');
     expect(maskName('')).toBe('***');
 
     expect(maskEmail('khachhang@example.com')).toBe('kh***@example.com');
+    expect(maskEmail('têst@example.com')).toBe('tê***@example.com');
     expect(maskEmail('a@b.com')).toBe('a***@b.com');
 
     expect(maskPhone('0901234567')).toBe('******4567');

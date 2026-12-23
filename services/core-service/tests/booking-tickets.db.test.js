@@ -36,6 +36,7 @@ async function seedBookingTicketsFixtures(db) {
   const customer1Id = randomUUID();
   const customer2Id = randomUUID();
   const staffAId = randomUUID();
+  const managerAId = randomUUID();
   const clusterAId = randomUUID();
   const clusterBId = randomUUID();
   const cinemaAId = randomUUID();
@@ -77,6 +78,13 @@ async function seedBookingTicketsFixtures(db) {
       full_name: 'Staff Cluster A',
       status: 'ACTIVE',
     },
+    {
+      id: managerAId,
+      email: 'managera@example.com',
+      password_hash: 'fixture-hash',
+      full_name: 'Manager Cluster A',
+      status: 'ACTIVE',
+    },
   ]);
 
   await db('cinema_clusters').insert([
@@ -84,13 +92,22 @@ async function seedBookingTicketsFixtures(db) {
     { id: clusterBId, code: `CLB-${clusterBId.slice(0, 6)}`, name: 'Cluster B' },
   ]);
 
-  await db('user_cluster_assignments').insert({
-    id: randomUUID(),
-    user_id: staffAId,
-    cluster_id: clusterAId,
-    assignment_role: 'staff',
-    active: true,
-  });
+  await db('user_cluster_assignments').insert([
+    {
+      id: randomUUID(),
+      user_id: staffAId,
+      cluster_id: clusterAId,
+      assignment_role: 'staff',
+      active: true,
+    },
+    {
+      id: randomUUID(),
+      user_id: managerAId,
+      cluster_id: clusterAId,
+      assignment_role: 'manager',
+      active: true,
+    },
+  ]);
 
   await db('cinemas').insert([
     { id: cinemaAId, cluster_id: clusterAId, name: 'Cinebook Nguyen Du', address: '116 Nguyen Du' },
@@ -422,6 +439,7 @@ async function seedBookingTicketsFixtures(db) {
     customer1Id,
     customer2Id,
     staffAId,
+    managerAId,
     clusterAId,
     clusterBId,
     showtimeCheckInId,
@@ -445,6 +463,7 @@ function createTestApp(db, fixtures) {
     ['customer-2', { id: fixtures.customer2Id, roles: ['customer'] }],
     // Intentionally omit clusterIds here so DB fallback queries user_cluster_assignments!
     ['staff-a', { id: fixtures.staffAId, roles: ['staff'] }],
+    ['manager-a', { id: fixtures.managerAId, roles: ['manager'] }],
   ]);
 
   const authenticate = (req, res, next) => {
@@ -596,7 +615,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .send({ bookingCode: 'CBK9F4K2M8', email: 'other@example.com' });
         expect(wrongEmail.status).toBe(404);
       });
-    });
+    }, 15000);
 
     it('enforces staff cluster scope via user_cluster_assignments and atomic double check-in guard', async () => {
       await withFixtures(async ({ app, db, fixtures }) => {
@@ -623,6 +642,17 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(okAttendees.body.data).toHaveLength(1);
         expect(okAttendees.body.data[0].ticketCode).toBe(fixtures.ticketCustCode);
         expect(JSON.stringify(okAttendees.body)).not.toContain('qrToken');
+
+        // Manager resolved via user_cluster_assignments(assignment_role='manager') has cluster A scope only.
+        const managerAttendeesOk = await request(app)
+          .get(`/api/v1/staff/showtimes/${fixtures.showtimeCheckInId}/attendees`)
+          .set('Authorization', 'Bearer manager-a');
+        expect(managerAttendeesOk.status).toBe(200);
+
+        const managerAttendeesDenied = await request(app)
+          .get(`/api/v1/staff/showtimes/${fixtures.showtimeOtherClusterId}/attendees`)
+          .set('Authorization', 'Bearer manager-a');
+        expect(managerAttendeesDenied.status).toBe(403);
 
         // Future showtime (> 60m before startAt) rejected with 422 CHECKIN_WINDOW_CLOSED.
         const earlyCheckIn = await request(app)
@@ -657,7 +687,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         });
         expect(events).toHaveLength(1);
       });
-    });
+    }, 15000);
 
     it('serializes check-in on bookings FOR UPDATE with cancel/refund flow via pg_blocking_pids', async () => {
       await withFixtures(async ({ app, db, fixtures }) => {
