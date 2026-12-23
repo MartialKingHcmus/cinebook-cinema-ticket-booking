@@ -1,42 +1,14 @@
 import pino from 'pino';
-
-const sensitiveFields = [
-  'password',
-  'token',
-  'secret',
-  'authorization',
-  'cookie',
-  'apiKey',
-  'actionUrl',
-  'qrToken',
-  'recipientEmail',
-  'recipientName',
-  'email',
-  'payload',
-  'body',
-  'headers',
-  'err',
-  'error',
-];
+import { createServiceLoggerOptions } from '@cinebook/contracts/request-context';
 
 export function createLogger(destination) {
-  return pino(
-    {
-      level: process.env.LOG_LEVEL || 'info',
-      redact: {
-        paths: [
-          ...sensitiveFields.flatMap((key) => [key, '*.' + key]),
-          'req.url',
-          'req.query',
-          'req.params',
-          'req.remoteAddress',
-          'req.remotePort',
-        ],
-        remove: true,
-      },
-    },
-    destination,
-  );
+  const options = createServiceLoggerOptions({ service: 'notification' });
+  // Preserve shared correlation and safe serializers. Omit entire message envelopes as well.
+  const extra = ['payload', 'body', 'headers'].flatMap((key) => [key, '*.' + key]);
+  return pino({
+    ...options,
+    redact: { ...options.redact, paths: [...options.redact.paths, ...extra] },
+  }, destination);
 }
 
 export const logger = createLogger();
