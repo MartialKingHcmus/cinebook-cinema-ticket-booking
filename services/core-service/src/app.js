@@ -1,4 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import {
+  REQUEST_ID_HEADER,
+  createRequestIdMiddleware,
+  createSafeHttpSerializers,
+  withRouteBase,
+} from '@cinebook/contracts/request-context';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -9,24 +14,58 @@ import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
 import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
+import { createPublicCombosRouter } from './modules/combos/combos.routes.js';
 import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
 import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
+import { createPublicPricingRouter } from './modules/pricing/pricing.routes.js';
 import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
 
-export function createApp({ database, settings = loadConfig() } = {}) {
+export function createApp({
+  database,
+  settings = loadConfig(),
+  logger: appLogger = logger,
+  internalRouter,
+} = {}) {
   const app = express();
+  const safeSerializers = createSafeHttpSerializers();
   app.disable('x-powered-by');
+  app.use(createRequestIdMiddleware());
+  app.use(
+    pinoHttp({
+      logger: appLogger,
+      genReqId: (req) => req.id,
+      wrapSerializers: false,
+      // Keep quietReqLogger false so pino-http@11 does not freeze a pre-auth reqId child
+      // on its completion logger after trusted internal callers adopt X-Request-Id.
+      quietReqLogger: false,
+      quietResLogger: true,
+      customSuccessObject: (req, _res, val) => ({ ...val, req: safeSerializers.req(req) }),
+      customErrorObject: (req, _res, err, val) => ({
+        ...val,
+        req: safeSerializers.req(req),
+        err: safeSerializers.err(err),
+      }),
+      serializers: safeSerializers,
+    }),
+  );
+  // Keep req.log / res.log on appLogger so mixin reads dynamic AsyncLocalStorage requestId
+  // after trusted internal callers adopt an incoming X-Request-Id post-auth.
   app.use((req, res, next) => {
-    req.id = randomUUID();
-    res.setHeader('X-Request-Id', req.id);
+    req.log = appLogger;
+    res.log = appLogger;
     next();
   });
-  app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
   app.use(helmet());
-  app.use(cors({ origin: settings.webOrigin, credentials: true }));
+  app.use(
+    cors({
+      origin: settings.webOrigin,
+      credentials: true,
+      exposedHeaders: [REQUEST_ID_HEADER],
+    }),
+  );
   app.use(cookieParser());
   app.use(compression());
   app.use(express.json({ limit: '1mb' }));
@@ -64,13 +103,33 @@ export function createApp({ database, settings = loadConfig() } = {}) {
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
-  // TV2 public cinema/room/seat routes (admin routes await TV1 runtime authenticate/authorize middlewares).
-  app.use('/api/v1/cinemas', createPublicCinemasRouter({ database }));
-  app.use('/api/v1', createPublicRoomsRouter({ database }));
-  app.use('/api/v1', createPublicSeatsRouter({ database }));
+  // TV2 public cinema/room/seat/pricing/combo routes (admin routes await TV1 runtime authenticate/authorize middlewares).
+  app.use(
+    '/api/v1/cinemas',
+    ...withRouteBase('/api/v1/cinemas', createPublicCinemasRouter({ database })),
+  );
+  app.use('/api/v1', ...withRouteBase('/api/v1', createPublicRoomsRouter({ database })));
+  app.use('/api/v1', ...withRouteBase('/api/v1', createPublicSeatsRouter({ database })));
+  app.use(
+    '/api/v1/pricing',
+    ...withRouteBase('/api/v1/pricing', createPublicPricingRouter({ database })),
+  );
+  app.use(
+    '/api/v1/combos',
+    ...withRouteBase('/api/v1/combos', createPublicCombosRouter({ database })),
+  );
   // TV3 public catalog routes (admin routes await TV1 runtime authenticate/authorize middlewares).
-  app.use('/api/v1/movies', createPublicMoviesRouter({ database }));
-  app.use('/api/v1/genres', createPublicGenresRouter({ database }));
+  app.use(
+    '/api/v1/movies',
+    ...withRouteBase('/api/v1/movies', createPublicMoviesRouter({ database })),
+  );
+  app.use(
+    '/api/v1/genres',
+    ...withRouteBase('/api/v1/genres', createPublicGenresRouter({ database })),
+  );
+  if (internalRouter) {
+    app.use('/internal', ...withRouteBase('/internal', internalRouter));
+  }
   app.use((req, res) =>
     res
       .status(404)
