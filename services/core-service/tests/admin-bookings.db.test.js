@@ -3,6 +3,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createAdminBookingsModule } from '../src/modules/admin-bookings/index.js';
+import { createBookingsModule } from '../src/modules/bookings/index.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
 const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
@@ -499,6 +500,12 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
               err.code = 'GATEWAY_TIMEOUT';
               throw err;
             }
+            if (refundMode === 'IDEMPOTENCY_CONFLICT') {
+              const err = new Error('Idempotency key conflict');
+              err.status = 409;
+              err.code = 'IDEMPOTENCY_CONFLICT';
+              throw err;
+            }
             return {
               status: 'REFUNDED',
               refundId: randomUUID(),
@@ -511,6 +518,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         const usersByToken = new Map([
           ['manager-a', { id: fixtures.managerAId, roles: ['MANAGER'] }],
+          ['manager-stale', { id: fixtures.managerAId, roles: ['MANAGER'], clusterIds: ['stale'] }],
           ['manager-empty', { id: fixtures.managerEmptyId, roles: ['MANAGER'] }],
           ['admin', { id: fixtures.adminId, roles: ['ADMIN'] }],
         ]);
@@ -542,9 +550,17 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
                   .json({ error: { code: 'FORBIDDEN', message: 'Forbidden', requestId: req.id } });
           };
 
-        const mod = createAdminBookingsModule({
+        const bookingsMod = createBookingsModule({
           database: schema.db,
           paymentClient,
+          holdSecret: 'pg-admin-hold-secret-16-chars',
+          webhookSecret: 'pg-admin-wh-secret-16-chars',
+          qrSecret: 'pg-admin-qr-secret-16-chars',
+        });
+
+        const mod = createAdminBookingsModule({
+          database: schema.db,
+          refundService: bookingsMod.refundService,
           authenticate,
           authorize,
         });
@@ -721,6 +737,54 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .first();
         expect(seat.status).toBe('BOOKED');
       }, 'TIMEOUT');
+    }, 15000);
+
+    it('R39-F01/F03/F04/F05/F06: verifies MANUAL_REVIEW 202 escalation, exclusive createdTo boundary, revoked manager stale claims, and Cache-Control no-store on PG17', async () => {
+      await withFixtures(async ({ app, db, fixtures }) => {
+        // R39-F05: exclusive createdTo vs inclusive createdFrom on PG17
+        const exactRow = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
+        const exactCreatedIso = new Date(exactRow.created_at).toISOString();
+        const afterCreatedIso = new Date(new Date(exactRow.created_at).getTime() + 1).toISOString();
+
+        const excludedAtUpper = await request(app)
+          .get(
+            `/api/v1/manager/bookings?bookingCode=CBKOPSCANC1&createdTo=${encodeURIComponent(exactCreatedIso)}`,
+          )
+          .set('Authorization', 'Bearer admin');
+        expect(excludedAtUpper.status).toBe(200);
+        expect(excludedAtUpper.body.meta.totalItems).toBe(0);
+
+        const includedInHalfOpen = await request(app)
+          .get(
+            `/api/v1/manager/bookings?bookingCode=CBKOPSCANC1&createdFrom=${encodeURIComponent(exactCreatedIso)}&createdTo=${encodeURIComponent(afterCreatedIso)}`,
+          )
+          .set('Authorization', 'Bearer admin');
+        expect(includedInHalfOpen.status).toBe(200);
+        expect(includedInHalfOpen.body.meta.totalItems).toBe(1);
+
+        // R39-F03: ambiguous IDEMPOTENCY_CONFLICT escalates immediately to 202 MANUAL_REVIEW via canonical refundService
+        const manualRes = await request(app)
+          .post(`/api/v1/admin/bookings/${fixtures.bookingCancellableId}/cancel`)
+          .set('Authorization', 'Bearer admin')
+          .send({ reason: 'OPERATIONAL_ISSUE' });
+        expect(manualRes.status).toBe(202);
+        expect(manualRes.body.data).toMatchObject({
+          bookingCode: 'CBKOPSCANC1',
+          status: 'CONFIRMED',
+          refundStatus: 'MANUAL_REVIEW',
+        });
+
+        // R39-F04 & R39-F06: revoking manager cluster assignment blocks even with stale req.user.clusterIds & returns no-store on errors
+        await db('user_cluster_assignments')
+          .where({ user_id: fixtures.managerAId })
+          .update({ active: false });
+
+        const revokedDetail = await request(app)
+          .get(`/api/v1/manager/bookings/${fixtures.bookingCheckedInId}`)
+          .set('Authorization', 'Bearer manager-stale');
+        expect(revokedDetail.status).toBe(404);
+        expect(revokedDetail.headers['cache-control']).toBe('no-store');
+      }, 'IDEMPOTENCY_CONFLICT');
     }, 15000);
   },
 );

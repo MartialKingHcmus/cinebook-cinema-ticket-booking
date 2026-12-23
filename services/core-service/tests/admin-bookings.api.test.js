@@ -9,6 +9,8 @@ import {
   validationErrorResponseSchema,
 } from '@cinebook/contracts';
 import {
+  adminCancelPendingDtoSchema,
+  adminCancelSucceededDtoSchema,
   bookingOpsDetailDtoSchema,
   bookingOpsSummaryDtoSchema,
   createAdminBookingsModule,
@@ -74,9 +76,15 @@ function createMemoryRepository() {
     },
   ];
 
+  const activeClusters = new Map([
+    [MANAGER_A, [CLUSTER_A]],
+    [MANAGER_EMPTY, []],
+  ]);
+
   return {
+    activeClusters,
     async listManagerActiveClusterIds(userId) {
-      return userId === MANAGER_A ? [CLUSTER_A] : [];
+      return activeClusters.get(userId) ?? [];
     },
     async findCinemaScope(cinemaId) {
       return cinemas.get(cinemaId) ?? null;
@@ -92,6 +100,8 @@ function createMemoryRepository() {
       showtimeId,
       status,
       bookingCode,
+      createdFrom,
+      createdTo,
     }) {
       if (Array.isArray(scopedClusterIds) && scopedClusterIds.length === 0) {
         return { items: [], totalItems: 0 };
@@ -105,6 +115,8 @@ function createMemoryRepository() {
           if (showtimeId && entry.detail.showtimeId !== showtimeId) return false;
           if (status && entry.detail.status !== status) return false;
           if (bookingCode && entry.detail.bookingCode !== bookingCode) return false;
+          if (createdFrom && entry.detail.createdAt < createdFrom) return false;
+          if (createdTo && entry.detail.createdAt >= createdTo) return false;
           return true;
         })
         .sort((a, b) => b.detail.createdAt.localeCompare(a.detail.createdAt))
@@ -123,7 +135,22 @@ function createMemoryRepository() {
 
 function createTestApp({ repository, refundService } = {}) {
   const repo = repository ?? createMemoryRepository();
-  const service = createAdminBookingsService({ repository: repo, refundService });
+  const effectiveRefundService = refundService ?? {
+    requestCancellation: vi.fn(async () => ({
+      statusCode: 200,
+      data: {
+        bookingCode: 'CBK9F4K2M8',
+        status: 'CANCELLED',
+        refundStatus: 'SUCCEEDED',
+        refundedAmountVnd: 180000,
+        cancelledAt: '2026-12-20T12:00:00.000Z',
+      },
+    })),
+  };
+  const service = createAdminBookingsService({
+    repository: repo,
+    refundService: effectiveRefundService,
+  });
 
   const usersByToken = new Map([
     ['manager-a', { id: MANAGER_A, roles: ['MANAGER'] }],
@@ -177,10 +204,17 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
   it('enforces scope before count, redacted DTOs, 404 out-of-scope filters, and empty assignment handling', async () => {
     const { app, service } = createTestApp();
 
-    // Fail closed if auth guards omitted.
+    // Fail closed if auth guards or shared refundService omitted.
     expect(() => createManagerBookingsRouter({ service })).toThrow(/authenticate/);
     expect(() => createAdminBookingsRouter({ service })).toThrow(/authenticate/);
     expect(() => createAdminBookingsModule({ database: {} })).toThrow(/authenticate/);
+    expect(() =>
+      createAdminBookingsModule({
+        database: {},
+        authenticate: () => {},
+        authorize: () => {},
+      }),
+    ).toThrow(/refundService/);
 
     // Manager A sees only cluster A booking and count = 1.
     const mgrList = await request(app)
@@ -291,5 +325,125 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
       .post(`/api/v1/admin/bookings/${randomUUID()}/cancel`)
       .send({ reason: 'CUSTOMER_REQUEST' });
     expect(unauthCancel.status).toBe(401);
+  });
+
+  it('R39-F02..F06: enforces exclusive createdTo, stale clusterIds bypass rejection, split 200/202 cancel DTOs, and Cache-Control no-store on all errors', async () => {
+    const repository = createMemoryRepository();
+    const requestCancellation = vi
+      .fn()
+      .mockResolvedValueOnce({
+        statusCode: 200,
+        data: {
+          bookingCode: 'CBK9F4K2M8',
+          status: 'CANCELLED',
+          refundStatus: 'SUCCEEDED',
+          refundedAmountVnd: 180000,
+          cancelledAt: '2026-12-20T12:00:00.000Z',
+        },
+      })
+      .mockResolvedValueOnce({
+        statusCode: 202,
+        data: {
+          bookingCode: 'CBK9F4K2M8',
+          status: 'CONFIRMED',
+          refundStatus: 'MANUAL_REVIEW',
+          message: 'Refund is pending manual reconciliation',
+        },
+      });
+    const { app, service } = createTestApp({ repository, refundService: { requestCancellation } });
+
+    // R39-F05: createdTo is exclusive ([createdFrom, createdTo))
+    const excludedAtBoundary = await request(app)
+      .get('/api/v1/manager/bookings?createdTo=2026-12-20T10:00:00.000Z')
+      .set('Authorization', 'Bearer manager-a');
+    expect(excludedAtBoundary.status).toBe(200);
+    expect(excludedAtBoundary.body.data).toEqual([]);
+
+    const includedBeforeEnd = await request(app)
+      .get(
+        '/api/v1/manager/bookings?createdFrom=2026-12-20T10:00:00.000Z&createdTo=2026-12-20T10:00:00.001Z',
+      )
+      .set('Authorization', 'Bearer manager-a');
+    expect(includedBeforeEnd.status).toBe(200);
+    expect(includedBeforeEnd.body.data).toHaveLength(1);
+
+    // R39-F04: revoked DB cluster ignores stale actor.clusterIds
+    repository.activeClusters.set(MANAGER_A, []);
+    await expect(
+      service.getOperationsBookingDetail(
+        { id: MANAGER_A, roles: ['MANAGER'], clusterIds: [CLUSTER_A] },
+        BOOKING_A,
+      ),
+    ).rejects.toMatchObject({ status: 404, code: 'RESOURCE_NOT_FOUND' });
+
+    // R39-F02 / R39-F03: 200 vs 202 split DTO validation including MANUAL_REVIEW
+    const ok200 = await request(app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .set('Authorization', 'Bearer admin')
+      .send({ reason: 'CUSTOMER_REQUEST' });
+    expect(ok200.status).toBe(200);
+    expect(createSuccessResponseSchema(adminCancelSucceededDtoSchema).parse(ok200.body)).toEqual(
+      ok200.body,
+    );
+
+    const manual202 = await request(app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .set('Authorization', 'Bearer admin')
+      .send({ reason: 'OPERATIONAL_ISSUE' });
+    expect(manual202.status).toBe(202);
+    expect(createSuccessResponseSchema(adminCancelPendingDtoSchema).parse(manual202.body)).toEqual(
+      manual202.body,
+    );
+    expect(manual202.body.data.refundStatus).toBe('MANUAL_REVIEW');
+
+    // R39-F06: Cache-Control: no-store on every module error class (400, 401, 403, 404, 422)
+    const noIdApp = express();
+    noIdApp.use(express.json());
+    noIdApp.use((req, _res, next) => {
+      req.id = 'req_noid';
+      req.user = { roles: ['CUSTOMER'] };
+      next();
+    });
+    noIdApp.use(
+      '/api/v1',
+      createManagerBookingsRouter({
+        service,
+        authenticate: (_req, _res, next) => next(),
+        authorize: () => (_req, _res, next) => next(),
+      }),
+    );
+
+    const roleApp = express();
+    roleApp.use(express.json());
+    roleApp.use((req, _res, next) => {
+      req.id = 'req_role';
+      req.user = { id: STAFF_ID, roles: ['STAFF'] };
+      next();
+    });
+    roleApp.use(
+      '/api/v1',
+      createManagerBookingsRouter({
+        service,
+        authenticate: (_req, _res, next) => next(),
+        authorize: () => (_req, _res, next) => next(),
+      }),
+    );
+
+    for (const errRes of [
+      await request(app)
+        .get('/api/v1/manager/bookings/not-a-uuid')
+        .set('Authorization', 'Bearer admin'),
+      await request(noIdApp).get('/api/v1/manager/bookings'),
+      await request(roleApp).get('/api/v1/manager/bookings'),
+      await request(app)
+        .get(`/api/v1/manager/bookings/${BOOKING_B}`)
+        .set('Authorization', 'Bearer manager-a'),
+      await request(app)
+        .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+        .set('Authorization', 'Bearer admin')
+        .send({ reason: 'BAD' }),
+    ]) {
+      expect(errRes.headers['cache-control']).toBe('no-store');
+    }
   });
 });

@@ -21,6 +21,7 @@ export function formatZodValidationDetails(zodError) {
 }
 
 export function sendErrorResponse(res, req, status, code, message, details) {
+  res.set('Cache-Control', 'no-store');
   const errorBody = {
     code,
     message,

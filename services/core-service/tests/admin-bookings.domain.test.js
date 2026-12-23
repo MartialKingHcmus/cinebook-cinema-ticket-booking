@@ -79,5 +79,8 @@ describe('admin-bookings schemas and OpenAPI registration', () => {
       '/api/v1/manager/bookings/{bookingId}',
       '/api/v1/admin/bookings/{bookingId}/cancel',
     ]);
+    const cancelResponses = doc.paths['/api/v1/admin/bookings/{bookingId}/cancel'].post.responses;
+    expect(cancelResponses['200']).toBeDefined();
+    expect(cancelResponses['202']).toBeDefined();
   });
 });
