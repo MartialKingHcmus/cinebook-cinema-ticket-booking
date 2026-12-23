@@ -96,8 +96,7 @@ export function classifyNotificationDeliveryFailure(
     MAX_NOTIFY_BACKOFF_MS,
   );
   const retryAfterMs = parseRetryAfterMs(error, now.getTime());
-  const rawDelayMs = retryAfterMs !== null ? Math.max(expBackoffMs, retryAfterMs) : expBackoffMs;
-  const delayMs = Math.min(Math.max(0, rawDelayMs), MAX_NOTIFY_BACKOFF_MS);
+  const delayMs = retryAfterMs !== null ? Math.max(expBackoffMs, retryAfterMs) : expBackoffMs;
 
   return {
     permanent: false,
