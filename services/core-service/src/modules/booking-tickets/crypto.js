@@ -50,7 +50,7 @@ export function maskName(name) {
   if (typeof name !== 'string' || name.trim().length === 0) {
     return '***';
   }
-  const parts = name.trim().split(/\s+/);
+  const parts = name.trim().normalize('NFC').split(/\s+/);
   const firstChar = Array.from(parts[0])[0] ?? '*';
   if (parts.length === 1) {
     return `${firstChar}***`;
@@ -61,13 +61,15 @@ export function maskName(name) {
 
 export function maskEmail(email) {
   if (typeof email !== 'string') return '***';
-  const trimmed = email.trim();
+  const trimmed = email.trim().normalize('NFC');
   const atIdx = trimmed.indexOf('@');
   if (atIdx <= 0 || atIdx === trimmed.length - 1) return '***';
   const localChars = Array.from(trimmed.slice(0, atIdx));
   const domain = trimmed.slice(atIdx + 1);
-  const visibleCount = localChars.length >= 3 ? 2 : 1;
-  return `${localChars.slice(0, visibleCount).join('')}***@${domain}`;
+  if (localChars.length <= 2) {
+    return `***@${domain}`;
+  }
+  return `${localChars.slice(0, 2).join('')}***@${domain}`;
 }
 
 export function maskPhone(phone) {

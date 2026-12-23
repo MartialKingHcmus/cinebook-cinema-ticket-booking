@@ -47,6 +47,10 @@ function createMemoryRepository(initialNowIso = '2026-12-22T10:30:00.000Z') {
 
   const state = {
     nowIso: initialNowIso,
+    staffClusterAssignments: new Map([
+      [STAFF_CLUSTER_A, [CLUSTER_A]],
+      [MANAGER_CLUSTER_A, [CLUSTER_A]],
+    ]),
     showtimes: new Map([
       [SHOWTIME_A, { id: SHOWTIME_A, cinemaId: 'cin-a', clusterId: CLUSTER_A }],
       [SHOWTIME_B, { id: SHOWTIME_B, cinemaId: 'cin-b', clusterId: CLUSTER_B }],
@@ -223,6 +227,7 @@ function createMemoryRepository(initialNowIso = '2026-12-22T10:30:00.000Z') {
         seatCode: t.seatCode,
         seatType: t.seatType,
         qrKeyVersion: t.qrKeyVersion,
+        qrTokenHash: t.qrTokenHash,
         movieTitle: b.movieTitle,
         cinemaName: b.cinemaName,
         roomName: b.roomName,
@@ -251,6 +256,7 @@ function createMemoryRepository(initialNowIso = '2026-12-22T10:30:00.000Z') {
         seatCode: t.seatCode,
         seatType: t.seatType,
         qrKeyVersion: t.qrKeyVersion,
+        qrTokenHash: t.qrTokenHash,
         movieTitle: b.movieTitle,
         cinemaName: b.cinemaName,
         roomName: b.roomName,
@@ -260,6 +266,9 @@ function createMemoryRepository(initialNowIso = '2026-12-22T10:30:00.000Z') {
     },
     async findShowtimeScope(showtimeId) {
       return state.showtimes.get(showtimeId) ?? null;
+    },
+    async listStaffUserActiveClusterIds(userId) {
+      return state.staffClusterAssignments.get(userId) ?? [];
     },
     async listShowtimeAttendees(showtimeId, { page, pageSize, q, status }) {
       let rows = [...state.tickets.values()]
@@ -306,6 +315,8 @@ function createMemoryRepository(initialNowIso = '2026-12-22T10:30:00.000Z') {
         ticketId: t.id,
         bookingId: t.bookingId,
         showtimeId: t.showtimeId,
+        qrKeyVersion: t.qrKeyVersion,
+        qrTokenHash: t.qrTokenHash,
         showtimeStartAt: b.showtimeStartAt,
         showtimeEndAt: b.showtimeEndAt,
         serverNow: state.nowIso,
@@ -649,5 +660,90 @@ describe('booking-tickets API routes and wire contracts', () => {
     expect(blockedGuest.status).toBe(429);
     expect(blockedGuest.headers['cache-control']).toBe('no-store');
     expect(errorResponseSchema.parse(blockedGuest.body).error.code).toBe('RATE_LIMITED');
+  });
+
+  it('R37-F01..F05: enforces short-email/unicode masking, bookingCode rate limit across IPs, authoritative cluster lookup, QR integrity 503, and OpenAPI error schemas', async () => {
+    const repository = createMemoryRepository();
+    const shortBooking = repository.state.bookings.get(BOOKING_GUEST_ID);
+    shortBooking.guestEmail = 'ab@example.com';
+
+    const { app, service } = createTestApp(repository);
+
+    // R37-F01: <=2 local-part chars mask completely without revealing local prefix
+    const maskedRes = await request(app).get('/api/v1/bookings/CBK9F4K2M8');
+    expect(maskedRes.status).toBe(200);
+    expect(maskedRes.body.data.contactMasked.email).toBe('***@example.com');
+
+    // R37-F02: per-bookingCode rate limiter blocks across distinct client IPs and case variants
+    const multiIpService = createBookingTicketsService({
+      repository,
+      qrSecrets: { 1: QR_SECRET },
+    });
+    const multiIpApp = express();
+    multiIpApp.set('trust proxy', (ip) => ip === '127.0.0.1' || ip === '::ffff:127.0.0.1');
+    multiIpApp.use((req, _res, next) => {
+      req.id = 'req_code_rl';
+      next();
+    });
+    multiIpApp.use('/api/v1', createPublicBookingTicketsRouter({ service: multiIpService }));
+    for (let i = 0; i < 30; i += 1) {
+      const code = i % 2 === 0 ? 'cbk9f4k2m8' : 'CBK9F4K2M8';
+      const ok = await request(multiIpApp)
+        .get(`/api/v1/bookings/${code}`)
+        .set('X-Forwarded-For', `198.51.120.${i + 1}`);
+      expect(ok.status).toBe(200);
+    }
+    const blockedByCode = await request(multiIpApp)
+      .get('/api/v1/bookings/cbk9f4k2m8')
+      .set('X-Forwarded-For', '203.0.113.199');
+    expect(blockedByCode.status).toBe(429);
+    expect(blockedByCode.headers['cache-control']).toBe('no-store');
+    expect(errorResponseSchema.parse(blockedByCode.body).error.code).toBe('RATE_LIMITED');
+
+    // R37-F03: stale actor.clusterIds cannot bypass revoked DB assignment
+    repository.state.staffClusterAssignments.set(STAFF_CLUSTER_A, []);
+    const staleRes = await request(app)
+      .get(`/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`)
+      .set('Authorization', 'Bearer staff-a');
+    expect(staleRes.status).toBe(403);
+    expect(errorResponseSchema.parse(staleRes.body).error.code).toBe('FORBIDDEN');
+
+    // Restore staff assignment and test R37-F04 QR hash mismatch + missing key version -> 503 without leaking token/hash/secret
+    repository.state.staffClusterAssignments.set(STAFF_CLUSTER_A, [CLUSTER_A]);
+    const custTicket = repository.state.tickets.get(TICKET_CUST_ID);
+    custTicket.qrTokenHash = '0'.repeat(64);
+    const tamperedQrRes = await request(app)
+      .get(`/api/v1/tickets/${custTicket.ticketCode}`)
+      .set('Authorization', 'Bearer customer-1');
+    expect(tamperedQrRes.status).toBe(503);
+    expect(errorResponseSchema.parse(tamperedQrRes.body).error.code).toBe('QR_SIGNING_UNAVAILABLE');
+    expect(JSON.stringify(tamperedQrRes.body)).not.toContain(QR_SECRET);
+    expect(JSON.stringify(tamperedQrRes.body)).not.toContain('0'.repeat(64));
+
+    custTicket.qrKeyVersion = 99;
+    await expect(
+      service.getCustomerTicketByCode(custTicket.ticketCode, USER_1),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'QR_SIGNING_UNAVAILABLE',
+    });
+
+    // R37-F05: domain 422 matches errorResponseSchema while validation 422 matches validationErrorResponseSchema
+    const validation422 = await request(app)
+      .post('/api/v1/staff/check-ins')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: 'not-a-uuid' });
+    expect(validation422.status).toBe(422);
+    expect(validationErrorResponseSchema.parse(validation422.body).error.code).toBe(
+      'VALIDATION_ERROR',
+    );
+
+    const guestQr = deriveQrToken(TICKET_GUEST_ID, 1, QR_SECRET);
+    const domain422 = await request(app)
+      .post('/api/v1/staff/check-ins')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: guestQr });
+    expect(domain422.status).toBe(422);
+    expect(errorResponseSchema.parse(domain422.body).error.code).toBe('CHECKIN_WINDOW_CLOSED');
   });
 });

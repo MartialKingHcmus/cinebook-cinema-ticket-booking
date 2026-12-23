@@ -49,7 +49,9 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
 
     expect(maskEmail('khachhang@example.com')).toBe('kh***@example.com');
     expect(maskEmail('têst@example.com')).toBe('tê***@example.com');
-    expect(maskEmail('a@b.com')).toBe('a***@b.com');
+    expect(maskEmail('a@b.com')).toBe('***@b.com');
+    expect(maskEmail('ab@b.com')).toBe('***@b.com');
+    expect(maskEmail('e\u0301clair@example.com')).toBe('éc***@example.com');
 
     expect(maskPhone('0901234567')).toBe('******4567');
     expect(maskPhone('1234')).toBe('******');
@@ -117,5 +119,11 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
       '/api/v1/staff/showtimes/{showtimeId}/attendees',
       '/api/v1/staff/check-ins',
     ]);
+    expect(doc.paths['/api/v1/tickets/{ticketCode}'].get.responses['503']).toBeDefined();
+    expect(doc.paths['/api/v1/tickets/{ticketCode}/access'].post.responses['503']).toBeDefined();
+    expect(
+      doc.paths['/api/v1/staff/check-ins'].post.responses['422'].content['application/json'].schema
+        .anyOf,
+    ).toBeDefined();
   });
 });

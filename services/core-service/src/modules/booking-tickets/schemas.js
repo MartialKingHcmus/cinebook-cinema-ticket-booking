@@ -242,6 +242,10 @@ export function registerPublicBookingTicketsOpenApi(registry) {
         description: 'Rate limit exceeded',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
+      503: {
+        description: 'QR signing secret unavailable',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
     },
   });
 }
@@ -311,6 +315,10 @@ export function registerCustomerBookingTicketsOpenApi(registry) {
       },
       404: {
         description: 'Ticket not found or not owned by customer',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      503: {
+        description: 'QR signing secret unavailable',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -392,7 +400,11 @@ export function registerStaffBookingTicketsOpenApi(registry) {
       },
       422: {
         description: 'Validation failed, wrong showtime, or check-in window closed',
-        content: { 'application/json': { schema: validationErrorResponseSchema } },
+        content: {
+          'application/json': {
+            schema: z.union([validationErrorResponseSchema, errorResponseSchema]),
+          },
+        },
       },
     },
   });

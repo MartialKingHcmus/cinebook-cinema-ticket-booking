@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   deriveQrToken,
   hashQrToken,
@@ -19,9 +20,19 @@ function extractNormalizedRoles(actor) {
 
 function buildTicketDetailDto(row, qrSecrets) {
   const canIssueQr = row.bookingStatus === 'CONFIRMED' && row.status !== 'CANCELLED';
-  const qrToken = canIssueQr
-    ? deriveQrToken(row.id, row.qrKeyVersion, resolveQrSecret(qrSecrets, row.qrKeyVersion))
-    : null;
+  let qrToken = null;
+  if (canIssueQr) {
+    const secret = resolveQrSecret(qrSecrets, row.qrKeyVersion);
+    const derived = deriveQrToken(row.id, row.qrKeyVersion, secret);
+    if (!row.qrTokenHash || hashQrToken(derived) !== row.qrTokenHash) {
+      throw new AppError(
+        503,
+        'QR_SIGNING_UNAVAILABLE',
+        'QR signing secret is unavailable for ticket verification',
+      );
+    }
+    qrToken = derived;
+  }
 
   return {
     ticketCode: row.ticketCode,
@@ -55,21 +66,21 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
       throw new AppError(403, 'FORBIDDEN', 'Staff or manager role required');
     }
 
-    let allowedClusterIds = Array.isArray(actor?.clusterIds)
-      ? actor.clusterIds.map((id) => String(id))
-      : Array.isArray(actor?.cluster_ids)
-        ? actor.cluster_ids.map((id) => String(id))
-        : null;
-
-    if (
-      allowedClusterIds === null &&
-      actor?.id &&
-      typeof repository.listStaffUserActiveClusterIds === 'function'
-    ) {
+    let allowedClusterIds;
+    if (typeof repository.listStaffUserActiveClusterIds === 'function') {
+      if (!actor?.id) {
+        throw new AppError(403, 'FORBIDDEN', 'Staff identity is required');
+      }
       const assignmentRoles = ['STAFF', 'MANAGER']
         .filter((role) => roles.has(role))
         .map((role) => role.toLowerCase());
       allowedClusterIds = await repository.listStaffUserActiveClusterIds(actor.id, assignmentRoles);
+    } else {
+      allowedClusterIds = Array.isArray(actor?.clusterIds)
+        ? actor.clusterIds.map((id) => String(id))
+        : Array.isArray(actor?.cluster_ids)
+          ? actor.cluster_ids.map((id) => String(id))
+          : null;
     }
 
     if (!allowedClusterIds || !allowedClusterIds.includes(scope.clusterId)) {
@@ -180,10 +191,20 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
       if (!isValidQrTokenFormat(qrToken)) {
         throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
       }
-      const qrTokenHash = hashQrToken(qrToken.trim());
+      const normalizedQrToken = qrToken.trim();
+      const qrTokenHash = hashQrToken(normalizedQrToken);
       const ticketRecord = await repository.findTicketByQrHash(qrTokenHash);
       if (!ticketRecord) {
         throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      if (ticketRecord.qrKeyVersion !== undefined) {
+        const secret = resolveQrSecret(qrSecrets, ticketRecord.qrKeyVersion);
+        const expectedQr = deriveQrToken(ticketRecord.ticketId, ticketRecord.qrKeyVersion, secret);
+        const actualBuf = Buffer.from(normalizedQrToken, 'utf8');
+        const expectedBuf = Buffer.from(expectedQr, 'utf8');
+        if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+          throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+        }
       }
 
       // 3. Check showtime match.

@@ -765,5 +765,55 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(ticketRow.checked_in_at).toBeNull();
       });
     }, 15000);
+
+    it('R37-F01/F03/F04: verifies short email masking, revoked DB cluster assignment vs stale JWT claim, and versioned/tampered QR 503 fail-closed on PG17', async () => {
+      await withFixtures(async ({ app, db, fixtures, service }) => {
+        // R37-F01: update guest email to 2-char local part on PG17 and verify ***@example.com
+        await db('bookings')
+          .where({ id: fixtures.bookingGuestId })
+          .update({ guest_email: 'ab@example.com' });
+        const lookupShort = await request(app).get('/api/v1/bookings/CBK9F4K2M8');
+        expect(lookupShort.status).toBe(200);
+        expect(lookupShort.body.data.contactMasked.email).toBe('***@example.com');
+
+        // R37-F03: revoke staff active assignment in DB while passing stale clusterIds -> 403 FORBIDDEN
+        await db('user_cluster_assignments')
+          .where({ user_id: fixtures.staffAId })
+          .update({ active: false });
+
+        const staleStaffRes = await request(app)
+          .get(`/api/v1/staff/showtimes/${fixtures.showtimeCheckInId}/attendees`)
+          .set('Authorization', 'Bearer staff-a');
+        expect(staleStaffRes.status).toBe(403);
+        expect(staleStaffRes.body.error.code).toBe('FORBIDDEN');
+
+        await expect(
+          service.listStaffShowtimeAttendees(
+            { id: fixtures.staffAId, roles: ['STAFF'], clusterIds: [fixtures.clusterAId] },
+            fixtures.showtimeCheckInId,
+            { page: 1, pageSize: 20 },
+          ),
+        ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+        // R37-F04: key version without secret in qrSecrets & tampered qr_token_hash -> 503 QR_SIGNING_UNAVAILABLE
+        await db('tickets').where({ id: fixtures.ticketCustId }).update({ qr_key_version: 2 });
+        const missingVersionRes = await request(app)
+          .get(`/api/v1/tickets/${fixtures.ticketCustCode}`)
+          .set('Authorization', 'Bearer customer-1');
+        expect(missingVersionRes.status).toBe(503);
+        expect(missingVersionRes.body.error.code).toBe('QR_SIGNING_UNAVAILABLE');
+        expect(JSON.stringify(missingVersionRes.body)).not.toContain(QR_SECRET_V1);
+
+        // Tampered qr_token_hash on valid v1 ticket -> 503 fail-closed
+        await db('tickets')
+          .where({ id: fixtures.ticketCustId })
+          .update({ qr_key_version: 1, qr_token_hash: '0'.repeat(64) });
+        const tamperedRes = await request(app)
+          .get(`/api/v1/tickets/${fixtures.ticketCustCode}`)
+          .set('Authorization', 'Bearer customer-1');
+        expect(tamperedRes.status).toBe(503);
+        expect(tamperedRes.body.error.code).toBe('QR_SIGNING_UNAVAILABLE');
+      });
+    }, 15000);
   },
 );

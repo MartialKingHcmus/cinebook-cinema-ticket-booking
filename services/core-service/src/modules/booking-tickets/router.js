@@ -53,7 +53,28 @@ function createDefaultPublicRateLimiter(scopeName, { windowMs = 60_000, limit = 
   });
 }
 
-function resolvePublicLimiters(rateLimitMiddleware, scopeName) {
+function createBookingCodeRateLimiter({ windowMs = 60_000, limit = 30 } = {}) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => {
+      const normalized = String(req.params?.bookingCode ?? '')
+        .trim()
+        .toUpperCase();
+      return /^CBK[A-Z0-9]{4,13}$/.test(normalized)
+        ? `public-booking-code:${normalized}`
+        : 'public-booking-code:__invalid__';
+    },
+    handler: (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      return sendErrorResponse(res, req, 429, 'RATE_LIMITED', 'Too many requests');
+    },
+  });
+}
+
+function resolvePublicLimiters(rateLimitMiddleware, scopeName, extraLimiters = []) {
   if (rateLimitMiddleware === false) {
     return [];
   }
@@ -63,7 +84,7 @@ function resolvePublicLimiters(rateLimitMiddleware, scopeName) {
   if (Array.isArray(rateLimitMiddleware)) {
     return rateLimitMiddleware;
   }
-  return [createDefaultPublicRateLimiter(scopeName)];
+  return [createDefaultPublicRateLimiter(scopeName), ...extraLimiters];
 }
 
 export function createPublicBookingTicketsRouter({ service, rateLimitMiddleware } = {}) {
@@ -72,7 +93,9 @@ export function createPublicBookingTicketsRouter({ service, rateLimitMiddleware 
   }
 
   const router = express.Router();
-  const lookupLimiters = resolvePublicLimiters(rateLimitMiddleware, 'public-booking-lookup');
+  const lookupLimiters = resolvePublicLimiters(rateLimitMiddleware, 'public-booking-lookup', [
+    createBookingCodeRateLimiter(),
+  ]);
   const guestAccessLimiters = resolvePublicLimiters(rateLimitMiddleware, 'guest-ticket-access');
 
   router.get('/bookings/:bookingCode', ...lookupLimiters, async (req, res, next) => {
