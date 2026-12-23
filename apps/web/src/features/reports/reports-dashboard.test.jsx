@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { it, expect, vi, afterEach } from 'vitest';
@@ -46,4 +46,26 @@ it('submits URL dates without injecting empty UUIDs or scope', async () => {
   page(fn);
   await screen.findByText('Rạp thử');
   expect(fn.mock.calls[0][0]).toEqual({ from: '2026-12-01', to: '2026-12-02' });
+});
+it('blocks malformed cinema filters', () => {
+  const fn = vi.fn();
+  page(fn, 'user', 'cinemaId=invalid&from=2026-10-01&to=2026-10-01');
+  expect(fn).not.toHaveBeenCalled();
+});
+it('preserves scoped movie and cinema filters on reload', async () => {
+  const fn = vi.fn().mockResolvedValue(report);
+  const cinemaId = crypto.randomUUID(),
+    movieId = crypto.randomUUID();
+  page(fn, 'manager', 'from=2026-10-01&to=2026-10-01&cinemaId=' + cinemaId + '&movieId=' + movieId);
+  await screen.findByText('Rạp thử');
+  expect(fn.mock.calls[0][0]).toMatchObject({ cinemaId, movieId });
+});
+it('applies changed dates only on submission', async () => {
+  const fn = vi.fn().mockResolvedValue(report);
+  page(fn);
+  await screen.findByText('Rạp thử');
+  fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '2026-12-25' } });
+  expect(fn).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Xem báo cáo'));
+  await waitFor(() => expect(fn.mock.calls.at(-1)[0].to).toBe('2026-12-25'));
 });
