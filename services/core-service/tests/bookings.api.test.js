@@ -1634,4 +1634,118 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
     expect(store.state.bookings.get(staleBookingId).status).toBe('CONFIRMED');
     expect(store.state.bookings.get(staleBookingId).refundAttempt).toBe(2);
   });
+
+  it('isolates snapshot read errors and null snapshots per candidate so remaining batch bookings still send cleanly', async () => {
+    const baseStore = createBookingMemoryStore('2026-12-18T10:00:00.000Z');
+    const bThrowId = randomUUID();
+    const bNullId = randomUUID();
+    const bOkId = randomUUID();
+    const tOkId = randomUUID();
+    const dueIso = '2026-12-18T09:59:00.000Z';
+
+    for (const [bId, code] of [
+      [bThrowId, 'CBKSNPERR01'],
+      [bNullId, 'CBKSNPNUL02'],
+      [bOkId, 'CBKSNPOKK03'],
+    ]) {
+      baseStore.state.bookings.set(bId, {
+        id: bId,
+        bookingCode: code,
+        holdId: HOLD_ID,
+        userId: USER_1,
+        guestName: null,
+        guestEmail: null,
+        guestPhone: null,
+        showtimeId: SHOWTIME_ID,
+        showtimeStartAt: '2026-12-18T13:00:00.000Z',
+        showtimeEndAt: '2026-12-18T15:25:00.000Z',
+        status: 'CONFIRMED',
+        refundStatus: 'NONE',
+        refundAttempt: 0,
+        refundRequestedAt: null,
+        refundNextRetryAt: null,
+        refundReason: null,
+        refundAmountVnd: null,
+        refundId: null,
+        lastRefundError: null,
+        notificationStatus: 'NONE',
+        notificationRetryCount: 0,
+        notificationResendCount: 0,
+        notificationNextRetryAt: dueIso,
+        paymentId: randomUUID(),
+        paymentUrl: null,
+        notificationId: null,
+        subtotalVnd: 115000,
+        totalVnd: 115000,
+        expiresAt: '2026-12-18T08:07:00.000Z',
+        confirmedAt: '2026-12-18T07:58:00.000Z',
+        cancelledAt: null,
+        seatIds: [SEAT_F05],
+        seatLines: [{ id: randomUUID(), seatId: SEAT_F05, seatCode: 'F05', priceVnd: 115000 }],
+        combos: [],
+      });
+    }
+    baseStore.state.tickets.set(tOkId, {
+      id: tOkId,
+      bookingId: bOkId,
+      ticketCode: 'TKSNPOKK1',
+      seatCode: 'F05',
+      qrKeyVersion: 1,
+      qrTokenHash: hashQrToken(deriveQrToken(tOkId, 1, QR_SECRET)),
+      status: 'VALID',
+    });
+
+    const wrappedStore = {
+      ...baseStore,
+      withTransaction(callback) {
+        return baseStore.withTransaction((tx) =>
+          callback({
+            ...tx,
+            async readBookingTicketEmailSnapshot(bookingId) {
+              if (bookingId === bThrowId) {
+                throw new Error('transient snapshot db error');
+              }
+              if (bookingId === bNullId) {
+                return null;
+              }
+              return tx.readBookingTicketEmailSnapshot(bookingId);
+            },
+          }),
+        );
+      },
+    };
+
+    const okNtfId = randomUUID();
+    const sweeper = createBookingSweeper({
+      store: wrappedStore,
+      refundService: createRefundService({
+        store: wrappedStore,
+        paymentClient: { createPayment: async () => ({}), refundPayment: async () => ({}) },
+      }),
+      notificationClient: {
+        sendBookingTicketsEmail: vi.fn(async () => ({
+          notificationId: okNtfId,
+          status: 'QUEUED',
+        })),
+      },
+      qrSecret: QR_SECRET,
+    });
+
+    const processed = await sweeper.processNotificationRetries();
+    expect(processed).toBe(3);
+
+    const errBooking = baseStore.state.bookings.get(bThrowId);
+    expect(errBooking.notificationStatus).toBe('FAILED');
+    expect(errBooking.notificationRetryCount).toBe(1);
+    expect(errBooking.notificationNextRetryAt).not.toBeNull();
+
+    const nullBooking = baseStore.state.bookings.get(bNullId);
+    expect(nullBooking.notificationStatus).toBe('FAILED');
+    expect(nullBooking.notificationRetryCount).toBe(1);
+    expect(nullBooking.notificationNextRetryAt).not.toBeNull();
+
+    const okBooking = baseStore.state.bookings.get(bOkId);
+    expect(okBooking.notificationStatus).toBe('QUEUED');
+    expect(okBooking.notificationId).toBe(okNtfId);
+  });
 });

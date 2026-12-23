@@ -186,39 +186,48 @@ export function createBookingSweeper({
     let processedCount = 0;
 
     for (const bookingId of candidateIds) {
-      const emailPayload = await store.withTransaction(async (tx) => {
-        const booking = await tx.lockBookingForUpdate(bookingId);
-        if (!booking || !booking.notificationNextRetryAt) return null;
-
-        const now = await tx.getClock();
-        if (Date.parse(booking.notificationNextRetryAt) > now.getTime()) return null;
-        if (
-          booking.status !== 'CONFIRMED' ||
-          ['QUEUED', 'SENT'].includes(booking.notificationStatus)
-        ) {
-          return null;
-        }
-
-        if (booking.notificationRetryCount >= maxNotifyRetries) {
-          await tx.updateBookingNotificationState({
-            bookingId: booking.id,
-            notificationStatus: 'FAILED',
-            notificationRetryCount: booking.notificationRetryCount,
-            notificationNextRetryAt: null,
-            notificationId: booking.notificationId,
-            now,
-          });
-          return null;
-        }
-
-        return tx.readBookingTicketEmailSnapshot(booking.id);
-      });
-
-      if (!emailPayload) continue;
-
+      let eligible = false;
       try {
+        const claimed = await store.withTransaction(async (tx) => {
+          const booking = await tx.lockBookingForUpdate(bookingId);
+          if (!booking || !booking.notificationNextRetryAt) return { skip: true };
+
+          const now = await tx.getClock();
+          if (Date.parse(booking.notificationNextRetryAt) > now.getTime()) return { skip: true };
+          if (
+            booking.status !== 'CONFIRMED' ||
+            ['QUEUED', 'SENT'].includes(booking.notificationStatus)
+          ) {
+            return { skip: true };
+          }
+
+          if (booking.notificationRetryCount >= maxNotifyRetries) {
+            await tx.updateBookingNotificationState({
+              bookingId: booking.id,
+              notificationStatus: 'FAILED',
+              notificationRetryCount: booking.notificationRetryCount,
+              notificationNextRetryAt: null,
+              notificationId: booking.notificationId,
+              now,
+            });
+            return { skip: true };
+          }
+
+          return { skip: false };
+        });
+
+        if (claimed.skip) continue;
+        eligible = true;
+
+        const snapshot = await store.withTransaction((tx) =>
+          tx.readBookingTicketEmailSnapshot(bookingId),
+        );
+        if (!snapshot) {
+          throw new Error('Missing booking ticket email snapshot');
+        }
+
         const emailRequest = buildBookingTicketsEmailRequest({
-          snapshot: emailPayload,
+          snapshot,
           qrSecrets,
           qrSecret,
           qrKeyVersion,
@@ -249,31 +258,34 @@ export function createBookingSweeper({
           });
         });
       } catch (error) {
-        await store.withTransaction(async (tx) => {
-          const booking = await tx.lockBookingForUpdate(bookingId);
-          if (
-            !booking ||
-            booking.status !== 'CONFIRMED' ||
-            !['NONE', 'FAILED'].includes(booking.notificationStatus)
-          ) {
-            return;
-          }
-          const now = await tx.getClock();
-          const nextRetries = booking.notificationRetryCount + 1;
-          const decision = classifyNotificationDeliveryFailure(error, {
-            retryCount: nextRetries,
-            maxNotifyRetries,
-            now,
-          });
-          await tx.updateBookingNotificationState({
-            bookingId: booking.id,
-            notificationStatus: 'FAILED',
-            notificationRetryCount: nextRetries,
-            notificationNextRetryAt: decision.nextRetryAt,
-            notificationId: booking.notificationId,
-            now,
-          });
-        });
+        if (!eligible) continue;
+        await store
+          .withTransaction(async (tx) => {
+            const booking = await tx.lockBookingForUpdate(bookingId);
+            if (
+              !booking ||
+              booking.status !== 'CONFIRMED' ||
+              !['NONE', 'FAILED'].includes(booking.notificationStatus)
+            ) {
+              return;
+            }
+            const now = await tx.getClock();
+            const nextRetries = booking.notificationRetryCount + 1;
+            const decision = classifyNotificationDeliveryFailure(error, {
+              retryCount: nextRetries,
+              maxNotifyRetries,
+              now,
+            });
+            await tx.updateBookingNotificationState({
+              bookingId: booking.id,
+              notificationStatus: 'FAILED',
+              notificationRetryCount: nextRetries,
+              notificationNextRetryAt: decision.nextRetryAt,
+              notificationId: booking.notificationId,
+              now,
+            });
+          })
+          .catch(() => {});
       }
 
       processedCount += 1;

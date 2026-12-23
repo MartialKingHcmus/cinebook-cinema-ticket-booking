@@ -370,6 +370,32 @@ describe('bookings schemas, crypto and M03 pricing rules', () => {
       ),
     ).toBe(300_000);
 
+    // Retry-After > 30 minutes (both integer seconds 3600 and HTTP-date 11:00Z) must NOT be capped at 30 minutes
+    const longSec429 = classifyNotificationDeliveryFailure(
+      Object.assign(new Error('rate limited 1h'), {
+        status: 429,
+        headers: { 'retry-after': '3600' },
+      }),
+      { retryCount: 0, maxNotifyRetries: 5, now },
+    );
+    expect(longSec429.nextRetryAt.toISOString()).toBe('2026-12-23T11:00:00.000Z');
+
+    const longDate429 = classifyNotificationDeliveryFailure(
+      Object.assign(new Error('rate limited until 11:00Z'), {
+        status: 429,
+        headers: { 'Retry-After': 'Wed, 23 Dec 2026 11:00:00 GMT' },
+      }),
+      { retryCount: 0, maxNotifyRetries: 5, now },
+    );
+    expect(longDate429.nextRetryAt.toISOString()).toBe('2026-12-23T11:00:00.000Z');
+
+    // Internal 5xx exponential backoff stays capped at 30 minutes when Retry-After is absent
+    const capped5xx = classifyNotificationDeliveryFailure(
+      Object.assign(new Error('503'), { status: 503 }),
+      { retryCount: 10, maxNotifyRetries: 15, now },
+    );
+    expect(capped5xx.delayMs).toBe(30 * 60_000);
+
     const b1 = classifyNotificationDeliveryFailure(
       Object.assign(new Error('503'), { status: 503 }),
       { retryCount: 1, maxNotifyRetries: 5, now },
