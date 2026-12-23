@@ -232,8 +232,20 @@ export function createWebhookService({
             now,
           });
 
-          const snapshot = await tx.readBookingTicketEmailSnapshot(booking.id);
-          if (typeof tx.saveBookingTicketEmailSnapshot === 'function') {
+          const snapshot =
+            typeof tx.buildInitialBookingTicketEmailSnapshot === 'function'
+              ? await tx.buildInitialBookingTicketEmailSnapshot(booking.id)
+              : await tx.readBookingTicketEmailSnapshot(booking.id);
+          const hasValidRecipient =
+            Boolean(snapshot) &&
+            typeof snapshot.recipientEmail === 'string' &&
+            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(snapshot.recipientEmail.trim()) &&
+            typeof snapshot.recipientName === 'string' &&
+            snapshot.recipientName.trim().length > 0 &&
+            Array.isArray(snapshot.tickets) &&
+            snapshot.tickets.length > 0;
+
+          if (hasValidRecipient && typeof tx.saveBookingTicketEmailSnapshot === 'function') {
             await tx.saveBookingTicketEmailSnapshot(booking.id, snapshot, now);
           }
 
@@ -243,7 +255,7 @@ export function createWebhookService({
             eventId: event.eventId,
             emailNotificationJob: {
               bookingId: booking.id,
-              snapshot,
+              snapshot: hasValidRecipient ? snapshot : null,
             },
           };
         }
@@ -338,77 +350,7 @@ export function createWebhookService({
     }
 
     if (outcome.emailNotificationJob) {
-      try {
-        const emailRequest = buildBookingTicketsEmailRequest({
-          snapshot: outcome.emailNotificationJob.snapshot,
-          qrSecrets,
-          qrSecret,
-          qrKeyVersion,
-        });
-        const ack = await Promise.resolve(
-          onSendBookingTicketsEmail(emailRequest, {
-            bookingId: outcome.emailNotificationJob.bookingId,
-            idempotencyKey: `notify:booking-confirmed:${outcome.emailNotificationJob.bookingId}`,
-          }),
-        );
-        if (isValidNotificationAck(ack)) {
-          await store
-            .withTransaction(async (tx) => {
-              const lockedBooking = await tx.lockBookingForUpdate(
-                outcome.emailNotificationJob.bookingId,
-              );
-              if (
-                !lockedBooking ||
-                lockedBooking.status !== 'CONFIRMED' ||
-                !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
-              ) {
-                return;
-              }
-              const now = await tx.getClock();
-              await tx.updateBookingNotificationState({
-                bookingId: lockedBooking.id,
-                notificationStatus: 'QUEUED',
-                notificationRetryCount: lockedBooking.notificationRetryCount,
-                notificationNextRetryAt: null,
-                notificationId: ack.notificationId,
-                now,
-              });
-            })
-            .catch(() => {});
-        } else {
-          await store
-            .withTransaction(async (tx) => {
-              const lockedBooking = await tx.lockBookingForUpdate(
-                outcome.emailNotificationJob.bookingId,
-              );
-              if (
-                !lockedBooking ||
-                lockedBooking.status !== 'CONFIRMED' ||
-                !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
-              ) {
-                return;
-              }
-              const now = await tx.getClock();
-              const decision = classifyNotificationDeliveryFailure(
-                new Error('Invalid notification acknowledgement'),
-                {
-                  retryCount: lockedBooking.notificationRetryCount,
-                  maxNotifyRetries,
-                  now,
-                },
-              );
-              await tx.updateBookingNotificationState({
-                bookingId: lockedBooking.id,
-                notificationStatus: decision.terminal ? 'FAILED' : lockedBooking.notificationStatus,
-                notificationRetryCount: lockedBooking.notificationRetryCount,
-                notificationNextRetryAt: decision.nextRetryAt,
-                notificationId: lockedBooking.notificationId,
-                now,
-              });
-            })
-            .catch(() => {});
-        }
-      } catch (error) {
+      if (!outcome.emailNotificationJob.snapshot) {
         await store
           .withTransaction(async (tx) => {
             const lockedBooking = await tx.lockBookingForUpdate(
@@ -422,21 +364,128 @@ export function createWebhookService({
               return;
             }
             const now = await tx.getClock();
-            const decision = classifyNotificationDeliveryFailure(error, {
-              retryCount: lockedBooking.notificationRetryCount,
-              maxNotifyRetries,
-              now,
-            });
             await tx.updateBookingNotificationState({
               bookingId: lockedBooking.id,
-              notificationStatus: decision.terminal ? 'FAILED' : lockedBooking.notificationStatus,
+              notificationStatus: 'FAILED',
               notificationRetryCount: lockedBooking.notificationRetryCount,
-              notificationNextRetryAt: decision.nextRetryAt,
-              notificationId: lockedBooking.notificationId,
+              notificationNextRetryAt: null,
+              notificationId: lockedBooking.notificationId ?? null,
               now,
             });
           })
           .catch(() => {});
+        try {
+          onOpsAlert({
+            code: 'BOOKING_EMAIL_SNAPSHOT_INVALID',
+            bookingId: outcome.emailNotificationJob.bookingId,
+            errorCode: 'INVALID_RECIPIENT_OR_SNAPSHOT',
+          });
+        } catch {
+          // Non-blocking alert hook
+        }
+      } else {
+        try {
+          const emailRequest = buildBookingTicketsEmailRequest({
+            snapshot: outcome.emailNotificationJob.snapshot,
+            qrSecrets,
+            qrSecret,
+            qrKeyVersion,
+          });
+          const ack = await Promise.resolve(
+            onSendBookingTicketsEmail(emailRequest, {
+              bookingId: outcome.emailNotificationJob.bookingId,
+              idempotencyKey: `notify:booking-confirmed:${outcome.emailNotificationJob.bookingId}`,
+            }),
+          );
+          if (isValidNotificationAck(ack)) {
+            await store
+              .withTransaction(async (tx) => {
+                const lockedBooking = await tx.lockBookingForUpdate(
+                  outcome.emailNotificationJob.bookingId,
+                );
+                if (
+                  !lockedBooking ||
+                  lockedBooking.status !== 'CONFIRMED' ||
+                  !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
+                ) {
+                  return;
+                }
+                const now = await tx.getClock();
+                await tx.updateBookingNotificationState({
+                  bookingId: lockedBooking.id,
+                  notificationStatus: 'QUEUED',
+                  notificationRetryCount: lockedBooking.notificationRetryCount,
+                  notificationNextRetryAt: null,
+                  notificationId: ack.notificationId,
+                  now,
+                });
+              })
+              .catch(() => {});
+          } else {
+            await store
+              .withTransaction(async (tx) => {
+                const lockedBooking = await tx.lockBookingForUpdate(
+                  outcome.emailNotificationJob.bookingId,
+                );
+                if (
+                  !lockedBooking ||
+                  lockedBooking.status !== 'CONFIRMED' ||
+                  !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
+                ) {
+                  return;
+                }
+                const now = await tx.getClock();
+                const decision = classifyNotificationDeliveryFailure(
+                  new Error('Invalid notification acknowledgement'),
+                  {
+                    retryCount: lockedBooking.notificationRetryCount,
+                    maxNotifyRetries,
+                    now,
+                  },
+                );
+                await tx.updateBookingNotificationState({
+                  bookingId: lockedBooking.id,
+                  notificationStatus: decision.terminal
+                    ? 'FAILED'
+                    : lockedBooking.notificationStatus,
+                  notificationRetryCount: lockedBooking.notificationRetryCount,
+                  notificationNextRetryAt: decision.nextRetryAt,
+                  notificationId: lockedBooking.notificationId,
+                  now,
+                });
+              })
+              .catch(() => {});
+          }
+        } catch (error) {
+          await store
+            .withTransaction(async (tx) => {
+              const lockedBooking = await tx.lockBookingForUpdate(
+                outcome.emailNotificationJob.bookingId,
+              );
+              if (
+                !lockedBooking ||
+                lockedBooking.status !== 'CONFIRMED' ||
+                !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
+              ) {
+                return;
+              }
+              const now = await tx.getClock();
+              const decision = classifyNotificationDeliveryFailure(error, {
+                retryCount: lockedBooking.notificationRetryCount,
+                maxNotifyRetries,
+                now,
+              });
+              await tx.updateBookingNotificationState({
+                bookingId: lockedBooking.id,
+                notificationStatus: decision.terminal ? 'FAILED' : lockedBooking.notificationStatus,
+                notificationRetryCount: lockedBooking.notificationRetryCount,
+                notificationNextRetryAt: decision.nextRetryAt,
+                notificationId: lockedBooking.notificationId,
+                now,
+              });
+            })
+            .catch(() => {});
+        }
       }
     }
 

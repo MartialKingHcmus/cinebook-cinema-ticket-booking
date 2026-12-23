@@ -1748,4 +1748,187 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
     expect(okBooking.notificationStatus).toBe('QUEUED');
     expect(okBooking.notificationId).toBe(okNtfId);
   });
+
+  it('R38-F02-R03: invalid/null snapshot at confirmation keeps booking CONFIRMED and marks notification FAILED without rolling back', async () => {
+    const store = createBookingMemoryStore('2026-12-18T10:00:00.000Z');
+    const bookingId = '00000000-0000-4000-8000-000000004401';
+    const paymentId = '00000000-0000-4000-8000-000000007701';
+
+    store.state.seatHolds.set(HOLD_ID, {
+      id: HOLD_ID,
+      showtimeId: SHOWTIME_ID,
+      status: 'ACTIVE',
+      expiresAt: '2026-12-18T10:07:00.000Z',
+      seatIds: [SEAT_F05],
+    });
+    store.state.showtimeSeats.set(`${SHOWTIME_ID}:${SEAT_F05}`, {
+      showtimeId: SHOWTIME_ID,
+      seatId: SEAT_F05,
+      status: 'HELD',
+      currentHoldId: HOLD_ID,
+      currentBookingId: null,
+    });
+    store.state.bookings.set(bookingId, {
+      id: bookingId,
+      bookingCode: 'CBK-INV-01',
+      holdId: HOLD_ID,
+      showtimeId: SHOWTIME_ID,
+      userId: null,
+      guestEmail: 'not-an-email',
+      guestName: '',
+      status: 'PENDING_PAYMENT',
+      paymentId,
+      totalVnd: 115000,
+      expiresAt: '2026-12-18T10:07:00.000Z',
+      showtimeStartAt: '2026-12-18T13:00:00.000Z',
+      refundStatus: 'NONE',
+      refundAttempt: 0,
+      refundNextRetryAt: null,
+      notificationStatus: 'NONE',
+      notificationRetryCount: 0,
+      notificationNextRetryAt: null,
+      notificationId: null,
+      seatIds: [SEAT_F05],
+      seatLines: [{ id: 'line-inv-1', seatId: SEAT_F05, seatCode: 'F05' }],
+      comboLines: [],
+      combos: [],
+    });
+
+    const onSendEmail = vi.fn();
+    const onOpsAlert = vi.fn();
+    const webhookService = createWebhookService({
+      store,
+      webhookSecret: WEBHOOK_SECRET,
+      qrSecret: QR_SECRET,
+      onSendBookingTicketsEmail: onSendEmail,
+      onOpsAlert,
+    });
+
+    const payload = {
+      eventId: '00000000-0000-4000-8000-000000009901',
+      eventType: 'PAYMENT_SUCCEEDED',
+      occurredAt: '2026-12-18T10:01:00.000Z',
+      bookingReference: 'CBK-INV-01',
+      paymentId,
+      status: 'SUCCEEDED',
+      amountVnd: 115000,
+    };
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const signed = buildWebhookHeaders(payload, nowSeconds);
+    const ack = await webhookService.handlePaymentEvent({
+      rawBody: signed.rawBody,
+      headers: {
+        ...signed.headers,
+        'X-Webhook-Event-Id': payload.eventId,
+      },
+      nowSeconds,
+    });
+
+    expect(ack).toMatchObject({ received: true, bookingStatus: 'CONFIRMED', duplicate: false });
+    const booking = store.state.bookings.get(bookingId);
+    expect(booking.status).toBe('CONFIRMED');
+    expect(
+      Array.from(store.state.tickets.values()).filter((t) => t.bookingId === bookingId),
+    ).toHaveLength(1);
+    expect(booking.notificationStatus).toBe('FAILED');
+    expect(booking.notificationNextRetryAt).toBeNull();
+    expect(onSendEmail).not.toHaveBeenCalled();
+    expect(onOpsAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'BOOKING_EMAIL_SNAPSHOT_INVALID', bookingId }),
+    );
+  });
+
+  it('R38-F03-R02: stale refund outcome when persisted refundStatus is FAILED throws 409 REFUND_REJECTED and unscheduled PENDING returns accurate message', async () => {
+    const store = createBookingMemoryStore('2026-12-18T10:00:00.000Z');
+    const bookingId = '00000000-0000-4000-8000-000000004402';
+    const paymentId = '00000000-0000-4000-8000-000000007702';
+
+    store.state.bookings.set(bookingId, {
+      id: bookingId,
+      bookingCode: 'CBK-STALE-FAIL',
+      holdId: '00000000-0000-4000-8000-000000003002',
+      showtimeId: SHOWTIME_ID,
+      userId: USER_1,
+      guestEmail: null,
+      status: 'CONFIRMED',
+      paymentId,
+      totalVnd: 115000,
+      showtimeStartAt: '2026-12-18T13:00:00.000Z',
+      refundStatus: 'NONE',
+      refundAttempt: 0,
+      refundNextRetryAt: null,
+      notificationStatus: 'QUEUED',
+      seatIds: ['00000000-0000-4000-8000-000000002001'],
+      seatLines: [],
+      comboLines: [],
+      combos: [],
+    });
+
+    const refundService = createRefundService({
+      store,
+      paymentClient: {
+        createPayment: async () => ({}),
+        refundPayment: async () => {
+          const b = store.state.bookings.get(bookingId);
+          b.refundAttempt = 2;
+          b.refundStatus = 'FAILED';
+          b.refundNextRetryAt = null;
+          return { refundId: 'ref-stale', status: 'SUCCEEDED', amountVnd: 115000 };
+        },
+      },
+    });
+
+    await expect(
+      refundService.requestCancellation({
+        bookingCode: 'CBK-STALE-FAIL',
+        userId: USER_1,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'REFUND_REJECTED' });
+
+    const b2Id = '00000000-0000-4000-8000-000000004403';
+    store.state.bookings.set(b2Id, {
+      id: b2Id,
+      bookingCode: 'CBK-UNSCHED-PEND',
+      holdId: '00000000-0000-4000-8000-000000003003',
+      showtimeId: SHOWTIME_ID,
+      userId: USER_1,
+      guestEmail: null,
+      status: 'CONFIRMED',
+      paymentId: '00000000-0000-4000-8000-000000007703',
+      totalVnd: 115000,
+      showtimeStartAt: '2026-12-18T13:00:00.000Z',
+      refundStatus: 'NONE',
+      refundAttempt: 0,
+      refundNextRetryAt: null,
+      notificationStatus: 'QUEUED',
+      seatIds: ['00000000-0000-4000-8000-000000002001'],
+      seatLines: [],
+      comboLines: [],
+      combos: [],
+    });
+
+    const refundServiceUnsched = createRefundService({
+      store,
+      paymentClient: {
+        createPayment: async () => ({}),
+        refundPayment: async () => {
+          const b = store.state.bookings.get(b2Id);
+          b.refundAttempt = 2;
+          b.refundStatus = 'PENDING';
+          b.refundNextRetryAt = null;
+          return { refundId: 'ref-stale-2', status: 'SUCCEEDED', amountVnd: 115000 };
+        },
+      },
+    });
+
+    const res2 = await refundServiceUnsched.requestCancellation({
+      bookingCode: 'CBK-UNSCHED-PEND',
+      userId: USER_1,
+    });
+    expect(res2.statusCode).toBe(202);
+    expect(res2.data.refundStatus).toBe('PENDING');
+    expect(res2.data.message).toBe(
+      'Refund is pending reconciliation; automatic retry is not scheduled',
+    );
+  });
 });
