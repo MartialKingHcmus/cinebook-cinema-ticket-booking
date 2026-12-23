@@ -56,6 +56,42 @@ export function queueCases(getDb) {
       expect(await enqueue()).toEqual(ack);
     },
   );
+  it.each(['verify', 'reset', 'ticket'])(
+    'validates %s payload before accessing replay storage',
+    async (kind) => {
+      const { enqueue, input, keys } = await fixture(getDb(), kind);
+      expect((await enqueue()).status).toBe(202);
+      if (kind === 'ticket') input.message.payload.tickets[0].qrToken = 'invalid';
+      else input.message.payload.expiresAt = 'invalid';
+      const db = { transaction: vi.fn() };
+      const invalid = { status: 422, code: 'VALIDATION_ERROR' };
+      expect(
+        await enqueueEmail({ db, keys, webOrigin: 'https://web.example.test' }, input),
+      ).toEqual(invalid);
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(await enqueue()).toEqual(invalid);
+      input.message.payload = {};
+      expect(await enqueue()).toEqual(invalid);
+    },
+  );
+  it('replays the historical ACK after expiry and template deactivation', async () => {
+    const db = getDb();
+    const { enqueue, input } = await fixture(db);
+    input.message.payload.expiresAt = new Date(Date.now() + 1000).toISOString();
+    const ack = await enqueue();
+    expect(ack.status).toBe(202);
+    await db.raw(
+      'select pg_sleep(greatest(0, extract(epoch from ?::timestamptz - clock_timestamp())))',
+      [input.message.payload.expiresAt],
+    );
+    expect(await enqueue()).toEqual(ack);
+    await db('notification_templates')
+      .where({ code: input.message.templateCode })
+      .update({ active: false });
+    expect(await enqueue()).toEqual(ack);
+    input.key = 'notify:verify-email:' + randomUUID();
+    expect((await enqueue()).code).toBe('TEMPLATE_UNAVAILABLE');
+  });
   it('keeps the historical fingerprint on key rotation and fails closed without it', async () => {
     const { enqueue, input, keys } = await fixture(getDb());
     const first = await enqueue();

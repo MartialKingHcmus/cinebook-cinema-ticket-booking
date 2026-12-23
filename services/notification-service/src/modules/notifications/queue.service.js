@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { isValidRequestId } from '@cinebook/contracts/request-context';
-import { renderPlainTextEmail } from '../templates/template-renderer.js';
+import { isValidEmailStructure, renderPlainTextEmail } from '../templates/template-renderer.js';
 import { fingerprint, seal } from './payload.js';
 import { enqueueOnce, readStatus } from './queue.repository.js';
 
@@ -37,6 +37,7 @@ export async function enqueueEmail({ db, keys, webOrigin }, { message, key, requ
     !isValidRequestId(requestId, { allowLegacyFormat: false })
   )
     return { status: 400, code: 'INVALID_REQUEST' };
+  if (!isValidEmailStructure(data)) return invalid;
   const ack = (id) => ({
     status: 202,
     data: { notificationId: id, status: 'QUEUED', idempotencyKey: key },
@@ -55,19 +56,9 @@ export async function enqueueEmail({ db, keys, webOrigin }, { message, key, requ
       const { payload } = data;
       try {
         renderPlainTextEmail({ template, ...data });
-        if (data.templateCode === 'BOOKING_TICKETS_QR') {
-          if (payload.tickets.some((ticket) => !/^CBK\.[A-Za-z0-9_-]+$/.test(ticket.qrToken)))
-            return invalid;
-        } else {
+        if (data.templateCode !== 'BOOKING_TICKETS_QR') {
           const link = new URL(payload.actionUrl);
-          if (
-            link.origin !== webOrigin ||
-            !['https:', 'http:'].includes(link.protocol) ||
-            link.username ||
-            link.password ||
-            payload.actionUrl.includes('\\') ||
-            Date.parse(payload.expiresAt) <= now.getTime()
-          )
+          if (link.origin !== webOrigin || Date.parse(payload.expiresAt) <= now.getTime())
             return invalid;
         }
       } catch {

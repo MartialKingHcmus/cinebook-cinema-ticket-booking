@@ -1,8 +1,6 @@
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { renderPlainTextEmail } from './template-renderer.js';
-
-const qrTokenSchema = z.string().regex(/^CBK\.[A-Za-z0-9_-]+$/);
+import { qrTokenSchema, renderPlainTextEmail } from './template-renderer.js';
 
 function safeFileLabel(code) {
   return (
