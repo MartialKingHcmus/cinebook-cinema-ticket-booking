@@ -59,3 +59,31 @@ it.each([
 ])('retries %o', (response) => {
   expect(planDelivery({ ...budget, ...response }).status).toBe('PENDING');
 });
+
+it('accepts only current tracing IDs and a finite signing time', () => {
+  const input = {
+    rawBody: JSON.stringify(fixture.first.request.body),
+    requestId: randomUUID(),
+    secret: randomUUID(),
+    now,
+  };
+  expect(signDelivery(input).headers['X-Request-Id']).toBe(input.requestId);
+  for (const requestId of ['req_legacy', '123e4567-e89b-12d3-a456-426614174000']) {
+    expect(() => signDelivery({ ...input, requestId })).toThrow('Invalid request ID');
+  }
+  expect(() => signDelivery({ ...input, now: NaN })).toThrow('Invalid signing time');
+});
+
+it('fails closed on invalid retry timing or exhausted retry windows', () => {
+  for (const patch of [
+    { now: NaN },
+    { attemptCount: 0 },
+    { attemptCount: 1.5 },
+    { retryAfter: '9'.repeat(400) },
+  ]) {
+    expect(planDelivery({ ...budget, status: 429, ...patch })).toEqual({ status: 'FAILED' });
+  }
+  expect(planDelivery({ ...budget, status: 429, retryAfter: '60' }).nextRetryAt).toEqual(
+    new Date(budget.deadlineMs),
+  );
+});

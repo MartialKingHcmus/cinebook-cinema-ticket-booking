@@ -1,9 +1,13 @@
 import { createHmac } from 'node:crypto';
+import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
 
 // Serialize once from the stored event. Never reconstruct the body from a later payment state.
 export function signDelivery({ rawBody, requestId, secret, now = Date.now() }) {
   if (typeof secret !== 'string' || !secret.trim()) throw new Error('Missing webhook secret');
+  if (!isValidRequestId(requestId, { allowLegacyFormat: false }))
+    throw new Error('Invalid request ID');
+  if (!Number.isSafeInteger(now) || now < 0) throw new Error('Invalid signing time');
   const eventId = z.uuid().parse(JSON.parse(rawBody).eventId);
   const timestamp = String(Math.floor(now / 1000));
   const signature = createHmac('sha256', secret)
@@ -13,7 +17,7 @@ export function signDelivery({ rawBody, requestId, secret, now = Date.now() }) {
     body: rawBody,
     headers: {
       'Content-Type': 'application/json',
-      'X-Request-Id': z.uuid().parse(requestId),
+      'X-Request-Id': requestId,
       'X-Webhook-Event-Id': eventId,
       'X-Webhook-Timestamp': timestamp,
       'X-Webhook-Signature': 'v1=' + signature,
@@ -48,10 +52,17 @@ export function planDelivery({
     status === 503 ||
     (code === 'TIMEOUT' && status == null) ||
     (status === 401 && code === 'STALE_TIMESTAMP');
+  if (
+    !Number.isSafeInteger(attemptCount) ||
+    attemptCount < 1 ||
+    !Number.isSafeInteger(now) ||
+    !Array.isArray(backoffMs)
+  )
+    return { status: 'FAILED' };
   const delay = backoffMs[attemptCount - 1];
   if (!retryable || !Number.isSafeInteger(delay) || delay < 1000 || !Number.isFinite(deadlineMs))
     return { status: 'FAILED' };
   const next = Math.max(now + delay, status === 429 ? retryAfterTime(retryAfter, now) : now);
-  if (next > deadlineMs) return { status: 'FAILED' };
+  if (!Number.isFinite(new Date(next).getTime()) || next > deadlineMs) return { status: 'FAILED' };
   return { status: 'PENDING', nextRetryAt: new Date(next) };
 }
