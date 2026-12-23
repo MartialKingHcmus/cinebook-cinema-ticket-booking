@@ -577,7 +577,7 @@
             }
           },
           "202": {
-            "description": "Refund is pending.",
+            "description": "Refund is queued for automatic retry (PENDING) or escalated for manual reconciliation with automatic retry stopped (MANUAL_REVIEW).",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -590,15 +590,34 @@
                 "schema": {
                   "$ref": "#/components/schemas/BookingRefundPending"
                 },
-                "example": {
-                  "data": {
-                    "bookingCode": "CBK9F4K2M8",
-                    "status": "CONFIRMED",
-                    "refundStatus": "PENDING",
-                    "message": "Refund is being processed"
+                "examples": {
+                  "pending": {
+                    "summary": "Refund queued awaiting gateway/sweeper completion",
+                    "value": {
+                      "data": {
+                        "bookingCode": "CBK9F4K2M8",
+                        "status": "CONFIRMED",
+                        "refundStatus": "PENDING",
+                        "message": "Refund is being processed, please check back shortly"
+                      },
+                      "meta": {
+                        "requestId": "req_step01_001"
+                      }
+                    }
                   },
-                  "meta": {
-                    "requestId": "req_step01_001"
+                  "manualReview": {
+                    "summary": "Refund escalated to manual reconciliation (automatic retry stopped)",
+                    "value": {
+                      "data": {
+                        "bookingCode": "CBK9F4K2M8",
+                        "status": "CONFIRMED",
+                        "refundStatus": "MANUAL_REVIEW",
+                        "message": "Refund requires manual reconciliation; automatic retry has stopped"
+                      },
+                      "meta": {
+                        "requestId": "req_step01_002"
+                      }
+                    }
                   }
                 }
               }
@@ -1051,7 +1070,7 @@
               },
               "refundStatus": {
                 "type": "string",
-                "enum": ["PENDING"]
+                "enum": ["PENDING", "MANUAL_REVIEW"]
               },
               "message": {
                 "type": "string",

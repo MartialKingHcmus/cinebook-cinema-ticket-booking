@@ -583,7 +583,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           });
         });
 
-        await run({ app, db: schema.db, fixtures, paymentClient });
+        await run({ app, db: schema.db, fixtures, paymentClient, bookingsMod });
       } finally {
         await schema.close();
       }
@@ -740,7 +740,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
     }, 15000);
 
     it('R39-F01/F03/F04/F05/F06: verifies MANUAL_REVIEW 202 escalation, exclusive createdTo boundary, revoked manager stale claims, and Cache-Control no-store on PG17', async () => {
-      await withFixtures(async ({ app, db, fixtures }) => {
+      await withFixtures(async ({ app, db, fixtures, bookingsMod }) => {
         // R39-F05: exclusive createdTo vs inclusive createdFrom on PG17
         const exactRow = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
         const exactCreatedIso = new Date(exactRow.created_at).toISOString();
@@ -772,7 +772,12 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           bookingCode: 'CBKOPSCANC1',
           status: 'CONFIRMED',
           refundStatus: 'MANUAL_REVIEW',
+          message: 'Refund requires manual reconciliation; automatic retry has stopped',
         });
+
+        const manualRow = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
+        expect(manualRow.refund_next_retry_at).toBeNull();
+        expect(await bookingsMod.sweeper.processRefundRetries()).toBe(0);
 
         // R39-F04 & R39-F06: revoking manager cluster assignment blocks even with stale req.user.clusterIds & returns no-store on errors
         await db('user_cluster_assignments')
@@ -785,6 +790,50 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(revokedDetail.status).toBe(404);
         expect(revokedDetail.headers['cache-control']).toBe('no-store');
       }, 'IDEMPOTENCY_CONFLICT');
+    }, 15000);
+
+    it('R39-F02-R01 PG17: serializes concurrent Guest and Admin cancellation via shared refundService without double refund', async () => {
+      await withFixtures(async ({ app, db, fixtures, paymentClient, bookingsMod }) => {
+        const guestCancelPromise = bookingsMod.refundService
+          .requestCancellation({
+            bookingCode: 'CBKOPSCANC1',
+            email: 'secret-guest@example.com',
+          })
+          .then((r) => ({ status: r.statusCode, body: r.data }))
+          .catch((err) => ({ status: err.status ?? 500, code: err.code }));
+
+        const adminCancelPromise = request(app)
+          .post(`/api/v1/admin/bookings/${fixtures.bookingCancellableId}/cancel`)
+          .set('Authorization', 'Bearer admin')
+          .send({ reason: 'OPERATIONAL_ISSUE' })
+          .then((res) => ({
+            status: res.status,
+            code: res.body?.error?.code,
+            body: res.body?.data,
+          }));
+
+        const [guestOutcome, adminOutcome] = await Promise.all([
+          guestCancelPromise,
+          adminCancelPromise,
+        ]);
+        const statuses = [guestOutcome.status, adminOutcome.status].sort((a, b) => a - b);
+        expect([
+          [200, 200],
+          [200, 409],
+        ]).toContainEqual(statuses);
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+
+        const cancelEvents = await db('booking_events').where({
+          booking_id: fixtures.bookingCancellableId,
+          event_type: 'BOOKING_CANCELLED',
+        });
+        expect(cancelEvents).toHaveLength(1);
+
+        const seatRow = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeFutureAId, seat_id: fixtures.seatA1Id })
+          .first();
+        expect(seatRow.status).toBe('AVAILABLE');
+      });
     }, 15000);
   },
 );

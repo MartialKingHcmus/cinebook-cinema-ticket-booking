@@ -24,23 +24,14 @@ export function createAdminBookingsService({ repository, refundService }) {
       throw new DomainError(403, 'FORBIDDEN', 'Manager or Admin role required');
     }
 
-    let clusterIds;
-    if (typeof repository.listManagerActiveClusterIds === 'function') {
-      if (!actor?.id) {
-        throw new DomainError(403, 'FORBIDDEN', 'Manager identity is required');
-      }
-      clusterIds = await repository.listManagerActiveClusterIds(actor.id);
-    } else {
-      clusterIds = Array.isArray(actor?.clusterIds)
-        ? actor.clusterIds.map((id) => String(id))
-        : Array.isArray(actor?.cluster_ids)
-          ? actor.cluster_ids.map((id) => String(id))
-          : [];
+    if (!actor?.id || typeof repository.listManagerActiveClusterIds !== 'function') {
+      throw new DomainError(403, 'FORBIDDEN', 'Manager cluster authorization is unavailable');
     }
+    const clusterIds = await repository.listManagerActiveClusterIds(actor.id);
 
     return {
       isAdmin: false,
-      scopedClusterIds: clusterIds ?? [],
+      scopedClusterIds: Array.isArray(clusterIds) ? clusterIds : [],
     };
   }
 

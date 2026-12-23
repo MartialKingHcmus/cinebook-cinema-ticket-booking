@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { describe, expect, it } from 'vitest';
 import {
   adminCancelBodySchema,
+  adminCancelPendingDtoSchema,
+  adminCancelSucceededDtoSchema,
   bookingIdParamSchema,
   managerBookingsQuerySchema,
   registerAdminBookingsOpenApi,
@@ -82,5 +86,35 @@ describe('admin-bookings schemas and OpenAPI registration', () => {
     const cancelResponses = doc.paths['/api/v1/admin/bookings/{bookingId}/cancel'].post.responses;
     expect(cancelResponses['200']).toBeDefined();
     expect(cancelResponses['202']).toBeDefined();
+
+    // R39-F03: contract OpenAPI draft + mock 202 PENDING and MANUAL_REVIEW stay in sync
+    const contractDraft = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), '../../docs/api-contracts/tv4-tv5-openapi.draft.json'),
+        'utf8',
+      ),
+    );
+    expect(
+      contractDraft.components.schemas.BookingRefundPending.properties.data.properties.refundStatus
+        .enum,
+    ).toEqual(['PENDING', 'MANUAL_REVIEW']);
+    const examplesMock = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), '../../docs/api-contracts/examples/merge-readiness-examples.json'),
+        'utf8',
+      ),
+    );
+    expect(
+      adminCancelPendingDtoSchema.parse(examplesMock.M04.adminCancel.pending.body.data)
+        .refundStatus,
+    ).toBe('PENDING');
+    const manualReviewMock = adminCancelPendingDtoSchema.parse(
+      examplesMock.M04.adminCancel.manualReview.body.data,
+    );
+    expect(manualReviewMock.refundStatus).toBe('MANUAL_REVIEW');
+    expect(manualReviewMock.message).toMatch(/manual reconciliation/i);
+    expect(
+      adminCancelSucceededDtoSchema.parse(examplesMock.M04.adminCancel.confirmed.body.data).status,
+    ).toBe('CANCELLED');
   });
 });

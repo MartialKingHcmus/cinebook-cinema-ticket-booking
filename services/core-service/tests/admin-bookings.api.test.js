@@ -376,6 +376,23 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
       ),
     ).rejects.toMatchObject({ status: 404, code: 'RESOURCE_NOT_FOUND' });
 
+    // R39-F04-R01: repository without listManagerActiveClusterIds fails closed even with actor.clusterIds
+    const serviceWithoutVerifier = createAdminBookingsService({
+      repository: {
+        findCinemaScope: repository.findCinemaScope,
+        findShowtimeScope: repository.findShowtimeScope,
+        listOperationsBookings: repository.listOperationsBookings,
+        findOperationsBookingDetail: repository.findOperationsBookingDetail,
+      },
+      refundService: { requestCancellation },
+    });
+    await expect(
+      serviceWithoutVerifier.listOperationsBookings(
+        { id: MANAGER_A, roles: ['MANAGER'], clusterIds: [CLUSTER_A] },
+        { page: 1, pageSize: 20 },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
     // R39-F02 / R39-F03: 200 vs 202 split DTO validation including MANUAL_REVIEW
     const ok200 = await request(app)
       .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
