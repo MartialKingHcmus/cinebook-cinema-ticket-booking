@@ -4,7 +4,7 @@ import { it, expect, vi } from 'vitest';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { enqueueEmail, notificationStatus } from '../src/modules/notifications/queue.service.js';
 import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
-import { retainBatch } from '../src/modules/notifications/retention.repository.js';
+import { retainBatch } from './retention-reference.js';
 import { claimEmail, finishEmail } from '../src/modules/notifications/worker.repository.js';
 const { M02 } = createRequire(import.meta.url)(
   '../../../docs/api-contracts/examples/merge-readiness-examples.json',

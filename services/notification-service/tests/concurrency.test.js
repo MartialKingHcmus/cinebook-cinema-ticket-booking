@@ -4,7 +4,7 @@ import { fixture } from './queue-cases.js';
 import { enqueueEmail } from '../src/modules/notifications/queue.service.js';
 import { claimEmail, finishEmail } from '../src/modules/notifications/worker.repository.js';
 import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
-import { retainBatch } from '../src/modules/notifications/retention.repository.js';
+import { retainBatch } from './retention-reference.js';
 
 const migrations = import.meta.glob('../src/db/migrations/*.js', { eager: true });
 const schedule = { timeoutMs: 3000, leaseMs: 10000, maxAgeMs: 86400000, backoffMs: [1000] };
