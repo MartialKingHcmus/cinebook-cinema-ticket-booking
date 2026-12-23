@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { describeRaces, race } from '../../../scripts/tv5-isolated-races.mjs';
+import { randomBytes } from 'node:crypto';
+import { describeRaces, race, whileLocked } from '../../../scripts/tv5-isolated-races.mjs';
 import { fixture } from './queue-cases.js';
 import { enqueueEmail } from '../src/modules/notifications/queue.service.js';
 import { claimEmail, finishEmail } from '../src/modules/notifications/worker.repository.js';
@@ -9,6 +10,40 @@ import { retainBatch } from './retention-reference.js';
 const migrations = import.meta.glob('../src/db/migrations/*.js', { eager: true });
 const schedule = { timeoutMs: 3000, leaseMs: 10000, maxAgeMs: 86400000, backoffMs: [1000] };
 const webOrigin = 'https://web.example.test';
+
+async function atPurgeCutoff(db) {
+  const data = await fixture(db);
+  const ack = await data.enqueue();
+  // Seed a historical terminal transition once. N04 makes terminal_at immutable.
+  const job = await claimEmail(db, schedule);
+  const ended = db.raw("clock_timestamp()-interval '720 hours'");
+  await db('notification_attempts')
+    .where({ notification_id: job.row.id })
+    .update({
+      status: 'FAILED',
+      error_code: 'SMTP_ERROR',
+      attempted_at: db.raw("clock_timestamp()-interval '721 hours'"),
+      finished_at: ended,
+    });
+  await data.rows().update({
+    status: 'FAILED',
+    created_at: db.raw("clock_timestamp()-interval '721 hours'"),
+    terminal_at: ended,
+    next_retry_at: null,
+    payload_ciphertext: null,
+    payload_key_version: null,
+  });
+  await data.rows().update({
+    recipient_name: 'Redacted',
+    recipient_email: 'redacted@example.test',
+    pii_anonymized_at: db.raw("clock_timestamp()-interval '552 hours'"),
+  });
+  data.keys.fingerprint.keys.set(2, randomBytes(32));
+  data.keys.fingerprint.current = 2;
+
+  const submit = (tx) => enqueueEmail({ db: tx, keys: data.keys, webOrigin }, data.input);
+  return { ...data, ack, submit };
+}
 describeRaces(
   'notification',
   Object.keys(migrations)
@@ -138,6 +173,63 @@ describeRaces(
       ]);
       expect(await rows().pluck('id')).toEqual([accepted.data.notificationId]);
     });
+    it.each([false, true])(
+      'skips purge while replay holds a share lock (changed=%s)',
+      async (changed) => {
+        const db = getDb();
+        const { ack, submit, rows, input } = await atPurgeCutoff(db);
+        if (changed) input.message.recipientName = 'Changed';
+        await db.transaction(async (owner) => {
+          await owner.raw("set local lock_timeout = '3s'");
+          const result = await submit(owner);
+          expect(result).toEqual(changed ? { status: 409, code: 'IDEMPOTENCY_CONFLICT' } : ack);
+          // A different session must skip the row while replay holds FOR SHARE.
+          await db.transaction(async (peer) => {
+            await peer.raw("set local lock_timeout = '3s'");
+            expect(await retainBatch(peer, 1)).toEqual({ attempts: 0, messages: 0, anonymized: 0 });
+          });
+        });
+        expect(await rows().pluck('id')).toEqual([ack.data.notificationId]);
+        expect(await db('notification_attempts').pluck('notification_id')).toEqual([
+          ack.data.notificationId,
+        ]);
+        expect(await retainBatch(db, 1)).toMatchObject({ messages: 1, attempts: 1 });
+        expect(await db('notification_attempts')).toHaveLength(0);
+      },
+    );
+
+    it.each(['valid', 'inactive', 'expired'])(
+      'rechecks %s eligibility after waiting for purge commit',
+      async (mode) => {
+        const db = getDb();
+        const { ack, submit, rows, input } = await atPurgeCutoff(db);
+        if (mode === 'inactive')
+          await db('notification_templates')
+            .where({ code: input.message.templateCode })
+            .update({ active: false });
+        if (mode === 'expired') input.message.payload.expiresAt = new Date(0).toISOString();
+        const result = await whileLocked(
+          db,
+          async (owner) => {
+            expect(await retainBatch(owner, 1)).toMatchObject({ messages: 1, attempts: 1 });
+          },
+          submit,
+        );
+        expect(await db('notification_attempts')).toHaveLength(0);
+        if (mode === 'valid') {
+          expect(result.status).toBe(202);
+          expect(result.data.notificationId).not.toBe(ack.data.notificationId);
+          expect(await submit(db)).toEqual(result);
+          expect(await rows().select('id', 'fingerprint_key_version')).toEqual([
+            { id: result.data.notificationId, fingerprint_key_version: 2 },
+          ]);
+        } else {
+          expect(result.status).toBe(mode === 'inactive' ? 503 : 422);
+          expect(await rows()).toHaveLength(0);
+        }
+      },
+    );
+
     it('purges old attempts and their parent only once across maintenance workers', async () => {
       const db = getDb();
       const { enqueue, rows } = await fixture(db);
