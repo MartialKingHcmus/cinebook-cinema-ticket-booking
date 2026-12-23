@@ -29,7 +29,7 @@ export function netRevenueVnd(movements, fromInclusive, toExclusive) {
     if (!parsed.success) return null;
     const fact = parsed.data;
     const time = Date.parse(fact.occurredAt);
-    const key = fact.kind + ':' + fact.factId;
+    const key = fact.kind + ':' + fact.factId.toLowerCase();
     const previous = seen.get(key);
     if (previous) {
       if (previous.time !== time || previous.amount !== fact.amountVnd) return null;

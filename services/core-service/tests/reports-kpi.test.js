@@ -40,3 +40,23 @@ it('distinguishes incomplete reconciliation from zero', () => {
   expect(netRevenueVnd([], start, end)).toBe(0);
   expect(() => netRevenueVnd([], end, start)).toThrow(RangeError);
 });
+
+it('deduplicates UUID casing without merging a capture with its refund', () => {
+  const replay = { ...capture, factId: capture.factId.toUpperCase() };
+  expect(netRevenueVnd([capture, replay], start, end)).toBe(295000);
+  expect(netRevenueVnd([capture, replay, { ...refund, factId: capture.factId }], start, end)).toBe(
+    0,
+  );
+});
+it('does not publish inconsistent replays across a reporting boundary', () => {
+  expect(
+    netRevenueVnd([capture, { ...capture, occurredAt: midnight.toISOString() }], start, midnight),
+  ).toBeNull();
+});
+it('treats the end instant as exclusive and allows refunds without a capture in the period', () => {
+  expect(netRevenueVnd([refund], start, midnight)).toBe(0);
+  expect(netRevenueVnd([refund], midnight, end)).toBe(-295000);
+});
+it.each([-1, 1.5])('rejects invalid snapshot capacity %s', (capacity) => {
+  expect(() => showtimeKpis(capacity, [])).toThrow();
+});
