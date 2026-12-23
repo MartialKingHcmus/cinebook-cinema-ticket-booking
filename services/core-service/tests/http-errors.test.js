@@ -764,6 +764,63 @@ describe('M06.3 createErrorMiddleware edge safety', () => {
     expect(toSafeDiagnosticError('raw string secret')).toEqual({ type: 'Error' });
   });
 
+  it('prevents external mutation of diagnostic allowlists across serializers, helpers, and HTTP logs (M063-L01)', async () => {
+    const syntheticName = 'SyntheticAllowlistLeakName';
+    const syntheticCode = 'SYNTH_MUTATED_CODE';
+    const syntheticType = 'synthetic.mutated.type';
+
+    for (const view of [
+      ALLOWED_DIAGNOSTIC_ERROR_NAMES,
+      ALLOWED_DIAGNOSTIC_ERROR_TYPES,
+      ALLOWED_DIAGNOSTIC_ERROR_CODES,
+    ]) {
+      expect(() => view.add('SyntheticEntry')).toThrow(TypeError);
+      expect(() => view.delete('Error')).toThrow(TypeError);
+      expect(() => view.clear()).toThrow(TypeError);
+      expect(() => Set.prototype.add.call(view, 'SyntheticEntry')).toThrow(TypeError);
+      expect(() => Set.prototype.delete.call(view, 'Error')).toThrow(TypeError);
+      expect(() => Set.prototype.clear.call(view)).toThrow(TypeError);
+      expect(() => {
+        view.has = () => true;
+      }).toThrow(TypeError);
+    }
+
+    expect(ALLOWED_DIAGNOSTIC_ERROR_NAMES.has(syntheticName)).toBe(false);
+    expect(ALLOWED_DIAGNOSTIC_ERROR_CODES.has(syntheticCode)).toBe(false);
+    expect(ALLOWED_DIAGNOSTIC_ERROR_TYPES.has(syntheticType)).toBe(false);
+    expect(ALLOWED_DIAGNOSTIC_ERROR_NAMES.has('AppError')).toBe(true);
+    expect(ALLOWED_DIAGNOSTIC_ERROR_TYPES.size).toBeGreaterThan(0);
+    expect([...ALLOWED_DIAGNOSTIC_ERROR_TYPES]).toContain('entity.parse.failed');
+
+    const { err: serializeErr } = createSafeHttpSerializers();
+    const leaked = new Error('raw synthetic leak');
+    leaked.name = syntheticName;
+    leaked.code = syntheticCode;
+    leaked.type = syntheticType;
+
+    expect(toSafeDiagnosticError(leaked)).toEqual({ type: 'Error' });
+    expect(serializeErr(leaked)).toEqual({ type: 'Error' });
+
+    const capture = createLogCapture('core');
+    const router = express.Router();
+    router.get('/mutated-diag', () => {
+      throw leaked;
+    });
+    const app = createCoreApp({
+      database: { raw: async () => [{ '?column?': 1 }] },
+      settings,
+      logger: capture.logger,
+      internalRouter: router,
+    });
+    const res = await request(app).get('/internal/mutated-diag').expect(500);
+    expect(res.body.error.code).toBe('INTERNAL_ERROR');
+    expect(res.body.error.message).toBe('Internal server error');
+    expect(capture.raw()).not.toContain(syntheticName);
+    expect(capture.raw()).not.toContain(syntheticCode);
+    expect(capture.raw()).not.toContain(syntheticType);
+    expect(capture.raw()).not.toContain('raw synthetic leak');
+  });
+
   it('forwards only a sanitized static Error to downstream next() when res.headersSent is true', () => {
     const capture = createLogCapture('core');
     const middleware = createErrorMiddleware({ service: 'core', logger: capture.logger });

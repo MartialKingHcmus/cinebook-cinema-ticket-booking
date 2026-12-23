@@ -12,90 +12,130 @@ const SERIALIZED_ERROR = Symbol('cinebookSafeSerializedError');
 const SERIALIZED_REQ = Symbol('cinebookSafeSerializedReq');
 const SERIALIZED_RES = Symbol('cinebookSafeSerializedRes');
 
-// Exact diagnostic allowlists shared across Pino serializers and toSafeDiagnosticError.
-// Unknown values never pass through by regex alone.
-export const ALLOWED_DIAGNOSTIC_ERROR_NAMES = Object.freeze(
-  new Set([
-    'Error',
-    'SyntaxError',
-    'TypeError',
-    'RangeError',
-    'ReferenceError',
-    'URIError',
-    'EvalError',
-    'AggregateError',
-    'AppError',
-    'CatalogHttpError',
-    'ShowtimeHttpError',
-    'DomainError',
-    'GovernanceError',
-    'ZodError',
-    'DatabaseError',
-    'ExternalServiceError',
-  ]),
+function createImmutableStringSetView(privateSet) {
+  const rejectMutation = () => {
+    throw new TypeError('Diagnostic allowlist is immutable');
+  };
+  return Object.freeze({
+    get size() {
+      return privateSet.size;
+    },
+    has(value) {
+      return privateSet.has(value);
+    },
+    values() {
+      return privateSet.values();
+    },
+    keys() {
+      return privateSet.keys();
+    },
+    entries() {
+      return privateSet.entries();
+    },
+    forEach(callbackFn, thisArg) {
+      for (const value of privateSet) {
+        callbackFn.call(thisArg, value, value, this);
+      }
+    },
+    [Symbol.iterator]() {
+      return privateSet[Symbol.iterator]();
+    },
+    add: rejectMutation,
+    delete: rejectMutation,
+    clear: rejectMutation,
+  });
+}
+
+// Exact diagnostic allowlists kept module-private across Pino serializers and toSafeDiagnosticError.
+// Unknown values never pass through by regex alone, and exported views reject mutation (M063-L01).
+const PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_NAMES = new Set([
+  'Error',
+  'SyntaxError',
+  'TypeError',
+  'RangeError',
+  'ReferenceError',
+  'URIError',
+  'EvalError',
+  'AggregateError',
+  'AppError',
+  'CatalogHttpError',
+  'ShowtimeHttpError',
+  'DomainError',
+  'GovernanceError',
+  'ZodError',
+  'DatabaseError',
+  'ExternalServiceError',
+]);
+
+const PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_TYPES = new Set([
+  'entity.parse.failed',
+  'entity.too.large',
+  'encoding.unsupported',
+  'stream.not.readable',
+  'request.aborted',
+  'request.size.invalid',
+  'charset.unsupported',
+  'db.auth.failed',
+]);
+
+const PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_CODES = new Set([
+  // Verified Node.js / HTTP / socket error codes
+  'EPIPE',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ECONNABORTED',
+  'ESOCKETTIMEDOUT',
+  'EADDRINUSE',
+  'ERR_HTTP_HEADERS_SENT',
+  'ERR_INVALID_ARG_TYPE',
+  'ERR_ASSERTION',
+  'ABORT_ERR',
+  // Verified PostgreSQL SQLSTATE codes used in repo migrations, runtime, governance & tests
+  '08001',
+  '08003',
+  '08006',
+  '22012',
+  '22P02',
+  '23502',
+  '23503',
+  '23505',
+  '23514',
+  '23P01',
+  '25P01',
+  '25P02',
+  '28000',
+  '28P01',
+  '40001',
+  '40P01',
+  '42501',
+  '42P01',
+  '53300',
+  '55P03',
+  '57014',
+  '57P01',
+  'XX000',
+  // Canonical shared 5xx infrastructure codes
+  'INTERNAL_ERROR',
+  'SERVICE_UNAVAILABLE',
+  'DEPENDENCY_UNAVAILABLE',
+  'PRICING_UNAVAILABLE',
+]);
+
+export const ALLOWED_DIAGNOSTIC_ERROR_NAMES = createImmutableStringSetView(
+  PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_NAMES,
 );
 
-export const ALLOWED_DIAGNOSTIC_ERROR_TYPES = Object.freeze(
-  new Set([
-    'entity.parse.failed',
-    'entity.too.large',
-    'encoding.unsupported',
-    'stream.not.readable',
-    'request.aborted',
-    'request.size.invalid',
-    'charset.unsupported',
-    'db.auth.failed',
-  ]),
+export const ALLOWED_DIAGNOSTIC_ERROR_TYPES = createImmutableStringSetView(
+  PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_TYPES,
 );
 
-export const ALLOWED_DIAGNOSTIC_ERROR_CODES = Object.freeze(
-  new Set([
-    // Verified Node.js / HTTP / socket error codes
-    'EPIPE',
-    'ECONNRESET',
-    'ECONNREFUSED',
-    'ETIMEDOUT',
-    'ENOTFOUND',
-    'EAI_AGAIN',
-    'EHOSTUNREACH',
-    'ENETUNREACH',
-    'ECONNABORTED',
-    'ESOCKETTIMEDOUT',
-    'EADDRINUSE',
-    'ERR_HTTP_HEADERS_SENT',
-    'ERR_INVALID_ARG_TYPE',
-    'ERR_ASSERTION',
-    'ABORT_ERR',
-    // Verified PostgreSQL SQLSTATE codes used in repo migrations, runtime, governance & tests
-    '08001',
-    '08003',
-    '08006',
-    '22012',
-    '22P02',
-    '23502',
-    '23503',
-    '23505',
-    '23514',
-    '23P01',
-    '25P01',
-    '25P02',
-    '28000',
-    '28P01',
-    '40001',
-    '40P01',
-    '42501',
-    '42P01',
-    '53300',
-    '55P03',
-    '57014',
-    '57P01',
-    'XX000',
-    // Canonical shared 5xx infrastructure codes
-    'INTERNAL_ERROR',
-    'SERVICE_UNAVAILABLE',
-    'DEPENDENCY_UNAVAILABLE',
-    'PRICING_UNAVAILABLE',
-  ]),
+export const ALLOWED_DIAGNOSTIC_ERROR_CODES = createImmutableStringSetView(
+  PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_CODES,
 );
 
 const SENSITIVE_FIELD_NAMES = Object.freeze([
@@ -517,19 +557,19 @@ export function createSafeHttpSerializers() {
         type:
           toAllowlistedString(
             readSafeDiagnosticProp(err, 'name'),
-            ALLOWED_DIAGNOSTIC_ERROR_NAMES,
+            PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_NAMES,
           ) ?? 'Error',
       };
       const code = toAllowlistedString(
         readSafeDiagnosticProp(err, 'code'),
-        ALLOWED_DIAGNOSTIC_ERROR_CODES,
+        PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_CODES,
       );
       if (code !== undefined) {
         serialized.code = code;
       }
       const errorType = toAllowlistedString(
         readSafeDiagnosticProp(err, 'type'),
-        ALLOWED_DIAGNOSTIC_ERROR_TYPES,
+        PRIVATE_ALLOWED_DIAGNOSTIC_ERROR_TYPES,
       );
       if (errorType !== undefined) {
         serialized.errorType = errorType;
