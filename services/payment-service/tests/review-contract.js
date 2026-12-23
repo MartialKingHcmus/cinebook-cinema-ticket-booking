@@ -1,4 +1,5 @@
 // Draft only. Keep out of runtime routes until provider and consumer approval.
+import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
 import {
   createSuccessResponseSchema,
@@ -39,7 +40,10 @@ const data = z.array(
       ),
   }),
 );
-const traceId = z.union([z.uuidv4(), z.uuidv7()]);
+const traceId = z
+  .string()
+  .refine((id) => isValidRequestId(id, { allowLegacyFormat: false }))
+  .openapi({ format: 'uuid', description: 'UUIDv4 or UUIDv7 (M06.2).' });
 export const success = createSuccessResponseSchema(data)
   .strict()
   .extend({ meta: z.strictObject({ requestId: traceId }) });

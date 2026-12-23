@@ -19,12 +19,12 @@
         "parameters": [
           {
             "schema": {
-              "anyOf": [
-                { "type": "string", "format": "uuid" },
-                { "type": "string", "format": "uuid" }
-              ]
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv4 or UUIDv7 (M06.2)."
             },
             "required": true,
+            "description": "UUIDv4 or UUIDv7 (M06.2).",
             "name": "X-Request-Id",
             "in": "header"
           }
@@ -106,10 +106,9 @@
                       "type": "object",
                       "properties": {
                         "requestId": {
-                          "anyOf": [
-                            { "type": "string", "format": "uuid" },
-                            { "type": "string", "format": "uuid" }
-                          ]
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv4 or UUIDv7 (M06.2)."
                         }
                       },
                       "required": ["requestId"],

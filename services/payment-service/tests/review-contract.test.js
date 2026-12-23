@@ -49,3 +49,13 @@ it('retains both movements after refund replay and distinguishes missing data fr
   ).toBe(false);
   errorResponseSchema.parse(fixture.unavailable);
 });
+
+it('keeps only v4/v7 IDs in the response metadata', () => {
+  const response = fixture.success;
+  for (const requestId of [crypto.randomUUID(), response.meta.requestId]) {
+    expect(success.safeParse({ ...response, meta: { requestId } }).success).toBe(true);
+  }
+  for (const requestId of ['req_legacy', '123e4567-e89b-12d3-a456-426614174000']) {
+    expect(success.safeParse({ ...response, meta: { requestId } }).success).toBe(false);
+  }
+});
