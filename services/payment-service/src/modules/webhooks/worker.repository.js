@@ -24,9 +24,10 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
     }
     const event = await trx('payment_events').where({ event_id: row.event_id }).first('payload');
     const attemptCount = row.attempt_count + 1;
+    const leaseUntil = new Date(now.getTime() + leaseMs);
     await query.update({
       attempt_count: attemptCount,
-      next_retry_at: new Date(now.getTime() + leaseMs),
+      next_retry_at: leaseUntil,
       updated_at: now,
     });
     return {
@@ -34,6 +35,7 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
       eventId: row.event_id,
       rawBody: JSON.stringify(event.payload),
       attemptCount,
+      leaseUntil,
       deadlineMs,
       now: now.getTime(),
     };
@@ -42,13 +44,22 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
 
 export function finishDelivery(db, job, plan, error) {
   const now = db.raw('clock_timestamp()');
-  return db('webhook_deliveries')
-    .where({ id: job.id, status: 'PENDING', attempt_count: job.attemptCount })
-    .update({
-      status: plan.status,
-      next_retry_at: plan.nextRetryAt ?? null,
-      delivered_at: plan.status === 'DELIVERED' ? now : null,
-      last_error_code: error,
-      updated_at: now,
-    });
+  return (
+    db('webhook_deliveries')
+      // A scheduled retry is also PENDING. Only the still-live claim may replace it.
+      .where({
+        id: job.id,
+        status: 'PENDING',
+        attempt_count: job.attemptCount,
+        next_retry_at: job.leaseUntil,
+      })
+      .where('next_retry_at', '>', now)
+      .update({
+        status: plan.status,
+        next_retry_at: plan.nextRetryAt ?? null,
+        delivered_at: plan.status === 'DELIVERED' ? now : null,
+        last_error_code: error,
+        updated_at: now,
+      })
+  );
 }
