@@ -1,0 +1,163 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { it, expect, vi } from 'vitest';
+import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
+import { enqueueEmail, notificationStatus } from '../src/modules/notifications/queue.service.js';
+import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
+import { retainBatch } from '../src/modules/notifications/retention.repository.js';
+import { claimEmail, finishEmail } from '../src/modules/notifications/worker.repository.js';
+const { M02 } = createRequire(import.meta.url)(
+  '../../../docs/api-contracts/examples/merge-readiness-examples.json',
+);
+const schedule = { leaseMs: 2000, timeoutMs: 1000, maxAgeMs: 86400000, backoffMs: [1000] };
+const ring = () => ({ current: 1, keys: new Map([[1, randomBytes(32)]]) });
+async function fixture(db, kind = 'verify') {
+  await seed(db);
+  const keys = { payload: ring(), fingerprint: ring() };
+  const { body, headers } = structuredClone(M02[kind].request);
+  if (kind !== 'ticket') body.payload.expiresAt = new Date(Date.now() + 600000).toISOString();
+  const input = { message: body, key: headers['Idempotency-Key'], requestId: randomUUID() };
+  const enqueue = () => enqueueEmail({ db, keys, webOrigin: 'https://web.example.test' }, input);
+  const run = (send) => createEmailWorker({ db, keys, send, schedule })();
+  const rows = () => db('notification_messages');
+  return { keys, enqueue, input, run, rows };
+}
+
+export function queueCases(getDb) {
+  it.each(['verify', 'reset', 'ticket'])(
+    'seals %s and erases its payload upon success',
+    async (kind) => {
+      const db = getDb();
+      const { enqueue, input, rows, run } = await fixture(db, kind);
+      const ack = await enqueue();
+      expect(ack.status).toBe(202);
+      const row = await rows().first();
+      expect(
+        row.payload_ciphertext.includes(Buffer.from(JSON.stringify(input.message.payload))),
+      ).toBe(false);
+      const sender = vi.fn(async () => ({ outcome: 'SENT' }));
+      expect(await run(sender)).toBe('SENT');
+      expect(
+        JSON.stringify(sender.mock.calls[0][0].message.payload) ===
+          JSON.stringify(input.message.payload),
+      ).toBe(true);
+      expect(await rows().first()).toMatchObject({
+        payload_ciphertext: null,
+        payload_key_version: null,
+        status: 'SENT',
+        next_retry_at: null,
+      });
+      expect((await notificationStatus(db, row.id)).data).toEqual({
+        notificationId: row.id,
+        status: 'SENT',
+        attemptCount: 1,
+        sentAt: expect.any(String),
+      });
+      expect(await enqueue()).toEqual(ack);
+    },
+  );
+  it('keeps the historical fingerprint on key rotation and fails closed without it', async () => {
+    const { enqueue, input, keys } = await fixture(getDb());
+    const first = await enqueue();
+    keys.fingerprint.current = 2;
+    keys.fingerprint.keys.set(2, randomBytes(32));
+    expect(await enqueue()).toEqual(first);
+    input.message.recipientName = 'Changed';
+    expect((await enqueue()).status).toBe(409);
+    keys.fingerprint.keys.delete(1);
+    expect((await enqueue()).status).toBe(503);
+  });
+  it('rejects expired requests, invalid keys and unsafe links before storage', async () => {
+    const { enqueue, input, rows } = await fixture(getDb());
+    input.message.payload.expiresAt = new Date(0).toISOString();
+    expect((await enqueue()).status).toBe(422);
+    input.message.payload.expiresAt = new Date(Date.now() + 60000).toISOString();
+    input.message.payload.actionUrl = 'https://other.example.test/reset';
+    expect((await enqueue()).status).toBe(422);
+    input.key = 'bad';
+    expect((await enqueue()).status).toBe(400);
+    expect(await rows()).toHaveLength(0);
+  });
+  it('does not send expired jobs and records no SMTP attempt', async () => {
+    const { enqueue, run, rows } = await fixture(getDb());
+    await enqueue();
+    await rows().update({ expires_at: new Date(0) });
+    const send = vi.fn();
+    expect(await run(send)).toBe('FAILED');
+    expect(send).not.toHaveBeenCalled();
+    expect(await rows().first()).toMatchObject({ attempt_count: 0, payload_ciphertext: null });
+  });
+  it('retries within budget without retaining raw errors', async () => {
+    const db = getDb();
+    const { enqueue, run, rows } = await fixture(db);
+    await enqueue();
+    const send = async () => {
+      throw new Error('private details');
+    };
+    expect(await run(send)).toBe('QUEUED');
+    await rows().update({ next_retry_at: new Date(0) });
+    expect(await run(send)).toBe('FAILED');
+    expect(await db('notification_attempts').pluck('error_code')).toEqual([
+      'SMTP_ERROR',
+      'SMTP_ERROR',
+    ]);
+    expect((await rows().first()).payload_ciphertext).toBeNull();
+  });
+  it('rejects corrupted ciphertext before handing it to SMTP', async () => {
+    const { enqueue, run, rows } = await fixture(getDb());
+    await enqueue();
+    await rows().update({ payload_ciphertext: randomBytes(50) });
+    const send = vi.fn();
+    expect(await run(send)).toBe('QUEUED');
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('prevents an old attempt overwriting a newer success', async () => {
+    const db = getDb();
+    const { enqueue, run, rows } = await fixture(db);
+    await enqueue();
+    const old = await claimEmail(db, schedule);
+    await rows().update({ next_retry_at: new Date(0) });
+    expect(await run(async () => ({ outcome: 'SENT' }))).toBe('SENT');
+    expect(await finishEmail(db, old, 'SMTP_ERROR', schedule)).toBe('SUPERSEDED');
+  });
+  it('redacts at seven days, replays without PII and clears children before parents at thirty', async () => {
+    const db = getDb();
+    const { enqueue, rows } = await fixture(db);
+    const ack = await enqueue();
+    const queued = await rows().first();
+    const terminal = {
+      ...queued,
+      payload_ciphertext: null,
+      payload_key_version: null,
+      status: 'FAILED',
+      next_retry_at: null,
+    };
+    await rows().update({
+      payload_ciphertext: null,
+      payload_key_version: null,
+      status: 'FAILED',
+      next_retry_at: null,
+      terminal_at: db.raw("clock_timestamp()-interval '168 hours'"),
+    });
+    const id = randomUUID();
+    await rows().insert({
+      ...terminal,
+      id,
+      idempotency_key: randomUUID(),
+      terminal_at: db.raw("clock_timestamp()-interval '720 hours'"),
+    });
+    await db('notification_attempts').insert({
+      id: randomUUID(),
+      notification_id: id,
+      attempt_number: 1,
+      status: 'FAILED',
+      error_code: 'SMTP_ERROR',
+      finished_at: new Date(),
+    });
+    expect(await retainBatch(db, 10)).toEqual({ anonymized: 1, attempts: 1, messages: 1 });
+    expect((await rows().first()).recipient_name).toBe('Redacted');
+    expect(await enqueue()).toEqual(ack);
+    expect((await notificationStatus(db, id)).status).toBe(404);
+    expect(await retainBatch(db, 10)).toEqual({ anonymized: 0, attempts: 0, messages: 0 });
+  });
+}

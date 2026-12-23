@@ -1,0 +1,9 @@
+# Hàng đợi thông báo TV5
+
+Nhánh độc lập dựa trên N04 (#41). Chưa mount API, cấu hình khóa, cấp quyền dọn dữ liệu hoặc chạy scheduler. Cần TV1/TV4 xác nhận M02, service token và tham số vận hành. Đối chiếu ADR-0001 trước khi tích hợp.
+
+- Chỉ gọi enqueueEmail sau xác thực. Ghi notification_messages và trả ACK sau commit. Replay so fingerprint bằng phiên bản ban đầu trước khi xét hạn mới. Khi mất khóa lịch sử trả 503.
+- Giả định thử nghiệm để TV1 duyệt: AES-256-GCM, nonce ngẫu nhiên 12 byte và tag 16 byte, khóa 32 byte độc lập với khóa HMAC. Format 1 sắp key object theo thứ tự ổn định và giữ thứ tự mảng. Truyền hai key ring từ cấu hình riêng, không lưu khóa vào DB.
+- createEmailWorker trả hàm xử lý một job. Truyền hàm gửi SMTP của #35 với transport có timeout. Hạn của lời gọi không bảo đảm hủy được email đã đến SMTP. Khi mất ACK có thể gửi lại. Cần giám sát các attempt hết lease, không hứa gửi đúng một lần.
+- Mỗi lần xử lý ghi notification_attempts. Chỉ attempt hiện hành cập nhật trạng thái. Xóa ciphertext và phiên bản khóa payload khi SENT hoặc FAILED. retainBatch dành cho kết nối bảo trì đã được TV1 cấp quyền. Ngưỡng 168/720 giờ tính từ terminal_at, không xóa template hoặc dữ liệu Core.
+- Chạy `npm test -w @cinebook/notification-service` với PostgreSQL 17 test cô lập theo CI. Các ca queue dùng transaction rollback của notification-migrations.test.js.
