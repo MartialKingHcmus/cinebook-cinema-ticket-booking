@@ -776,9 +776,9 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(lookupShort.status).toBe(200);
         expect(lookupShort.body.data.contactMasked.email).toBe('***@example.com');
 
-        // R37-F03: revoke staff active assignment in DB while passing stale clusterIds -> 403 FORBIDDEN
+        // R37-F03: revoke staff & manager assignments in DB -> 403 FORBIDDEN on BOTH reads AND check-in mutation
         await db('user_cluster_assignments')
-          .where({ user_id: fixtures.staffAId })
+          .whereIn('user_id', [fixtures.staffAId, fixtures.managerAId])
           .update({ active: false });
 
         const staleStaffRes = await request(app)
@@ -787,13 +787,57 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(staleStaffRes.status).toBe(403);
         expect(staleStaffRes.body.error.code).toBe('FORBIDDEN');
 
+        const revokedCheckIn = await request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr });
+        expect(revokedCheckIn.status).toBe(403);
+        expect(revokedCheckIn.body.error.code).toBe('FORBIDDEN');
+
         await expect(
-          service.listStaffShowtimeAttendees(
-            { id: fixtures.staffAId, roles: ['STAFF'], clusterIds: [fixtures.clusterAId] },
-            fixtures.showtimeCheckInId,
-            { page: 1, pageSize: 20 },
+          service.checkInStaffTicket(
+            { id: fixtures.managerAId, roles: ['MANAGER'], clusterIds: [fixtures.clusterAId] },
+            { showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr },
           ),
         ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+        // Restore staff assignment to verify lock-wait exceeding check-in window closes cleanly without mutating ticket
+        await db('user_cluster_assignments')
+          .where({ user_id: fixtures.staffAId })
+          .update({ active: true });
+
+        let resolveLocked;
+        let resolveRelease;
+        const lockedPromise = new Promise((r) => {
+          resolveLocked = r;
+        });
+        const releasePromise = new Promise((r) => {
+          resolveRelease = r;
+        });
+        const blockerTx = db.transaction(async (trx) => {
+          await trx('bookings').where({ id: fixtures.bookingCustId }).forUpdate().first();
+          resolveLocked();
+          await releasePromise;
+          await trx('bookings')
+            .where({ id: fixtures.bookingCustId })
+            .update({
+              showtime_start_at: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
+              showtime_end_at: new Date(Date.now() - 1000).toISOString(),
+            });
+        });
+        await lockedPromise;
+        const delayedCheckIn = request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr });
+        await new Promise((r) => setTimeout(r, 80));
+        resolveRelease();
+        await blockerTx;
+        const windowExpiredAfterLock = await delayedCheckIn;
+        expect(windowExpiredAfterLock.status).toBe(422);
+        expect(windowExpiredAfterLock.body.error.code).toBe('CHECKIN_WINDOW_CLOSED');
+        const stillValid = await db('tickets').where({ id: fixtures.ticketCustId }).first();
+        expect(stillValid.status).toBe('VALID');
 
         // R37-F04: key version without secret in qrSecrets & tampered qr_token_hash -> 503 QR_SIGNING_UNAVAILABLE
         await db('tickets').where({ id: fixtures.ticketCustId }).update({ qr_key_version: 2 });

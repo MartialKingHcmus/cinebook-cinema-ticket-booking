@@ -406,6 +406,10 @@ export function registerStaffBookingTicketsOpenApi(registry) {
           },
         },
       },
+      503: {
+        description: 'QR signing secret or key version metadata unavailable',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
     },
   });
 }

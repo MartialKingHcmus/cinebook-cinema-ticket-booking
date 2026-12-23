@@ -13,7 +13,7 @@ export function resolveQrSecret(qrSecrets, keyVersion = 1) {
   const versionKey = String(keyVersion);
   let secret = null;
   if (typeof qrSecrets === 'string') {
-    secret = qrSecrets;
+    secret = Number(keyVersion) === 1 ? qrSecrets : null;
   } else if (qrSecrets instanceof Map) {
     secret = qrSecrets.get(keyVersion) ?? qrSecrets.get(versionKey) ?? null;
   } else if (qrSecrets && typeof qrSecrets === 'object') {

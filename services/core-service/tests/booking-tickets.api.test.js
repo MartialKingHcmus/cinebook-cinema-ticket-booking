@@ -700,7 +700,7 @@ describe('booking-tickets API routes and wire contracts', () => {
     expect(blockedByCode.headers['cache-control']).toBe('no-store');
     expect(errorResponseSchema.parse(blockedByCode.body).error.code).toBe('RATE_LIMITED');
 
-    // R37-F03: stale actor.clusterIds cannot bypass revoked DB assignment
+    // R37-F03: stale actor.clusterIds cannot bypass revoked DB assignment (reads AND check-ins)
     repository.state.staffClusterAssignments.set(STAFF_CLUSTER_A, []);
     const staleRes = await request(app)
       .get(`/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`)
@@ -708,9 +708,44 @@ describe('booking-tickets API routes and wire contracts', () => {
     expect(staleRes.status).toBe(403);
     expect(errorResponseSchema.parse(staleRes.body).error.code).toBe('FORBIDDEN');
 
-    // Restore staff assignment and test R37-F04 QR hash mismatch + missing key version -> 503 without leaking token/hash/secret
+    const custQrValid = deriveQrToken(TICKET_CUST_ID, 1, QR_SECRET);
+    const staleCheckIn = await request(app)
+      .post('/api/v1/staff/check-ins')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQrValid });
+    expect(staleCheckIn.status).toBe(403);
+    expect(errorResponseSchema.parse(staleCheckIn.body).error.code).toBe('FORBIDDEN');
+
+    // R37-F03-R01: missing authoritative assignment verifier fails closed even with actor.clusterIds
+    const serviceWithoutVerifier = createBookingTicketsService({
+      repository: {
+        findShowtimeScope: repository.findShowtimeScope,
+        findTicketByQrHash: repository.findTicketByQrHash,
+      },
+      qrSecrets: { 1: QR_SECRET },
+    });
+    await expect(
+      serviceWithoutVerifier.checkInStaffTicket(
+        { id: MANAGER_CLUSTER_A, roles: ['MANAGER'], clusterIds: [CLUSTER_A] },
+        { showtimeId: SHOWTIME_A, qrToken: custQrValid },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    // Restore staff assignment and test R37-F04/F05-R01 QR integrity & missing keyVersion metadata -> 503
     repository.state.staffClusterAssignments.set(STAFF_CLUSTER_A, [CLUSTER_A]);
     const custTicket = repository.state.tickets.get(TICKET_CUST_ID);
+    const origKeyVersion = custTicket.qrKeyVersion;
+    custTicket.qrKeyVersion = undefined;
+    const missingMetaCheckIn = await request(app)
+      .post('/api/v1/staff/check-ins')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQrValid });
+    expect(missingMetaCheckIn.status).toBe(503);
+    expect(errorResponseSchema.parse(missingMetaCheckIn.body).error.code).toBe(
+      'QR_SIGNING_UNAVAILABLE',
+    );
+    custTicket.qrKeyVersion = origKeyVersion;
+
     custTicket.qrTokenHash = '0'.repeat(64);
     const tamperedQrRes = await request(app)
       .get(`/api/v1/tickets/${custTicket.ticketCode}`)
@@ -727,6 +762,15 @@ describe('booking-tickets API routes and wire contracts', () => {
       status: 503,
       code: 'QR_SIGNING_UNAVAILABLE',
     });
+
+    // R37-F05-R01: legacy single-string secret rejects v2 tickets & customer history invalid query returns 400 INVALID_REQUEST
+    const badHistoryQuery = await request(app)
+      .get('/api/v1/users/me/bookings?pageSize=101')
+      .set('Authorization', 'Bearer customer-1');
+    expect(badHistoryQuery.status).toBe(400);
+    expect(validationErrorResponseSchema.parse(badHistoryQuery.body).error.code).toBe(
+      'INVALID_REQUEST',
+    );
 
     // R37-F05: domain 422 matches errorResponseSchema while validation 422 matches validationErrorResponseSchema
     const validation422 = await request(app)

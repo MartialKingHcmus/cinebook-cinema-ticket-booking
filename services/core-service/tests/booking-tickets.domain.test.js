@@ -31,6 +31,8 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
     const secret = resolveQrSecret({ 1: QR_SECRET_V1 }, 1);
     expect(secret).toBe(QR_SECRET_V1);
     expect(() => resolveQrSecret({ 1: QR_SECRET_V1 }, 2)).toThrow(/version 2/);
+    expect(resolveQrSecret(QR_SECRET_V1, 1)).toBe(QR_SECRET_V1);
+    expect(() => resolveQrSecret(QR_SECRET_V1, 2)).toThrow(/version 2/);
 
     const token = deriveQrToken(TICKET_ID, 1, secret);
     expect(isValidQrTokenFormat(token)).toBe(true);
@@ -121,6 +123,7 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
     ]);
     expect(doc.paths['/api/v1/tickets/{ticketCode}'].get.responses['503']).toBeDefined();
     expect(doc.paths['/api/v1/tickets/{ticketCode}/access'].post.responses['503']).toBeDefined();
+    expect(doc.paths['/api/v1/staff/check-ins'].post.responses['503']).toBeDefined();
     expect(
       doc.paths['/api/v1/staff/check-ins'].post.responses['422'].content['application/json'].schema
         .anyOf,

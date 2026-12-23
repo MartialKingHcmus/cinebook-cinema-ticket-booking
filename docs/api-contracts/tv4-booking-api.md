@@ -452,7 +452,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Lỗi:** `401 Unauthorized` (thiếu/sai JWT), `422` (`pageSize > 100` hoặc `sort` ngoài allowlist).
+- **Lỗi:** `401 Unauthorized` (thiếu/sai JWT), `400 INVALID_REQUEST` (`pageSize > 100` hoặc `sort`/`status` ngoài allowlist).
 
 ---
 
