@@ -29,6 +29,10 @@ async function getMailpit(path) {
 
 for (const kind of ['verify', 'reset', 'ticket']) {
   const message = structuredClone(M02[kind].request.body);
+  if (kind === 'ticket') {
+    message.payload.tickets.push({ ticketCode: 'TK2', seatCode: 'F06', qrToken: 'CBK.c2Vjb25k' });
+    message.payload.seats.push('F06');
+  }
   message.recipientEmail = kind + '-' + crypto.randomUUID() + '@example.test';
   const template = templates[message.templateCode];
   const result = await sendTemplateEmail({
@@ -52,7 +56,11 @@ for (const kind of ['verify', 'reset', 'ticket']) {
   for (const [index, ticket] of tickets.entries()) {
     const file = mail.Attachments[index];
     assert.equal(file.ContentType, 'image/png');
-    assert.ok(file.Size > 0 && file.FileName.includes(ticket.ticketCode));
+    assert.ok(
+      file.Size > 0 &&
+        file.FileName.includes(ticket.ticketCode) &&
+        file.FileName.includes(ticket.seatCode),
+    );
     assert.ok(!(mail.Subject + mail.Text + file.FileName).includes(ticket.qrToken));
   }
   console.log(message.templateCode, 'OK');
