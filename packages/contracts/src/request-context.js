@@ -8,10 +8,95 @@ export const UNMATCHED_ROUTE = '<unmatched>';
 const UUID_V4_OR_V7_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LEGACY_REQUEST_ID_REGEX = /^req_[A-Za-z0-9._-]{4,60}$/;
-const SAFE_ERROR_TOKEN_REGEX = /^[A-Za-z0-9_.:-]{1,64}$/;
 const SERIALIZED_ERROR = Symbol('cinebookSafeSerializedError');
 const SERIALIZED_REQ = Symbol('cinebookSafeSerializedReq');
 const SERIALIZED_RES = Symbol('cinebookSafeSerializedRes');
+
+// Exact diagnostic allowlists shared across Pino serializers and toSafeDiagnosticError.
+// Unknown values never pass through by regex alone.
+export const ALLOWED_DIAGNOSTIC_ERROR_NAMES = Object.freeze(
+  new Set([
+    'Error',
+    'SyntaxError',
+    'TypeError',
+    'RangeError',
+    'ReferenceError',
+    'URIError',
+    'EvalError',
+    'AggregateError',
+    'AppError',
+    'CatalogHttpError',
+    'ShowtimeHttpError',
+    'DomainError',
+    'GovernanceError',
+    'ZodError',
+    'DatabaseError',
+    'ExternalServiceError',
+  ]),
+);
+
+export const ALLOWED_DIAGNOSTIC_ERROR_TYPES = Object.freeze(
+  new Set([
+    'entity.parse.failed',
+    'entity.too.large',
+    'encoding.unsupported',
+    'stream.not.readable',
+    'request.aborted',
+    'request.size.invalid',
+    'charset.unsupported',
+    'db.auth.failed',
+  ]),
+);
+
+export const ALLOWED_DIAGNOSTIC_ERROR_CODES = Object.freeze(
+  new Set([
+    // Verified Node.js / HTTP / socket error codes
+    'EPIPE',
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'ECONNABORTED',
+    'ESOCKETTIMEDOUT',
+    'EADDRINUSE',
+    'ERR_HTTP_HEADERS_SENT',
+    'ERR_INVALID_ARG_TYPE',
+    'ERR_ASSERTION',
+    'ABORT_ERR',
+    // Verified PostgreSQL SQLSTATE codes used in repo migrations, runtime, governance & tests
+    '08001',
+    '08003',
+    '08006',
+    '22012',
+    '22P02',
+    '23502',
+    '23503',
+    '23505',
+    '23514',
+    '23P01',
+    '25P01',
+    '25P02',
+    '28000',
+    '28P01',
+    '40001',
+    '40P01',
+    '42501',
+    '42P01',
+    '53300',
+    '55P03',
+    '57014',
+    '57P01',
+    'XX000',
+    // Canonical shared 5xx infrastructure codes
+    'INTERNAL_ERROR',
+    'SERVICE_UNAVAILABLE',
+    'DEPENDENCY_UNAVAILABLE',
+    'PRICING_UNAVAILABLE',
+  ]),
+);
 
 const SENSITIVE_FIELD_NAMES = Object.freeze([
   'password',
@@ -101,11 +186,19 @@ function hasControlChars(value) {
   return false;
 }
 
-function toSafeErrorToken(value) {
+function readSafeDiagnosticProp(obj, prop) {
+  try {
+    return obj[prop];
+  } catch {
+    return undefined;
+  }
+}
+
+function toAllowlistedString(value, allowlist) {
   if (typeof value !== 'string') {
     return undefined;
   }
-  return SAFE_ERROR_TOKEN_REGEX.test(value) ? value : undefined;
+  return allowlist.has(value) ? value : undefined;
 }
 
 function toValidHttpStatus(value) {
@@ -407,25 +500,47 @@ export function createSafeHttpSerializers() {
       if (err == null) {
         return undefined;
       }
-      if (typeof err === 'object' && err[SERIALIZED_ERROR] === true) {
-        return err;
+      if (typeof err !== 'object' && typeof err !== 'function') {
+        const serializedPrimitive = { type: 'Error' };
+        Object.defineProperty(serializedPrimitive, SERIALIZED_ERROR, { value: true });
+        return serializedPrimitive;
       }
+      try {
+        if (err[SERIALIZED_ERROR] === true) {
+          return err;
+        }
+      } catch {
+        return { type: 'Error' };
+      }
+
       const serialized = {
-        type: toSafeErrorToken(err?.name) ?? 'Error',
+        type:
+          toAllowlistedString(
+            readSafeDiagnosticProp(err, 'name'),
+            ALLOWED_DIAGNOSTIC_ERROR_NAMES,
+          ) ?? 'Error',
       };
-      const code = toSafeErrorToken(err?.code);
+      const code = toAllowlistedString(
+        readSafeDiagnosticProp(err, 'code'),
+        ALLOWED_DIAGNOSTIC_ERROR_CODES,
+      );
       if (code !== undefined) {
         serialized.code = code;
       }
-      const errorType = toSafeErrorToken(err?.type);
+      const errorType = toAllowlistedString(
+        readSafeDiagnosticProp(err, 'type'),
+        ALLOWED_DIAGNOSTIC_ERROR_TYPES,
+      );
       if (errorType !== undefined) {
         serialized.errorType = errorType;
       }
-      const status = toValidHttpStatus(err?.status) ?? toValidHttpStatus(err?.statusCode);
+      const status =
+        toValidHttpStatus(readSafeDiagnosticProp(err, 'status')) ??
+        toValidHttpStatus(readSafeDiagnosticProp(err, 'statusCode'));
       if (status !== undefined) {
         serialized.status = status;
       }
-      if (err?.isAppError === true) {
+      if (readSafeDiagnosticProp(err, 'isAppError') === true) {
         serialized.isAppError = true;
       }
       Object.defineProperty(serialized, SERIALIZED_ERROR, { value: true });
