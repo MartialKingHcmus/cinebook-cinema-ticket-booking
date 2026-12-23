@@ -231,7 +231,103 @@ describe('bookings schemas, crypto and M03 pricing rules', () => {
     expect(Object.keys(doc.paths)).toEqual([
       '/api/v1/bookings',
       '/api/v1/bookings/{bookingCode}/cancel',
-      '/api/v1/webhooks/payment-events',
+      '/internal/payment-events',
     ]);
+    expect(doc.paths['/api/v1/bookings'].post.responses['503']).toBeDefined();
+  });
+
+  it('R38-F01: fails closed on malformed COUPLE groups and mismatched/missing groupPriceVnd', () => {
+    expect(() =>
+      evaluateCheckoutPricing({
+        seatQuotes: [
+          {
+            seatId: SEAT_ID,
+            seatCode: 'J01',
+            seatType: 'COUPLE',
+            seatGroupId: null,
+            ruleId: RULE_ID,
+            priceVnd: 115000,
+            groupPriceVnd: 220000,
+          },
+        ],
+        comboQuotes: [],
+        acceptedTotalVnd: 115000,
+      }),
+    ).toThrowError(expect.objectContaining({ status: 422, code: 'INVALID_COUPLE_GROUP' }));
+
+    expect(() =>
+      evaluateCheckoutPricing({
+        seatQuotes: [
+          {
+            seatId: SEAT_ID,
+            seatCode: 'A01',
+            seatType: 'VIP',
+            seatGroupId: 'grp-1',
+            ruleId: RULE_ID,
+            priceVnd: 115000,
+          },
+        ],
+        comboQuotes: [],
+        acceptedTotalVnd: 115000,
+      }),
+    ).toThrowError(expect.objectContaining({ status: 422, code: 'INVALID_COUPLE_GROUP' }));
+
+    expect(() =>
+      evaluateCheckoutPricing({
+        seatQuotes: [
+          {
+            seatId: SEAT_ID,
+            seatCode: 'J01',
+            seatType: 'COUPLE',
+            seatGroupId: 'grp-1',
+            displayOrder: 1,
+            ruleId: RULE_ID,
+            priceVnd: 115000,
+            groupPriceVnd: null,
+          },
+          {
+            seatId: SEAT_2_ID,
+            seatCode: 'J02',
+            seatType: 'COUPLE',
+            seatGroupId: 'grp-1',
+            displayOrder: 2,
+            ruleId: RULE_ID,
+            priceVnd: 115000,
+            groupPriceVnd: 220000,
+          },
+        ],
+        comboQuotes: [],
+        acceptedTotalVnd: 220000,
+      }),
+    ).toThrowError(expect.objectContaining({ status: 500, code: 'INTERNAL_ERROR' }));
+
+    expect(() =>
+      evaluateCheckoutPricing({
+        seatQuotes: [
+          {
+            seatId: SEAT_ID,
+            seatCode: 'J01',
+            seatType: 'COUPLE',
+            seatGroupId: 'grp-1',
+            displayOrder: 1,
+            ruleId: RULE_ID,
+            priceVnd: 115000,
+            groupPriceVnd: 220000,
+          },
+          {
+            seatId: SEAT_2_ID,
+            seatCode: 'J02',
+            seatType: 'COUPLE',
+            seatGroupId: 'grp-1',
+            displayOrder: 2,
+            ruleId: RULE_ID,
+            priceVnd: 115000,
+            groupPriceVnd: 230000,
+          },
+        ],
+        comboQuotes: [],
+        acceptedTotalVnd: 220000,
+      }),
+    ).toThrowError(expect.objectContaining({ status: 500, code: 'INTERNAL_ERROR' }));
   });
 });

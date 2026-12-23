@@ -32,7 +32,7 @@ export function createRefundService({
       await tx.backfillBookingPaymentCoalesce({
         bookingId: booking.id,
         paymentId: found.paymentId,
-        paymentUrl: booking.paymentUrl,
+        paymentUrl: found.paymentUrl ?? booking.paymentUrl ?? null,
       });
     });
     return found.paymentId;
@@ -147,19 +147,30 @@ export function createRefundService({
     attempt,
     reason,
   }) {
-    const resolvedPaymentId =
-      paymentId ?? (await resolvePaymentIdIfMissing({ id: bookingId, bookingCode }));
-    if (!resolvedPaymentId) {
-      const updated = await applyAmbiguousOrConflict({
-        bookingId,
-        attempt,
-        forceManualReview: false,
-        errorCode: 'PAYMENT_ID_UNAVAILABLE',
-      });
-      return { outcome: 'PENDING', booking: updated };
+    if (
+      !bookingId ||
+      !bookingCode ||
+      !Number.isSafeInteger(amountVnd) ||
+      amountVnd <= 0 ||
+      !Number.isSafeInteger(attempt) ||
+      attempt <= 0
+    ) {
+      throw new DomainError(500, 'INTERNAL_ERROR', 'Invalid refund job parameters');
     }
 
     try {
+      const resolvedPaymentId =
+        paymentId ?? (await resolvePaymentIdIfMissing({ id: bookingId, bookingCode }));
+      if (!resolvedPaymentId) {
+        const updated = await applyAmbiguousOrConflict({
+          bookingId,
+          attempt,
+          forceManualReview: false,
+          errorCode: 'PAYMENT_ID_UNAVAILABLE',
+        });
+        return { outcome: 'PENDING', booking: updated };
+      }
+
       const response = await paymentClient.refundPayment(
         resolvedPaymentId,
         {

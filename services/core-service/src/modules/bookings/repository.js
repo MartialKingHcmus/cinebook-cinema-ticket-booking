@@ -1,4 +1,6 @@
-﻿function toIso(value) {
+﻿import { DomainError } from './errors.js';
+
+function toIso(value) {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
@@ -142,9 +144,15 @@ export function createPostgresBookingStore(db) {
           .where({ id: showtimeId })
           .forShare()
           .first();
-        return locked
-          ? { ...locked, startAt: toIso(locked.startAt), endAt: toIso(locked.endAt) }
-          : null;
+        if (!locked) return null;
+        if (locked.roomId !== showtime.roomId) {
+          throw new DomainError(
+            409,
+            'SEAT_CONFLICT',
+            'Showtime room changed concurrently, please retry',
+          );
+        }
+        return { ...locked, startAt: toIso(locked.startAt), endAt: toIso(locked.endAt) };
       },
 
       async lockShowtimeSeats(showtimeId, seatIds) {
@@ -725,7 +733,11 @@ export function createPostgresBookingStore(db) {
         notificationId,
         now,
       }) {
-        await trx('bookings').where({ id: bookingId }).update({
+        const query = trx('bookings')
+          .where({ id: bookingId, status: 'CONFIRMED' })
+          .whereIn('notification_status', ['NONE', 'FAILED']);
+
+        await query.update({
           notification_status: notificationStatus,
           notification_retry_count: notificationRetryCount,
           notification_next_retry_at: notificationNextRetryAt,
@@ -761,9 +773,17 @@ export function createPostgresBookingStore(db) {
         const { seatRows, comboRows } = await loadBookingLines(trx, bookingId);
         const ticketRows = await trx('tickets as t')
           .join('booking_seats as bs', 'bs.id', 't.booking_seat_id')
-          .select('t.id', 't.ticket_code as ticketCode', 'bs.seat_code_snapshot as seatCode')
+          .select(
+            't.id',
+            't.ticket_code as ticketCode',
+            't.qr_key_version as qrKeyVersion',
+            'bs.seat_code_snapshot as seatCode',
+          )
           .where('t.booking_id', bookingId)
-          .orderBy('bs.seat_code_snapshot', 'asc');
+          .orderBy([
+            { column: 'bs.seat_code_snapshot', order: 'asc' },
+            { column: 't.id', order: 'asc' },
+          ]);
 
         return {
           bookingId: row.id,
@@ -774,7 +794,7 @@ export function createPostgresBookingStore(db) {
           cinemaName: row.cinemaName,
           roomName: row.roomName,
           showtimeStartIso: toIso(row.showtimeStartAt),
-          seats: seatRows.map((s) => s.seatCode),
+          seats: [...seatRows.map((s) => s.seatCode)].sort(),
           combos: comboRows.map((c) => ({ name: c.name, quantity: c.quantity })),
           totalVnd: row.totalVnd,
           tickets: ticketRows,

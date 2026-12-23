@@ -1,4 +1,6 @@
-﻿const DEFAULT_BATCH_LIMIT = 25;
+﻿import { buildBookingTicketsEmailRequest, isValidNotificationAck } from './notification-payload.js';
+
+const DEFAULT_BATCH_LIMIT = 25;
 const DEFAULT_REFUND_SLA_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_LATE_REFUND_ATTEMPTS = 5;
 const DEFAULT_MAX_NOTIFY_RETRIES = 5;
@@ -8,6 +10,9 @@ export function createBookingSweeper({
   store,
   refundService,
   notificationClient,
+  qrSecret,
+  qrSecrets,
+  qrKeyVersion = 1,
   batchLimit = DEFAULT_BATCH_LIMIT,
   refundSlaMs = DEFAULT_REFUND_SLA_MS,
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
@@ -202,7 +207,10 @@ export function createBookingSweeper({
           return null;
         }
 
-        return tx.readBookingTicketEmailSnapshot(booking.id);
+        const snapshot = await tx.readBookingTicketEmailSnapshot(booking.id);
+        return snapshot
+          ? buildBookingTicketsEmailRequest({ snapshot, qrSecrets, qrSecret, qrKeyVersion })
+          : null;
       });
 
       if (!emailPayload) continue;
@@ -211,23 +219,38 @@ export function createBookingSweeper({
         const ack = await notificationClient.sendBookingTicketsEmail(emailPayload, {
           idempotencyKey: `notify:booking-confirmed:${bookingId}`,
         });
+        if (!isValidNotificationAck(ack)) {
+          throw new Error('Invalid notification acknowledgement');
+        }
         await store.withTransaction(async (tx) => {
           const booking = await tx.lockBookingForUpdate(bookingId);
-          if (!booking) return;
+          if (
+            !booking ||
+            booking.status !== 'CONFIRMED' ||
+            !['NONE', 'FAILED'].includes(booking.notificationStatus)
+          ) {
+            return;
+          }
           const now = await tx.getClock();
           await tx.updateBookingNotificationState({
             bookingId: booking.id,
             notificationStatus: 'QUEUED',
             notificationRetryCount: booking.notificationRetryCount,
             notificationNextRetryAt: null,
-            notificationId: ack?.notificationId ?? booking.notificationId,
+            notificationId: ack.notificationId,
             now,
           });
         });
       } catch {
         await store.withTransaction(async (tx) => {
           const booking = await tx.lockBookingForUpdate(bookingId);
-          if (!booking) return;
+          if (
+            !booking ||
+            booking.status !== 'CONFIRMED' ||
+            !['NONE', 'FAILED'].includes(booking.notificationStatus)
+          ) {
+            return;
+          }
           const now = await tx.getClock();
           const nextRetries = booking.notificationRetryCount + 1;
           const exhausted = nextRetries >= maxNotifyRetries;

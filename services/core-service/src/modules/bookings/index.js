@@ -38,6 +38,7 @@ export function createBookingsModule({
   rateLimitMiddleware,
   holdSecret,
   webhookSecret,
+  qrSecrets,
   qrSecret,
   qrKeyVersion = 1,
 }) {
@@ -59,18 +60,22 @@ export function createBookingsModule({
   const webhookService = createWebhookService({
     store,
     webhookSecret,
+    qrSecrets,
     qrSecret,
     qrKeyVersion,
     onAsyncRefundNeeded: (job) => refundService.executeRefundAttempt(job),
-    onSendBookingTicketsEmail: (job) =>
-      notificationClient?.sendBookingTicketsEmail(job, {
-        idempotencyKey: `notify:booking-confirmed:${job.bookingId}`,
+    onSendBookingTicketsEmail: (emailRequest, { bookingId, idempotencyKey } = {}) =>
+      notificationClient?.sendBookingTicketsEmail(emailRequest, {
+        idempotencyKey: idempotencyKey ?? `notify:booking-confirmed:${bookingId}`,
       }),
   });
   const sweeper = createBookingSweeper({
     store,
     refundService,
     notificationClient,
+    qrSecrets,
+    qrSecret,
+    qrKeyVersion,
   });
 
   const router = createBookingsRouter({

@@ -3,6 +3,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createBookingsModule, deriveHoldToken } from '../src/modules/bookings/index.js';
+import { bookingCheckoutDtoSchema } from '../src/modules/bookings/schemas.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
 const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
@@ -352,7 +353,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         });
 
         const app = express();
-        app.use('/api/v1/webhooks', mod.webhookRouter);
+        app.use('/internal', mod.webhookRouter);
         app.use(express.json());
         app.use((req, _res, next) => {
           req.id = randomUUID();
@@ -492,7 +493,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         };
         const signed = signWebhook(webhookBody, eventId);
         const whRes = await request(app)
-          .post('/api/v1/webhooks/payment-events')
+          .post('/internal/payment-events')
           .set('Content-Type', 'application/json')
           .set('X-Webhook-Timestamp', signed.ts)
           .set('X-Webhook-Event-Id', eventId)
@@ -593,7 +594,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           nearEventId,
         );
         await request(app)
-          .post('/api/v1/webhooks/payment-events')
+          .post('/internal/payment-events')
           .set('Content-Type', 'application/json')
           .set('X-Webhook-Timestamp', nearWh.ts)
           .set('X-Webhook-Event-Id', nearEventId)
@@ -671,7 +672,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           lateEventId,
         );
         const lateRes = await request(app)
-          .post('/api/v1/webhooks/payment-events')
+          .post('/internal/payment-events')
           .set('Content-Type', 'application/json')
           .set('X-Webhook-Timestamp', lateWh.ts)
           .set('X-Webhook-Event-Id', lateEventId)
@@ -680,10 +681,13 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(lateRes.status).toBe(200);
         expect(lateRes.body.data.bookingStatus).toBe('EXPIRED');
 
+        await vi.waitFor(async () => {
+          const row = await db('bookings').where({ id: staleRes.body.data.bookingId }).first();
+          expect(row.refund_status).toBe('SUCCEEDED');
+        });
         const lateBooking = await db('bookings')
           .where({ id: staleRes.body.data.bookingId })
           .first();
-        expect(lateBooking.refund_status).toBe('SUCCEEDED');
         expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
 
         const issuedTickets = await db('tickets').where({ booking_id: lateBooking.id });
@@ -696,6 +700,133 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(seatRow.status).toBe('HELD');
         expect(seatRow.current_hold_id).toBe(cust2HoldId);
       });
+    }, 20000);
+
+    it('R38-F02/F05/F06/F07: verifies strict checkout DTO, webhook notification persistence, cross-hold 23505 idempotency, and final clock hold expiry on PG17', async () => {
+      await withFixtures(
+        async ({ app, db, fixtures, paymentClient, notificationClient, emails }) => {
+          const holdA = randomUUID();
+          const holdB = randomUUID();
+          const holdExpiresAt = new Date(Date.now() + 7 * 60 * 1000);
+          await seedHold(db, {
+            holdId: holdA,
+            showtimeId: fixtures.showtimeFutureId,
+            actorType: 'CUSTOMER',
+            userId: fixtures.customer1Id,
+            seatIds: [fixtures.seatF05Id],
+            expiresAt: holdExpiresAt,
+          });
+          await seedHold(db, {
+            holdId: holdB,
+            showtimeId: fixtures.showtimeNearId,
+            actorType: 'CUSTOMER',
+            userId: fixtures.customer1Id,
+            seatIds: [fixtures.seatF05Id],
+            expiresAt: holdExpiresAt,
+          });
+
+          // Cross-hold concurrent identical Idempotency-Key -> 201 + 409 IDEMPOTENCY_CONFLICT (never 500!)
+          const sharedKey = randomUUID();
+          const [crossA, crossB] = await Promise.all([
+            request(app)
+              .post('/api/v1/bookings')
+              .set('Authorization', 'Bearer cust-1')
+              .set('Idempotency-Key', sharedKey)
+              .send({ holdId: holdA, acceptedTotalVnd: 115000, comboItems: [] }),
+            request(app)
+              .post('/api/v1/bookings')
+              .set('Authorization', 'Bearer cust-1')
+              .set('Idempotency-Key', sharedKey)
+              .send({ holdId: holdB, acceptedTotalVnd: 115000, comboItems: [] }),
+          ]);
+          const crossStatuses = [crossA.status, crossB.status].sort((a, b) => a - b);
+          expect(crossStatuses).toEqual([201, 409]);
+          const winRes = crossA.status === 201 ? crossA : crossB;
+          const conflictRes = crossA.status === 409 ? crossA : crossB;
+          expect(conflictRes.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+          bookingCheckoutDtoSchema.parse(winRes.body.data);
+          expect(winRes.body.data.seats[0]).not.toHaveProperty('ruleId');
+
+          // Confirm winning booking via /internal/payment-events -> persists notification_status = QUEUED & notification_id
+          const evId = randomUUID();
+          const signed = signWebhook(
+            {
+              eventId: evId,
+              eventType: 'PAYMENT_SUCCEEDED',
+              occurredAt: new Date().toISOString(),
+              bookingReference: winRes.body.data.bookingCode,
+              paymentId: winRes.body.data.payment.paymentId,
+              status: 'SUCCEEDED',
+              amountVnd: 115000,
+            },
+            evId,
+          );
+          const whAck = await request(app)
+            .post('/internal/payment-events')
+            .set('Content-Type', 'application/json')
+            .set('X-Webhook-Timestamp', signed.ts)
+            .set('X-Webhook-Event-Id', evId)
+            .set('X-Webhook-Signature', signed.sig)
+            .send(signed.rawBody);
+          expect(whAck.status).toBe(200);
+          expect(emails).toHaveLength(1);
+          expect(emails[0].payload.templateCode).toBe('BOOKING_TICKETS_QR');
+
+          const confirmedRow = await db('bookings')
+            .where({ id: winRes.body.data.bookingId })
+            .first();
+          expect(confirmedRow.notification_status).toBe('QUEUED');
+          expect(confirmedRow.notification_id).toBe(emails[0].notificationId);
+
+          // Slow pricing provider causes hold expiry via real PG17 clock_timestamp() during quote evaluation -> final clock guard rejects 409 HOLD_EXPIRED
+          const expiringHoldId = randomUUID();
+          await seedHold(db, {
+            holdId: expiringHoldId,
+            showtimeId: fixtures.showtimeFutureId,
+            actorType: 'CUSTOMER',
+            userId: fixtures.customer2Id,
+            seatIds: [fixtures.seatJ01Id],
+            expiresAt: new Date(Date.now() + 500),
+          });
+          const delayedMod = createBookingsModule({
+            database: db,
+            pricingProvider: {
+              async resolveCheckoutPricing() {
+                await new Promise((resolve) => setTimeout(resolve, 650));
+                return {
+                  seatQuotes: [
+                    {
+                      seatId: fixtures.seatJ01Id,
+                      seatCode: 'J01',
+                      seatType: 'VIP',
+                      ruleId: randomUUID(),
+                      priceVnd: 115000,
+                    },
+                  ],
+                  comboQuotes: [],
+                };
+              },
+            },
+            paymentClient,
+            notificationClient,
+            holdSecret: HOLD_SECRET,
+            webhookSecret: WEBHOOK_SECRET,
+            qrSecret: QR_SECRET,
+          });
+          await expect(
+            delayedMod.checkoutService.createBooking({
+              holdId: expiringHoldId,
+              acceptedTotalVnd: 115000,
+              comboItems: [],
+              idempotencyKey: randomUUID(),
+              userId: fixtures.customer2Id,
+            }),
+          ).rejects.toMatchObject({ status: 409, code: 'HOLD_EXPIRED' });
+
+          const expiredHoldRow = await db('seat_holds').where({ id: expiringHoldId }).first();
+          expect(expiredHoldRow.status).toBe('EXPIRED');
+        },
+      );
     }, 20000);
   },
 );

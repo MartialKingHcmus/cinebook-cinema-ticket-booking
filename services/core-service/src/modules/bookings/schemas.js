@@ -88,13 +88,31 @@ export const paymentWebhookBodySchema = z
     }
   });
 
+export const bookingSeatLineDtoSchema = z
+  .object({
+    seatId: z.uuid(),
+    seatCode: z.string(),
+    seatType: z.string(),
+    priceVnd: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const bookingComboLineDtoSchema = z
+  .object({
+    comboId: z.uuid(),
+    name: z.string(),
+    quantity: z.number().int().positive(),
+    unitPriceVnd: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export const bookingCheckoutDtoSchema = z.object({
   bookingId: z.uuid(),
   bookingCode: z.string(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
   showtimeId: z.uuid(),
-  seats: z.array(z.unknown()),
-  combos: z.array(z.unknown()),
+  seats: z.array(bookingSeatLineDtoSchema),
+  combos: z.array(bookingComboLineDtoSchema),
   subtotalVnd: z.number().int().nonnegative(),
   totalVnd: z.number().int().positive(),
   expiresAt: z.string(),
@@ -170,6 +188,11 @@ export function registerBookingsOpenApi(registry) {
         description: 'Validation error or zero checkout total',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
+      503: {
+        description:
+          'Payment service unavailable after booking creation; retry with same Idempotency-Key',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
     },
   });
 
@@ -222,7 +245,7 @@ export function registerBookingsOpenApi(registry) {
 
   registry.registerPath({
     method: 'post',
-    path: '/api/v1/webhooks/payment-events',
+    path: '/internal/payment-events',
     tags: ['Webhooks'],
     summary: 'Process signed Payment Service webhook events',
     request: {

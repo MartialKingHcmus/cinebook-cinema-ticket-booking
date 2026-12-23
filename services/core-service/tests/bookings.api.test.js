@@ -3,6 +3,7 @@ import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/co
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { bookingCheckoutDtoSchema } from '../src/modules/bookings/schemas.js';
 import {
   createBookingsRouter,
   createBookingSweeper,
@@ -477,6 +478,13 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
               notificationId,
             }) {
               const b = state.bookings.get(bookingId);
+              if (
+                !b ||
+                b.status !== 'CONFIRMED' ||
+                !['NONE', 'FAILED'].includes(b.notificationStatus)
+              ) {
+                return;
+              }
               b.notificationStatus = notificationStatus;
               b.notificationRetryCount = notificationRetryCount;
               b.notificationNextRetryAt = notificationNextRetryAt
@@ -487,7 +495,9 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
             async readBookingTicketEmailSnapshot(bookingId) {
               const b = state.bookings.get(bookingId);
               if (!b) return null;
-              const tickets = [...state.tickets.values()].filter((t) => t.bookingId === bookingId);
+              const tickets = [...state.tickets.values()]
+                .filter((t) => t.bookingId === bookingId)
+                .sort((a, bTicket) => a.seatCode.localeCompare(bTicket.seatCode));
               return {
                 bookingId: b.id,
                 bookingCode: b.bookingCode,
@@ -497,7 +507,7 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
                 cinemaName: 'Cinebook Nguyen Du',
                 roomName: 'Phong 02',
                 showtimeStartIso: b.showtimeStartAt,
-                seats: b.seatLines.map((s) => s.seatCode),
+                seats: [...b.seatLines.map((s) => s.seatCode)].sort(),
                 combos: [],
                 totalVnd: b.totalVnd,
                 tickets,
@@ -576,15 +586,16 @@ function createHarness(store, { paymentClient, notificationClient } = {}) {
     webhookSecret: WEBHOOK_SECRET,
     qrSecret: QR_SECRET,
     onAsyncRefundNeeded: (job) => refundService.executeRefundAttempt(job),
-    onSendBookingTicketsEmail: (job) =>
-      notificationClient?.sendBookingTicketsEmail(job, {
-        idempotencyKey: `notify:booking-confirmed:${job.bookingId}`,
+    onSendBookingTicketsEmail: (emailRequest, { bookingId, idempotencyKey } = {}) =>
+      notificationClient?.sendBookingTicketsEmail(emailRequest, {
+        idempotencyKey: idempotencyKey ?? `notify:booking-confirmed:${bookingId}`,
       }),
   });
   const sweeper = createBookingSweeper({
     store,
     refundService,
     notificationClient,
+    qrSecret: QR_SECRET,
   });
 
   const app = express();
@@ -933,6 +944,15 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
       seatLines: [{ id: randomUUID(), seatId: SEAT_F05, seatCode: 'F05', priceVnd: 115000 }],
       combos: [],
     });
+    const crashedTicketId = randomUUID();
+    store.state.tickets.set(crashedTicketId, {
+      id: crashedTicketId,
+      bookingId: crashedBookingId,
+      ticketCode: 'TKCRASH01',
+      seatCode: 'F05',
+      qrKeyVersion: 1,
+      status: 'VALID',
+    });
 
     const cycle = await sweeper.runCycle();
     expect(cycle.notifyRetries).toBe(1);
@@ -987,7 +1007,7 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
     const parsedApp = express();
     parsedApp.use(express.json());
     parsedApp.use(
-      '/api/v1/webhooks',
+      '/internal',
       createPaymentWebhookRouter({
         webhookService: createWebhookService({
           store,
@@ -997,10 +1017,241 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
       }),
     );
     const nonRawRes = await request(parsedApp)
-      .post('/api/v1/webhooks/payment-events')
+      .post('/internal/payment-events')
       .set('Content-Type', 'application/json')
       .send({ hello: 'world' });
     expect(nonRawRes.status).toBe(400);
     expect(nonRawRes.body.error.code).toBe('INVALID_REQUEST');
+  });
+
+  it('R38-F02..F05: enforces strict checkout DTO, canonical BOOKING_TICKETS_QR + ACK guard, refund lookup recovery, and non-blocking late refund webhook', async () => {
+    const store = createBookingMemoryStore('2026-12-18T08:00:00.000Z');
+    const guestHoldToken = deriveHoldToken(HOLD_ID, 1, HOLD_SECRET);
+    const paymentId = '01937651-9100-7b3a-9d22-112233445588';
+
+    let lookupCalls = 0;
+    let resolveDeferredRefund;
+    const deferredRefundGate = new Promise((resolve) => {
+      resolveDeferredRefund = resolve;
+    });
+    const receivedRefundJobs = [];
+
+    const paymentClient = {
+      createPayment: async () => ({
+        paymentId,
+        paymentUrl: `https://pay.test/${paymentId}`,
+      }),
+      getPaymentByBookingReference: vi.fn(async () => {
+        lookupCalls += 1;
+        if (lookupCalls === 1) {
+          throw Object.assign(new Error('lookup timeout'), { status: 504, code: 'TIMEOUT' });
+        }
+        return { paymentId };
+      }),
+      refundPayment: vi.fn(async (pid, body) => {
+        receivedRefundJobs.push({ pid, body });
+        await deferredRefundGate;
+        return {
+          paymentId: pid,
+          refundId: '01937653-1122-4344-8a55-777788889999',
+          bookingReference: body.bookingReference,
+          amountVnd: body.amountVnd,
+          status: 'REFUNDED',
+        };
+      }),
+    };
+
+    let failFirstEmail = true;
+    const emailCalls = [];
+    const notificationClient = {
+      sendBookingTicketsEmail: vi.fn(async (payload, meta) => {
+        emailCalls.push({ payload, meta });
+        if (failFirstEmail) {
+          failFirstEmail = false;
+          throw new Error('notification 503');
+        }
+        return {
+          notificationId: '01937652-4455-4677-8a11-223344556611',
+          status: 'QUEUED',
+        };
+      }),
+    };
+
+    const { app, refundService, sweeper } = createHarness(store, {
+      paymentClient,
+      notificationClient,
+    });
+
+    const createdRes = await request(app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', guestHoldToken)
+      .send({
+        holdId: HOLD_ID,
+        acceptedTotalVnd: 230000,
+        comboItems: [],
+        contact: {
+          guestName: 'Nguyen Van A',
+          guestEmail: 'khachhang@example.com',
+          guestPhone: '0901234567',
+        },
+      });
+    expect(createdRes.status).toBe(201);
+    const parsedBooking = bookingCheckoutDtoSchema.parse(createdRes.body.data);
+    expect(parsedBooking.seats).toHaveLength(2);
+    expect(parsedBooking.seats[0]).not.toHaveProperty('ruleId');
+
+    // Webhook confirm: first email delivery fails -> remains NONE and retry scheduled
+    const whEventId = randomUUID();
+    const whBody = {
+      eventId: whEventId,
+      eventType: 'PAYMENT_SUCCEEDED',
+      occurredAt: '2026-12-18T08:01:00.000Z',
+      bookingReference: parsedBooking.bookingCode,
+      paymentId,
+      status: 'SUCCEEDED',
+      amountVnd: 230000,
+    };
+    const signedWh = buildWebhookHeaders(whBody, Math.floor(Date.now() / 1000));
+    const whRes = await request(app)
+      .post('/internal/payment-events')
+      .set('Content-Type', 'application/json')
+      .set('X-Webhook-Timestamp', signedWh.headers['X-Webhook-Timestamp'])
+      .set('X-Webhook-Event-Id', whEventId)
+      .set('X-Webhook-Signature', signedWh.headers['X-Webhook-Signature'])
+      .send(signedWh.rawBody);
+    expect(whRes.status).toBe(200);
+    expect(emailCalls).toHaveLength(1);
+    expect(emailCalls[0].payload.templateCode).toBe('BOOKING_TICKETS_QR');
+    expect(emailCalls[0].payload.payload.bookingCode).toBe(parsedBooking.bookingCode);
+
+    const bookingObj = store.state.bookings.get(parsedBooking.bookingId);
+    expect(bookingObj.notificationStatus).toBe('NONE');
+
+    // Sweeper retries after 60s with identical idempotency key and canonical payload -> persists QUEUED
+    store.advanceClockMs(65_000);
+    expect(await sweeper.processNotificationRetries()).toBe(1);
+    expect(emailCalls).toHaveLength(2);
+    expect(emailCalls[1].meta.idempotencyKey).toBe(emailCalls[0].meta.idempotencyKey);
+    expect(emailCalls[1].payload).toEqual(emailCalls[0].payload);
+    expect(bookingObj.notificationStatus).toBe('QUEUED');
+    expect(bookingObj.notificationId).toBe('01937652-4455-4677-8a11-223344556611');
+
+    // Stale error guard: even if updateBookingNotificationState is called while QUEUED, it must not clobber to FAILED
+    await store.withTransaction(async (tx) => {
+      await tx.updateBookingNotificationState({
+        bookingId: parsedBooking.bookingId,
+        notificationStatus: 'FAILED',
+        notificationRetryCount: 1,
+        notificationNextRetryAt: new Date(Date.now() + 60_000),
+        notificationId: null,
+        now: new Date(),
+      });
+    });
+    expect(bookingObj.notificationStatus).toBe('QUEUED');
+
+    // R38-F03: refund lookup error keeps PENDING instead of crashing
+    bookingObj.status = 'EXPIRED';
+    bookingObj.refundStatus = 'PENDING';
+    bookingObj.refundAttempt = 1;
+    bookingObj.refundRequestedAt = '2026-12-18T08:01:00.000Z';
+    const lookupOutcome = await refundService.executeRefundAttempt({
+      bookingId: parsedBooking.bookingId,
+      bookingCode: parsedBooking.bookingCode,
+      paymentId: null,
+      amountVnd: 230000,
+      attempt: 1,
+      reason: 'CUSTOMER_CANCELLATION',
+    });
+    expect(lookupOutcome.outcome).toBe('PENDING');
+    expect(bookingObj.refundStatus).toBe('PENDING');
+    expect(bookingObj.refundAttempt).toBe(1);
+    expect(bookingObj.lastRefundError).toBe('TIMEOUT');
+
+    // R38-F04: Late payment webhook must return 200 ACK WITHOUT awaiting deferred refundPayment
+    const lateHoldId = randomUUID();
+    const lateBookingId = randomUUID();
+    const lateBookingCode = 'CBKLATEACK1';
+    const latePaymentId = randomUUID();
+    store.state.seatHolds.set(lateHoldId, {
+      id: lateHoldId,
+      showtimeId: SHOWTIME_ID,
+      actorType: 'GUEST',
+      userId: null,
+      holdKeyVersion: 1,
+      status: 'CONVERTED',
+      expiresAt: '2026-12-18T07:55:00.000Z',
+      seatIds: [SEAT_F05],
+    });
+    store.state.bookings.set(lateBookingId, {
+      id: lateBookingId,
+      bookingCode: lateBookingCode,
+      holdId: lateHoldId,
+      userId: null,
+      guestName: 'Late Guest',
+      guestEmail: 'late@example.com',
+      guestPhone: '0909998888',
+      showtimeId: SHOWTIME_ID,
+      showtimeStartAt: '2026-12-18T13:00:00.000Z',
+      showtimeEndAt: '2026-12-18T15:25:00.000Z',
+      status: 'PENDING_PAYMENT',
+      refundStatus: 'NONE',
+      refundAttempt: 0,
+      refundRequestedAt: null,
+      refundNextRetryAt: null,
+      refundReason: null,
+      refundAmountVnd: null,
+      refundId: null,
+      lastRefundError: null,
+      notificationStatus: 'NONE',
+      notificationRetryCount: 0,
+      notificationResendCount: 0,
+      notificationNextRetryAt: null,
+      paymentId: latePaymentId,
+      paymentUrl: 'https://pay.test/late',
+      notificationId: null,
+      subtotalVnd: 115000,
+      totalVnd: 115000,
+      expiresAt: '2026-12-18T07:55:00.000Z',
+      confirmedAt: null,
+      cancelledAt: null,
+      seatIds: [SEAT_F05],
+      seatLines: [{ id: randomUUID(), seatId: SEAT_F05, seatCode: 'F05', priceVnd: 115000 }],
+      combos: [],
+    });
+
+    const lateEventId = randomUUID();
+    const signedLate = buildWebhookHeaders(
+      {
+        eventId: lateEventId,
+        eventType: 'PAYMENT_SUCCEEDED',
+        occurredAt: '2026-12-18T08:05:00.000Z',
+        bookingReference: lateBookingCode,
+        paymentId: latePaymentId,
+        status: 'SUCCEEDED',
+        amountVnd: 115000,
+      },
+      Math.floor(Date.now() / 1000),
+    );
+    const lateAckRes = await request(app)
+      .post('/internal/payment-events')
+      .set('Content-Type', 'application/json')
+      .set('X-Webhook-Timestamp', signedLate.headers['X-Webhook-Timestamp'])
+      .set('X-Webhook-Event-Id', lateEventId)
+      .set('X-Webhook-Signature', signedLate.headers['X-Webhook-Signature'])
+      .send(signedLate.rawBody);
+
+    expect(lateAckRes.status).toBe(200);
+    expect(lateAckRes.body.data.bookingStatus).toBe('EXPIRED');
+    await vi.waitFor(() => {
+      expect(receivedRefundJobs).toHaveLength(1);
+    });
+    expect(receivedRefundJobs[0].body.bookingReference).toBe(lateBookingCode);
+    expect(store.state.bookings.get(lateBookingId).refundStatus).toBe('PENDING');
+
+    resolveDeferredRefund();
+    await vi.waitFor(() => {
+      expect(store.state.bookings.get(lateBookingId).refundStatus).toBe('SUCCEEDED');
+    });
   });
 });

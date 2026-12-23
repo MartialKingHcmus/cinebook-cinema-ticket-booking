@@ -29,13 +29,25 @@ function assertActorOwnsHold(hold, { userId, holdToken }, holdSecret) {
 }
 
 function formatCheckoutResponse(booking) {
+  const rawSeats = booking.seats ?? booking.seatLines ?? [];
+  const rawCombos = booking.combos ?? [];
   return {
     bookingId: booking.id,
     bookingCode: booking.bookingCode,
     status: booking.status,
     showtimeId: booking.showtimeId,
-    seats: booking.seats,
-    combos: booking.combos,
+    seats: rawSeats.map((seat) => ({
+      seatId: seat.seatId,
+      seatCode: seat.seatCode,
+      seatType: seat.seatType,
+      priceVnd: seat.priceVnd,
+    })),
+    combos: rawCombos.map((combo) => ({
+      comboId: combo.comboId,
+      name: combo.name,
+      quantity: combo.quantity,
+      unitPriceVnd: combo.unitPriceVnd,
+    })),
     subtotalVnd: booking.subtotalVnd,
     totalVnd: booking.totalVnd,
     expiresAt: booking.expiresAt,
@@ -46,6 +58,17 @@ function formatCheckoutResponse(booking) {
         }
       : null,
   };
+}
+
+function isIdempotencyUniqueViolation(error) {
+  const code = error?.code ?? error?.cause?.code;
+  if (code !== '23505') return false;
+  const constraint = error?.constraint ?? error?.cause?.constraint ?? '';
+  return (
+    !constraint ||
+    constraint === 'uq_idempotency_actor_op_key' ||
+    constraint.includes('idempotency')
+  );
 }
 
 export function createCheckoutService({
@@ -134,176 +157,220 @@ export function createCheckoutService({
     });
     const actorKey = userId ? `customer:${userId}` : `guest:hold:${holdId}`;
 
-    const txOutcome = await store.withTransaction(async (tx) => {
-      const unlockedHold = await tx.readHoldSummaryUnlocked(holdId);
-      assertActorOwnsHold(unlockedHold, { userId, holdToken }, holdSecret);
+    let txOutcome;
+    try {
+      txOutcome = await store.withTransaction(async (tx) => {
+        const unlockedHold = await tx.readHoldSummaryUnlocked(holdId);
+        assertActorOwnsHold(unlockedHold, { userId, holdToken }, holdSecret);
 
-      if (
-        !userId &&
-        (!contact || !contact.guestName || !contact.guestEmail || !contact.guestPhone)
-      ) {
-        throw new DomainError(
-          422,
-          'VALIDATION_ERROR',
-          'Guest contact (guestName, guestEmail, guestPhone) is required',
-        );
-      }
-
-      const existingIdemp = await tx.findIdempotencyRecord(
-        actorKey,
-        'CREATE_BOOKING',
-        idempotencyKey,
-      );
-      if (existingIdemp) {
-        if (existingIdemp.requestHash !== requestHash) {
+        if (
+          !userId &&
+          (!contact || !contact.guestName || !contact.guestEmail || !contact.guestPhone)
+        ) {
           throw new DomainError(
-            409,
-            'IDEMPOTENCY_CONFLICT',
-            'Idempotency-Key already used with a different payload',
+            422,
+            'VALIDATION_ERROR',
+            'Guest contact (guestName, guestEmail, guestPhone) is required',
           );
         }
-        const replayedBooking = await tx.readBookingWithLines(existingIdemp.resourceId);
-        if (!replayedBooking) {
-          throw new DomainError(404, 'BOOKING_NOT_FOUND', 'Booking not found');
+
+        const existingIdemp = await tx.findIdempotencyRecord(
+          actorKey,
+          'CREATE_BOOKING',
+          idempotencyKey,
+        );
+        if (existingIdemp) {
+          if (existingIdemp.requestHash !== requestHash) {
+            throw new DomainError(
+              409,
+              'IDEMPOTENCY_CONFLICT',
+              'Idempotency-Key already used with a different payload',
+            );
+          }
+          const replayedBooking = await tx.readBookingWithLines(existingIdemp.resourceId);
+          if (!replayedBooking) {
+            throw new DomainError(404, 'BOOKING_NOT_FOUND', 'Booking not found');
+          }
+          const now = await tx.getClock();
+          const needsPaymentInit =
+            replayedBooking.status === 'PENDING_PAYMENT' &&
+            !replayedBooking.paymentId &&
+            Date.parse(replayedBooking.expiresAt) > now.getTime();
+          return { replayed: true, needsPaymentInit, booking: replayedBooking };
         }
-        const now = await tx.getClock();
-        const needsPaymentInit =
-          replayedBooking.status === 'PENDING_PAYMENT' &&
-          !replayedBooking.paymentId &&
-          Date.parse(replayedBooking.expiresAt) > now.getTime();
-        return { replayed: true, needsPaymentInit, booking: replayedBooking };
-      }
 
-      const showtime = await tx.lockShowtimeScopeForHold(unlockedHold.showtimeId);
-      if (!showtime) {
-        throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
-      }
+        const showtime = await tx.lockShowtimeScopeForHold(unlockedHold.showtimeId);
+        if (!showtime) {
+          throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
+        }
 
-      const seatsToLock = [...unlockedHold.seatIds].sort();
-      const lockedSeats = await tx.lockShowtimeSeats(unlockedHold.showtimeId, seatsToLock);
-      const lockedHold = await tx.lockHoldForUpdate(holdId);
-      assertActorOwnsHold(lockedHold, { userId, holdToken }, holdSecret);
+        const seatsToLock = [...unlockedHold.seatIds].sort();
+        const lockedSeats = await tx.lockShowtimeSeats(unlockedHold.showtimeId, seatsToLock);
+        const lockedHold = await tx.lockHoldForUpdate(holdId);
+        assertActorOwnsHold(lockedHold, { userId, holdToken }, holdSecret);
 
-      // Re-check idempotency after acquiring locks so concurrent identical requests replay cleanly.
-      const lockedIdemp = await tx.findIdempotencyRecord(
-        actorKey,
-        'CREATE_BOOKING',
-        idempotencyKey,
-      );
-      if (lockedIdemp) {
-        if (lockedIdemp.requestHash !== requestHash) {
+        // Re-check idempotency after acquiring locks so concurrent identical requests replay cleanly.
+        const lockedIdemp = await tx.findIdempotencyRecord(
+          actorKey,
+          'CREATE_BOOKING',
+          idempotencyKey,
+        );
+        if (lockedIdemp) {
+          if (lockedIdemp.requestHash !== requestHash) {
+            throw new DomainError(
+              409,
+              'IDEMPOTENCY_CONFLICT',
+              'Idempotency-Key already used with a different payload',
+            );
+          }
+          const replayedBooking = await tx.readBookingWithLines(lockedIdemp.resourceId);
+          if (!replayedBooking) {
+            throw new DomainError(404, 'BOOKING_NOT_FOUND', 'Booking not found');
+          }
+          const now = await tx.getClock();
+          const needsPaymentInit =
+            replayedBooking.status === 'PENDING_PAYMENT' &&
+            !replayedBooking.paymentId &&
+            Date.parse(replayedBooking.expiresAt) > now.getTime();
+          return { replayed: true, needsPaymentInit, booking: replayedBooking };
+        }
+
+        if (!sameIdSet(lockedHold.seatIds, unlockedHold.seatIds)) {
+          throw new RetryLockSetChangedError();
+        }
+
+        if (lockedHold.status === 'CONVERTED') {
           throw new DomainError(
             409,
-            'IDEMPOTENCY_CONFLICT',
-            'Idempotency-Key already used with a different payload',
+            'HOLD_ALREADY_CONVERTED',
+            'Seat hold has already been converted to a booking',
           );
         }
-        const replayedBooking = await tx.readBookingWithLines(lockedIdemp.resourceId);
-        if (!replayedBooking) {
-          throw new DomainError(404, 'BOOKING_NOT_FOUND', 'Booking not found');
-        }
+
         const now = await tx.getClock();
-        const needsPaymentInit =
-          replayedBooking.status === 'PENDING_PAYMENT' &&
-          !replayedBooking.paymentId &&
-          Date.parse(replayedBooking.expiresAt) > now.getTime();
-        return { replayed: true, needsPaymentInit, booking: replayedBooking };
-      }
-
-      if (!sameIdSet(lockedHold.seatIds, unlockedHold.seatIds)) {
-        throw new RetryLockSetChangedError();
-      }
-
-      if (lockedHold.status === 'CONVERTED') {
-        throw new DomainError(
-          409,
-          'HOLD_ALREADY_CONVERTED',
-          'Seat hold has already been converted to a booking',
-        );
-      }
-
-      const now = await tx.getClock();
-      const isExpired =
-        lockedHold.status === 'EXPIRED' || Date.parse(lockedHold.expiresAt) <= now.getTime();
-      if (lockedHold.status === 'RELEASED' || isExpired) {
-        if (lockedHold.status === 'ACTIVE') {
-          await tx.expireHoldAndReleaseSeatsCas({
-            showtimeId: lockedHold.showtimeId,
-            holdId: lockedHold.id,
-            seatIds: lockedHold.seatIds,
-            now,
-          });
+        const isExpired =
+          lockedHold.status === 'EXPIRED' || Date.parse(lockedHold.expiresAt) <= now.getTime();
+        if (lockedHold.status === 'RELEASED' || isExpired) {
+          if (lockedHold.status === 'ACTIVE') {
+            await tx.expireHoldAndReleaseSeatsCas({
+              showtimeId: lockedHold.showtimeId,
+              holdId: lockedHold.id,
+              seatIds: lockedHold.seatIds,
+              now,
+            });
+          }
+          // Commit cleanup first, then throw 409 HOLD_EXPIRED outside transaction.
+          return { holdExpiredCleanup: true };
         }
-        // Commit cleanup first, then throw 409 HOLD_EXPIRED outside transaction.
-        return { holdExpiredCleanup: true };
-      }
 
-      if (showtime.status !== 'on_sale' || Date.parse(showtime.startAt) <= now.getTime()) {
-        throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
-      }
+        if (showtime.status !== 'on_sale' || Date.parse(showtime.startAt) <= now.getTime()) {
+          throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
+        }
 
-      const seatStateById = new Map(lockedSeats.map((s) => [s.seatId, s]));
-      const missingOwnership = lockedHold.seatIds.filter((seatId) => {
-        const s = seatStateById.get(seatId);
-        return !s || s.status !== 'HELD' || s.currentHoldId !== lockedHold.id;
-      });
-      if (missingOwnership.length > 0) {
-        throw new DomainError(
-          409,
-          'SEAT_CONFLICT',
-          'One or more held seats are no longer owned by this hold',
-          { conflictSeatIds: missingOwnership },
-        );
-      }
-
-      const quoteData = await pricingProvider.resolveCheckoutPricing({
-        showtime,
-        seatIds: lockedHold.seatIds,
-        comboItems,
-        atTime: now,
-        trx: typeof tx.getTransaction === 'function' ? tx.getTransaction() : undefined,
-      });
-
-      let evaluated;
-      try {
-        evaluated = evaluateCheckoutPricing({
-          seatQuotes: quoteData.seatQuotes,
-          comboQuotes: quoteData.comboQuotes,
-          acceptedTotalVnd,
+        const seatStateById = new Map(lockedSeats.map((s) => [s.seatId, s]));
+        const missingOwnership = lockedHold.seatIds.filter((seatId) => {
+          const s = seatStateById.get(seatId);
+          return !s || s.status !== 'HELD' || s.currentHoldId !== lockedHold.id;
         });
-      } catch (error) {
-        if (error instanceof DomainError && error.status === 500) {
-          onInternalError(error, { holdId, showtimeId: showtime.id });
+        if (missingOwnership.length > 0) {
+          throw new DomainError(
+            409,
+            'SEAT_CONFLICT',
+            'One or more held seats are no longer owned by this hold',
+            { conflictSeatIds: missingOwnership },
+          );
         }
+
+        const quoteData = await pricingProvider.resolveCheckoutPricing({
+          showtime,
+          seatIds: lockedHold.seatIds,
+          comboItems,
+          atTime: now,
+          trx: typeof tx.getTransaction === 'function' ? tx.getTransaction() : undefined,
+        });
+
+        let evaluated;
+        try {
+          evaluated = evaluateCheckoutPricing({
+            seatQuotes: quoteData.seatQuotes,
+            comboQuotes: quoteData.comboQuotes,
+            acceptedTotalVnd,
+          });
+        } catch (error) {
+          if (error instanceof DomainError && error.status === 500) {
+            onInternalError(error, { holdId, showtimeId: showtime.id });
+          }
+          throw error;
+        }
+
+        const finalNow = await tx.getClock();
+        if (Date.parse(lockedHold.expiresAt) <= finalNow.getTime()) {
+          if (lockedHold.status === 'ACTIVE') {
+            await tx.expireHoldAndReleaseSeatsCas({
+              showtimeId: lockedHold.showtimeId,
+              holdId: lockedHold.id,
+              seatIds: lockedHold.seatIds,
+              now: finalNow,
+            });
+          }
+          return { holdExpiredCleanup: true };
+        }
+
+        if (showtime.status !== 'on_sale' || Date.parse(showtime.startAt) <= finalNow.getTime()) {
+          throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
+        }
+
+        const bookingId = randomUUID();
+        const bookingCode = generateBookingCode();
+        const created = await tx.createPendingBooking({
+          bookingId,
+          bookingCode,
+          holdId: lockedHold.id,
+          userId: userId ?? null,
+          guestName: userId ? null : contact.guestName.trim(),
+          guestEmail: userId ? null : contact.guestEmail.trim(),
+          guestPhone: userId ? null : contact.guestPhone.trim(),
+          showtimeId: showtime.id,
+          showtimeStartAt: showtime.startAt,
+          showtimeEndAt: showtime.endAt,
+          expiresAt: lockedHold.expiresAt,
+          subtotalVnd: evaluated.subtotalVnd,
+          totalVnd: evaluated.totalVnd,
+          seatLines: evaluated.seatLines,
+          comboLines: evaluated.comboLines,
+          actorKey,
+          idempotencyKey,
+          requestHash,
+          now: finalNow,
+        });
+
+        return { replayed: false, needsPaymentInit: true, booking: created };
+      });
+    } catch (error) {
+      if (!isIdempotencyUniqueViolation(error)) {
         throw error;
       }
-
-      const bookingId = randomUUID();
-      const bookingCode = generateBookingCode();
-      const created = await tx.createPendingBooking({
-        bookingId,
-        bookingCode,
-        holdId: lockedHold.id,
-        userId: userId ?? null,
-        guestName: userId ? null : contact.guestName.trim(),
-        guestEmail: userId ? null : contact.guestEmail.trim(),
-        guestPhone: userId ? null : contact.guestPhone.trim(),
-        showtimeId: showtime.id,
-        showtimeStartAt: showtime.startAt,
-        showtimeEndAt: showtime.endAt,
-        expiresAt: lockedHold.expiresAt,
-        subtotalVnd: evaluated.subtotalVnd,
-        totalVnd: evaluated.totalVnd,
-        seatLines: evaluated.seatLines,
-        comboLines: evaluated.comboLines,
-        actorKey,
-        idempotencyKey,
-        requestHash,
-        now,
+      txOutcome = await store.withTransaction(async (tx) => {
+        const existing = await tx.findIdempotencyRecord(actorKey, 'CREATE_BOOKING', idempotencyKey);
+        if (!existing || existing.requestHash !== requestHash) {
+          throw new DomainError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            'Idempotency-Key already used with a different payload',
+          );
+        }
+        const replayedBooking = await tx.readBookingWithLines(existing.resourceId);
+        if (!replayedBooking) {
+          throw new DomainError(404, 'BOOKING_NOT_FOUND', 'Booking not found');
+        }
+        const now = await tx.getClock();
+        const needsPaymentInit =
+          replayedBooking.status === 'PENDING_PAYMENT' &&
+          !replayedBooking.paymentId &&
+          Date.parse(replayedBooking.expiresAt) > now.getTime();
+        return { replayed: true, needsPaymentInit, booking: replayedBooking };
       });
-
-      return { replayed: false, needsPaymentInit: true, booking: created };
-    });
+    }
 
     if (txOutcome.holdExpiredCleanup) {
       throw new DomainError(

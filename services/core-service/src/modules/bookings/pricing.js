@@ -28,10 +28,23 @@ function assertValidMoneyValue(value) {
 export function evaluateCheckoutPricing({ seatQuotes, comboQuotes = [], acceptedTotalVnd }) {
   const coupleGroups = new Map();
   for (const seat of seatQuotes) {
-    if (seat.seatType === 'COUPLE' && seat.seatGroupId) {
+    if (seat.seatType === 'COUPLE') {
+      if (!seat.seatGroupId) {
+        throw new DomainError(
+          422,
+          'INVALID_COUPLE_GROUP',
+          'Couple seats must belong to a couple group',
+        );
+      }
       const pair = coupleGroups.get(seat.seatGroupId) ?? [];
       pair.push(seat);
       coupleGroups.set(seat.seatGroupId, pair);
+    } else if (seat.seatGroupId) {
+      throw new DomainError(
+        422,
+        'INVALID_COUPLE_GROUP',
+        'Non-couple seat must not belong to a couple group',
+      );
     }
   }
 
@@ -44,8 +57,15 @@ export function evaluateCheckoutPricing({ seatQuotes, comboQuotes = [], accepted
         'Couple seats must be booked as a complete pair',
       );
     }
-    const groupPrice = pair[0].groupPriceVnd ?? pair[0].priceVnd;
-    assertValidMoneyValue(groupPrice);
+    if (pair[0].groupPriceVnd == null || pair[1].groupPriceVnd == null) {
+      throw new DomainError(500, 'INTERNAL_ERROR', 'Missing couple group price');
+    }
+    assertValidMoneyValue(pair[0].groupPriceVnd);
+    assertValidMoneyValue(pair[1].groupPriceVnd);
+    if (pair[0].groupPriceVnd !== pair[1].groupPriceVnd) {
+      throw new DomainError(500, 'INTERNAL_ERROR', 'Inconsistent couple group price');
+    }
+    const groupPrice = pair[0].groupPriceVnd;
     const ordered = [...pair].sort(compareCoupleOrder);
     const base = Math.floor(groupPrice / 2);
     const remainder = groupPrice % 2;

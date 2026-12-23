@@ -1,11 +1,12 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { DomainError } from './errors.js';
+import { generateTicketCode, hashQrToken, verifyWebhookSignature } from './crypto.js';
 import {
-  deriveQrToken,
-  generateTicketCode,
-  hashQrToken,
-  verifyWebhookSignature,
-} from './crypto.js';
+  buildBookingTicketsEmailRequest,
+  isValidNotificationAck,
+  resolveQrSecret,
+} from './notification-payload.js';
+import { deriveQrToken } from './crypto.js';
 import { paymentWebhookBodySchema } from './schemas.js';
 
 class AnomalyRollbackSignal extends Error {
@@ -19,6 +20,7 @@ export function createWebhookService({
   store,
   webhookSecret,
   qrSecret,
+  qrSecrets,
   qrKeyVersion = 1,
   onAsyncRefundNeeded = async () => {},
   onSendBookingTicketsEmail = async () => {},
@@ -196,9 +198,15 @@ export function createWebhookService({
         const isWithinHoldWindow = Date.parse(booking.expiresAt) > now.getTime();
 
         if (booking.status === 'PENDING_PAYMENT' && isWithinHoldWindow && allSeatsStillHeldByHold) {
+          const activeQrSecret = resolveQrSecret({
+            qrSecrets,
+            qrSecret,
+            keyVersion: qrKeyVersion,
+            defaultKeyVersion: qrKeyVersion,
+          });
           const ticketsToCreate = booking.seatLines.map((line) => {
             const ticketId = randomUUID();
-            const qrToken = deriveQrToken(ticketId, qrKeyVersion, qrSecret);
+            const qrToken = deriveQrToken(ticketId, qrKeyVersion, activeQrSecret);
             return {
               id: ticketId,
               bookingId: booking.id,
@@ -222,17 +230,21 @@ export function createWebhookService({
             now,
           });
 
+          const snapshot = await tx.readBookingTicketEmailSnapshot(booking.id);
+          const emailRequest = buildBookingTicketsEmailRequest({
+            snapshot,
+            qrSecrets,
+            qrSecret,
+            qrKeyVersion,
+          });
+
           return {
             duplicate: false,
             bookingStatus: 'CONFIRMED',
             eventId: event.eventId,
             emailNotificationJob: {
               bookingId: booking.id,
-              tickets: ticketsToCreate.map((t) => ({
-                ticketCode: t.ticketCode,
-                seatCode: t.seatCode,
-                qrToken: t.qrToken,
-              })),
+              request: emailRequest,
             },
           };
         }
@@ -260,7 +272,7 @@ export function createWebhookService({
           eventId: event.eventId,
           asyncRefundJob: {
             bookingId: booking.id,
-            bookingReference: booking.bookingCode,
+            bookingCode: booking.bookingCode,
             paymentId: event.paymentId,
             amountVnd: booking.totalVnd,
             attempt: nextAttempt,
@@ -327,13 +339,56 @@ export function createWebhookService({
     }
 
     if (outcome.emailNotificationJob) {
-      await Promise.resolve(onSendBookingTicketsEmail(outcome.emailNotificationJob)).catch(
-        () => {},
-      );
+      try {
+        const ack = await Promise.resolve(
+          onSendBookingTicketsEmail(outcome.emailNotificationJob.request, {
+            bookingId: outcome.emailNotificationJob.bookingId,
+            idempotencyKey: `notify:booking-confirmed:${outcome.emailNotificationJob.bookingId}`,
+          }),
+        );
+        if (isValidNotificationAck(ack)) {
+          await store
+            .withTransaction(async (tx) => {
+              const lockedBooking = await tx.lockBookingForUpdate(
+                outcome.emailNotificationJob.bookingId,
+              );
+              if (
+                !lockedBooking ||
+                lockedBooking.status !== 'CONFIRMED' ||
+                !['NONE', 'FAILED'].includes(lockedBooking.notificationStatus)
+              ) {
+                return;
+              }
+              const now = await tx.getClock();
+              await tx.updateBookingNotificationState({
+                bookingId: lockedBooking.id,
+                notificationStatus: 'QUEUED',
+                notificationRetryCount: lockedBooking.notificationRetryCount,
+                notificationNextRetryAt: null,
+                notificationId: ack.notificationId,
+                now,
+              });
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Initial notification failure leaves retry scheduled for sweeper without failing webhook ACK.
+      }
     }
 
     if (outcome.asyncRefundJob) {
-      await Promise.resolve(onAsyncRefundNeeded(outcome.asyncRefundJob)).catch(() => {});
+      const refundJob = outcome.asyncRefundJob;
+      queueMicrotask(() => {
+        Promise.resolve()
+          .then(() => onAsyncRefundNeeded(refundJob))
+          .catch((error) => {
+            onOpsAlert({
+              code: 'ASYNC_REFUND_DISPATCH_FAILED',
+              bookingId: refundJob.bookingId,
+              error: error?.message ?? 'Async refund dispatch failed',
+            });
+          });
+      });
     }
 
     return {
