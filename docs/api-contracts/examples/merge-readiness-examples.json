@@ -462,7 +462,7 @@
             "message": "Refund is being processed, please check back shortly"
           },
           "meta": {
-            "requestId": "req_step01_001"
+            "requestId": "01937651-8f2a-7c10-9a11-000000000102"
           }
         }
       },
@@ -476,7 +476,7 @@
             "message": "Refund requires manual reconciliation; automatic retry has stopped"
           },
           "meta": {
-            "requestId": "req_step01_002"
+            "requestId": "01937651-8f2a-7c10-9a11-000000000103"
           }
         }
       },
@@ -491,7 +491,7 @@
             "cancelledAt": "2026-12-10T10:00:00.000Z"
           },
           "meta": {
-            "requestId": "req_step01_001"
+            "requestId": "01937651-8f2a-7c10-9a11-000000000101"
           }
         }
       },
@@ -506,8 +506,41 @@
             "cancelledAt": "2026-12-10T10:00:00.000Z"
           },
           "meta": {
-            "requestId": "req_step01_001"
+            "requestId": "01937651-8f2a-7c10-9a11-000000000108"
           }
+        }
+      },
+      "refundRejected": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "REFUND_REJECTED",
+            "message": "Payment cannot be refunded in current state",
+            "details": {},
+            "requestId": "01937651-8f2a-7c10-9a11-000000000106"
+          }
+        }
+      },
+      "refundStateConflict": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "REFUND_STATE_CONFLICT",
+            "message": "Refund state changed concurrently; please refresh booking status",
+            "details": {},
+            "requestId": "01937651-8f2a-7c10-9a11-000000000107"
+          }
+        }
+      }
+    },
+    "customerCancelRefundStateConflict": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "REFUND_STATE_CONFLICT",
+          "message": "Refund state changed concurrently; please refresh booking status",
+          "details": {},
+          "requestId": "01937651-8f2a-7c10-9a11-000000000109"
         }
       }
     }

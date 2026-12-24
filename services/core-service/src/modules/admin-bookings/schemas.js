@@ -224,7 +224,8 @@ export function registerAdminBookingsOpenApi(registry) {
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       409: {
-        description: 'Cutoff passed, ticket checked in, not cancellable, or refund rejected',
+        description:
+          'Cutoff passed (CANCELLATION_CUTOFF_PASSED), ticket checked in (TICKET_ALREADY_CHECKED_IN), not cancellable (BOOKING_NOT_CANCELLABLE), refund in progress (REFUND_IN_PROGRESS), refund rejected (REFUND_REJECTED), or concurrent/inconsistent refund state (REFUND_STATE_CONFLICT — refresh authoritative booking state without replaying cancel or creating a new attempt)',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       422: {

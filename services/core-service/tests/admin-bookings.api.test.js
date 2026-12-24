@@ -18,6 +18,7 @@ import {
   createAdminBookingsService,
   createManagerBookingsRouter,
 } from '../src/modules/admin-bookings/index.js';
+import { createRefundService } from '../src/modules/bookings/refund-service.js';
 
 const CLUSTER_A = '01937640-1111-7000-8000-000000000001';
 const CLUSTER_B = '01937640-1111-7000-8000-000000000002';
@@ -462,5 +463,213 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
     ]) {
       expect(errRes.headers['cache-control']).toBe('no-store');
     }
+  });
+
+  it('R39-F02: maps authoritative shared refundService outcomes through POST /api/v1/admin/bookings/:bookingId/cancel', async () => {
+    function buildAdminCancelApp(initialBooking, refundPaymentImpl) {
+      let current = structuredClone(initialBooking);
+      const events = [];
+      const store = {
+        async withTransaction(callback) {
+          const tx = {
+            async getClock() {
+              return new Date('2026-12-24T01:00:00.000Z');
+            },
+            async readBookingSummaryUnlocked(id) {
+              return current && current.id === id ? structuredClone(current) : null;
+            },
+            async lockBookingForUpdate(id) {
+              return current && current.id === id ? structuredClone(current) : null;
+            },
+            async lockTicketsByBookingForUpdate() {
+              return [];
+            },
+            async lockShowtimeSeats() {
+              return [];
+            },
+            async insertBookingEvent(evt) {
+              events.push(evt);
+            },
+            async claimConfirmedBookingRefund({ bookingId, refundAttempt, nextRetryAt, now }) {
+              if (!current || current.id !== bookingId) return null;
+              current.refundStatus = 'PENDING';
+              current.refundAttempt = refundAttempt;
+              current.refundRequestedAt = now.toISOString();
+              current.refundNextRetryAt = nextRetryAt.toISOString();
+              return structuredClone(current);
+            },
+            async completeConfirmedBookingRefund({ refundId, refundedAmountVnd, now }) {
+              current.status = 'CANCELLED';
+              current.refundStatus = 'SUCCEEDED';
+              current.refundId = refundId;
+              current.refundAmountVnd = refundedAmountVnd;
+              current.cancelledAt = now.toISOString();
+              current.refundNextRetryAt = null;
+              return structuredClone(current);
+            },
+            async markBookingRefundManualReview() {
+              return structuredClone(current);
+            },
+            async updateBookingRefundSchedule() {
+              return structuredClone(current);
+            },
+            async markBookingRefundFailed() {
+              return structuredClone(current);
+            },
+          };
+          return callback(tx);
+        },
+      };
+
+      const refundService = createRefundService({
+        store,
+        paymentClient: {
+          createPayment: async () => ({}),
+          refundPayment: async (...args) =>
+            refundPaymentImpl(
+              () => current,
+              (next) => {
+                current = next;
+              },
+              ...args,
+            ),
+        },
+      });
+      const service = createAdminBookingsService({
+        repository: {
+          listManagerActiveClusterIds: async () => [],
+          findCinemaScope: async () => null,
+          findShowtimeScope: async () => null,
+          listOperationsBookings: async () => ({ items: [], total: 0 }),
+          findOperationsBookingDetail: async () => null,
+        },
+        refundService,
+      });
+
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => {
+        req.id = '01937651-8f2a-7c10-9a11-000000000201';
+        req.user = { id: ADMIN_ID, roles: ['ADMIN'] };
+        next();
+      });
+      app.use(
+        '/api/v1',
+        createAdminBookingsRouter({
+          service,
+          authenticate: (_req, _res, next) => next(),
+          authorize: () => (_req, _res, next) => next(),
+        }),
+      );
+      return { app, getCurrent: () => current };
+    }
+
+    const baseBooking = {
+      id: BOOKING_A,
+      bookingCode: 'CBK-ADM-R39',
+      userId: null,
+      guestEmail: null,
+      status: 'CONFIRMED',
+      paymentId: '01937651-9999-7000-8000-000000000001',
+      totalVnd: 115000,
+      showtimeStartAt: '2026-12-25T10:00:00.000Z',
+      refundStatus: 'NONE',
+      refundAttempt: 0,
+      refundRequestedAt: null,
+      refundNextRetryAt: null,
+      refundAmountVnd: null,
+      cancelledAt: null,
+      seatIds: [],
+    };
+
+    // 1. Stale attempt times out after another attempt persisted FAILED -> 409 REFUND_REJECTED (no false 202, no overwrite, no new attempt)
+    const staleFailed = buildAdminCancelApp(baseBooking, async (getB) => {
+      const b = getB();
+      b.refundAttempt = 2;
+      b.refundStatus = 'FAILED';
+      b.refundNextRetryAt = null;
+      throw Object.assign(new Error('timeout'), { status: 504, code: 'TIMEOUT' });
+    });
+    const staleFailedRes = await request(staleFailed.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'OPERATIONAL_ISSUE' });
+    expect(staleFailedRes.status).toBe(409);
+    expect(staleFailedRes.body.error.code).toBe('REFUND_REJECTED');
+    expect(staleFailed.getCurrent().refundStatus).toBe('FAILED');
+    expect(staleFailed.getCurrent().refundAttempt).toBe(2);
+
+    // 2. Persisted SUCCEEDED -> 200 CANCELLED / SUCCEEDED
+    const succeeded = buildAdminCancelApp(baseBooking, async () => ({
+      refundId: '01937651-9999-7000-8000-000000000099',
+      paymentId: baseBooking.paymentId,
+      bookingReference: baseBooking.bookingCode,
+      status: 'REFUNDED',
+      amountVnd: 115000,
+    }));
+    const okRes = await request(succeeded.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'CUSTOMER_REQUEST' });
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.data.status).toBe('CANCELLED');
+    expect(okRes.body.data.refundStatus).toBe('SUCCEEDED');
+
+    // 3. Persisted MANUAL_REVIEW -> 202 MANUAL_REVIEW (automatic retry stopped)
+    const manualReview = buildAdminCancelApp(baseBooking, async (getB) => {
+      const b = getB();
+      b.refundAttempt = 2;
+      b.refundStatus = 'MANUAL_REVIEW';
+      b.refundNextRetryAt = null;
+      throw Object.assign(new Error('timeout'), { status: 504, code: 'TIMEOUT' });
+    });
+    const manualRes = await request(manualReview.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'OPERATIONAL_ISSUE' });
+    expect(manualRes.status).toBe(202);
+    expect(manualRes.body.data.refundStatus).toBe('MANUAL_REVIEW');
+    expect(manualRes.body.data.message).toBe(
+      'Refund requires manual reconciliation; automatic retry has stopped',
+    );
+
+    // 4. Persisted PENDING scheduled vs unscheduled -> distinct messages
+    const scheduledPending = buildAdminCancelApp(baseBooking, async (getB) => {
+      const b = getB();
+      b.refundAttempt = 2;
+      b.refundStatus = 'PENDING';
+      b.refundNextRetryAt = '2026-12-24T01:05:00.000Z';
+      throw Object.assign(new Error('timeout'), { status: 504, code: 'TIMEOUT' });
+    });
+    const schedRes = await request(scheduledPending.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'CUSTOMER_REQUEST' });
+    expect(schedRes.status).toBe(202);
+    expect(schedRes.body.data.refundStatus).toBe('PENDING');
+    expect(schedRes.body.data.message).toBe('Refund is being processed, please check back shortly');
+
+    const unschedPending = buildAdminCancelApp(baseBooking, async (getB) => {
+      const b = getB();
+      b.refundAttempt = 2;
+      b.refundStatus = 'PENDING';
+      b.refundNextRetryAt = null;
+      throw Object.assign(new Error('timeout'), { status: 504, code: 'TIMEOUT' });
+    });
+    const unschedRes = await request(unschedPending.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'CUSTOMER_REQUEST' });
+    expect(unschedRes.status).toBe(202);
+    expect(unschedRes.body.data.refundStatus).toBe('PENDING');
+    expect(unschedRes.body.data.message).toBe(
+      'Refund is pending reconciliation; automatic retry is not scheduled',
+    );
+
+    // 5. Missing / inconsistent persisted state -> 409 REFUND_STATE_CONFLICT (never false 202 PENDING)
+    const missingState = buildAdminCancelApp(baseBooking, async (_getB, setB) => {
+      setB(null);
+      throw Object.assign(new Error('timeout'), { status: 504, code: 'TIMEOUT' });
+    });
+    const missingRes = await request(missingState.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'CUSTOMER_REQUEST' });
+    expect(missingRes.status).toBe(409);
+    expect(missingRes.body.error.code).toBe('REFUND_STATE_CONFLICT');
   });
 });
