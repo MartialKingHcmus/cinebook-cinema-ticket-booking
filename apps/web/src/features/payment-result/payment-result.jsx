@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Clock3, CircleAlert, RefreshCw } from 'lucide-react';
@@ -13,8 +14,21 @@ const codeSchema = z
   .toUpperCase()
   .regex(/^CBK[A-Z0-9]{4,13}$/);
 const maxChecks = 12;
+const paymentId = z.uuid();
+function continuation(value) {
+  if (!value || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  const id = paymentId.safeParse(url.searchParams.get('paymentId'));
+  if (!id.success || !['http:', 'https:'].includes(url.protocol)) return null;
+  // Rebuild the one canonical same-origin destination issued by Payment.
+  const path = '/payment/mock?paymentId=' + id.data;
+  return value === window.location.origin + path ? path : null;
+}
+
 const bookingSchema = z.object({
   bookingCode: codeSchema,
+  paymentUrl: z.string().nullish().transform(continuation),
+  expiresAt: z.iso.datetime().nullish(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
   refundStatus: z.enum(['NONE', 'PENDING', 'FAILED', 'SUCCEEDED', 'MANUAL_REVIEW']),
   totalVnd: z.int().positive(),
@@ -50,6 +64,31 @@ async function readBooking(code, signal) {
   if (booking.bookingCode !== code) throw new Error('Mã đặt chỗ không khớp');
   return booking;
 }
+function ContinuePayment({ path, expiresAt }) {
+  const [expired, setExpired] = useState(false);
+  const deadline = Date.parse(expiresAt);
+  useEffect(() => {
+    const remaining = deadline - Date.now();
+    if (!(remaining > 0)) return;
+    const timer = setTimeout(() => setExpired(true), Math.min(remaining, 2147483647));
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  if (expired || !(deadline > Date.now())) return null;
+  return (
+    <Button asChild className="min-h-11 md:col-span-2">
+      <a
+        href={path}
+        referrerPolicy="no-referrer"
+        onClick={(event) => {
+          if (Date.now() >= deadline) event.preventDefault();
+        }}
+      >
+        Tiếp tục thanh toán
+      </a>
+    </Button>
+  );
+}
+
 export function PaymentResult() {
   const [params] = useSearchParams();
   const codes = params.getAll('bookingCode');
@@ -96,12 +135,13 @@ export function PaymentResult() {
       </section>
     );
   if (query.isPending) return <LoadingState label="Đang kiểm tra đơn vé…" />;
-  const { bookingCode, status, refundStatus, showtime, seats, totalVnd } = query.data;
+  const { bookingCode, status, refundStatus, showtime, seats, totalVnd, paymentUrl, expiresAt } =
+    query.data;
   const [Icon, title, hint] = states[status];
   return (
     <section
       aria-labelledby="payment-title"
-      className="mx-auto max-w-xl rounded-2xl border border-border bg-surface shadow-sm"
+      className="mx-auto max-w-xl rounded-2xl border border-border bg-surface shadow-sm [overflow-wrap:anywhere]"
     >
       <div className="space-y-3 p-5 md:p-8" aria-live="polite">
         <div className="flex items-center gap-2 text-sm font-semibold text-primary">
@@ -123,9 +163,12 @@ export function PaymentResult() {
             ['Suất chiếu', formatVietnamTime(showtime.startAt)],
             ['Ghế', seats.map((s) => s.seatCode).join(', ')],
           ].map(([term, value]) => (
-            <div key={term} className="flex justify-between gap-4 text-sm md:text-base">
+            <div
+              key={term}
+              className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm md:text-base"
+            >
               <dt className="shrink-0 text-muted">{term}</dt>
-              <dd className="min-w-0 break-words text-right font-semibold">{value}</dd>
+              <dd className="min-w-0 flex-[1_1_9rem] text-right font-semibold">{value}</dd>
             </div>
           ))}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
@@ -135,6 +178,9 @@ export function PaymentResult() {
         </dl>
       </div>
       <div className="grid gap-3 p-5 md:grid-cols-2 md:px-8">
+        {status === 'PENDING_PAYMENT' && paymentUrl && expiresAt && (
+          <ContinuePayment key={bookingCode + expiresAt} path={paymentUrl} expiresAt={expiresAt} />
+        )}
         <Button
           className="min-h-11"
           aria-busy={query.isFetching}
