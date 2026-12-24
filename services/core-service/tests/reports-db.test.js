@@ -153,8 +153,19 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         },
       });
       const readFacts = vi.fn();
-      for (const scope of [{ role: 'manager', clusterIds: [randomUUID()] }, { role: 'admin' }]) {
-        const result = await buildReport({ repository: reportRepository(db), readFacts }, scope, {
+      const user = (role, clusterIds = []) => ({
+        id: randomUUID(),
+        sessionId: randomUUID(),
+        roles: [role],
+        clusterIds,
+      });
+      const deps = {
+        repository: reportRepository(db),
+        readFacts,
+        limits: { maxDays: 31, maxBookings: 100, maxBatches: 1, timeoutMs: 5000 },
+      };
+      for (const scope of [user('manager', [randomUUID()]), user('admin')]) {
+        const result = await buildReport(deps, scope, {
           from: '2026-12-19',
           to: '2026-12-21',
           movieId: randomUUID(),
@@ -223,22 +234,37 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         })),
       );
       const run = (scope) =>
-        buildReport({ repository: reportRepository(db), readFacts }, scope, {
+        buildReport(deps, scope, {
           from: '2026-12-20',
           to: '2026-12-20',
         });
-      const restricted = await run({ role: 'manager', clusterIds: [a.cluster] });
-      expect(readFacts).toHaveBeenCalledExactlyOnceWith({ bookingReferences: [a.reference] });
+      expect((await run(user('manager'))).byCinema).toEqual([]);
+      await expect(
+        buildReport({ ...deps, limits: { ...deps.limits, maxBookings: 1 } }, user('admin'), {
+          from: '2026-12-20',
+          to: '2026-12-20',
+        }),
+      ).rejects.toThrow('budget');
+      expect(readFacts).not.toHaveBeenCalled();
+      const restricted = await run(user('manager', [a.cluster.toUpperCase()]));
+      expect(readFacts).toHaveBeenCalledExactlyOnceWith(
+        { bookingReferences: [a.reference] },
+        { signal: expect.any(AbortSignal) },
+      );
       expect(restricted.totals).toEqual({ sold: 1, occupancyPercent: 50, revenueVnd: 95000 });
       expect(restricted.byCinema.map((c) => c.id)).toEqual([a.cinema]);
-      const all = await run({ role: 'admin' });
+      const all = await run(user('admin'));
+      expect(all.byCinema.map((c) => c.id)).toEqual([a.cinema, b.cinema].sort());
+      expect(all.metadata.coreReadAt).toMatch(/Z$/);
       expect(all.totals).toEqual({ sold: 1, occupancyPercent: 25, revenueVnd: 95000 });
       expect(all.byCinema.find((c) => c.id === b.cinema)).toMatchObject({
         sold: 0,
         occupancyPercent: 0,
         revenueVnd: 0,
       });
-      expect(all.daily).toEqual([{ day: '2026-12-20', revenueVnd: 95000 }]);
+      expect(all.daily).toEqual([
+        { day: '2026-12-20', sold: 1, occupancyPercent: 25, revenueVnd: 95000 },
+      ]);
     } finally {
       await context.close();
     }

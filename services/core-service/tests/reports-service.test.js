@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
-import { buildReport } from '../src/modules/reports/reports.service.js';
-import { reportRepository } from '../src/modules/reports/reports.repository.js';
-import knex from 'knex';
+import { buildReport as generate } from '../src/modules/reports/reports.service.js';
+
 import { payment as fixture } from '../../../docs/api-contracts/examples/tv5-review.json';
 const labels = { movieId: randomUUID(), cinemaId: randomUUID(), movieTitle: 'A', cinemaName: 'B' };
-const manager = { role: 'manager', clusterIds: [randomUUID()] };
+const limits = { maxDays: 31, maxBookings: 200, maxBatches: 2, timeoutMs: 5000 };
+const manager = {
+  id: randomUUID(),
+  sessionId: randomUUID(),
+  roles: ['manager'],
+  clusterIds: [randomUUID()],
+};
+const buildReport = (deps, user, input) => generate({ limits, ...deps }, user, input);
+function snapshot(bookings, showtimes = []) {
+  return { snapshot: async () => ({ coreReadAt: '2026-12-21T00:00:00Z', bookings, showtimes }) };
+}
 const dates = { from: '2026-12-20', to: '2026-12-20' };
 const row = { ...labels, reference: 'BOOK' };
 const fact = {
@@ -17,7 +26,7 @@ const fact = {
 const execute = (facts, shows = []) =>
   buildReport(
     {
-      repository: { showtimes: async () => shows, bookings: async () => [row] },
+      repository: snapshot([row], shows),
       readFacts: async () => [{ bookingReference: 'BOOK', facts }],
     },
     manager,
@@ -30,7 +39,9 @@ it('uses local midnight, retains an older sale refund and removes duplicates', a
     { ...fact, kind: 'CAPTURE', occurredAt: '2026-12-19T16:59:59Z' },
     { ...fact, factId: randomUUID(), occurredAt: '2026-12-20T17:00:00Z' },
   ]);
-  expect(report.daily).toEqual([{ day: '2026-12-20', revenueVnd: -95000 }]);
+  expect(report.daily).toEqual([
+    { day: '2026-12-20', sold: 0, occupancyPercent: null, revenueVnd: -95000 },
+  ]);
   expect(report.byMovie[0].revenueVnd).toBe(-95000);
   expect(report.byCinema[0].revenueVnd).toBe(-95000);
 });
@@ -38,8 +49,8 @@ it('weights occupancy by historical capacity', async () => {
   const report = await execute(
     [],
     [
-      { ...labels, capacity: 2, tickets: ['VALID', 'CHECKED_IN'] },
-      { ...labels, capacity: 8, tickets: ['CANCELLED'] },
+      { ...labels, startAt: '2026-12-20T10:00:00Z', capacity: 2, tickets: ['VALID', 'CHECKED_IN'] },
+      { ...labels, startAt: '2026-12-20T10:00:00Z', capacity: 8, tickets: ['CANCELLED'] },
     ],
   );
   expect(report.totals).toEqual({ sold: 2, occupancyPercent: 20, revenueVnd: 0 });
@@ -51,15 +62,12 @@ it('reconciles the shared M08 fixture before and after a successful refund repla
   const { success, rejectedRefund } = fixture;
   const [paid, empty, unknown] = success.data;
   const days = { from: '2026-12-13', to: '2026-12-13' };
-  const repository = {
-    showtimes: async () => [],
-    bookings: async () => [{ ...row, reference: paid.bookingReference }],
-  };
+  const repository = snapshot([{ ...row, reference: paid.bookingReference }]);
   const report = (readFacts) => buildReport({ repository, readFacts }, manager, days);
   const before = await report(async () => rejectedRefund.data);
   expect(before.totals.revenueVnd).toBe(295000);
   const after = await report(async () => [{ ...paid, facts: [...paid.facts, paid.facts[1]] }]);
-  expect(after.daily).toEqual([{ day: days.from, revenueVnd: 0 }]);
+  expect(after.daily).toEqual([{ day: days.from, sold: 0, occupancyPercent: null, revenueVnd: 0 }]);
   expect((await execute(empty.facts)).totals.revenueVnd).toBe(0);
   await expect(execute(unknown.facts)).rejects.toThrow('Incomplete');
   await expect(
@@ -69,10 +77,7 @@ it('reconciles the shared M08 fixture before and after a successful refund repla
   ).rejects.toThrow('Payment timeout');
 });
 it('rejects duplicate, missing, unrelated or cross-booking movement data', async () => {
-  const repository = {
-    showtimes: async () => [],
-    bookings: async () => [row, { ...row, reference: 'OTHER' }],
-  };
+  const repository = snapshot([row, { ...row, reference: 'OTHER' }]);
   const first = { bookingReference: row.reference, facts: [fact] };
   for (const batch of [
     [first],
@@ -97,10 +102,7 @@ it('paginates requests without mixing references', async () => {
   );
   await buildReport(
     {
-      repository: {
-        showtimes: async () => [],
-        bookings: async (_, after) => (after ? rows.slice(100) : rows.slice(0, 100)),
-      },
+      repository: snapshot(rows),
       readFacts,
     },
     manager,
@@ -108,22 +110,75 @@ it('paginates requests without mixing references', async () => {
   );
   expect(readFacts.mock.calls.map(([arg]) => arg.bookingReferences.length)).toEqual([100, 1]);
 });
-it('applies manager scope on both queries including empty assignments', async () => {
-  const db = knex({ client: 'pg' });
-  const sql = [];
-  db.client.runner = (builder) => ({
-    run: async () => {
-      sql.push(builder.toSQL());
-      return [];
-    },
-  });
-  try {
-    for (const scope of [manager, { role: 'manager', clusterIds: [] }]) {
-      await buildReport({ repository: reportRepository(db) }, scope, dates);
-    }
-    expect(sql.slice(0, 2).every((q) => q.bindings.includes(manager.clusterIds[0]))).toBe(true);
-    expect(sql.slice(2).every((q) => q.sql.includes('1 = ?') && q.bindings.includes(0))).toBe(true);
-  } finally {
-    await db.destroy();
+it('uses fresh assigned clusters and normalizes both sides of the user filter', async () => {
+  const repo = snapshot([]);
+  const spy = vi.spyOn(repo, 'snapshot');
+  const id = manager.clusterIds[0];
+  await buildReport({ repository: repo }, manager, { ...dates, clusterId: id.toUpperCase() });
+  expect(spy.mock.calls[0][0].scope).toEqual({ role: 'manager', clusterIds: [id] });
+  for (const user of [
+    null,
+    { ...manager, roles: ['staff'] },
+    { ...manager, roles: [] },
+    { ...manager, clusterIds: undefined },
+    { role: 'admin' },
+  ]) {
+    await expect(buildReport({ repository: repo }, user, dates)).rejects.toThrow();
   }
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+it('rejects large periods or over-budget histories before asking Payment', async () => {
+  const readFacts = vi.fn();
+  const repository = snapshot(Array.from({ length: 101 }, () => row));
+  const spy = vi.spyOn(repository, 'snapshot');
+  await expect(
+    buildReport({ repository, readFacts }, manager, { ...dates, to: '2027-02-01' }),
+  ).rejects.toThrow('range');
+  expect(spy).not.toHaveBeenCalled();
+  for (const patch of [{ maxBookings: 100 }, { maxBatches: 1 }]) {
+    await expect(
+      buildReport({ repository, readFacts, limits: { ...limits, ...patch } }, manager, dates),
+    ).rejects.toThrow('budget');
+  }
+  expect(readFacts).not.toHaveBeenCalled();
+});
+it('groups attendance by local screening day separately from payment movements', async () => {
+  const report = await buildReport(
+    {
+      repository: snapshot(
+        [row],
+        [
+          {
+            ...labels,
+            startAt: '2026-12-20T17:00:00Z',
+            capacity: 4,
+            tickets: ['VALID', 'CHECKED_IN', 'CANCELLED'],
+          },
+        ],
+      ),
+      readFacts: async () => [{ bookingReference: row.reference, facts: [fact] }],
+    },
+    manager,
+    { ...dates, to: '2026-12-21' },
+  );
+  expect(report.daily).toEqual([
+    { day: '2026-12-20', sold: 0, occupancyPercent: null, revenueVnd: -95000 },
+    { day: '2026-12-21', sold: 2, occupancyPercent: 50, revenueVnd: 0 },
+  ]);
+  expect(report.metadata.paymentConsistency).toBe('eventual');
+});
+it('stops after deadline instead of requesting another page', async () => {
+  const readFacts = vi.fn(async ({ bookingReferences }, { signal }) => {
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    return bookingReferences.map((bookingReference) => ({ bookingReference, facts: [] }));
+  });
+  const rows = Array.from({ length: 101 }, (_, i) => ({ ...row, reference: 'B' + i }));
+  await expect(
+    buildReport(
+      { repository: snapshot(rows), readFacts, limits: { ...limits, timeoutMs: 20 } },
+      manager,
+      dates,
+    ),
+  ).rejects.toMatchObject({ name: 'TimeoutError' });
+  expect(readFacts).toHaveBeenCalledTimes(1);
 });

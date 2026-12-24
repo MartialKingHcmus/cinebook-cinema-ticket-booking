@@ -4,6 +4,7 @@ function scoped(db, { scope, filters }) {
     .join('movies as m', 'm.id', 's.movie_id')
     .whereNot('s.status', 'draft');
   if (scope.role === 'manager') query.whereIn('c.cluster_id', scope.clusterIds);
+  else if (scope.role !== 'admin') throw new Error('Invalid report scope');
   if (filters.clusterId) query.where('c.cluster_id', filters.clusterId);
   if (filters.cinemaId) query.where('s.cinema_id', filters.cinemaId);
   if (filters.movieId) query.where('s.movie_id', filters.movieId);
@@ -18,30 +19,45 @@ const labels = [
 
 export function reportRepository(db) {
   return {
-    async showtimes(args) {
-      return scoped(db, args)
-        .leftJoin('bookings as b', 'b.showtime_id', 's.id')
-        .leftJoin('tickets as t', 't.booking_id', 'b.id')
-        .where('s.start_at', '>=', args.from)
-        .where('s.start_at', '<', args.to)
-        .groupBy('s.id', 'c.id', 'm.id')
-        .select(
-          ...labels,
-          's.id',
-          's.sellable_seat_count as capacity',
-          db.raw('array_remove(array_agg(t.status::text), NULL) as tickets'),
-        );
-    },
-    // Booking time is only an upper bound. An earlier sale can be refunded this period.
-    async bookings(args, after) {
-      const query = scoped(db, args)
-        .join('bookings as b', 'b.showtime_id', 's.id')
-        .where('b.created_at', '<', args.to);
-      if (after) query.where('b.booking_code', '>', after);
-      return query
-        .orderBy('b.booking_code')
-        .limit(100)
-        .select(...labels, 'b.booking_code as reference');
+    async snapshot(args, maxBookings, deadline) {
+      return db.transaction(
+        async (trx) => {
+          async function constrainStatement() {
+            const ms = Math.floor(deadline - performance.now());
+            if (ms <= 0) throw new Error('Report deadline exceeded');
+            await trx.raw("select set_config('statement_timeout', ?, true)", [String(ms)]);
+          }
+          await constrainStatement();
+          const {
+            rows: [stamp],
+          } = await trx.raw('select statement_timestamp() as sampled');
+          // Restrict the reference list BEFORE any external calls. Keep older
+          // bookings: a sale outside this period can still be refunded in it.
+          const bookings = await scoped(trx, args)
+            .join('bookings as b', 'b.showtime_id', 's.id')
+            .where('b.created_at', '<', args.to)
+            .orderBy('b.booking_code')
+            .limit(maxBookings + 1)
+            .select(...labels, 'b.booking_code as reference');
+          if (bookings.length > maxBookings) throw new RangeError('Report booking budget exceeded');
+          await constrainStatement();
+          const showtimes = await scoped(trx, args)
+            .leftJoin('bookings as b', 'b.showtime_id', 's.id')
+            .leftJoin('tickets as t', 't.booking_id', 'b.id')
+            .where('s.start_at', '>=', args.from)
+            .where('s.start_at', '<', args.to)
+            .groupBy('s.id', 'c.id', 'm.id')
+            .select(
+              ...labels,
+              's.id',
+              's.start_at as startAt',
+              's.sellable_seat_count as capacity',
+              trx.raw('array_remove(array_agg(t.status::text), NULL) as tickets'),
+            );
+          return { coreReadAt: stamp.sampled.toISOString(), bookings, showtimes };
+        },
+        { isolationLevel: 'repeatable read', readOnly: true },
+      );
     },
   };
 }
