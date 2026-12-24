@@ -835,5 +835,99 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(seatRow.status).toBe('AVAILABLE');
       });
     }, 15000);
+
+    it('R39.5 PG17: stale admin cancel outcomes match authoritative FAILED, CANCELLED/SUCCEEDED, and inconsistent state without extra refund calls', async () => {
+      // 1. Stale attempt times out after authoritative persisted FAILED -> 409 REFUND_REJECTED, 1 refund call, no overwrite, no new attempt
+      await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
+        paymentClient.refundPayment.mockImplementationOnce(async () => {
+          await db('bookings').where({ id: fixtures.bookingCancellableId }).update({
+            refund_attempt: 2,
+            refund_status: 'FAILED',
+            refund_next_retry_at: null,
+          });
+          throw Object.assign(new Error('Gateway timeout'), {
+            status: 504,
+            code: 'GATEWAY_TIMEOUT',
+          });
+        });
+
+        const res = await request(app)
+          .post(`/api/v1/admin/bookings/${fixtures.bookingCancellableId}/cancel`)
+          .set('Authorization', 'Bearer admin')
+          .send({ reason: 'OPERATIONAL_ISSUE' });
+
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('REFUND_REJECTED');
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+
+        const row = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
+        expect(row.status).toBe('CONFIRMED');
+        expect(row.refund_status).toBe('FAILED');
+        expect(row.refund_attempt).toBe(2);
+        expect(row.refund_next_retry_at).toBeNull();
+      });
+
+      // 2. Stale attempt times out after authoritative persisted CANCELLED/SUCCEEDED -> 200 CANCELLED/SUCCEEDED, 1 refund call, no overwrite
+      await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
+        const persistedCancelledAt = new Date('2026-12-24T01:30:00.000Z');
+        paymentClient.refundPayment.mockImplementationOnce(async () => {
+          await db('bookings').where({ id: fixtures.bookingCancellableId }).update({
+            status: 'CANCELLED',
+            refund_status: 'SUCCEEDED',
+            refund_attempt: 2,
+            refund_amount_vnd: 115000,
+            cancelled_at: persistedCancelledAt.toISOString(),
+            refund_next_retry_at: null,
+          });
+          throw Object.assign(new Error('Gateway timeout'), {
+            status: 504,
+            code: 'GATEWAY_TIMEOUT',
+          });
+        });
+
+        const res = await request(app)
+          .post(`/api/v1/admin/bookings/${fixtures.bookingCancellableId}/cancel`)
+          .set('Authorization', 'Bearer admin')
+          .send({ reason: 'CUSTOMER_REQUEST' });
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.status).toBe('CANCELLED');
+        expect(res.body.data.refundStatus).toBe('SUCCEEDED');
+        expect(res.body.data.refundedAmountVnd).toBe(115000);
+        expect(res.body.data.cancelledAt).toBe(persistedCancelledAt.toISOString());
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+
+        const row = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
+        expect(row.status).toBe('CANCELLED');
+        expect(row.refund_status).toBe('SUCCEEDED');
+        expect(row.refund_attempt).toBe(2);
+      });
+
+      // 3. Inconsistent persisted state after stale attempt -> 409 REFUND_STATE_CONFLICT, 1 refund call, never false 202 PENDING
+      await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
+        paymentClient.refundPayment.mockImplementationOnce(async () => {
+          await db('bookings').where({ id: fixtures.bookingCancellableId }).update({
+            status: 'CONFIRMED',
+            refund_status: 'NONE',
+            refund_reason: null,
+            refund_attempt: 2,
+            refund_next_retry_at: null,
+          });
+          throw Object.assign(new Error('Gateway timeout'), {
+            status: 504,
+            code: 'GATEWAY_TIMEOUT',
+          });
+        });
+
+        const res = await request(app)
+          .post(`/api/v1/admin/bookings/${fixtures.bookingCancellableId}/cancel`)
+          .set('Authorization', 'Bearer admin')
+          .send({ reason: 'CUSTOMER_REQUEST' });
+
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('REFUND_STATE_CONFLICT');
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+      });
+    }, 30000);
   },
 );

@@ -521,18 +521,20 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
         },
       };
 
+      const refundPayment = vi.fn(async (...args) =>
+        refundPaymentImpl(
+          () => current,
+          (next) => {
+            current = next;
+          },
+          ...args,
+        ),
+      );
       const refundService = createRefundService({
         store,
         paymentClient: {
           createPayment: async () => ({}),
-          refundPayment: async (...args) =>
-            refundPaymentImpl(
-              () => current,
-              (next) => {
-                current = next;
-              },
-              ...args,
-            ),
+          refundPayment,
         },
       });
       const service = createAdminBookingsService({
@@ -561,7 +563,7 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
           authorize: () => (_req, _res, next) => next(),
         }),
       );
-      return { app, getCurrent: () => current };
+      return { app, getCurrent: () => current, refundPayment };
     }
 
     const baseBooking = {
@@ -595,6 +597,7 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
       .send({ reason: 'OPERATIONAL_ISSUE' });
     expect(staleFailedRes.status).toBe(409);
     expect(staleFailedRes.body.error.code).toBe('REFUND_REJECTED');
+    expect(staleFailed.refundPayment).toHaveBeenCalledTimes(1);
     expect(staleFailed.getCurrent().refundStatus).toBe('FAILED');
     expect(staleFailed.getCurrent().refundAttempt).toBe(2);
 
@@ -671,5 +674,26 @@ describe('admin-bookings API routes, RBAC, scope, and wire contracts', () => {
       .send({ reason: 'CUSTOMER_REQUEST' });
     expect(missingRes.status).toBe(409);
     expect(missingRes.body.error.code).toBe('REFUND_STATE_CONFLICT');
+    expect(missingState.refundPayment).toHaveBeenCalledTimes(1);
+
+    // 6. Stale attempt times out after authoritative persisted CANCELLED/SUCCEEDED -> 200 CANCELLED/SUCCEEDED, 1 refund call
+    const staleSucceeded = buildAdminCancelApp(baseBooking, async (getB) => {
+      const b = getB();
+      b.status = 'CANCELLED';
+      b.refundStatus = 'SUCCEEDED';
+      b.refundAttempt = 2;
+      b.refundAmountVnd = 115000;
+      b.cancelledAt = '2026-12-24T01:30:00.000Z';
+      b.refundNextRetryAt = null;
+      throw Object.assign(new Error('timeout'), { status: 504, code: 'TIMEOUT' });
+    });
+    const staleOkRes = await request(staleSucceeded.app)
+      .post(`/api/v1/admin/bookings/${BOOKING_A}/cancel`)
+      .send({ reason: 'CUSTOMER_REQUEST' });
+    expect(staleOkRes.status).toBe(200);
+    expect(staleOkRes.body.data.status).toBe('CANCELLED');
+    expect(staleOkRes.body.data.refundStatus).toBe('SUCCEEDED');
+    expect(staleSucceeded.refundPayment).toHaveBeenCalledTimes(1);
+    expect(staleSucceeded.getCurrent().refundAttempt).toBe(2);
   });
 });
