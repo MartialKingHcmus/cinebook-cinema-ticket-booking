@@ -15,12 +15,39 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderWithQuery(ui) {
-  const client = new QueryClient({
+function createTestQueryClient() {
+  return new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
+
+function renderWithQuery(ui, client = createTestQueryClient()) {
+  const result = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return {
+    ...result,
+    client,
+    rerenderWithQuery: (nextUi) =>
+      result.rerender(<QueryClientProvider client={client}>{nextUi}</QueryClientProvider>),
+  };
+}
+
+const mockScopedCinemas = async () => ({
+  data: [{ id: CINEMA_ID, name: 'Cinebook Nguyễn Trãi', status: 'ACTIVE' }],
+  meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-c' },
+});
+
+const mockScopedRooms = async () => ({
+  data: [
+    {
+      id: ROOM_ID,
+      cinemaId: CINEMA_ID,
+      name: 'Phòng IMAX 01',
+      supportedFormats: ['2D', 'IMAX'],
+      status: 'ACTIVE',
+    },
+  ],
+  meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-r' },
+});
 
 describe('TV3 Backoffice Manager UI (Showtimes)', () => {
   it('isolates manager showtime query keys by explicit session cacheScope and skips fetches when unauthenticated (R47-F03)', () => {
@@ -32,7 +59,126 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     renderWithQuery(<ShowtimesManagerPage />);
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản lý chưa sẵn sàng');
+    expect(screen.queryByRole('button', { name: 'Tạo suất nháp' })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Token present without cacheScope must also fail closed with zero fetches
+    cleanup();
+    renderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="manager-jwt"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản lý chưa sẵn sàng');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to public cinema/room endpoints when scoped providers are missing (R47-F03-R02)', async () => {
+    const requestedUrls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes('/movies')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: MOVIE_ID, title: 'Dune 2', durationMinutes: 166, status: 'now_showing' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [],
+          meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0, requestId: 'r-list' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<ShowtimesManagerPage accessToken="manager-jwt" cacheScope="mgr-1" />);
+    expect(await screen.findByText(/Tích hợp phạm vi rạp\/phòng theo cụm quản lý/)).toBeTruthy();
+
+    expect(screen.getByLabelText('Rạp chiếu').disabled).toBe(true);
+    expect(screen.getByLabelText('Phòng chiếu').disabled).toBe(true);
+    expect(screen.getByLabelText('Lọc theo rạp').disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Tạo suất nháp' }).disabled).toBe(true);
+
+    expect(requestedUrls.some((url) => url.includes('/cinemas'))).toBe(false);
+  });
+
+  it('isolates cached manager showtimes across session scopes and clears rendered data on logout (R47-F03-R01/R03)', async () => {
+    const client = createTestQueryClient();
+    let activeFormat = 'IMAX';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/movies')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: MOVIE_ID, title: 'Dune 2', durationMinutes: 166, status: 'now_showing' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: SHOWTIME_ID,
+              movieId: MOVIE_ID,
+              cinemaId: CINEMA_ID,
+              roomId: ROOM_ID,
+              format: activeFormat,
+              startAt: '2029-06-15T12:00:00.000Z',
+              endAt: '2029-06-15T14:46:00.000Z',
+              bufferMinutes: 15,
+              occupiedUntilAt: '2029-06-15T15:01:00.000Z',
+              status: 'draft',
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-list' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const { rerenderWithQuery } = renderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="jwt-a"
+        cacheScope="mgr-a"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+      client,
+    );
+    expect(await screen.findByText('Mở bán')).toBeTruthy();
+
+    activeFormat = '3D';
+    rerenderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="jwt-b"
+        cacheScope="mgr-b"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText('3D').length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Logout: must not render cached protected showtime or publish button
+    rerenderWithQuery(
+      <ShowtimesManagerPage
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản lý chưa sẵn sàng');
+    expect(screen.queryByRole('button', { name: 'Mở bán' })).toBeNull();
   });
 
   it('creates a draft showtime with +07:00 offset, handles SHOWTIME_OVERLAP, and publishes a draft', async () => {
@@ -129,7 +275,14 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       );
     });
 
-    renderWithQuery(<ShowtimesManagerPage accessToken="manager-jwt" />);
+    renderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="manager-jwt"
+        cacheScope="mgr-1"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
     expect(await screen.findByText('Dune 2')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Phim'), { target: { value: MOVIE_ID } });

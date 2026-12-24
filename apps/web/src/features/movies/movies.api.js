@@ -15,6 +15,15 @@ export const MOVIE_STATUS_LABELS = {
 
 // DEFERRED (UI.5 Auth handoff): Pass a stable caller-supplied actor/session cacheScope
 // from TV1 Auth context. Never hash raw JWTs as a cache isolation mechanism.
+export function hasValidCatalogAuthContext(accessToken, cacheScope) {
+  return (
+    typeof accessToken === 'string' &&
+    accessToken.trim().length > 0 &&
+    typeof cacheScope === 'string' &&
+    cacheScope.trim().length > 0
+  );
+}
+
 export function normalizeCatalogCacheScope(cacheScope) {
   if (typeof cacheScope !== 'string' || cacheScope.trim().length === 0) {
     return 'unauthenticated';

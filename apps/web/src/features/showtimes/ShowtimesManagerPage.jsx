@@ -13,8 +13,7 @@ import {
   SHOWTIME_STATUS_LABELS,
   createManagerShowtime,
   fetchManagerShowtimes,
-  fetchPublicCinemasForFilter,
-  fetchRoomsByCinema,
+  hasValidShowtimeAuthContext,
   patchManagerShowtime,
   publishManagerShowtime,
   showtimeQueryKeys,
@@ -125,35 +124,32 @@ export function ShowtimesManagerPage({
 
   const watchedCinemaId = useWatch({ control, name: 'cinemaId' });
 
-  const hasAuth = Boolean(accessToken);
+  const hasAuthContext = hasValidShowtimeAuthContext(accessToken, cacheScope);
+  const hasScopedCinemasProvider = typeof listManagerCinemas === 'function';
+  const hasScopedRoomsProvider = typeof listManagerRooms === 'function';
+  const hasScopedProviders = hasScopedCinemasProvider && hasScopedRoomsProvider;
 
   const moviesQuery = useQuery({
     queryKey: movieQueryKeys.list({ page: 1, pageSize: 100 }),
     queryFn: () => fetchPublicMovies({ page: 1, pageSize: 100 }),
-    enabled: hasAuth,
+    enabled: hasAuthContext,
     staleTime: 60_000,
   });
 
-  // DEFERRED (UI.5 Auth & TV2 scope handoff): inject authenticated cluster-scoped
-  // listManagerCinemas/listManagerRooms once TV1/TV2 expose them. Do not rely on
-  // unscoped public lists as authoritative assigned-cluster options.
+  // DEFERRED (UI.5 Auth & TV2 scope handoff): require injected authenticated cluster-scoped
+  // listManagerCinemas/listManagerRooms once TV1/TV2 expose them. Never fall back to
+  // unscoped public lists in Manager selectors.
   const cinemasQuery = useQuery({
     queryKey: showtimeQueryKeys.managerCinemas(cacheScope),
-    queryFn: () =>
-      typeof listManagerCinemas === 'function'
-        ? listManagerCinemas({ accessToken })
-        : fetchPublicCinemasForFilter(),
-    enabled: hasAuth,
+    queryFn: () => listManagerCinemas({ accessToken }),
+    enabled: hasAuthContext && hasScopedCinemasProvider,
     staleTime: 5 * 60_000,
   });
 
   const roomsQuery = useQuery({
     queryKey: showtimeQueryKeys.managerRooms(watchedCinemaId, cacheScope),
-    queryFn: () =>
-      typeof listManagerRooms === 'function'
-        ? listManagerRooms(watchedCinemaId, { accessToken })
-        : fetchRoomsByCinema(watchedCinemaId, { accessToken }),
-    enabled: hasAuth && Boolean(watchedCinemaId),
+    queryFn: () => listManagerRooms(watchedCinemaId, { accessToken }),
+    enabled: hasAuthContext && hasScopedRoomsProvider && Boolean(watchedCinemaId),
     staleTime: 60_000,
   });
 
@@ -168,11 +164,17 @@ export function ShowtimesManagerPage({
   const showtimesQuery = useQuery({
     queryKey: showtimeQueryKeys.managerList(listParams, cacheScope),
     queryFn: () => fetchManagerShowtimes(listParams, accessToken),
-    enabled: hasAuth,
+    enabled: hasAuthContext,
   });
 
   const saveMutation = useMutation({
     mutationFn: (values) => {
+      if (!hasValidShowtimeAuthContext(accessToken, cacheScope)) {
+        throw new Error('Phiên quản lý không hợp lệ hoặc chưa sẵn sàng.');
+      }
+      if (!hasScopedProviders) {
+        throw new Error('Nguồn danh sách rạp/phòng theo cụm quản lý chưa sẵn sàng.');
+      }
       const payload = {
         movieId: values.movieId,
         cinemaId: values.cinemaId,
@@ -202,7 +204,12 @@ export function ShowtimesManagerPage({
   });
 
   const publishMutation = useMutation({
-    mutationFn: (showtimeId) => publishManagerShowtime(showtimeId, accessToken),
+    mutationFn: (showtimeId) => {
+      if (!hasValidShowtimeAuthContext(accessToken, cacheScope)) {
+        throw new Error('Phiên quản lý không hợp lệ hoặc chưa sẵn sàng.');
+      }
+      return publishManagerShowtime(showtimeId, accessToken);
+    },
     onSuccess: () => {
       setFeedback({ type: 'success', message: 'Đã mở bán suất chiếu thành công.' });
       setConfirmPublishId(null);
@@ -218,6 +225,7 @@ export function ShowtimesManagerPage({
   });
 
   function startEdit(showtime) {
+    if (!hasAuthContext || !hasScopedProviders) return;
     setEditingShowtime(showtime);
     setFeedback(null);
     setConfirmPublishId(null);
@@ -236,11 +244,22 @@ export function ShowtimesManagerPage({
     reset(EMPTY_FORM);
   }
 
-  const movies = useMemo(() => moviesQuery.data?.data ?? [], [moviesQuery.data]);
-  const cinemas = useMemo(() => cinemasQuery.data?.data ?? [], [cinemasQuery.data]);
-  const rooms = useMemo(() => roomsQuery.data?.data ?? [], [roomsQuery.data]);
-  const showtimes = showtimesQuery.data?.data ?? [];
-  const meta = showtimesQuery.data?.meta ?? { page, pageSize: 20, totalItems: 0, totalPages: 0 };
+  const movies = useMemo(
+    () => (hasAuthContext ? (moviesQuery.data?.data ?? []) : []),
+    [hasAuthContext, moviesQuery.data],
+  );
+  const cinemas = useMemo(
+    () => (hasAuthContext && hasScopedCinemasProvider ? (cinemasQuery.data?.data ?? []) : []),
+    [hasAuthContext, hasScopedCinemasProvider, cinemasQuery.data],
+  );
+  const rooms = useMemo(
+    () => (hasAuthContext && hasScopedRoomsProvider ? (roomsQuery.data?.data ?? []) : []),
+    [hasAuthContext, hasScopedRoomsProvider, roomsQuery.data],
+  );
+  const showtimes = hasAuthContext ? (showtimesQuery.data?.data ?? []) : [];
+  const meta = hasAuthContext
+    ? (showtimesQuery.data?.meta ?? { page, pageSize: 20, totalItems: 0, totalPages: 0 })
+    : { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 };
 
   const movieTitleById = useMemo(() => new Map(movies.map((m) => [m.id, m.title])), [movies]);
   const cinemaNameById = useMemo(() => new Map(cinemas.map((c) => [c.id, c.name])), [cinemas]);
@@ -257,360 +276,416 @@ export function ShowtimesManagerPage({
         </p>
       </header>
 
-      {feedback && (
+      {!hasAuthContext ? (
         <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg border p-3 text-sm font-medium ${
-            feedback.type === 'error'
-              ? 'border-destructive bg-surface text-destructive'
-              : 'border-border bg-surface text-primary'
-          }`}
+          role="alert"
+          className="rounded-lg border border-border bg-surface p-4 text-sm text-foreground"
         >
-          {feedback.message}
+          <p className="font-semibold">Phiên quản lý chưa sẵn sàng</p>
+          <p className="mt-1 text-muted">
+            Cần ngữ cảnh xác thực hợp lệ (access token và session scope từ hệ thống Auth UI.5) để
+            tải danh sách và thực hiện thao tác quản lý suất chiếu.
+          </p>
         </div>
-      )}
-
-      <form
-        onSubmit={handleSubmit((values) => {
-          setFeedback(null);
-          saveMutation.mutate(values);
-        })}
-        noValidate
-        className="space-y-4 rounded-lg border border-border bg-surface p-4"
-      >
-        <h2 className="text-base font-semibold text-foreground">
-          {editingShowtime ? 'Chỉnh sửa suất chiếu nháp' : 'Tạo suất chiếu nháp mới'}
-        </h2>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <div>
-            <label htmlFor={movieIdField} className="mb-1 block text-sm font-medium">
-              Phim
-            </label>
-            <select
-              id={movieIdField}
-              aria-invalid={Boolean(errors.movieId)}
-              aria-describedby={errors.movieId ? `${movieIdField}-err` : undefined}
-              {...register('movieId')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">Chọn phim</option>
-              {movies.map((movie) => (
-                <option key={movie.id} value={movie.id}>
-                  {movie.title} ({movie.durationMinutes}p)
-                </option>
-              ))}
-            </select>
-            {errors.movieId && (
-              <p id={`${movieIdField}-err`} className="mt-1 text-xs text-destructive">
-                {errors.movieId.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={cinemaIdField} className="mb-1 block text-sm font-medium">
-              Rạp chiếu
-            </label>
-            <select
-              id={cinemaIdField}
-              aria-invalid={Boolean(errors.cinemaId)}
-              aria-describedby={errors.cinemaId ? `${cinemaIdField}-err` : undefined}
-              {...register('cinemaId', {
-                onChange: () => setValue('roomId', ''),
-              })}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">Chọn rạp</option>
-              {cinemas.map((cinema) => (
-                <option key={cinema.id} value={cinema.id}>
-                  {cinema.name}
-                </option>
-              ))}
-            </select>
-            {errors.cinemaId && (
-              <p id={`${cinemaIdField}-err`} className="mt-1 text-xs text-destructive">
-                {errors.cinemaId.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={roomIdField} className="mb-1 block text-sm font-medium">
-              Phòng chiếu
-            </label>
-            <select
-              id={roomIdField}
-              disabled={!watchedCinemaId}
-              aria-invalid={Boolean(errors.roomId)}
-              aria-describedby={errors.roomId ? `${roomIdField}-err` : undefined}
-              {...register('roomId')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
-            >
-              <option value="">{watchedCinemaId ? 'Chọn phòng' : 'Chọn rạp trước'}</option>
-              {rooms.map((room) => (
-                <option key={room.id} value={room.id}>
-                  {room.name} ({(room.supportedFormats ?? []).join('/')})
-                </option>
-              ))}
-            </select>
-            {errors.roomId && (
-              <p id={`${roomIdField}-err`} className="mt-1 text-xs text-destructive">
-                {errors.roomId.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={formatField} className="mb-1 block text-sm font-medium">
-              Định dạng
-            </label>
-            <select
-              id={formatField}
-              {...register('format')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              {SHOWTIME_FORMATS.map((fmt) => (
-                <option key={fmt} value={fmt}>
-                  {fmt}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor={startField} className="mb-1 block text-sm font-medium">
-              Giờ bắt đầu (UTC+7)
-            </label>
-            <input
-              id={startField}
-              type="datetime-local"
-              aria-invalid={Boolean(errors.startLocal)}
-              aria-describedby={errors.startLocal ? `${startField}-err` : undefined}
-              {...register('startLocal')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.startLocal && (
-              <p id={`${startField}-err`} className="mt-1 text-xs text-destructive">
-                {errors.startLocal.message}
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending
-              ? 'Đang lưu…'
-              : editingShowtime
-                ? 'Lưu suất chiếu'
-                : 'Tạo suất nháp'}
-          </Button>
-          {editingShowtime && (
-            <Button type="button" variant="outline" onClick={cancelEdit}>
-              Hủy chỉnh sửa
-            </Button>
-          )}
-        </div>
-      </form>
-
-      <div className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-3">
-        <div>
-          <label htmlFor={filterCinemaId} className="mb-1 block text-sm font-medium">
-            Lọc theo rạp
-          </label>
-          <select
-            id={filterCinemaId}
-            value={filterCinema}
-            onChange={(event) => {
-              setFilterCinema(event.target.value);
-              setPage(1);
-            }}
-            className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-          >
-            <option value="">Tất cả rạp</option>
-            {cinemas.map((cinema) => (
-              <option key={cinema.id} value={cinema.id}>
-                {cinema.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor={filterDateId} className="mb-1 block text-sm font-medium">
-            Lọc theo ngày
-          </label>
-          <input
-            id={filterDateId}
-            type="date"
-            value={filterDate}
-            onChange={(event) => {
-              setFilterDate(event.target.value);
-              setPage(1);
-            }}
-            className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-          />
-        </div>
-
-        <div>
-          <label htmlFor={filterStatusId} className="mb-1 block text-sm font-medium">
-            Lọc trạng thái
-          </label>
-          <select
-            id={filterStatusId}
-            value={filterStatus}
-            onChange={(event) => {
-              setFilterStatus(event.target.value);
-              setPage(1);
-            }}
-            className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-          >
-            <option value="">Tất cả trạng thái</option>
-            {ALL_SHOWTIME_STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {SHOWTIME_STATUS_LABELS[st]}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {showtimesQuery.isPending && <LoadingState label="Đang tải danh sách suất chiếu quản trị…" />}
-      {showtimesQuery.isError && (
-        <ErrorState
-          message={showtimesQuery.error?.message || 'Không thể tải danh sách suất chiếu.'}
-          onRetry={() => showtimesQuery.refetch()}
-        />
-      )}
-      {!showtimesQuery.isPending && !showtimesQuery.isError && showtimes.length === 0 && (
-        <EmptyState
-          title="Chưa có suất chiếu nào"
-          description="Hãy tạo suất chiếu nháp mới hoặc điều chỉnh bộ lọc."
-        />
-      )}
-      {!showtimesQuery.isPending && !showtimesQuery.isError && showtimes.length > 0 && (
+      ) : (
         <>
-          <div
-            role="region"
-            aria-label="Bảng danh sách suất chiếu quản trị"
-            tabIndex={0}
-            className="overflow-x-auto rounded-lg border border-border bg-surface"
+          {!hasScopedProviders && (
+            <div
+              role="status"
+              className="rounded-lg border border-border bg-surface p-3 text-sm text-muted"
+            >
+              Tích hợp phạm vi rạp/phòng theo cụm quản lý (UI.5 / TV2) chưa sẵn sàng — bộ chọn rạp
+              và phòng chiếu đang tạm khóa, không dùng danh sách public thay thế.
+            </div>
+          )}
+
+          {feedback && (
+            <div
+              role={feedback.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-lg border p-3 text-sm font-medium ${
+                feedback.type === 'error'
+                  ? 'border-destructive bg-surface text-destructive'
+                  : 'border-border bg-surface text-primary'
+              }`}
+            >
+              {feedback.message}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSubmit((values) => {
+              if (!hasAuthContext || !hasScopedProviders) return;
+              setFeedback(null);
+              saveMutation.mutate(values);
+            })}
+            noValidate
+            className="space-y-4 rounded-lg border border-border bg-surface p-4"
           >
-            <table className="w-full min-w-[780px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-border bg-background text-xs uppercase text-muted">
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Phim & Rạp
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Khung giờ (UTC+7)
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Định dạng
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Trạng thái
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Thao tác
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {showtimes.map((showtime) => (
-                  <tr key={showtime.id} className="border-b border-border last:border-b-0">
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-foreground">
-                        {movieTitleById.get(showtime.movieId) || showtime.movieId.slice(0, 8)}
-                      </p>
-                      <p className="text-xs text-muted">
-                        {cinemaNameById.get(showtime.cinemaId) || showtime.cinemaId.slice(0, 8)}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-foreground">
-                      <p>{formatVietnamTime(showtime.startAt)}</p>
-                      <p className="text-muted">
-                        Hết dọn phòng (+{showtime.bufferMinutes ?? 15}p):{' '}
-                        {formatVietnamTime(showtime.occupiedUntilAt || showtime.endAt)}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-foreground">{showtime.format}</td>
-                    <td className="px-4 py-3">
-                      <span className="rounded border border-border bg-background px-2 py-0.5 text-xs font-semibold text-foreground">
-                        {SHOWTIME_STATUS_LABELS[showtime.status] ?? showtime.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      {showtime.status === 'draft' ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => startEdit(showtime)}
-                          >
-                            Sửa
-                          </Button>
-                          {confirmPublishId === showtime.id ? (
-                            <>
-                              <Button
-                                type="button"
-                                disabled={publishMutation.isPending}
-                                onClick={() => publishMutation.mutate(showtime.id)}
-                              >
-                                Xác nhận mở bán
-                              </Button>
+            <h2 className="text-base font-semibold text-foreground">
+              {editingShowtime ? 'Chỉnh sửa suất chiếu nháp' : 'Tạo suất chiếu nháp mới'}
+            </h2>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label htmlFor={movieIdField} className="mb-1 block text-sm font-medium">
+                  Phim
+                </label>
+                <select
+                  id={movieIdField}
+                  aria-invalid={Boolean(errors.movieId)}
+                  aria-describedby={errors.movieId ? `${movieIdField}-err` : undefined}
+                  {...register('movieId')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                >
+                  <option value="">Chọn phim</option>
+                  {movies.map((movie) => (
+                    <option key={movie.id} value={movie.id}>
+                      {movie.title} ({movie.durationMinutes}p)
+                    </option>
+                  ))}
+                </select>
+                {errors.movieId && (
+                  <p id={`${movieIdField}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.movieId.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={cinemaIdField} className="mb-1 block text-sm font-medium">
+                  Rạp chiếu
+                </label>
+                <select
+                  id={cinemaIdField}
+                  disabled={!hasScopedCinemasProvider}
+                  aria-invalid={Boolean(errors.cinemaId)}
+                  aria-describedby={errors.cinemaId ? `${cinemaIdField}-err` : undefined}
+                  {...register('cinemaId', {
+                    onChange: () => setValue('roomId', ''),
+                  })}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
+                >
+                  <option value="">
+                    {hasScopedCinemasProvider ? 'Chọn rạp' : 'Chưa tích hợp phạm vi rạp'}
+                  </option>
+                  {cinemas.map((cinema) => (
+                    <option key={cinema.id} value={cinema.id}>
+                      {cinema.name}
+                    </option>
+                  ))}
+                </select>
+                {errors.cinemaId && (
+                  <p id={`${cinemaIdField}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.cinemaId.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={roomIdField} className="mb-1 block text-sm font-medium">
+                  Phòng chiếu
+                </label>
+                <select
+                  id={roomIdField}
+                  disabled={!hasScopedRoomsProvider || !watchedCinemaId}
+                  aria-invalid={Boolean(errors.roomId)}
+                  aria-describedby={errors.roomId ? `${roomIdField}-err` : undefined}
+                  {...register('roomId')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
+                >
+                  <option value="">
+                    {!hasScopedRoomsProvider
+                      ? 'Chưa tích hợp phạm vi phòng'
+                      : watchedCinemaId
+                        ? 'Chọn phòng'
+                        : 'Chọn rạp trước'}
+                  </option>
+                  {rooms.map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.name} ({(room.supportedFormats ?? []).join('/')})
+                    </option>
+                  ))}
+                </select>
+                {errors.roomId && (
+                  <p id={`${roomIdField}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.roomId.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={formatField} className="mb-1 block text-sm font-medium">
+                  Định dạng
+                </label>
+                <select
+                  id={formatField}
+                  {...register('format')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                >
+                  {SHOWTIME_FORMATS.map((fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {fmt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor={startField} className="mb-1 block text-sm font-medium">
+                  Giờ bắt đầu (UTC+7)
+                </label>
+                <input
+                  id={startField}
+                  type="datetime-local"
+                  aria-invalid={Boolean(errors.startLocal)}
+                  aria-describedby={errors.startLocal ? `${startField}-err` : undefined}
+                  {...register('startLocal')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.startLocal && (
+                  <p id={`${startField}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.startLocal.message}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                disabled={saveMutation.isPending || !hasAuthContext || !hasScopedProviders}
+              >
+                {saveMutation.isPending
+                  ? 'Đang lưu…'
+                  : editingShowtime
+                    ? 'Lưu suất chiếu'
+                    : 'Tạo suất nháp'}
+              </Button>
+              {editingShowtime && (
+                <Button type="button" variant="outline" onClick={cancelEdit}>
+                  Hủy chỉnh sửa
+                </Button>
+              )}
+            </div>
+          </form>
+
+          <div className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor={filterCinemaId} className="mb-1 block text-sm font-medium">
+                Lọc theo rạp
+              </label>
+              <select
+                id={filterCinemaId}
+                disabled={!hasScopedCinemasProvider}
+                value={filterCinema}
+                onChange={(event) => {
+                  setFilterCinema(event.target.value);
+                  setPage(1);
+                }}
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
+              >
+                <option value="">
+                  {hasScopedCinemasProvider ? 'Tất cả rạp' : 'Chưa tích hợp phạm vi rạp'}
+                </option>
+                {cinemas.map((cinema) => (
+                  <option key={cinema.id} value={cinema.id}>
+                    {cinema.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor={filterDateId} className="mb-1 block text-sm font-medium">
+                Lọc theo ngày
+              </label>
+              <input
+                id={filterDateId}
+                type="date"
+                value={filterDate}
+                onChange={(event) => {
+                  setFilterDate(event.target.value);
+                  setPage(1);
+                }}
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              />
+            </div>
+
+            <div>
+              <label htmlFor={filterStatusId} className="mb-1 block text-sm font-medium">
+                Lọc trạng thái
+              </label>
+              <select
+                id={filterStatusId}
+                value={filterStatus}
+                onChange={(event) => {
+                  setFilterStatus(event.target.value);
+                  setPage(1);
+                }}
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              >
+                <option value="">Tất cả trạng thái</option>
+                {ALL_SHOWTIME_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {SHOWTIME_STATUS_LABELS[st]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {showtimesQuery.isPending && (
+            <LoadingState label="Đang tải danh sách suất chiếu quản trị…" />
+          )}
+          {showtimesQuery.isError && (
+            <ErrorState
+              message={showtimesQuery.error?.message || 'Không thể tải danh sách suất chiếu.'}
+              onRetry={() => showtimesQuery.refetch()}
+            />
+          )}
+          {!showtimesQuery.isPending && !showtimesQuery.isError && showtimes.length === 0 && (
+            <EmptyState
+              title="Chưa có suất chiếu nào"
+              description="Hãy tạo suất chiếu nháp mới hoặc điều chỉnh bộ lọc."
+            />
+          )}
+          {!showtimesQuery.isPending && !showtimesQuery.isError && showtimes.length > 0 && (
+            <>
+              <div
+                role="region"
+                aria-label="Bảng danh sách suất chiếu quản trị"
+                tabIndex={0}
+                className="overflow-x-auto rounded-lg border border-border bg-surface"
+              >
+                <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-background text-xs uppercase text-muted">
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Phim & Rạp
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Khung giờ (UTC+7)
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Định dạng
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Trạng thái
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {showtimes.map((showtime) => (
+                      <tr key={showtime.id} className="border-b border-border last:border-b-0">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-foreground">
+                            {movieTitleById.get(showtime.movieId) || showtime.movieId.slice(0, 8)}
+                          </p>
+                          <p className="text-xs text-muted">
+                            {cinemaNameById.get(showtime.cinemaId) || showtime.cinemaId.slice(0, 8)}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-foreground">
+                          <p>{formatVietnamTime(showtime.startAt)}</p>
+                          <p className="text-muted">
+                            Hết dọn phòng (+{showtime.bufferMinutes ?? 15}p):{' '}
+                            {formatVietnamTime(showtime.occupiedUntilAt || showtime.endAt)}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-foreground">
+                          {showtime.format}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="rounded border border-border bg-background px-2 py-0.5 text-xs font-semibold text-foreground">
+                            {SHOWTIME_STATUS_LABELS[showtime.status] ?? showtime.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          {showtime.status === 'draft' ? (
+                            <div className="flex flex-wrap items-center gap-2">
                               <Button
                                 type="button"
                                 variant="outline"
-                                onClick={() => setConfirmPublishId(null)}
+                                disabled={!hasAuthContext || !hasScopedProviders}
+                                onClick={() => startEdit(showtime)}
                               >
-                                Hủy
+                                Sửa
                               </Button>
-                            </>
+                              {confirmPublishId === showtime.id ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    disabled={publishMutation.isPending || !hasAuthContext}
+                                    onClick={() => {
+                                      if (!hasAuthContext) return;
+                                      publishMutation.mutate(showtime.id);
+                                    }}
+                                  >
+                                    Xác nhận mở bán
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setConfirmPublishId(null)}
+                                  >
+                                    Hủy
+                                  </Button>
+                                </>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  disabled={!hasAuthContext}
+                                  onClick={() => {
+                                    if (!hasAuthContext) return;
+                                    setConfirmPublishId(showtime.id);
+                                  }}
+                                >
+                                  Mở bán
+                                </Button>
+                              )}
+                            </div>
                           ) : (
-                            <Button type="button" onClick={() => setConfirmPublishId(showtime.id)}>
-                              Mở bán
-                            </Button>
+                            <span className="text-xs text-muted">Đã khóa chỉnh sửa</span>
                           )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted">Đã khóa chỉnh sửa</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {meta.totalPages > 1 && (
-            <nav
-              aria-label="Phân trang suất chiếu quản trị"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-            >
-              <p className="text-muted">
-                Trang {meta.page} / {meta.totalPages} · {meta.totalItems} suất chiếu
-              </p>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={meta.page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  Trang trước
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={meta.page >= meta.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Trang sau
-                </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </nav>
+
+              {meta.totalPages > 1 && (
+                <nav
+                  aria-label="Phân trang suất chiếu quản trị"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
+                >
+                  <p className="text-muted">
+                    Trang {meta.page} / {meta.totalPages} · {meta.totalItems} suất chiếu
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={meta.page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      Trang trước
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={meta.page >= meta.totalPages}
+                      onClick={() => setPage((p) => p + 1)}
+                    >
+                      Trang sau
+                    </Button>
+                  </div>
+                </nav>
+              )}
+            </>
           )}
         </>
       )}

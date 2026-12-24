@@ -12,6 +12,7 @@ import {
   deleteAdminMovie,
   fetchAdminMovies,
   fetchGenres,
+  hasValidCatalogAuthContext,
   movieQueryKeys,
   patchAdminMovie,
 } from './movies.api.js';
@@ -163,9 +164,12 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
     defaultValues: EMPTY_FORM,
   });
 
+  const hasAuthContext = hasValidCatalogAuthContext(accessToken, cacheScope);
+
   const genresQuery = useQuery({
     queryKey: movieQueryKeys.genres({ page: 1, pageSize: 100 }),
     queryFn: () => fetchGenres({ page: 1, pageSize: 100 }),
+    enabled: hasAuthContext,
   });
 
   const listParams = {
@@ -175,15 +179,17 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
     pageSize: 20,
   };
 
-  const hasAuth = Boolean(accessToken);
   const moviesQuery = useQuery({
     queryKey: movieQueryKeys.adminList(listParams, cacheScope),
     queryFn: () => fetchAdminMovies(listParams, accessToken),
-    enabled: hasAuth,
+    enabled: hasAuthContext,
   });
 
   const saveMutation = useMutation({
     mutationFn: (values) => {
+      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+        throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
+      }
       const payload = buildMoviePayload(values, selectedGenreIds);
       return editingMovie
         ? patchAdminMovie(editingMovie.id, payload, accessToken)
@@ -208,7 +214,12 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (movieId) => deleteAdminMovie(movieId, accessToken),
+    mutationFn: (movieId) => {
+      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+        throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
+      }
+      return deleteAdminMovie(movieId, accessToken);
+    },
     onSuccess: () => {
       setFeedback({ type: 'success', message: 'Đã xóa phim.' });
       setConfirmDeleteId(null);
@@ -224,6 +235,7 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   });
 
   function startEdit(movie) {
+    if (!hasAuthContext) return;
     setEditingMovie(movie);
     setFeedback(null);
     setConfirmDeleteId(null);
@@ -256,9 +268,11 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
     );
   }
 
-  const genres = genresQuery.data?.data ?? [];
-  const movies = moviesQuery.data?.data ?? [];
-  const meta = moviesQuery.data?.meta ?? { page, pageSize: 20, totalItems: 0, totalPages: 0 };
+  const genres = hasAuthContext ? (genresQuery.data?.data ?? []) : [];
+  const movies = hasAuthContext ? (moviesQuery.data?.data ?? []) : [];
+  const meta = hasAuthContext
+    ? (moviesQuery.data?.meta ?? { page, pageSize: 20, totalItems: 0, totalPages: 0 })
+    : { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 };
 
   return (
     <section aria-labelledby="movies-admin-heading" className="space-y-6">
@@ -272,424 +286,452 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
         </p>
       </header>
 
-      {feedback && (
+      {!hasAuthContext ? (
         <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg border p-3 text-sm font-medium ${
-            feedback.type === 'error'
-              ? 'border-destructive bg-surface text-destructive'
-              : 'border-border bg-surface text-primary'
-          }`}
+          role="alert"
+          className="rounded-lg border border-border bg-surface p-4 text-sm text-foreground"
         >
-          {feedback.message}
+          <p className="font-semibold">Phiên quản trị chưa sẵn sàng</p>
+          <p className="mt-1 text-muted">
+            Cần ngữ cảnh xác thực hợp lệ (access token và session scope từ hệ thống Auth UI.5) để
+            tải danh sách và thực hiện thao tác quản lý phim.
+          </p>
         </div>
-      )}
-
-      <form
-        onSubmit={handleSubmit((values) => {
-          setFeedback(null);
-          saveMutation.mutate(values);
-        })}
-        noValidate
-        className="space-y-4 rounded-lg border border-border bg-surface p-4"
-      >
-        <h2 className="text-base font-semibold text-foreground">
-          {editingMovie ? `Chỉnh sửa phim: ${editingMovie.title}` : 'Thêm phim mới'}
-        </h2>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="sm:col-span-2">
-            <label htmlFor={titleId} className="mb-1 block text-sm font-medium">
-              Tên phim
-            </label>
-            <input
-              id={titleId}
-              type="text"
-              aria-invalid={Boolean(errors.title)}
-              aria-describedby={errors.title ? `${titleId}-err` : undefined}
-              {...register('title', {
-                onBlur: () => {
-                  if (!editingMovie && !getValues('slug')) {
-                    setValue('slug', slugifyTitle(getValues('title')), { shouldValidate: true });
-                  }
-                },
-              })}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.title && (
-              <p id={`${titleId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.title.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={slugId} className="mb-1 block text-sm font-medium">
-              Slug
-            </label>
-            <input
-              id={slugId}
-              type="text"
-              aria-invalid={Boolean(errors.slug)}
-              aria-describedby={errors.slug ? `${slugId}-err` : undefined}
-              {...register('slug')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.slug && (
-              <p id={`${slugId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.slug.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={durationId} className="mb-1 block text-sm font-medium">
-              Thời lượng (phút)
-            </label>
-            <input
-              id={durationId}
-              type="number"
-              min={1}
-              aria-invalid={Boolean(errors.durationMinutes)}
-              aria-describedby={errors.durationMinutes ? `${durationId}-err` : undefined}
-              {...register('durationMinutes')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.durationMinutes && (
-              <p id={`${durationId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.durationMinutes.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={statusId} className="mb-1 block text-sm font-medium">
-              Trạng thái
-            </label>
-            <select
-              id={statusId}
-              {...register('status')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              {ALL_MOVIE_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {MOVIE_STATUS_LABELS[st]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor={ageRatingId} className="mb-1 block text-sm font-medium">
-              Phân loại độ tuổi
-            </label>
-            <input
-              id={ageRatingId}
-              type="text"
-              placeholder="P, T13, T16, T18…"
-              {...register('ageRating')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={releaseDateId} className="mb-1 block text-sm font-medium">
-              Ngày khởi chiếu
-            </label>
-            <input
-              id={releaseDateId}
-              type="date"
-              aria-invalid={Boolean(errors.releaseDate)}
-              aria-describedby={errors.releaseDate ? `${releaseDateId}-err` : undefined}
-              {...register('releaseDate')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.releaseDate && (
-              <p id={`${releaseDateId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.releaseDate.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={directorId} className="mb-1 block text-sm font-medium">
-              Đạo diễn
-            </label>
-            <input
-              id={directorId}
-              type="text"
-              {...register('director')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label htmlFor={castId} className="mb-1 block text-sm font-medium">
-              Diễn viên (ngăn cách bởi dấu phẩy)
-            </label>
-            <input
-              id={castId}
-              type="text"
-              {...register('castText')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={posterId} className="mb-1 block text-sm font-medium">
-              Poster URL
-            </label>
-            <input
-              id={posterId}
-              type="url"
-              aria-invalid={Boolean(errors.posterUrl)}
-              aria-describedby={errors.posterUrl ? `${posterId}-err` : undefined}
-              {...register('posterUrl')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.posterUrl && (
-              <p id={`${posterId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.posterUrl.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={trailerId} className="mb-1 block text-sm font-medium">
-              Trailer URL
-            </label>
-            <input
-              id={trailerId}
-              type="url"
-              aria-invalid={Boolean(errors.trailerUrl)}
-              aria-describedby={errors.trailerUrl ? `${trailerId}-err` : undefined}
-              {...register('trailerUrl')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.trailerUrl && (
-              <p id={`${trailerId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.trailerUrl.message}
-              </p>
-            )}
-          </div>
-
-          <div className="sm:col-span-2 lg:col-span-4">
-            <label htmlFor={synopsisId} className="mb-1 block text-sm font-medium">
-              Nội dung phim
-            </label>
-            <textarea
-              id={synopsisId}
-              rows={3}
-              {...register('synopsis')}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
-        </div>
-
-        {genres.length > 0 && (
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-foreground">Thể loại</legend>
-            <div className="flex flex-wrap gap-2">
-              {genres.map((genre) => {
-                const checked = selectedGenreIds.includes(genre.id);
-                return (
-                  <label
-                    key={genre.id}
-                    className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border px-3 py-1 text-xs font-medium ${
-                      checked
-                        ? 'border-primary bg-background text-primary'
-                        : 'border-border bg-surface text-foreground'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleGenre(genre.id)}
-                    />
-                    <span>{genre.name}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
-        )}
-
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? 'Đang lưu…' : editingMovie ? 'Lưu thay đổi' : 'Tạo phim'}
-          </Button>
-          {editingMovie && (
-            <Button type="button" variant="outline" onClick={cancelEdit}>
-              Hủy chỉnh sửa
-            </Button>
-          )}
-        </div>
-      </form>
-
-      <div className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor={filterSearchId} className="mb-1 block text-sm font-medium">
-            Lọc theo tên phim
-          </label>
-          <input
-            id={filterSearchId}
-            type="search"
-            value={filterSearch}
-            onChange={(event) => {
-              setFilterSearch(event.target.value);
-              setPage(1);
-            }}
-            placeholder="Nhập từ khóa…"
-            className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-          />
-        </div>
-
-        <div>
-          <label htmlFor={filterStatusId} className="mb-1 block text-sm font-medium">
-            Lọc trạng thái
-          </label>
-          <select
-            id={filterStatusId}
-            value={filterStatus}
-            onChange={(event) => {
-              setFilterStatus(event.target.value);
-              setPage(1);
-            }}
-            className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-          >
-            <option value="">Tất cả trạng thái</option>
-            {ALL_MOVIE_STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {MOVIE_STATUS_LABELS[st]}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {moviesQuery.isPending && <LoadingState label="Đang tải danh sách phim quản trị…" />}
-      {moviesQuery.isError && (
-        <ErrorState
-          message={moviesQuery.error?.message || 'Không thể tải danh sách phim.'}
-          onRetry={() => moviesQuery.refetch()}
-        />
-      )}
-      {!moviesQuery.isPending && !moviesQuery.isError && movies.length === 0 && (
-        <EmptyState
-          title="Chưa có phim phù hợp"
-          description="Hãy tạo phim mới hoặc thay đổi bộ lọc trạng thái."
-        />
-      )}
-      {!moviesQuery.isPending && !moviesQuery.isError && movies.length > 0 && (
+      ) : (
         <>
-          <div
-            role="region"
-            aria-label="Bảng danh sách phim quản trị"
-            tabIndex={0}
-            className="overflow-x-auto rounded-lg border border-border bg-surface"
+          {feedback && (
+            <div
+              role={feedback.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-lg border p-3 text-sm font-medium ${
+                feedback.type === 'error'
+                  ? 'border-destructive bg-surface text-destructive'
+                  : 'border-border bg-surface text-primary'
+              }`}
+            >
+              {feedback.message}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSubmit((values) => {
+              if (!hasAuthContext) return;
+              setFeedback(null);
+              saveMutation.mutate(values);
+            })}
+            noValidate
+            className="space-y-4 rounded-lg border border-border bg-surface p-4"
           >
-            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-border bg-background text-xs uppercase text-muted">
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Phim
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Thời lượng
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Trạng thái
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Thể loại
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Thao tác
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {movies.map((movie) => (
-                  <tr key={movie.id} className="border-b border-border last:border-b-0">
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-foreground">{movie.title}</p>
-                      <p className="font-mono text-xs text-muted">{movie.slug}</p>
-                    </td>
-                    <td className="px-4 py-3 text-foreground">{movie.durationMinutes} phút</td>
-                    <td className="px-4 py-3">
-                      <span className="rounded border border-border bg-background px-2 py-0.5 text-xs font-semibold text-foreground">
-                        {MOVIE_STATUS_LABELS[movie.status] ?? movie.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-muted">
-                      {(movie.genres ?? []).map((g) => g.name).join(', ') || '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button type="button" variant="outline" onClick={() => startEdit(movie)}>
-                          Sửa
-                        </Button>
-                        {confirmDeleteId === movie.id ? (
-                          <>
-                            <Button
-                              type="button"
-                              disabled={deleteMutation.isPending}
-                              onClick={() => deleteMutation.mutate(movie.id)}
-                            >
-                              Xác nhận xóa
-                            </Button>
+            <h2 className="text-base font-semibold text-foreground">
+              {editingMovie ? `Chỉnh sửa phim: ${editingMovie.title}` : 'Thêm phim mới'}
+            </h2>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="sm:col-span-2">
+                <label htmlFor={titleId} className="mb-1 block text-sm font-medium">
+                  Tên phim
+                </label>
+                <input
+                  id={titleId}
+                  type="text"
+                  aria-invalid={Boolean(errors.title)}
+                  aria-describedby={errors.title ? `${titleId}-err` : undefined}
+                  {...register('title', {
+                    onBlur: () => {
+                      if (!editingMovie && !getValues('slug')) {
+                        setValue('slug', slugifyTitle(getValues('title')), {
+                          shouldValidate: true,
+                        });
+                      }
+                    },
+                  })}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.title && (
+                  <p id={`${titleId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.title.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={slugId} className="mb-1 block text-sm font-medium">
+                  Slug
+                </label>
+                <input
+                  id={slugId}
+                  type="text"
+                  aria-invalid={Boolean(errors.slug)}
+                  aria-describedby={errors.slug ? `${slugId}-err` : undefined}
+                  {...register('slug')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.slug && (
+                  <p id={`${slugId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.slug.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={durationId} className="mb-1 block text-sm font-medium">
+                  Thời lượng (phút)
+                </label>
+                <input
+                  id={durationId}
+                  type="number"
+                  min={1}
+                  aria-invalid={Boolean(errors.durationMinutes)}
+                  aria-describedby={errors.durationMinutes ? `${durationId}-err` : undefined}
+                  {...register('durationMinutes')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.durationMinutes && (
+                  <p id={`${durationId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.durationMinutes.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={statusId} className="mb-1 block text-sm font-medium">
+                  Trạng thái
+                </label>
+                <select
+                  id={statusId}
+                  {...register('status')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                >
+                  {ALL_MOVIE_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {MOVIE_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor={ageRatingId} className="mb-1 block text-sm font-medium">
+                  Phân loại độ tuổi
+                </label>
+                <input
+                  id={ageRatingId}
+                  type="text"
+                  placeholder="P, T13, T16, T18…"
+                  {...register('ageRating')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={releaseDateId} className="mb-1 block text-sm font-medium">
+                  Ngày khởi chiếu
+                </label>
+                <input
+                  id={releaseDateId}
+                  type="date"
+                  aria-invalid={Boolean(errors.releaseDate)}
+                  aria-describedby={errors.releaseDate ? `${releaseDateId}-err` : undefined}
+                  {...register('releaseDate')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.releaseDate && (
+                  <p id={`${releaseDateId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.releaseDate.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={directorId} className="mb-1 block text-sm font-medium">
+                  Đạo diễn
+                </label>
+                <input
+                  id={directorId}
+                  type="text"
+                  {...register('director')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor={castId} className="mb-1 block text-sm font-medium">
+                  Diễn viên (ngăn cách bởi dấu phẩy)
+                </label>
+                <input
+                  id={castId}
+                  type="text"
+                  {...register('castText')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={posterId} className="mb-1 block text-sm font-medium">
+                  Poster URL
+                </label>
+                <input
+                  id={posterId}
+                  type="url"
+                  aria-invalid={Boolean(errors.posterUrl)}
+                  aria-describedby={errors.posterUrl ? `${posterId}-err` : undefined}
+                  {...register('posterUrl')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.posterUrl && (
+                  <p id={`${posterId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.posterUrl.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={trailerId} className="mb-1 block text-sm font-medium">
+                  Trailer URL
+                </label>
+                <input
+                  id={trailerId}
+                  type="url"
+                  aria-invalid={Boolean(errors.trailerUrl)}
+                  aria-describedby={errors.trailerUrl ? `${trailerId}-err` : undefined}
+                  {...register('trailerUrl')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.trailerUrl && (
+                  <p id={`${trailerId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.trailerUrl.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label htmlFor={synopsisId} className="mb-1 block text-sm font-medium">
+                  Nội dung phim
+                </label>
+                <textarea
+                  id={synopsisId}
+                  rows={3}
+                  {...register('synopsis')}
+                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+              </div>
+            </div>
+
+            {genres.length > 0 && (
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-foreground">Thể loại</legend>
+                <div className="flex flex-wrap gap-2">
+                  {genres.map((genre) => {
+                    const checked = selectedGenreIds.includes(genre.id);
+                    return (
+                      <label
+                        key={genre.id}
+                        className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border px-3 py-1 text-xs font-medium ${
+                          checked
+                            ? 'border-primary bg-background text-primary'
+                            : 'border-border bg-surface text-foreground'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleGenre(genre.id)}
+                        />
+                        <span>{genre.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
+                {saveMutation.isPending ? 'Đang lưu…' : editingMovie ? 'Lưu thay đổi' : 'Tạo phim'}
+              </Button>
+              {editingMovie && (
+                <Button type="button" variant="outline" onClick={cancelEdit}>
+                  Hủy chỉnh sửa
+                </Button>
+              )}
+            </div>
+          </form>
+
+          <div className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor={filterSearchId} className="mb-1 block text-sm font-medium">
+                Lọc theo tên phim
+              </label>
+              <input
+                id={filterSearchId}
+                type="search"
+                value={filterSearch}
+                onChange={(event) => {
+                  setFilterSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="Nhập từ khóa…"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              />
+            </div>
+
+            <div>
+              <label htmlFor={filterStatusId} className="mb-1 block text-sm font-medium">
+                Lọc trạng thái
+              </label>
+              <select
+                id={filterStatusId}
+                value={filterStatus}
+                onChange={(event) => {
+                  setFilterStatus(event.target.value);
+                  setPage(1);
+                }}
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              >
+                <option value="">Tất cả trạng thái</option>
+                {ALL_MOVIE_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {MOVIE_STATUS_LABELS[st]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {moviesQuery.isPending && <LoadingState label="Đang tải danh sách phim quản trị…" />}
+          {moviesQuery.isError && (
+            <ErrorState
+              message={moviesQuery.error?.message || 'Không thể tải danh sách phim.'}
+              onRetry={() => moviesQuery.refetch()}
+            />
+          )}
+          {!moviesQuery.isPending && !moviesQuery.isError && movies.length === 0 && (
+            <EmptyState
+              title="Chưa có phim phù hợp"
+              description="Hãy tạo phim mới hoặc thay đổi bộ lọc trạng thái."
+            />
+          )}
+          {!moviesQuery.isPending && !moviesQuery.isError && movies.length > 0 && (
+            <>
+              <div
+                role="region"
+                aria-label="Bảng danh sách phim quản trị"
+                tabIndex={0}
+                className="overflow-x-auto rounded-lg border border-border bg-surface"
+              >
+                <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-background text-xs uppercase text-muted">
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Phim
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Thời lượng
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Trạng thái
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Thể loại
+                      </th>
+                      <th scope="col" className="px-4 py-3 font-semibold">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {movies.map((movie) => (
+                      <tr key={movie.id} className="border-b border-border last:border-b-0">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-foreground">{movie.title}</p>
+                          <p className="font-mono text-xs text-muted">{movie.slug}</p>
+                        </td>
+                        <td className="px-4 py-3 text-foreground">{movie.durationMinutes} phút</td>
+                        <td className="px-4 py-3">
+                          <span className="rounded border border-border bg-background px-2 py-0.5 text-xs font-semibold text-foreground">
+                            {MOVIE_STATUS_LABELS[movie.status] ?? movie.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-muted">
+                          {(movie.genres ?? []).map((g) => g.name).join(', ') || '—'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-2">
                             <Button
                               type="button"
                               variant="outline"
-                              onClick={() => setConfirmDeleteId(null)}
+                              onClick={() => startEdit(movie)}
                             >
-                              Hủy
+                              Sửa
                             </Button>
-                          </>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setConfirmDeleteId(movie.id)}
-                          >
-                            Xóa
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {meta.totalPages > 1 && (
-            <nav
-              aria-label="Phân trang phim quản trị"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-            >
-              <p className="text-muted">
-                Trang {meta.page} / {meta.totalPages} · {meta.totalItems} phim
-              </p>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={meta.page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  Trang trước
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={meta.page >= meta.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Trang sau
-                </Button>
+                            {confirmDeleteId === movie.id ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  disabled={deleteMutation.isPending || !hasAuthContext}
+                                  onClick={() => {
+                                    if (!hasAuthContext) return;
+                                    deleteMutation.mutate(movie.id);
+                                  }}
+                                >
+                                  Xác nhận xóa
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  Hủy
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => {
+                                  if (!hasAuthContext) return;
+                                  setConfirmDeleteId(movie.id);
+                                }}
+                              >
+                                Xóa
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </nav>
+
+              {meta.totalPages > 1 && (
+                <nav
+                  aria-label="Phân trang phim quản trị"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
+                >
+                  <p className="text-muted">
+                    Trang {meta.page} / {meta.totalPages} · {meta.totalItems} phim
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={meta.page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      Trang trước
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={meta.page >= meta.totalPages}
+                      onClick={() => setPage((p) => p + 1)}
+                    >
+                      Trang sau
+                    </Button>
+                  </div>
+                </nav>
+              )}
+            </>
           )}
         </>
       )}

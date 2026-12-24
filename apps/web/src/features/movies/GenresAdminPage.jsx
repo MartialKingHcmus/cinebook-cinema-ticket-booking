@@ -9,6 +9,7 @@ import {
   createAdminGenre,
   deleteAdminGenre,
   fetchGenres,
+  hasValidCatalogAuthContext,
   movieQueryKeys,
   patchAdminGenre,
 } from './movies.api.js';
@@ -54,13 +55,15 @@ function mapGenreErrorMessage(error, fallback) {
   }
 }
 
-export function GenresAdminPage({ accessToken } = {}) {
+export function GenresAdminPage({ accessToken, cacheScope } = {}) {
   const nameId = useId();
   const slugId = useId();
   const queryClient = useQueryClient();
   const [editingGenre, setEditingGenre] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [feedback, setFeedback] = useState(null);
+
+  const hasAuthContext = hasValidCatalogAuthContext(accessToken, cacheScope);
 
   const {
     register,
@@ -77,13 +80,18 @@ export function GenresAdminPage({ accessToken } = {}) {
   const genresQuery = useQuery({
     queryKey: movieQueryKeys.genres({ page: 1, pageSize: 100 }),
     queryFn: () => fetchGenres({ page: 1, pageSize: 100 }),
+    enabled: hasAuthContext,
   });
 
   const saveMutation = useMutation({
-    mutationFn: (values) =>
-      editingGenre
+    mutationFn: (values) => {
+      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+        throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
+      }
+      return editingGenre
         ? patchAdminGenre(editingGenre.id, values, accessToken)
-        : createAdminGenre(values, accessToken),
+        : createAdminGenre(values, accessToken);
+    },
     onSuccess: () => {
       setFeedback({
         type: 'success',
@@ -102,7 +110,12 @@ export function GenresAdminPage({ accessToken } = {}) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (genreId) => deleteAdminGenre(genreId, accessToken),
+    mutationFn: (genreId) => {
+      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+        throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
+      }
+      return deleteAdminGenre(genreId, accessToken);
+    },
     onSuccess: () => {
       setFeedback({ type: 'success', message: 'Đã xóa thể loại.' });
       setConfirmDeleteId(null);
@@ -118,6 +131,7 @@ export function GenresAdminPage({ accessToken } = {}) {
   });
 
   function startEdit(genre) {
+    if (!hasAuthContext) return;
     setEditingGenre(genre);
     setFeedback(null);
     setConfirmDeleteId(null);
@@ -130,7 +144,7 @@ export function GenresAdminPage({ accessToken } = {}) {
     reset({ name: '', slug: '' });
   }
 
-  const genres = genresQuery.data?.data ?? [];
+  const genres = hasAuthContext ? (genresQuery.data?.data ?? []) : [];
 
   return (
     <section aria-labelledby="genres-admin-heading" className="space-y-6">
@@ -143,165 +157,194 @@ export function GenresAdminPage({ accessToken } = {}) {
         </p>
       </header>
 
-      {feedback && (
+      {!hasAuthContext ? (
         <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg border p-3 text-sm font-medium ${
-            feedback.type === 'error'
-              ? 'border-destructive bg-surface text-destructive'
-              : 'border-border bg-surface text-primary'
-          }`}
+          role="alert"
+          className="rounded-lg border border-border bg-surface p-4 text-sm text-foreground"
         >
-          {feedback.message}
+          <p className="font-semibold">Phiên quản trị chưa sẵn sàng</p>
+          <p className="mt-1 text-muted">
+            Cần ngữ cảnh xác thực hợp lệ (access token và session scope từ hệ thống Auth UI.5) để
+            truy cập và thực hiện thao tác quản lý thể loại.
+          </p>
         </div>
-      )}
-
-      <form
-        onSubmit={handleSubmit((values) => {
-          setFeedback(null);
-          saveMutation.mutate(values);
-        })}
-        noValidate
-        className="space-y-4 rounded-lg border border-border bg-surface p-4"
-      >
-        <h2 className="text-base font-semibold text-foreground">
-          {editingGenre ? `Chỉnh sửa thể loại: ${editingGenre.name}` : 'Thêm thể loại mới'}
-        </h2>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor={nameId} className="mb-1 block text-sm font-medium">
-              Tên thể loại
-            </label>
-            <input
-              id={nameId}
-              type="text"
-              aria-invalid={Boolean(errors.name)}
-              aria-describedby={errors.name ? `${nameId}-err` : undefined}
-              {...register('name', {
-                onBlur: () => {
-                  if (!editingGenre && !getValues('slug')) {
-                    setValue('slug', slugifyVietnamese(getValues('name')), {
-                      shouldValidate: true,
-                    });
-                  }
-                },
-              })}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.name && (
-              <p id={`${nameId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.name.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor={slugId} className="mb-1 block text-sm font-medium">
-              Slug
-            </label>
-            <input
-              id={slugId}
-              type="text"
-              aria-invalid={Boolean(errors.slug)}
-              aria-describedby={errors.slug ? `${slugId}-err` : undefined}
-              {...register('slug')}
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-            {errors.slug && (
-              <p id={`${slugId}-err`} className="mt-1 text-xs text-destructive">
-                {errors.slug.message}
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? 'Đang lưu…' : editingGenre ? 'Lưu thay đổi' : 'Tạo thể loại'}
-          </Button>
-          {editingGenre && (
-            <Button type="button" variant="outline" onClick={cancelEdit}>
-              Hủy chỉnh sửa
-            </Button>
+      ) : (
+        <>
+          {feedback && (
+            <div
+              role={feedback.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-lg border p-3 text-sm font-medium ${
+                feedback.type === 'error'
+                  ? 'border-destructive bg-surface text-destructive'
+                  : 'border-border bg-surface text-primary'
+              }`}
+            >
+              {feedback.message}
+            </div>
           )}
-        </div>
-      </form>
 
-      {genresQuery.isPending && <LoadingState label="Đang tải danh sách thể loại…" />}
-      {genresQuery.isError && (
-        <ErrorState
-          message={genresQuery.error?.message || 'Không thể tải danh sách thể loại.'}
-          onRetry={() => genresQuery.refetch()}
-        />
-      )}
-      {!genresQuery.isPending && !genresQuery.isError && genres.length === 0 && (
-        <EmptyState title="Chưa có thể loại nào" description="Hãy thêm thể loại đầu tiên ở trên." />
-      )}
-      {!genresQuery.isPending && !genresQuery.isError && genres.length > 0 && (
-        <div
-          role="region"
-          aria-label="Bảng danh sách thể loại"
-          tabIndex={0}
-          className="overflow-x-auto rounded-lg border border-border bg-surface"
-        >
-          <table className="w-full min-w-[520px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-border bg-background text-xs uppercase text-muted">
-                <th scope="col" className="px-4 py-3 font-semibold">
+          <form
+            onSubmit={handleSubmit((values) => {
+              if (!hasAuthContext) return;
+              setFeedback(null);
+              saveMutation.mutate(values);
+            })}
+            noValidate
+            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+          >
+            <h2 className="text-base font-semibold text-foreground">
+              {editingGenre ? `Chỉnh sửa thể loại: ${editingGenre.name}` : 'Thêm thể loại mới'}
+            </h2>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor={nameId} className="mb-1 block text-sm font-medium">
                   Tên thể loại
-                </th>
-                <th scope="col" className="px-4 py-3 font-semibold">
+                </label>
+                <input
+                  id={nameId}
+                  type="text"
+                  aria-invalid={Boolean(errors.name)}
+                  aria-describedby={errors.name ? `${nameId}-err` : undefined}
+                  {...register('name', {
+                    onBlur: () => {
+                      if (!editingGenre && !getValues('slug')) {
+                        setValue('slug', slugifyVietnamese(getValues('name')), {
+                          shouldValidate: true,
+                        });
+                      }
+                    },
+                  })}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.name && (
+                  <p id={`${nameId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.name.message}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={slugId} className="mb-1 block text-sm font-medium">
                   Slug
-                </th>
-                <th scope="col" className="px-4 py-3 font-semibold">
-                  Thao tác
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {genres.map((genre) => (
-                <tr key={genre.id} className="border-b border-border last:border-b-0">
-                  <td className="px-4 py-3 font-medium text-foreground">{genre.name}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-muted">{genre.slug}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button type="button" variant="outline" onClick={() => startEdit(genre)}>
-                        Sửa
-                      </Button>
-                      {confirmDeleteId === genre.id ? (
-                        <>
-                          <Button
-                            type="button"
-                            disabled={deleteMutation.isPending}
-                            onClick={() => deleteMutation.mutate(genre.id)}
-                          >
-                            Xác nhận xóa
+                </label>
+                <input
+                  id={slugId}
+                  type="text"
+                  aria-invalid={Boolean(errors.slug)}
+                  aria-describedby={errors.slug ? `${slugId}-err` : undefined}
+                  {...register('slug')}
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                />
+                {errors.slug && (
+                  <p id={`${slugId}-err`} className="mt-1 text-xs text-destructive">
+                    {errors.slug.message}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
+                {saveMutation.isPending
+                  ? 'Đang lưu…'
+                  : editingGenre
+                    ? 'Lưu thay đổi'
+                    : 'Tạo thể loại'}
+              </Button>
+              {editingGenre && (
+                <Button type="button" variant="outline" onClick={cancelEdit}>
+                  Hủy chỉnh sửa
+                </Button>
+              )}
+            </div>
+          </form>
+
+          {genresQuery.isPending && <LoadingState label="Đang tải danh sách thể loại…" />}
+          {genresQuery.isError && (
+            <ErrorState
+              message={genresQuery.error?.message || 'Không thể tải danh sách thể loại.'}
+              onRetry={() => genresQuery.refetch()}
+            />
+          )}
+          {!genresQuery.isPending && !genresQuery.isError && genres.length === 0 && (
+            <EmptyState
+              title="Chưa có thể loại nào"
+              description="Hãy thêm thể loại đầu tiên ở trên."
+            />
+          )}
+          {!genresQuery.isPending && !genresQuery.isError && genres.length > 0 && (
+            <div
+              role="region"
+              aria-label="Bảng danh sách thể loại"
+              tabIndex={0}
+              className="overflow-x-auto rounded-lg border border-border bg-surface"
+            >
+              <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-background text-xs uppercase text-muted">
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Tên thể loại
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Slug
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Thao tác
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {genres.map((genre) => (
+                    <tr key={genre.id} className="border-b border-border last:border-b-0">
+                      <td className="px-4 py-3 font-medium text-foreground">{genre.name}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-muted">{genre.slug}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button type="button" variant="outline" onClick={() => startEdit(genre)}>
+                            Sửa
                           </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            Hủy
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setConfirmDeleteId(genre.id)}
-                        >
-                          Xóa
-                        </Button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                          {confirmDeleteId === genre.id ? (
+                            <>
+                              <Button
+                                type="button"
+                                disabled={deleteMutation.isPending || !hasAuthContext}
+                                onClick={() => {
+                                  if (!hasAuthContext) return;
+                                  deleteMutation.mutate(genre.id);
+                                }}
+                              >
+                                Xác nhận xóa
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                Hủy
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => {
+                                if (!hasAuthContext) return;
+                                setConfirmDeleteId(genre.id);
+                              }}
+                            >
+                              Xóa
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

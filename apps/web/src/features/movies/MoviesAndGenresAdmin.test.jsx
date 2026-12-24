@@ -14,11 +14,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderWithQuery(ui) {
-  const client = new QueryClient({
+function createTestQueryClient() {
+  return new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+function renderWithQuery(ui, client = createTestQueryClient()) {
+  const result = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return {
+    ...result,
+    client,
+    rerenderWithQuery: (nextUi) =>
+      result.rerender(<QueryClientProvider client={client}>{nextUi}</QueryClientProvider>),
+  };
 }
 
 describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
@@ -30,6 +39,76 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(adminA).not.toEqual(adminB);
     expect(adminA).toContain('session:actor-a');
     expect(adminB).toContain('session:actor-b');
+  });
+
+  it('fails closed when accessToken is present without cacheScope or when Auth context is missing (R47-F03-R01/R03)', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    renderWithQuery(<MoviesAdminPage accessToken="admin-jwt" />);
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản trị chưa sẵn sàng');
+    expect(screen.queryByRole('button', { name: 'Tạo phim' })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    renderWithQuery(<GenresAdminPage accessToken="admin-jwt" />);
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản trị chưa sẵn sàng');
+    expect(screen.queryByRole('button', { name: 'Tạo thể loại' })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    renderWithQuery(<MoviesAdminPage />);
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản trị chưa sẵn sàng');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('isolates cached protected data across different session scopes and hides stale data on logout (R47-F03-R01/R03)', async () => {
+    const client = createTestQueryClient();
+    let activeTitle = 'Phim Phiên A';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/genres')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0, requestId: 'r-g' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: MOVIE_ID,
+              title: activeTitle,
+              slug: 'phim-theo-phien',
+              durationMinutes: 110,
+              status: 'hidden',
+              genres: [],
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const { rerenderWithQuery } = renderWithQuery(
+      <MoviesAdminPage accessToken="jwt-a" cacheScope="admin-a" />,
+      client,
+    );
+    expect(await screen.findByText('Phim Phiên A')).toBeTruthy();
+
+    // Switch to a different session scope: must not render session A's cached data
+    activeTitle = 'Phim Phiên B';
+    rerenderWithQuery(<MoviesAdminPage accessToken="jwt-b" cacheScope="admin-b" />);
+    expect(await screen.findByText('Phim Phiên B')).toBeTruthy();
+    expect(screen.queryByText('Phim Phiên A')).toBeNull();
+
+    // Logout / missing Auth context: must not render stale cached protected data or mutation actions
+    rerenderWithQuery(<MoviesAdminPage />);
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản trị chưa sẵn sàng');
+    expect(screen.queryByText('Phim Phiên B')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tạo phim' })).toBeNull();
   });
 
   it('creates a genre, validates slug format, and surfaces GENRE_IN_USE on delete', async () => {
@@ -63,7 +142,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
       );
     });
 
-    renderWithQuery(<GenresAdminPage accessToken="admin-jwt" />);
+    renderWithQuery(<GenresAdminPage accessToken="admin-jwt" cacheScope="admin-1" />);
     expect(await screen.findByText('Hành động')).toBeTruthy();
 
     // Invalid slug triggers Zod validation error
@@ -128,7 +207,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
       );
     });
 
-    renderWithQuery(<GenresAdminPage accessToken="admin-jwt" />);
+    renderWithQuery(<GenresAdminPage accessToken="admin-jwt" cacheScope="admin-1" />);
     fireEvent.change(screen.getByLabelText('Tên thể loại'), { target: { value: 'Tâm lý' } });
     fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'tam-ly' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
@@ -196,7 +275,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
       );
     });
 
-    renderWithQuery(<MoviesAdminPage accessToken="admin-jwt" />);
+    renderWithQuery(<MoviesAdminPage accessToken="admin-jwt" cacheScope="admin-1" />);
     expect(await screen.findByText('Phim Đang Ẩn')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));

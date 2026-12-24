@@ -19,6 +19,7 @@ export {
   fetchRoomsByCinema,
   getVietnamDateKey,
   getVietnamDateOptions,
+  hasValidShowtimeAuthContext,
   normalizeAuthCacheScope,
   patchManagerShowtime,
   publishManagerShowtime,

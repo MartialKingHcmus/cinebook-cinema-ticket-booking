@@ -22,6 +22,7 @@ export {
   fetchMovieSuggestions,
   fetchPublicMovie,
   fetchPublicMovies,
+  hasValidCatalogAuthContext,
   movieQueryKeys,
   normalizeCatalogCacheScope,
   parseMovieFiltersFromSearchParams,
