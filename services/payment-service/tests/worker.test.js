@@ -49,6 +49,9 @@ describePaymentDatabase('Webhook delivery', (getDb) => {
     const [first, second] = send.mock.calls.map((call) => call[1]);
     expect(first.body).toBe(second.body);
     expect(first.headers['X-Webhook-Event-Id']).toBe(second.headers['X-Webhook-Event-Id']);
+    expect(Number(second.headers['X-Webhook-Timestamp'])).toBeGreaterThan(
+      Number(first.headers['X-Webhook-Timestamp']),
+    );
     expect(first.headers['X-Webhook-Signature'] !== second.headers['X-Webhook-Signature']).toBe(
       true,
     );
@@ -79,6 +82,23 @@ describePaymentDatabase('Webhook delivery', (getDb) => {
     expect(await run()).toBe('DELIVERED');
     expect(await finishDelivery(db, stale, { status: 'FAILED' }, 'TIMEOUT')).toBe(0);
     expect((await row().first()).status).toBe('DELIVERED');
+  });
+  it('stops after the final claim crashes without sending another request', async () => {
+    const db = getDb();
+    const send = vi.fn();
+    const { run, row } = await prepare(db, send);
+    for (let attempt = 1; attempt <= schedule.backoffMs.length + 1; attempt++) {
+      expect((await claimDelivery(db, schedule)).attemptCount).toBe(attempt);
+      await row().update({ next_retry_at: new Date(0) });
+    }
+    expect(await run()).toBe('FAILED');
+    expect(await row().first()).toMatchObject({
+      status: 'FAILED',
+      last_error_code: 'RETRY_EXHAUSTED',
+      next_retry_at: null,
+    });
+    expect(await run()).toBe('IDLE');
+    expect(send).not.toHaveBeenCalled();
   });
   it('retries stale timestamps but not invalid credentials', async () => {
     const { run, row } = await prepare(getDb(), async () =>
