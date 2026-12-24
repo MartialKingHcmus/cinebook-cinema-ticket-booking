@@ -570,14 +570,14 @@
                     "cancelledAt": "2026-12-10T10:00:00.000Z"
                   },
                   "meta": {
-                    "requestId": "req_step01_001"
+                    "requestId": "01937651-8f2a-7c10-9a11-000000000101"
                   }
                 }
               }
             }
           },
           "202": {
-            "description": "Refund is pending.",
+            "description": "Refund is queued for automatic retry (PENDING) or escalated for manual reconciliation with automatic retry stopped (MANUAL_REVIEW).",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -590,15 +590,34 @@
                 "schema": {
                   "$ref": "#/components/schemas/BookingRefundPending"
                 },
-                "example": {
-                  "data": {
-                    "bookingCode": "CBK9F4K2M8",
-                    "status": "CONFIRMED",
-                    "refundStatus": "PENDING",
-                    "message": "Refund is being processed"
+                "examples": {
+                  "pending": {
+                    "summary": "Refund queued awaiting gateway/sweeper completion",
+                    "value": {
+                      "data": {
+                        "bookingCode": "CBK9F4K2M8",
+                        "status": "CONFIRMED",
+                        "refundStatus": "PENDING",
+                        "message": "Refund is being processed, please check back shortly"
+                      },
+                      "meta": {
+                        "requestId": "01937651-8f2a-7c10-9a11-000000000102"
+                      }
+                    }
                   },
-                  "meta": {
-                    "requestId": "req_step01_001"
+                  "manualReview": {
+                    "summary": "Refund escalated to manual reconciliation (automatic retry stopped)",
+                    "value": {
+                      "data": {
+                        "bookingCode": "CBK9F4K2M8",
+                        "status": "CONFIRMED",
+                        "refundStatus": "MANUAL_REVIEW",
+                        "message": "Refund requires manual reconciliation; automatic retry has stopped"
+                      },
+                      "meta": {
+                        "requestId": "01937651-8f2a-7c10-9a11-000000000103"
+                      }
+                    }
                   }
                 }
               }
@@ -636,7 +655,7 @@
                     "code": "FORBIDDEN",
                     "message": "Insufficient permission",
                     "details": {},
-                    "requestId": "req_step01_001"
+                    "requestId": "01937651-8f2a-7c10-9a11-000000000104"
                   }
                 }
               }
@@ -654,18 +673,49 @@
                     "code": "RESOURCE_NOT_FOUND",
                     "message": "Booking not found",
                     "details": {},
-                    "requestId": "req_step01_001"
+                    "requestId": "01937651-8f2a-7c10-9a11-000000000105"
                   }
                 }
               }
             }
           },
           "409": {
-            "description": "Booking state, cutoff, check-in or refund conflict.",
+            "description": "Booking state, cutoff, check-in, refund rejected (REFUND_REJECTED), refund in progress (REFUND_IN_PROGRESS), or concurrent/inconsistent refund state (REFUND_STATE_CONFLICT — client must refresh authoritative booking state without replaying cancellation or creating a new attempt).",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "refundRejected": {
+                    "summary": "Refund definitely rejected or authoritative persisted state is FAILED",
+                    "value": {
+                      "error": {
+                        "code": "REFUND_REJECTED",
+                        "message": "Payment cannot be refunded in current state",
+                        "details": {},
+                        "requestId": "01937651-8f2a-7c10-9a11-000000000106"
+                      }
+                    }
+                  },
+                  "refundStateConflict": {
+                    "summary": "Refund state changed concurrently or missing authoritative state; refresh booking state without replaying cancel",
+                    "value": {
+                      "error": {
+                        "code": "REFUND_STATE_CONFLICT",
+                        "message": "Refund state changed concurrently; please refresh booking status",
+                        "details": {},
+                        "requestId": "01937651-8f2a-7c10-9a11-000000000107"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1051,7 +1101,7 @@
               },
               "refundStatus": {
                 "type": "string",
-                "enum": ["PENDING"]
+                "enum": ["PENDING", "MANUAL_REVIEW"]
               },
               "message": {
                 "type": "string",
