@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createBookingTicketsModule,
   deriveQrToken,
   hashQrToken,
 } from '../src/modules/booking-tickets/index.js';
+import { createPostgresBookingStore, createRefundService } from '../src/modules/bookings/index.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
 const QR_SECRET_V1 = 'pg-test-qr-secret-v1-at-least-16-chars';
@@ -808,6 +809,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         let resolveLocked;
         let resolveRelease;
+        let blockerPid = null;
         const lockedPromise = new Promise((r) => {
           resolveLocked = r;
         });
@@ -815,6 +817,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           resolveRelease = r;
         });
         const blockerTx = db.transaction(async (trx) => {
+          const pidRes = await trx.raw('SELECT pg_backend_pid() AS pid');
+          blockerPid = pidRes.rows[0].pid;
           await trx('bookings').where({ id: fixtures.bookingCustId }).forUpdate().first();
           resolveLocked();
           await releasePromise;
@@ -829,9 +833,32 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         const delayedCheckIn = request(app)
           .post('/api/v1/staff/check-ins')
           .set('Authorization', 'Bearer staff-a')
-          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr });
-        await new Promise((r) => setTimeout(r, 80));
-        resolveRelease();
+          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr })
+          .then((res) => res);
+        try {
+          let blockedOnWindowLock = false;
+          for (let i = 0; i < 80; i += 1) {
+            const { rows } = await db.raw(
+              `
+                SELECT pid
+                FROM pg_stat_activity
+                WHERE pid <> ?
+                  AND ? = ANY(pg_blocking_pids(pid))
+                  AND query LIKE '%bookings%'
+                LIMIT 1
+              `,
+              [blockerPid, blockerPid],
+            );
+            if (rows.length > 0) {
+              blockedOnWindowLock = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+          expect(blockedOnWindowLock).toBe(true);
+        } finally {
+          resolveRelease();
+        }
         await blockerTx;
         const windowExpiredAfterLock = await delayedCheckIn;
         expect(windowExpiredAfterLock.status).toBe(422);
@@ -859,5 +886,231 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(tamperedRes.body.error.code).toBe('QR_SIGNING_UNAVAILABLE');
       });
     }, 15000);
+
+    it('R37.6 PG17: serializes canonical refundService with live Staff check-in handler using pg_blocking_pids', async () => {
+      // Case 1: Canonical refundService.requestCancellation claims PENDING (timeout) -> live Staff check-in returns 409 REFUND_IN_PROGRESS
+      //         Then canonical refundService.executeRefundAttempt holds bookings FOR UPDATE while check-in waits (pg_blocking_pids)
+      //         and commits CANCELLED/SUCCEEDED -> Staff check-in unblocks and returns 409 TICKET_CANCELLED.
+      await withFixtures(async ({ app, db, fixtures }) => {
+        const ensuredPaymentId = randomUUID();
+        await db('bookings')
+          .where({ id: fixtures.bookingCustId })
+          .update({ payment_id: ensuredPaymentId });
+        const custBooking = await db('bookings').where({ id: fixtures.bookingCustId }).first();
+        const beforeCutoffClock = new Date(
+          Date.parse(custBooking.showtime_start_at) - 3 * 60 * 60 * 1000,
+        );
+        const baseStore = createPostgresBookingStore(db);
+
+        let pauseOnCompleteLock = false;
+        let blockerPid = null;
+        let resolveLocked;
+        let resolveRelease;
+        const lockedPromise = new Promise((r) => {
+          resolveLocked = r;
+        });
+        const releasePromise = new Promise((r) => {
+          resolveRelease = r;
+        });
+
+        const controlledStore = {
+          ...baseStore,
+          withTransaction(cb) {
+            return baseStore.withTransaction(async (tx) => {
+              const wrappedTx = {
+                ...tx,
+                async getClock() {
+                  return beforeCutoffClock;
+                },
+                async lockBookingForUpdate(id) {
+                  const locked = await tx.lockBookingForUpdate(id);
+                  if (pauseOnCompleteLock && id === fixtures.bookingCustId) {
+                    pauseOnCompleteLock = false;
+                    resolveLocked();
+                    await releasePromise;
+                  }
+                  return locked;
+                },
+              };
+              return cb(wrappedTx);
+            });
+          },
+        };
+
+        const paymentClient = {
+          refundPayment: vi
+            .fn()
+            .mockImplementationOnce(async () => {
+              throw Object.assign(new Error('Gateway timeout'), {
+                status: 504,
+                code: 'GATEWAY_TIMEOUT',
+              });
+            })
+            .mockImplementationOnce(async (paymentId, payload) => ({
+              status: 'REFUNDED',
+              refundId: randomUUID(),
+              paymentId,
+              bookingReference: payload.bookingReference,
+              amountVnd: payload.amountVnd,
+            })),
+        };
+        const refundService = createRefundService({ store: controlledStore, paymentClient });
+
+        // Step 1A: Valid cancellation claim before cutoff (timeout -> persisted PENDING attempt 1)
+        const pendingRes = await refundService.requestCancellation({
+          bookingId: fixtures.bookingCustId,
+          userId: fixtures.customer1Id,
+        });
+        expect(pendingRes.statusCode).toBe(202);
+        expect(pendingRes.data.refundStatus).toBe('PENDING');
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+
+        // Live Staff check-in inside valid check-in window is blocked by PENDING refund
+        const blockedByPending = await request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr });
+        expect(blockedByPending.status).toBe(409);
+        expect(blockedByPending.body.error.code).toBe('REFUND_IN_PROGRESS');
+
+        const ticketStillValid = await db('tickets').where({ id: fixtures.ticketCustId }).first();
+        expect(ticketStillValid.status).toBe('VALID');
+        expect(
+          await db('booking_events').where({
+            booking_id: fixtures.bookingCustId,
+            event_type: 'TICKET_CHECKED_IN',
+          }),
+        ).toHaveLength(0);
+
+        // Step 1B: Canonical executeRefundAttempt holds bookings FOR UPDATE while live Staff check-in waits (pg_blocking_pids)
+        pauseOnCompleteLock = true;
+        const completePromise = refundService.executeRefundAttempt({
+          bookingId: fixtures.bookingCustId,
+          bookingCode: custBooking.booking_code,
+          paymentId: custBooking.payment_id,
+          amountVnd: custBooking.total_vnd,
+          attempt: 1,
+          reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+        });
+        await lockedPromise;
+
+        const concurrentCheckIn = request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr })
+          .then((res) => res);
+
+        try {
+          let observedLockWait = false;
+          for (let i = 0; i < 80; i += 1) {
+            const { rows } = await db.raw(`
+              SELECT pid, pg_blocking_pids(pid) AS blockers
+              FROM pg_stat_activity
+              WHERE cardinality(pg_blocking_pids(pid)) > 0
+                AND query LIKE '%bookings%'
+              LIMIT 1
+            `);
+            if (rows.length > 0) {
+              blockerPid = rows[0].blockers[0];
+              observedLockWait = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 15));
+          }
+          expect(observedLockWait).toBe(true);
+          expect(blockerPid).toBeTruthy();
+        } finally {
+          resolveRelease();
+        }
+        const completedOutcome = await completePromise;
+        expect(completedOutcome.outcome).toBe('REFUNDED');
+
+        const checkInAfterRefund = await concurrentCheckIn;
+        expect(checkInAfterRefund.status).toBe(409);
+        expect(checkInAfterRefund.body.error.code).toBe('TICKET_CANCELLED');
+
+        const finalBooking = await db('bookings').where({ id: fixtures.bookingCustId }).first();
+        expect(finalBooking.status).toBe('CANCELLED');
+        expect(finalBooking.refund_status).toBe('SUCCEEDED');
+        expect(finalBooking.refund_attempt).toBe(1);
+        const finalTicket = await db('tickets').where({ id: fixtures.ticketCustId }).first();
+        expect(finalTicket.status).toBe('CANCELLED');
+        expect(finalTicket.checked_in_at).toBeNull();
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(2);
+        expect(
+          await db('booking_events').where({
+            booking_id: fixtures.bookingCustId,
+            event_type: 'TICKET_CHECKED_IN',
+          }),
+        ).toHaveLength(0);
+        expect(
+          await db('booking_events').where({
+            booking_id: fixtures.bookingCustId,
+            event_type: 'BOOKING_CANCELLED',
+          }),
+        ).toHaveLength(1);
+      });
+
+      // Case 2: Live Staff check-in wins first (200 OK) -> canonical refundService.requestCancellation rejects 409 TICKET_ALREADY_CHECKED_IN
+      await withFixtures(async ({ app, db, fixtures }) => {
+        const ensuredPaymentId = randomUUID();
+        await db('bookings')
+          .where({ id: fixtures.bookingCustId })
+          .update({ payment_id: ensuredPaymentId });
+        const custBooking = await db('bookings').where({ id: fixtures.bookingCustId }).first();
+        const beforeCutoffClock = new Date(
+          Date.parse(custBooking.showtime_start_at) - 3 * 60 * 60 * 1000,
+        );
+        const baseStore = createPostgresBookingStore(db);
+        const controlledStore = {
+          ...baseStore,
+          withTransaction(cb) {
+            return baseStore.withTransaction((tx) =>
+              cb({
+                ...tx,
+                async getClock() {
+                  return beforeCutoffClock;
+                },
+              }),
+            );
+          },
+        };
+        const paymentClient = { refundPayment: vi.fn() };
+        const refundService = createRefundService({ store: controlledStore, paymentClient });
+
+        const checkInRes = await request(app)
+          .post('/api/v1/staff/check-ins')
+          .set('Authorization', 'Bearer staff-a')
+          .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr });
+        expect(checkInRes.status).toBe(200);
+
+        await expect(
+          refundService.requestCancellation({
+            bookingId: fixtures.bookingCustId,
+            userId: fixtures.customer1Id,
+          }),
+        ).rejects.toMatchObject({ status: 409, code: 'TICKET_ALREADY_CHECKED_IN' });
+
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(0);
+        const finalBooking = await db('bookings').where({ id: fixtures.bookingCustId }).first();
+        expect(finalBooking.status).toBe('CONFIRMED');
+        expect(finalBooking.refund_status).toBe('NONE');
+        expect(finalBooking.refund_attempt).toBe(0);
+        const finalTicket = await db('tickets').where({ id: fixtures.ticketCustId }).first();
+        expect(finalTicket.status).toBe('CHECKED_IN');
+        expect(
+          await db('booking_events').where({
+            booking_id: fixtures.bookingCustId,
+            event_type: 'TICKET_CHECKED_IN',
+          }),
+        ).toHaveLength(1);
+        expect(
+          await db('booking_events').where({
+            booking_id: fixtures.bookingCustId,
+            event_type: 'BOOKING_CANCELLED',
+          }),
+        ).toHaveLength(0);
+      });
+    }, 30000);
   },
 );
