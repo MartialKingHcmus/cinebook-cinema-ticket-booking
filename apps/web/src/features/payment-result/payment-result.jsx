@@ -7,12 +7,17 @@ import { formatVnd, formatVietnamTime } from '../../lib/format.js';
 import { Button } from '../../components/ui/button.jsx';
 import { ErrorState, LoadingState, EmptyState } from '../../components/async-state.jsx';
 
-const codeSchema = z.string().regex(/^CBK[A-Z0-9]{1,13}$/);
+const codeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^CBK[A-Z0-9]{4,13}$/);
+const maxChecks = 12;
 const bookingSchema = z.object({
   bookingCode: codeSchema,
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
   refundStatus: z.enum(['NONE', 'PENDING', 'FAILED', 'SUCCEEDED', 'MANUAL_REVIEW']),
-  totalVnd: z.int().nonnegative(),
+  totalVnd: z.int().positive(),
   seats: z.array(z.object({ seatCode: z.string() })),
   showtime: z.object({
     movieTitle: z.string(),
@@ -22,7 +27,7 @@ const bookingSchema = z.object({
   }),
 });
 const states = {
-  PENDING_PAYMENT: [Clock3, 'Đang chờ thanh toán', 'Hệ thống sẽ kiểm tra lại trong ít phút.'],
+  PENDING_PAYMENT: [Clock3, 'Đang chờ thanh toán', 'Đơn này chưa được xác nhận.'],
   CONFIRMED: [
     CheckCircle2,
     'Đặt vé thành công',
@@ -47,54 +52,69 @@ async function readBooking(code, signal) {
 }
 export function PaymentResult() {
   const [params] = useSearchParams();
-  const code = codeSchema.safeParse(params.get('bookingCode')).data;
+  const codes = params.getAll('bookingCode');
+  const code = codes.length === 1 ? codeSchema.safeParse(codes[0]).data : undefined;
   const query = useQuery({
-    queryKey: ['payment-result', code],
+    queryKey: ['booking', code, 'payment-result'],
     enabled: Boolean(code),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: ({ signal }) => readBooking(code, signal),
     refetchInterval: ({ state }) =>
       state.status === 'success' &&
-      state.dataUpdateCount < 12 &&
+      state.dataUpdateCount < maxChecks &&
       (state.data?.status === 'PENDING_PAYMENT' || state.data?.refundStatus === 'PENDING')
         ? 5000
         : false,
   });
-  if (!code)
+  if (!code || query.isError)
     return (
-      <EmptyState title="Thiếu mã đặt chỗ hợp lệ" description="Mở lại đường dẫn từ trang đặt vé." />
+      <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
+        <h1 className="text-2xl font-bold">Kết quả thanh toán</h1>
+        {!code ? (
+          <EmptyState
+            title="Thiếu mã đặt chỗ hợp lệ"
+            description="Mở lại đường dẫn từ trang đặt vé."
+          />
+        ) : (
+          <ErrorState
+            message={
+              query.error.status === 404
+                ? 'Không tìm thấy đơn vé.'
+                : query.error.status === 429
+                  ? 'Bạn đã kiểm tra quá nhiều lần. Vui lòng chờ trước khi thử lại.'
+                  : 'Chưa thể kiểm tra kết quả thanh toán.'
+            }
+            onRetry={() => query.refetch()}
+          />
+        )}
+        <Button asChild variant="outline" className="min-h-11 border-muted">
+          <Link to="/">Về trang chủ</Link>
+        </Button>
+      </section>
     );
   if (query.isPending) return <LoadingState label="Đang kiểm tra đơn vé…" />;
-  if (query.isError)
-    return (
-      <ErrorState
-        message={
-          query.error.status === 404
-            ? 'Không tìm thấy đơn vé.'
-            : query.error.status === 429
-              ? 'Bạn đã kiểm tra quá nhiều lần. Vui lòng chờ trước khi thử lại.'
-              : 'Chưa thể kiểm tra kết quả thanh toán.'
-        }
-        onRetry={() => query.refetch()}
-      />
-    );
   const { bookingCode, status, refundStatus, showtime, seats, totalVnd } = query.data;
   const [Icon, title, hint] = states[status];
   return (
     <section
       aria-labelledby="payment-title"
-      className="mx-auto max-w-xl overflow-hidden rounded-2xl border border-border bg-surface shadow-sm"
+      className="mx-auto max-w-xl rounded-2xl border border-border bg-surface shadow-sm"
     >
-      <div className="space-y-3 p-5 sm:p-8" aria-live="polite">
-        <Icon aria-hidden="true" className="text-primary" size={36} />
-        <h1 id="payment-title" className="text-2xl font-bold">
+      <div className="space-y-3 p-5 md:p-8" aria-live="polite">
+        <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+          <Icon aria-hidden="true" size={22} />
+          Kết quả thanh toán
+        </div>
+        <h1 id="payment-title" className="text-2xl font-bold tracking-tight md:text-3xl">
           {title}
         </h1>
-        <p className="text-muted">{refunds[refundStatus] ?? hint}</p>
+        <p className="text-muted">{hint}</p>
+        {refunds[refundStatus] && <p className="font-semibold">{refunds[refundStatus]}</p>}
       </div>
-      <div className="space-y-4 border-y border-dashed border-border bg-background p-5 sm:px-8">
+      <div className="space-y-4 border-y border-dashed border-border bg-background p-5 md:px-8">
         <h2 className="break-words text-xl font-semibold">{showtime.movieTitle}</h2>
         <dl className="space-y-3">
           {[
@@ -102,21 +122,29 @@ export function PaymentResult() {
             ['Rạp', showtime.cinemaName + ' · ' + showtime.roomName],
             ['Suất chiếu', formatVietnamTime(showtime.startAt)],
             ['Ghế', seats.map((s) => s.seatCode).join(', ')],
-            ['Tổng tiền', formatVnd(totalVnd)],
           ].map(([term, value]) => (
-            <div key={term} className="flex justify-between gap-4">
+            <div key={term} className="flex justify-between gap-4 text-sm md:text-base">
               <dt className="shrink-0 text-muted">{term}</dt>
               <dd className="min-w-0 break-words text-right font-semibold">{value}</dd>
             </div>
           ))}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+            <dt className="font-medium">Tổng tiền</dt>
+            <dd className="text-xl font-bold tabular-nums">{formatVnd(totalVnd)}</dd>
+          </div>
         </dl>
       </div>
-      <div className="flex flex-wrap gap-3 p-5 sm:px-8">
-        <Button disabled={query.isFetching} onClick={() => query.refetch()}>
+      <div className="grid gap-3 p-5 md:grid-cols-2 md:px-8">
+        <Button
+          className="min-h-11"
+          aria-busy={query.isFetching}
+          disabled={query.isFetching}
+          onClick={() => query.refetch()}
+        >
           <RefreshCw className="mr-2" size={16} aria-hidden="true" />
-          Kiểm tra lại
+          {query.isFetching ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
         </Button>
-        <Button asChild variant="outline">
+        <Button asChild variant="outline" className="min-h-11 border-muted">
           <Link to="/">Về trang chủ</Link>
         </Button>
       </div>

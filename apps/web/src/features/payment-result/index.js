@@ -1,2 +1,5 @@
-import { PaymentResult } from './payment-result.jsx';
-export const paymentResultRoute = { path: 'payment/result', Component: PaymentResult };
+export const paymentResultRoute = {
+  path: 'payment/result',
+  lazy: async () => ({ Component: (await import('./payment-result.jsx')).PaymentResult }),
+};
+export const routes = [paymentResultRoute];
