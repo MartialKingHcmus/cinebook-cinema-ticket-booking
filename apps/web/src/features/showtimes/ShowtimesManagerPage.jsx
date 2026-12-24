@@ -87,6 +87,17 @@ const EMPTY_FORM = {
   startLocal: '',
 };
 
+/**
+ * Manager Showtimes management screen (feature-owned UI, DEFERRED UI.5/UI.6 wiring).
+ *
+ * Integration contract — provider & authorization transition invariant:
+ * - `listManagerCinemas` / `listManagerRooms` function identity is NOT authorization identity.
+ * - Whenever assigned-cluster or authorization scope changes, the caller MUST advance `cacheScope`
+ *   (or include a scope revision in `cacheScope`) so the session-keyed wrapper remounts, isolates
+ *   React Query cache, and clears all stale scoped options/edit/publish state.
+ * - Removing or swapping a provider within the same session clears local edit/publish/room state
+ *   and fails closed without falling back to unscoped public endpoints.
+ */
 export function ShowtimesManagerPage({
   accessToken,
   cacheScope,
@@ -174,6 +185,8 @@ function ShowtimesManagerPageContent({
       setValue('cinemaId', '');
       setValue('roomId', '');
     } else if (roomsChanged) {
+      setEditingShowtime(null);
+      setConfirmPublishId(null);
       setValue('roomId', '');
     }
   }, [hasScopedProviders, listManagerCinemas, listManagerRooms, setValue]);

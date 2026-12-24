@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GenresAdminPage } from './GenresAdminPage.jsx';
 import { movieQueryKeys, normalizeCatalogCacheScope } from './movies.api.js';
@@ -296,28 +296,23 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
 
   it('resets local edit state, delete confirmation, and pending mutation feedback across session transitions on GenresAdminPage (R47-F03-R04)', async () => {
     const client = createTestQueryClient();
-    let resolvePendingPatch;
+    const pendingPatches = [];
     const mutationCalls = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
       const urlStr = String(url);
       if (init.method === 'PATCH') {
+        let resolveRequest;
+        const promise = new Promise((resolve) => {
+          resolveRequest = resolve;
+        });
+        const settled = promise.then(() => undefined);
         mutationCalls.push({
           url: urlStr,
           auth: new Headers(init.headers).get('Authorization'),
         });
-        return new Promise((resolve) => {
-          resolvePendingPatch = () =>
-            resolve(
-              new Response(
-                JSON.stringify({
-                  data: { id: GENRE_ID, name: 'Hành động cập nhật', slug: 'hanh-dong' },
-                  meta: { requestId: 'r-patch' },
-                }),
-                { status: 200, headers: { 'Content-Type': 'application/json' } },
-              ),
-            );
-        });
+        pendingPatches.push({ resolveRequest, settled });
+        return promise;
       }
       return Promise.resolve(
         new Response(
@@ -360,7 +355,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(await screen.findByText('Hành động')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Xác nhận xóa' })).toBeNull();
 
-    // Session C triggers pending mutation, switches to session D before it resolves
+    // Session C triggers pending success PATCH, switches to session D before it settles
     fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
     fireEvent.change(screen.getByLabelText('Tên thể loại'), {
       target: { value: 'Cập nhật từ C' },
@@ -372,17 +367,48 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(mutationCalls[0].auth).toBe('Bearer jwt-c');
 
     rerenderWithQuery(<GenresAdminPage accessToken="jwt-d" cacheScope="admin-d" />);
-    resolvePendingPatch();
-    await Promise.resolve();
-    await waitFor(() => {
-      expect(screen.queryByText('Đã cập nhật thể loại.')).toBeNull();
+    await act(async () => {
+      pendingPatches[0].resolveRequest(
+        new Response(
+          JSON.stringify({
+            data: { id: GENRE_ID, name: 'Hành động cập nhật', slug: 'hanh-dong' },
+            meta: { requestId: 'r-patch-ok' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      await pendingPatches[0].settled;
+      await new Promise((r) => setTimeout(r, 0));
     });
-    expect(mutationCalls).toHaveLength(1);
+    expect(screen.queryByText('Đã cập nhật thể loại.')).toBeNull();
+
+    // Session D triggers pending error PATCH, switches to session E before it settles
+    expect(await screen.findByText('Hành động')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => {
+      expect(mutationCalls).toHaveLength(2);
+    });
+    expect(mutationCalls[1].auth).toBe('Bearer jwt-d');
+
+    rerenderWithQuery(<GenresAdminPage accessToken="jwt-e" cacheScope="admin-e" />);
+    await act(async () => {
+      pendingPatches[1].resolveRequest(
+        new Response(JSON.stringify({ error: { code: 'SLUG_CONFLICT', message: 'Conflict' } }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      await pendingPatches[1].settled;
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByText('Slug thể loại đã tồn tại.')).toBeNull();
+    expect(mutationCalls).toHaveLength(2);
   });
 
   it('resets local edit state, delete confirmation, and pending mutation feedback across session transitions on MoviesAdminPage (R47-F03-R04)', async () => {
     const client = createTestQueryClient();
-    let resolvePendingPatch;
+    const pendingPatches = [];
     const mutationCalls = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
@@ -399,29 +425,17 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
         );
       }
       if (init.method === 'PATCH') {
+        let resolveRequest;
+        const promise = new Promise((resolve) => {
+          resolveRequest = resolve;
+        });
+        const settled = promise.then(() => undefined);
         mutationCalls.push({
           url: urlStr,
           auth: new Headers(init.headers).get('Authorization'),
         });
-        return new Promise((resolve) => {
-          resolvePendingPatch = () =>
-            resolve(
-              new Response(
-                JSON.stringify({
-                  data: {
-                    id: MOVIE_ID,
-                    title: 'Phim Đã Sửa',
-                    slug: 'phim-da-sua',
-                    durationMinutes: 120,
-                    status: 'hidden',
-                    genres: [],
-                  },
-                  meta: { requestId: 'r-patch' },
-                }),
-                { status: 200, headers: { 'Content-Type': 'application/json' } },
-              ),
-            );
-        });
+        pendingPatches.push({ resolveRequest, settled });
+        return promise;
       }
       return Promise.resolve(
         new Response(
@@ -464,7 +478,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(screen.getByLabelText('Tên phim').value).toBe('');
     expect(screen.queryByRole('button', { name: 'Xác nhận xóa' })).toBeNull();
 
-    // Pending mutation in session B must keep session B credentials and not leak feedback to session C
+    // Pending success PATCH in session B must keep session B credentials and not leak feedback to C
     fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     await waitFor(() => {
@@ -473,11 +487,53 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(mutationCalls[0].auth).toBe('Bearer jwt-b');
 
     rerenderWithQuery(<MoviesAdminPage accessToken="jwt-c" cacheScope="admin-c" />);
-    resolvePendingPatch();
-    await Promise.resolve();
-    await waitFor(() => {
-      expect(screen.queryByText('Đã cập nhật thông tin phim.')).toBeNull();
+    await act(async () => {
+      pendingPatches[0].resolveRequest(
+        new Response(
+          JSON.stringify({
+            data: {
+              id: MOVIE_ID,
+              title: 'Phim Đã Sửa',
+              slug: 'phim-da-sua',
+              durationMinutes: 120,
+              status: 'hidden',
+              genres: [],
+            },
+            meta: { requestId: 'r-patch-ok' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      await pendingPatches[0].settled;
+      await new Promise((r) => setTimeout(r, 0));
     });
-    expect(mutationCalls).toHaveLength(1);
+    expect(screen.queryByText('Đã cập nhật thông tin phim.')).toBeNull();
+
+    // Pending error PATCH in session C must not leak error feedback to session D
+    expect(await screen.findByText('Phim Đang Ẩn')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => {
+      expect(mutationCalls).toHaveLength(2);
+    });
+    expect(mutationCalls[1].auth).toBe('Bearer jwt-c');
+
+    rerenderWithQuery(<MoviesAdminPage accessToken="jwt-d" cacheScope="admin-d" />);
+    await act(async () => {
+      pendingPatches[1].resolveRequest(
+        new Response(JSON.stringify({ error: { code: 'MOVIE_IN_USE', message: 'In use' } }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      await pendingPatches[1].settled;
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(
+      screen.queryByText(
+        'Phim đang có suất chiếu tham chiếu — không thể đổi thời lượng/slug, ẩn phim còn suất tương lai hoặc xóa phim còn suất chiếu.',
+      ),
+    ).toBeNull();
+    expect(mutationCalls).toHaveLength(2);
   });
 });
