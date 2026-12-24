@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { it, expect, vi, afterEach } from 'vitest';
 import { apiRequest } from '../../lib/api-client.js';
@@ -138,4 +138,103 @@ it('allows an explicit retry after rate limiting', async () => {
   page();
   fireEvent.click(await screen.findByText('Thử lại'));
   expect(await screen.findByText('Đang xử lý hoàn tiền')).toBeTruthy();
+});
+
+const path = '/payment/mock?paymentId=01937651-9100-7b3a-9d22-112233445566';
+const url = window.location.origin + path;
+const nextLink = () => screen.queryByRole('link', { name: 'Tiếp tục thanh toán' });
+const future = () => new Date(Date.now() + 60000).toISOString();
+it('uses only the Core destination and removes it at expiry without a refresh', async () => {
+  vi.useFakeTimers();
+  apiRequest.mockResolvedValue(
+    response('PENDING_PAYMENT', {
+      paymentUrl: url,
+      expiresAt: new Date(Date.now() + 1000).toISOString(),
+    }),
+  );
+  page('CBK9F4K2M8&paymentUrl=https://other.example');
+  await advance(100);
+  expect(nextLink().getAttribute('href')).toBe(path);
+  await advance(900);
+  expect(nextLink()).toBeNull();
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+});
+it.each([
+  null,
+  undefined,
+  'javascript:alert(1)',
+  '//other.example' + path,
+  'https://other.example' + path,
+  url.replace('://', '://user@'),
+  url.replace('/mock', '/other'),
+  url + '#fragment',
+  url + '&next=/',
+  url + '&paymentId=other',
+  url.replace(/paymentId=.*/, 'paymentId=no'),
+  path,
+])('does not offer a noncanonical continuation %s', async (paymentUrl) => {
+  apiRequest.mockResolvedValue(response('PENDING_PAYMENT', { paymentUrl, expiresAt: future() }));
+  page('CBK9F4K2M8&paymentUrl=' + encodeURIComponent(url));
+  await screen.findByText('Đang chờ thanh toán');
+  expect(nextLink()).toBeNull();
+});
+it.each([
+  ['PENDING_PAYMENT', null],
+  ['PENDING_PAYMENT', '2020-01-01T00:00:00Z'],
+  ['EXPIRED', future()],
+  ['CONFIRMED', future()],
+])('blocks continuation for %s with expiry %s', async (status, expiresAt) => {
+  apiRequest.mockResolvedValue(response(status, { paymentUrl: url, expiresAt }));
+  page();
+  await screen.findByText('Phim thử');
+  expect(nextLink()).toBeNull();
+});
+it('mounts the lazy route, drops the old booking and aborts in-flight lookup on navigation', async () => {
+  const router = createMemoryRouter(routes, {
+    initialEntries: ['/payment/result?bookingCode=CBK9F4K2M8'],
+  });
+  apiRequest
+    .mockResolvedValueOnce(response('PENDING_PAYMENT', { paymentUrl: url, expiresAt: future() }))
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue(response('EXPIRED', { bookingCode: 'CBKFINAL' }));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText('Tiếp tục thanh toán');
+  await act(() => router.navigate('/payment/result?bookingCode=CBKWAIT'));
+  expect(nextLink()).toBeNull();
+  expect(screen.queryByText('CBK9F4K2M8')).toBeNull();
+  const signal = apiRequest.mock.calls[1][1].signal;
+  await act(() => router.navigate('/payment/result?bookingCode=CBKFINAL'));
+  expect(signal.aborted).toBe(true);
+  await screen.findByText('CBKFINAL');
+});
+it('stops after unmount and checks Core afresh on remount', async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  const mount = () =>
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/payment/result?bookingCode=CBK9F4K2M8']}>
+          <PaymentResult />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  apiRequest.mockResolvedValue(
+    response('PENDING_PAYMENT', { paymentUrl: url, expiresAt: future() }),
+  );
+  const first = mount();
+  await advance(100);
+  expect(nextLink()).toBeTruthy();
+  first.unmount();
+  await advance(60000);
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+  apiRequest.mockResolvedValue(response('CONFIRMED'));
+  mount();
+  expect(nextLink()).toBeNull();
+  await advance(10000);
+  expect(screen.getByText('Đặt vé thành công')).toBeTruthy();
+  expect(apiRequest).toHaveBeenCalledTimes(2);
 });
