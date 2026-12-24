@@ -475,7 +475,9 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Response `202 Accepted` (Gọi TV5 refund bị timeout mạng — đơn giữ `refundStatus: "PENDING"`, client có thể bấm kiểm tra/retry sau 15–30s hoặc chờ sweeper):**
+- **Response `202 Accepted` (Gọi TV5 refund chưa xác định hoặc vượt SLA/conflict):**
+  - `refundStatus: "PENDING"`: đang chờ/tự thử lại, client có thể kiểm tra lại sau 15–30s hoặc chờ sweeper (`message: "Refund is being processed, please check back shortly"`).
+  - `refundStatus: "MANUAL_REVIEW"`: đã **dừng retry tự động** để đối soát thủ công với TV5, giữ nguyên trạng thái `CONFIRMED` + ghế `BOOKED` và chặn check-in (`message: "Refund requires manual reconciliation; automatic retry has stopped"`).
 
 ```json
 {
@@ -497,7 +499,20 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
     "code": "CANCELLATION_CUTOFF_PASSED",
     "message": "Bookings can only be cancelled at least 2 hours before showtime",
     "details": { "showtimeStartAt": "2026-11-29T13:00:00.000Z" },
-    "requestId": "req_cancel_03"
+    "requestId": "01937651-8f2a-7c10-9a11-000000000105"
+  }
+}
+```
+
+- **Ví dụ `409 REFUND_STATE_CONFLICT` (dùng chung cho cả Customer/Guest §2.7 và Admin §2.12 — FE tải lại trạng thái authoritative của đơn, không tự gửi lại yêu cầu hủy hoặc tạo attempt mới):**
+
+```json
+{
+  "error": {
+    "code": "REFUND_STATE_CONFLICT",
+    "message": "Refund state changed concurrently; please refresh booking status",
+    "details": {},
+    "requestId": "01937651-8f2a-7c10-9a11-000000000107"
   }
 }
 ```
@@ -642,16 +657,16 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 
 **M04 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** TV4 sở hữu API/UI, TV1 review xác thực, role và scope, TV5 xác nhận tái sử dụng refund. Tham chiếu quyền admin/manager trong [yêu cầu gốc §2.1](../00_YEU_CAU_DO_AN_GOC_DAY_DU.md).
 
-| Endpoint                                         | Quyền và kết quả                                                                                                               |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v1/manager/bookings`                   | Manager xem đơn trong các cụm được gán, admin xem toàn hệ thống. `200` với `data: BookingOpsSummary[]` và metadata phân trang. |
-| `GET /api/v1/manager/bookings/{bookingId}`       | Cùng quyền đọc. `bookingId` phải là UUID. `200` với `data: BookingOpsDetail`.                                                  |
-| `POST /api/v1/admin/bookings/{bookingId}/cancel` | Chỉ admin. UUID path, body `{ reason: "CUSTOMER_REQUEST"                                                                       | "OPERATIONAL_ISSUE" }`. Tái sử dụng kết quả hủy ở §2.7: `200`nếu refund thành công hoặc đã hủy,`202` nếu còn chờ refund. |
+| Endpoint                                         | Quyền và kết quả                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/manager/bookings`                   | Manager xem đơn trong các cụm được gán, admin xem toàn hệ thống. `200` với `data: BookingOpsSummary[]` và metadata phân trang.                                                                                                                                                                                                                                                                                                    |
+| `GET /api/v1/manager/bookings/{bookingId}`       | Cùng quyền đọc. `bookingId` phải là UUID. `200` với `data: BookingOpsDetail`.                                                                                                                                                                                                                                                                                                                                                     |
+| `POST /api/v1/admin/bookings/{bookingId}/cancel` | Chỉ admin. UUID path, body `{ reason: "CUSTOMER_REQUEST" \| "OPERATIONAL_ISSUE" }`. Tái sử dụng kết quả hủy ở §2.7: `200` (`CANCELLED` / `SUCCEEDED`), `202` (`PENDING` chờ retry hoặc `MANUAL_REVIEW` dừng tự retry), `409 REFUND_REJECTED` (kể cả khi attempt stale trả về sau khi trạng thái đã lưu là `FAILED`), `409 REFUND_STATE_CONFLICT` (FE tải lại trạng thái authoritative, không tự replay hủy hoặc tạo attempt mới). |
 
 - **Query:** `page` mặc định 1, `pageSize` mặc định 20/tối đa 100, tùy chọn `cinemaId`, `showtimeId`, `status`, `bookingCode` khớp chính xác và `createdFrom`/`createdTo` UTC (nửa mở, có thể truyền từng biên). Sort cố định `createdAt DESC, id DESC`. Kiểm schema path/query, lọc assignment và scope trước count/pagination. Manager không có assignment và không lọc tài nguyên cụ thể nhận danh sách rỗng. Filter ID hợp lệ nhưng không tồn tại hoặc ngoài cụm trả `404 RESOURCE_NOT_FOUND`, giống truy cập chi tiết ngoài scope. Lỗi role `403 FORBIDDEN`, chưa xác thực `401 UNAUTHENTICATED`.
 - **Quyền tài nguyên:** Resolve booking → showtime → cinema → cluster tại server. Manager chỉ đọc theo active assignment, admin được đọc toàn hệ thống và gọi thao tác hủy. Quyền sở hữu customer và chứng minh guest tại §2.5–2.9 vẫn áp dụng cho route tương ứng. Booking code hoặc UUID không cấp quyền vào route vận hành.
 - **DTO:** `BookingOpsSummary = { id, bookingCode, cinemaId, showtimeId, startAt, status, refundStatus, totalVnd, createdAt }`. `BookingOpsDetail` thêm `seatCodes[]` và `combos[]: { name, quantity, unitPriceVnd }`. Chỉ trả DTO allowlist, bỏ tên/điện thoại/email khách, QR, token và chi tiết Payment nội bộ. Response dùng `Cache-Control: no-store`.
-- **Hủy vận hành:** `reason` là mã audit. Ghi actor admin và reason vào `booking_events` khi chấp nhận yêu cầu mới. TV4 dùng chung transaction, lock và refund workflow với §2.7, kiểm booking `CONFIRMED`, chưa check-in và cutoff 2 giờ ở lần đầu. TV5 nhận mã hiện tại `CUSTOMER_CANCELLED_BEFORE_CUTOFF` cho nhánh refund hủy đúng hạn, còn actor/lý do vận hành nằm trong Core audit. Nếu gọi lại khi đang chờ thì dùng guard và key refund theo attempt hiện tại. Chỉ chuyển `CANCELLED` và nhả ghế/vé sau khi xác nhận refund thành công. Đơn đã hủy trả kết quả đã lưu, không refund lại. Đơn trạng thái khác trả `409 BOOKING_NOT_CANCELLABLE`. Các conflict cutoff/đã check-in/đang refund/refund từ chối dùng mã §2.7. UUID không có trả `404 RESOURCE_NOT_FOUND`, body sai trả `422 VALIDATION_ERROR`.
+- **Hủy vận hành:** `reason` là mã audit. Ghi actor admin và reason vào `booking_events` khi chấp nhận yêu cầu mới. TV4 dùng chung transaction, lock và refund workflow với §2.7, kiểm booking `CONFIRMED`, chưa check-in và cutoff 2 giờ ở lần đầu. TV5 nhận mã hiện tại `CUSTOMER_CANCELLED_BEFORE_CUTOFF` cho nhánh refund hủy đúng hạn, còn actor/lý do vận hành nằm trong Core audit. Nếu gọi lại khi đang chờ thì dùng guard và key refund theo attempt hiện tại. Chỉ chuyển `CANCELLED` và nhả ghế/vé sau khi xác nhận refund thành công. Đơn đã hủy trả kết quả đã lưu, không refund lại. Đơn trạng thái khác trả `409 BOOKING_NOT_CANCELLABLE`. Các conflict cutoff/đã check-in/đang refund/refund từ chối (`REFUND_REJECTED`)/trạng thái thay đổi đồng thời (`REFUND_STATE_CONFLICT` — không tự replay hủy hoặc tạo attempt mới) dùng mã §2.7. UUID không có trả `404 RESOURCE_NOT_FOUND`, body sai trả `422 VALIDATION_ERROR`.
 - [ ] **TV4:** xác nhận DTO tối thiểu, filter, phạm vi hủy và dùng chung state transition/lock. **TV1:** xác nhận role, scope, 404 và redaction. **TV5:** xác nhận endpoint admin dùng nguyên refund key theo attempt.
 
 [OpenAPI Draft](tv4-tv5-openapi.draft.json) và [mock M04](examples/merge-readiness-examples.json) mô tả phần bổ sung để review.
