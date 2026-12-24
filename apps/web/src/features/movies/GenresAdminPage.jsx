@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -11,6 +11,7 @@ import {
   fetchGenres,
   hasValidCatalogAuthContext,
   movieQueryKeys,
+  normalizeCatalogCacheScope,
   patchAdminGenre,
 } from './movies.api.js';
 
@@ -56,14 +57,34 @@ function mapGenreErrorMessage(error, fallback) {
 }
 
 export function GenresAdminPage({ accessToken, cacheScope } = {}) {
+  const hasAuthContext = hasValidCatalogAuthContext(accessToken, cacheScope);
+  const sessionKey = hasAuthContext ? normalizeCatalogCacheScope(cacheScope) : 'unauthenticated';
+
+  return (
+    <GenresAdminPageContent
+      key={sessionKey}
+      accessToken={hasAuthContext ? accessToken : undefined}
+      cacheScope={hasAuthContext ? cacheScope : undefined}
+      hasAuthContext={hasAuthContext}
+    />
+  );
+}
+
+function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
   const nameId = useId();
   const slugId = useId();
   const queryClient = useQueryClient();
+  const mountedRef = useRef(true);
   const [editingGenre, setEditingGenre] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [feedback, setFeedback] = useState(null);
 
-  const hasAuthContext = hasValidCatalogAuthContext(accessToken, cacheScope);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const {
     register,
@@ -84,24 +105,24 @@ export function GenresAdminPage({ accessToken, cacheScope } = {}) {
   });
 
   const saveMutation = useMutation({
-    mutationFn: (values) => {
-      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+    mutationFn: ({ values, genreId, token, scope }) => {
+      if (!hasValidCatalogAuthContext(token, scope)) {
         throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
       }
-      return editingGenre
-        ? patchAdminGenre(editingGenre.id, values, accessToken)
-        : createAdminGenre(values, accessToken);
+      return genreId ? patchAdminGenre(genreId, values, token) : createAdminGenre(values, token);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'success',
-        message: editingGenre ? 'Đã cập nhật thể loại.' : 'Đã tạo thể loại mới.',
+        message: variables.genreId ? 'Đã cập nhật thể loại.' : 'Đã tạo thể loại mới.',
       });
       setEditingGenre(null);
       reset({ name: '', slug: '' });
       queryClient.invalidateQueries({ queryKey: ['tv3', 'genres'] });
     },
     onError: (error) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'error',
         message: mapGenreErrorMessage(error, 'Không thể lưu thể loại.'),
@@ -110,18 +131,20 @@ export function GenresAdminPage({ accessToken, cacheScope } = {}) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (genreId) => {
-      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+    mutationFn: ({ genreId, token, scope }) => {
+      if (!hasValidCatalogAuthContext(token, scope)) {
         throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
       }
-      return deleteAdminGenre(genreId, accessToken);
+      return deleteAdminGenre(genreId, token);
     },
     onSuccess: () => {
+      if (!mountedRef.current) return;
       setFeedback({ type: 'success', message: 'Đã xóa thể loại.' });
       setConfirmDeleteId(null);
       queryClient.invalidateQueries({ queryKey: ['tv3', 'genres'] });
     },
     onError: (error) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'error',
         message: mapGenreErrorMessage(error, 'Không thể xóa thể loại.'),
@@ -187,7 +210,12 @@ export function GenresAdminPage({ accessToken, cacheScope } = {}) {
             onSubmit={handleSubmit((values) => {
               if (!hasAuthContext) return;
               setFeedback(null);
-              saveMutation.mutate(values);
+              saveMutation.mutate({
+                values,
+                genreId: editingGenre?.id ?? null,
+                token: accessToken,
+                scope: cacheScope,
+              });
             })}
             noValidate
             className="space-y-4 rounded-lg border border-border bg-surface p-4"
@@ -311,7 +339,11 @@ export function GenresAdminPage({ accessToken, cacheScope } = {}) {
                                 disabled={deleteMutation.isPending || !hasAuthContext}
                                 onClick={() => {
                                   if (!hasAuthContext) return;
-                                  deleteMutation.mutate(genre.id);
+                                  deleteMutation.mutate({
+                                    genreId: genre.id,
+                                    token: accessToken,
+                                    scope: cacheScope,
+                                  });
                                 }}
                               >
                                 Xác nhận xóa

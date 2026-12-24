@@ -293,4 +293,191 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
       requests.some((r) => r.method === 'PATCH' && r.url.includes(`/admin/movies/${MOVIE_ID}`)),
     ).toBe(true);
   });
+
+  it('resets local edit state, delete confirmation, and pending mutation feedback across session transitions on GenresAdminPage (R47-F03-R04)', async () => {
+    const client = createTestQueryClient();
+    let resolvePendingPatch;
+    const mutationCalls = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const urlStr = String(url);
+      if (init.method === 'PATCH') {
+        mutationCalls.push({
+          url: urlStr,
+          auth: new Headers(init.headers).get('Authorization'),
+        });
+        return new Promise((resolve) => {
+          resolvePendingPatch = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  data: { id: GENRE_ID, name: 'Hành động cập nhật', slug: 'hanh-dong' },
+                  meta: { requestId: 'r-patch' },
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              ),
+            );
+        });
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [{ id: GENRE_ID, name: 'Hành động', slug: 'hanh-dong' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-g' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    const { rerenderWithQuery } = renderWithQuery(
+      <GenresAdminPage accessToken="jwt-a" cacheScope="admin-a" />,
+      client,
+    );
+    expect(await screen.findByText('Hành động')).toBeTruthy();
+
+    // Session A opens edit form and changes values
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    expect(screen.getByText('Chỉnh sửa thể loại: Hành động')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tên thể loại'), {
+      target: { value: 'Nháp phiên A' },
+    });
+
+    // Switch directly to session B without unmount: form values and edit mode must reset
+    rerenderWithQuery(<GenresAdminPage accessToken="jwt-b" cacheScope="admin-b" />);
+    expect(screen.queryByText('Chỉnh sửa thể loại: Hành động')).toBeNull();
+    expect(screen.getByLabelText('Tên thể loại').value).toBe('');
+
+    // Session B opens delete confirmation -> logout -> login as session C: no stale confirmation
+    expect(await screen.findByText('Hành động')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    expect(screen.getByRole('button', { name: 'Xác nhận xóa' })).toBeTruthy();
+
+    rerenderWithQuery(<GenresAdminPage />);
+    expect(screen.getByRole('alert').textContent).toContain('Phiên quản trị chưa sẵn sàng');
+
+    rerenderWithQuery(<GenresAdminPage accessToken="jwt-c" cacheScope="admin-c" />);
+    expect(await screen.findByText('Hành động')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xác nhận xóa' })).toBeNull();
+
+    // Session C triggers pending mutation, switches to session D before it resolves
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    fireEvent.change(screen.getByLabelText('Tên thể loại'), {
+      target: { value: 'Cập nhật từ C' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => {
+      expect(mutationCalls).toHaveLength(1);
+    });
+    expect(mutationCalls[0].auth).toBe('Bearer jwt-c');
+
+    rerenderWithQuery(<GenresAdminPage accessToken="jwt-d" cacheScope="admin-d" />);
+    resolvePendingPatch();
+    await Promise.resolve();
+    await waitFor(() => {
+      expect(screen.queryByText('Đã cập nhật thể loại.')).toBeNull();
+    });
+    expect(mutationCalls).toHaveLength(1);
+  });
+
+  it('resets local edit state, delete confirmation, and pending mutation feedback across session transitions on MoviesAdminPage (R47-F03-R04)', async () => {
+    const client = createTestQueryClient();
+    let resolvePendingPatch;
+    const mutationCalls = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/genres')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: [{ id: GENRE_ID, name: 'Sci-Fi', slug: 'sci-fi' }],
+              meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-g' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (init.method === 'PATCH') {
+        mutationCalls.push({
+          url: urlStr,
+          auth: new Headers(init.headers).get('Authorization'),
+        });
+        return new Promise((resolve) => {
+          resolvePendingPatch = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  data: {
+                    id: MOVIE_ID,
+                    title: 'Phim Đã Sửa',
+                    slug: 'phim-da-sua',
+                    durationMinutes: 120,
+                    status: 'hidden',
+                    genres: [],
+                  },
+                  meta: { requestId: 'r-patch' },
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              ),
+            );
+        });
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: MOVIE_ID,
+                title: 'Phim Đang Ẩn',
+                slug: 'phim-dang-an',
+                durationMinutes: 120,
+                status: 'hidden',
+                genres: [{ id: GENRE_ID, name: 'Sci-Fi', slug: 'sci-fi' }],
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    const { rerenderWithQuery } = renderWithQuery(
+      <MoviesAdminPage accessToken="jwt-a" cacheScope="admin-a" />,
+      client,
+    );
+    expect(await screen.findByText('Phim Đang Ẩn')).toBeTruthy();
+
+    // Session A opens edit form + delete confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    expect(screen.getByText('Chỉnh sửa phim: Phim Đang Ẩn')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tên phim'), { target: { value: 'Nháp Phim A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    expect(screen.getByRole('button', { name: 'Xác nhận xóa' })).toBeTruthy();
+
+    // Logout -> login as session B: no stale form values, no edit mode, no delete confirm
+    rerenderWithQuery(<MoviesAdminPage />);
+    rerenderWithQuery(<MoviesAdminPage accessToken="jwt-b" cacheScope="admin-b" />);
+    expect(await screen.findByText('Phim Đang Ẩn')).toBeTruthy();
+    expect(screen.queryByText('Chỉnh sửa phim: Phim Đang Ẩn')).toBeNull();
+    expect(screen.getByLabelText('Tên phim').value).toBe('');
+    expect(screen.queryByRole('button', { name: 'Xác nhận xóa' })).toBeNull();
+
+    // Pending mutation in session B must keep session B credentials and not leak feedback to session C
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => {
+      expect(mutationCalls).toHaveLength(1);
+    });
+    expect(mutationCalls[0].auth).toBe('Bearer jwt-b');
+
+    rerenderWithQuery(<MoviesAdminPage accessToken="jwt-c" cacheScope="admin-c" />);
+    resolvePendingPatch();
+    await Promise.resolve();
+    await waitFor(() => {
+      expect(screen.queryByText('Đã cập nhật thông tin phim.')).toBeNull();
+    });
+    expect(mutationCalls).toHaveLength(1);
+  });
 });

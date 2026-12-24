@@ -321,4 +321,141 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       requests.some((r) => r.method === 'POST' && r.url.endsWith(`/${SHOWTIME_ID}/publish`)),
     ).toBe(true);
   });
+
+  it('isolates local edit/confirm/pending-mutation state across sessions and resets when scoped providers drop out (R47-F03-R04)', async () => {
+    const client = createTestQueryClient();
+    let resolvePendingPublish;
+    const mutationCalls = [];
+    const requestedUrls = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes('/movies')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: [
+                { id: MOVIE_ID, title: 'Dune 2', durationMinutes: 166, status: 'now_showing' },
+              ],
+              meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (init.method === 'POST' && urlStr.endsWith('/publish')) {
+        mutationCalls.push({
+          url: urlStr,
+          auth: new Headers(init.headers).get('Authorization'),
+        });
+        return new Promise((resolve) => {
+          resolvePendingPublish = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  data: { id: SHOWTIME_ID, status: 'on_sale' },
+                  meta: { requestId: 'r-pub' },
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+              ),
+            );
+        });
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: SHOWTIME_ID,
+                movieId: MOVIE_ID,
+                cinemaId: CINEMA_ID,
+                roomId: ROOM_ID,
+                format: 'IMAX',
+                startAt: '2029-06-15T12:00:00.000Z',
+                endAt: '2029-06-15T14:46:00.000Z',
+                bufferMinutes: 15,
+                occupiedUntilAt: '2029-06-15T15:01:00.000Z',
+                status: 'draft',
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-list' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    const { rerenderWithQuery } = renderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="jwt-a"
+        cacheScope="mgr-a"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+      client,
+    );
+    expect(await screen.findByText('Dune 2')).toBeTruthy();
+
+    // Session A opens edit form & publish confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    expect(screen.getByText('Chỉnh sửa suất chiếu nháp')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
+    expect(screen.getByRole('button', { name: 'Xác nhận mở bán' })).toBeTruthy();
+
+    // Logout -> login as session B: no stale edit form or publish confirmation
+    rerenderWithQuery(
+      <ShowtimesManagerPage
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+    rerenderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="jwt-b"
+        cacheScope="mgr-b"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+    expect(await screen.findByText('Dune 2')).toBeTruthy();
+    expect(screen.queryByText('Chỉnh sửa suất chiếu nháp')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xác nhận mở bán' })).toBeNull();
+
+    // Session B starts pending publish, switches to session C before resolve
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận mở bán' }));
+    await waitFor(() => {
+      expect(mutationCalls).toHaveLength(1);
+    });
+    expect(mutationCalls[0].auth).toBe('Bearer jwt-b');
+
+    rerenderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="jwt-c"
+        cacheScope="mgr-c"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+    resolvePendingPublish();
+    await Promise.resolve();
+    await waitFor(() => {
+      expect(screen.queryByText('Đã mở bán suất chiếu thành công.')).toBeNull();
+    });
+
+    // In session C, open edit form then drop scoped providers: must reset & never call public fallback
+    expect(await screen.findByText('Dune 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    expect(screen.getByText('Chỉnh sửa suất chiếu nháp')).toBeTruthy();
+
+    rerenderWithQuery(<ShowtimesManagerPage accessToken="jwt-c" cacheScope="mgr-c" />);
+    expect(await screen.findByText(/Tích hợp phạm vi rạp\/phòng theo cụm quản lý/)).toBeTruthy();
+    expect(screen.queryByText('Chỉnh sửa suất chiếu nháp')).toBeNull();
+    expect(screen.getByLabelText('Rạp chiếu').disabled).toBe(true);
+    expect(screen.getByLabelText('Phòng chiếu').disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Tạo suất nháp' }).disabled).toBe(true);
+    expect(requestedUrls.some((url) => url.includes('/cinemas'))).toBe(false);
+    expect(mutationCalls).toHaveLength(1);
+  });
 });

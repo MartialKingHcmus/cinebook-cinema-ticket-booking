@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, useWatch } from 'react-hook-form';
@@ -14,6 +14,7 @@ import {
   createManagerShowtime,
   fetchManagerShowtimes,
   hasValidShowtimeAuthContext,
+  normalizeAuthCacheScope,
   patchManagerShowtime,
   publishManagerShowtime,
   showtimeQueryKeys,
@@ -92,6 +93,28 @@ export function ShowtimesManagerPage({
   listManagerCinemas,
   listManagerRooms,
 } = {}) {
+  const hasAuthContext = hasValidShowtimeAuthContext(accessToken, cacheScope);
+  const sessionKey = hasAuthContext ? normalizeAuthCacheScope(cacheScope) : 'unauthenticated';
+
+  return (
+    <ShowtimesManagerPageContent
+      key={sessionKey}
+      accessToken={hasAuthContext ? accessToken : undefined}
+      cacheScope={hasAuthContext ? cacheScope : undefined}
+      hasAuthContext={hasAuthContext}
+      listManagerCinemas={listManagerCinemas}
+      listManagerRooms={listManagerRooms}
+    />
+  );
+}
+
+function ShowtimesManagerPageContent({
+  accessToken,
+  cacheScope,
+  hasAuthContext,
+  listManagerCinemas,
+  listManagerRooms,
+}) {
   const movieIdField = useId();
   const cinemaIdField = useId();
   const roomIdField = useId();
@@ -102,6 +125,7 @@ export function ShowtimesManagerPage({
   const filterDateId = useId();
 
   const queryClient = useQueryClient();
+  const mountedRef = useRef(true);
   const [filterStatus, setFilterStatus] = useState('');
   const [filterCinema, setFilterCinema] = useState('');
   const [filterDate, setFilterDate] = useState('');
@@ -109,6 +133,13 @@ export function ShowtimesManagerPage({
   const [editingShowtime, setEditingShowtime] = useState(null);
   const [confirmPublishId, setConfirmPublishId] = useState(null);
   const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const {
     register,
@@ -124,10 +155,28 @@ export function ShowtimesManagerPage({
 
   const watchedCinemaId = useWatch({ control, name: 'cinemaId' });
 
-  const hasAuthContext = hasValidShowtimeAuthContext(accessToken, cacheScope);
   const hasScopedCinemasProvider = typeof listManagerCinemas === 'function';
   const hasScopedRoomsProvider = typeof listManagerRooms === 'function';
   const hasScopedProviders = hasScopedCinemasProvider && hasScopedRoomsProvider;
+
+  const prevProvidersRef = useRef({ listManagerCinemas, listManagerRooms });
+  useEffect(() => {
+    const prev = prevProvidersRef.current;
+    const cinemasChanged = prev.listManagerCinemas !== listManagerCinemas;
+    const roomsChanged = prev.listManagerRooms !== listManagerRooms;
+    prevProvidersRef.current = { listManagerCinemas, listManagerRooms };
+
+    if (!cinemasChanged && !roomsChanged) return;
+    if (cinemasChanged || !hasScopedProviders) {
+      setEditingShowtime(null);
+      setConfirmPublishId(null);
+      setFilterCinema('');
+      setValue('cinemaId', '');
+      setValue('roomId', '');
+    } else if (roomsChanged) {
+      setValue('roomId', '');
+    }
+  }, [hasScopedProviders, listManagerCinemas, listManagerRooms, setValue]);
 
   const moviesQuery = useQuery({
     queryKey: movieQueryKeys.list({ page: 1, pageSize: 100 }),
@@ -153,9 +202,10 @@ export function ShowtimesManagerPage({
     staleTime: 60_000,
   });
 
+  const effectiveFilterCinema = hasScopedCinemasProvider ? filterCinema : '';
   const listParams = {
     status: filterStatus || undefined,
-    cinemaId: filterCinema || undefined,
+    cinemaId: effectiveFilterCinema || undefined,
     date: filterDate || undefined,
     page,
     pageSize: 20,
@@ -168,11 +218,11 @@ export function ShowtimesManagerPage({
   });
 
   const saveMutation = useMutation({
-    mutationFn: (values) => {
-      if (!hasValidShowtimeAuthContext(accessToken, cacheScope)) {
+    mutationFn: ({ values, showtimeId, token, scope, scopedReady }) => {
+      if (!hasValidShowtimeAuthContext(token, scope)) {
         throw new Error('Phiên quản lý không hợp lệ hoặc chưa sẵn sàng.');
       }
-      if (!hasScopedProviders) {
+      if (!scopedReady) {
         throw new Error('Nguồn danh sách rạp/phòng theo cụm quản lý chưa sẵn sàng.');
       }
       const payload = {
@@ -182,20 +232,22 @@ export function ShowtimesManagerPage({
         format: values.format,
         startAt: toVietnamRfc3339(values.startLocal),
       };
-      return editingShowtime
-        ? patchManagerShowtime(editingShowtime.id, payload, accessToken)
-        : createManagerShowtime(payload, accessToken);
+      return showtimeId
+        ? patchManagerShowtime(showtimeId, payload, token)
+        : createManagerShowtime(payload, token);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'success',
-        message: editingShowtime ? 'Đã cập nhật suất chiếu nháp.' : 'Đã tạo suất chiếu nháp.',
+        message: variables.showtimeId ? 'Đã cập nhật suất chiếu nháp.' : 'Đã tạo suất chiếu nháp.',
       });
       setEditingShowtime(null);
       reset(EMPTY_FORM);
       queryClient.invalidateQueries({ queryKey: ['tv3', 'showtimes'] });
     },
     onError: (error) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'error',
         message: mapManagerErrorMessage(error, 'Không thể lưu suất chiếu.'),
@@ -204,18 +256,20 @@ export function ShowtimesManagerPage({
   });
 
   const publishMutation = useMutation({
-    mutationFn: (showtimeId) => {
-      if (!hasValidShowtimeAuthContext(accessToken, cacheScope)) {
+    mutationFn: ({ showtimeId, token, scope }) => {
+      if (!hasValidShowtimeAuthContext(token, scope)) {
         throw new Error('Phiên quản lý không hợp lệ hoặc chưa sẵn sàng.');
       }
-      return publishManagerShowtime(showtimeId, accessToken);
+      return publishManagerShowtime(showtimeId, token);
     },
     onSuccess: () => {
+      if (!mountedRef.current) return;
       setFeedback({ type: 'success', message: 'Đã mở bán suất chiếu thành công.' });
       setConfirmPublishId(null);
       queryClient.invalidateQueries({ queryKey: ['tv3', 'showtimes'] });
     },
     onError: (error) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'error',
         message: mapManagerErrorMessage(error, 'Không thể mở bán suất chiếu.'),
@@ -316,7 +370,13 @@ export function ShowtimesManagerPage({
             onSubmit={handleSubmit((values) => {
               if (!hasAuthContext || !hasScopedProviders) return;
               setFeedback(null);
-              saveMutation.mutate(values);
+              saveMutation.mutate({
+                values,
+                showtimeId: editingShowtime?.id ?? null,
+                token: accessToken,
+                scope: cacheScope,
+                scopedReady: hasScopedProviders,
+              });
             })}
             noValidate
             className="space-y-4 rounded-lg border border-border bg-surface p-4"
@@ -621,7 +681,11 @@ export function ShowtimesManagerPage({
                                     disabled={publishMutation.isPending || !hasAuthContext}
                                     onClick={() => {
                                       if (!hasAuthContext) return;
-                                      publishMutation.mutate(showtime.id);
+                                      publishMutation.mutate({
+                                        showtimeId: showtime.id,
+                                        token: accessToken,
+                                        scope: cacheScope,
+                                      });
                                     }}
                                   >
                                     Xác nhận mở bán

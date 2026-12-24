@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -14,6 +14,7 @@ import {
   fetchGenres,
   hasValidCatalogAuthContext,
   movieQueryKeys,
+  normalizeCatalogCacheScope,
   patchAdminMovie,
 } from './movies.api.js';
 
@@ -129,6 +130,20 @@ function mapMovieErrorMessage(error, fallback) {
 }
 
 export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
+  const hasAuthContext = hasValidCatalogAuthContext(accessToken, cacheScope);
+  const sessionKey = hasAuthContext ? normalizeCatalogCacheScope(cacheScope) : 'unauthenticated';
+
+  return (
+    <MoviesAdminPageContent
+      key={sessionKey}
+      accessToken={hasAuthContext ? accessToken : undefined}
+      cacheScope={hasAuthContext ? cacheScope : undefined}
+      hasAuthContext={hasAuthContext}
+    />
+  );
+}
+
+function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
   const filterStatusId = useId();
   const filterSearchId = useId();
   const titleId = useId();
@@ -144,6 +159,7 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   const synopsisId = useId();
 
   const queryClient = useQueryClient();
+  const mountedRef = useRef(true);
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -151,6 +167,13 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   const [selectedGenreIds, setSelectedGenreIds] = useState([]);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const {
     register,
@@ -163,8 +186,6 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
     resolver: zodResolver(movieFormSchema),
     defaultValues: EMPTY_FORM,
   });
-
-  const hasAuthContext = hasValidCatalogAuthContext(accessToken, cacheScope);
 
   const genresQuery = useQuery({
     queryKey: movieQueryKeys.genres({ page: 1, pageSize: 100 }),
@@ -186,19 +207,18 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   });
 
   const saveMutation = useMutation({
-    mutationFn: (values) => {
-      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+    mutationFn: ({ values, genreIds, movieId, token, scope }) => {
+      if (!hasValidCatalogAuthContext(token, scope)) {
         throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
       }
-      const payload = buildMoviePayload(values, selectedGenreIds);
-      return editingMovie
-        ? patchAdminMovie(editingMovie.id, payload, accessToken)
-        : createAdminMovie(payload, accessToken);
+      const payload = buildMoviePayload(values, genreIds);
+      return movieId ? patchAdminMovie(movieId, payload, token) : createAdminMovie(payload, token);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'success',
-        message: editingMovie ? 'Đã cập nhật thông tin phim.' : 'Đã tạo phim mới.',
+        message: variables.movieId ? 'Đã cập nhật thông tin phim.' : 'Đã tạo phim mới.',
       });
       setEditingMovie(null);
       setSelectedGenreIds([]);
@@ -206,6 +226,7 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
       queryClient.invalidateQueries({ queryKey: ['tv3', 'movies'] });
     },
     onError: (error) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'error',
         message: mapMovieErrorMessage(error, 'Không thể lưu phim.'),
@@ -214,18 +235,20 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (movieId) => {
-      if (!hasValidCatalogAuthContext(accessToken, cacheScope)) {
+    mutationFn: ({ movieId, token, scope }) => {
+      if (!hasValidCatalogAuthContext(token, scope)) {
         throw new Error('Phiên quản trị không hợp lệ hoặc chưa sẵn sàng.');
       }
-      return deleteAdminMovie(movieId, accessToken);
+      return deleteAdminMovie(movieId, token);
     },
     onSuccess: () => {
+      if (!mountedRef.current) return;
       setFeedback({ type: 'success', message: 'Đã xóa phim.' });
       setConfirmDeleteId(null);
       queryClient.invalidateQueries({ queryKey: ['tv3', 'movies'] });
     },
     onError: (error) => {
+      if (!mountedRef.current) return;
       setFeedback({
         type: 'error',
         message: mapMovieErrorMessage(error, 'Không thể xóa phim.'),
@@ -316,7 +339,13 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
             onSubmit={handleSubmit((values) => {
               if (!hasAuthContext) return;
               setFeedback(null);
-              saveMutation.mutate(values);
+              saveMutation.mutate({
+                values,
+                genreIds: selectedGenreIds,
+                movieId: editingMovie?.id ?? null,
+                token: accessToken,
+                scope: cacheScope,
+              });
             })}
             noValidate
             className="space-y-4 rounded-lg border border-border bg-surface p-4"
@@ -670,7 +699,11 @@ export function MoviesAdminPage({ accessToken, cacheScope } = {}) {
                                   disabled={deleteMutation.isPending || !hasAuthContext}
                                   onClick={() => {
                                     if (!hasAuthContext) return;
-                                    deleteMutation.mutate(movie.id);
+                                    deleteMutation.mutate({
+                                      movieId: movie.id,
+                                      token: accessToken,
+                                      scope: cacheScope,
+                                    });
                                   }}
                                 >
                                   Xác nhận xóa
