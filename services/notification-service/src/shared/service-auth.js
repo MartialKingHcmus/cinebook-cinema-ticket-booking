@@ -1,15 +1,68 @@
-import { jwtVerify } from 'jose';
+import { decodeProtectedHeader, jwtVerify } from 'jose';
+import { createServiceTokenAuthMiddleware } from '@cinebook/contracts/s2s-client';
 
-// Standalone verifier. Pass only the pinned Core service public key, never a user JWT key.
-export async function acceptsServiceToken({ token, publicKey, scope }) {
+const KEY_ID_REGEX = /^[A-Za-z0-9_-]{1,32}$/;
+
+export const NOTIFICATION_ENDPOINT_ALLOWLIST = Object.freeze([
+  {
+    method: 'POST',
+    pattern: /^\/(?:internal\/)?notifications\/email\/?$/,
+    scope: 'notifications:send',
+  },
+  {
+    method: 'GET',
+    pattern: /^\/(?:internal\/)?notifications\/(?!email(?:\/|$))[^/]+\/?$/,
+    scope: 'notifications:read',
+  },
+]);
+
+function resolveVerifyingKey({ publicKey, publicKeys, token, requireKid }) {
+  let header;
+  try {
+    header = decodeProtectedHeader(token);
+  } catch {
+    return null;
+  }
+  if (!header || header.alg !== 'EdDSA') {
+    return null;
+  }
+  if (publicKeys) {
+    if (typeof header.kid !== 'string' || !KEY_ID_REGEX.test(header.kid)) {
+      return null;
+    }
+    if (!Object.prototype.hasOwnProperty.call(publicKeys, header.kid)) {
+      return null;
+    }
+    return { key: publicKeys[header.kid], kid: header.kid };
+  }
+  if (requireKid && (typeof header.kid !== 'string' || !KEY_ID_REGEX.test(header.kid))) {
+    return null;
+  }
+  return { key: publicKey, kid: typeof header.kid === 'string' ? header.kid : undefined };
+}
+
+// Standalone verifier. Pass only pinned Core service public key(s), never user JWT keys.
+export async function acceptsServiceToken({
+  token,
+  publicKey = undefined,
+  publicKeys = undefined,
+  scope,
+  requireKid = Boolean(publicKeys),
+}) {
   if (
     !['notifications:send', 'notifications:read'].includes(scope) ||
-    publicKey?.type !== 'public' ||
-    publicKey.algorithm?.name !== 'Ed25519'
-  )
+    typeof token !== 'string' ||
+    !token
+  ) {
     return false;
+  }
+  const resolved = resolveVerifyingKey({ publicKey, publicKeys, token, requireKid });
+  const verifyKey = resolved?.key;
+  if (verifyKey?.type !== 'public' || verifyKey.algorithm?.name !== 'Ed25519') {
+    return false;
+  }
   try {
-    const { payload } = await jwtVerify(token, publicKey, {
+    const { payload } = await jwtVerify(token, verifyKey, {
       issuer: 'core-service',
       audience: 'notification-service',
       algorithms: ['EdDSA'],
@@ -27,4 +80,19 @@ export async function acceptsServiceToken({ token, publicKey, scope }) {
   } catch {
     return false;
   }
+}
+
+export function createRequireServiceTokenMiddleware({
+  publicKeys,
+  allowedEndpoints = NOTIFICATION_ENDPOINT_ALLOWLIST,
+  adoptRequestId = true,
+} = {}) {
+  return createServiceTokenAuthMiddleware({
+    audience: 'notification-service',
+    verifyToken: acceptsServiceToken,
+    publicKeys,
+    allowedScopes: ['notifications:send', 'notifications:read'],
+    allowedEndpoints,
+    adoptRequestId,
+  });
 }
