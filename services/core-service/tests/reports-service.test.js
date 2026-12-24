@@ -3,6 +3,7 @@ import { it, expect, vi } from 'vitest';
 import { buildReport } from '../src/modules/reports/reports.service.js';
 import { reportRepository } from '../src/modules/reports/reports.repository.js';
 import knex from 'knex';
+import { payment as fixture } from '../../../docs/api-contracts/examples/tv5-review.json';
 const labels = { movieId: randomUUID(), cinemaId: randomUUID(), movieTitle: 'A', cinemaName: 'B' };
 const manager = { role: 'manager', clusterIds: [randomUUID()] };
 const dates = { from: '2026-12-20', to: '2026-12-20' };
@@ -45,6 +46,45 @@ it('weights occupancy by historical capacity', async () => {
 });
 it('does not silently report zero for missing facts', async () => {
   await expect(execute(null)).rejects.toThrow('Incomplete');
+});
+it('reconciles the shared M08 fixture before and after a successful refund replay', async () => {
+  const { success, rejectedRefund } = fixture;
+  const [paid, empty, unknown] = success.data;
+  const days = { from: '2026-12-13', to: '2026-12-13' };
+  const repository = {
+    showtimes: async () => [],
+    bookings: async () => [{ ...row, reference: paid.bookingReference }],
+  };
+  const report = (readFacts) => buildReport({ repository, readFacts }, manager, days);
+  const before = await report(async () => rejectedRefund.data);
+  expect(before.totals.revenueVnd).toBe(295000);
+  const after = await report(async () => [{ ...paid, facts: [...paid.facts, paid.facts[1]] }]);
+  expect(after.daily).toEqual([{ day: days.from, revenueVnd: 0 }]);
+  expect((await execute(empty.facts)).totals.revenueVnd).toBe(0);
+  await expect(execute(unknown.facts)).rejects.toThrow('Incomplete');
+  await expect(
+    report(async () => {
+      throw new Error('Payment timeout');
+    }),
+  ).rejects.toThrow('Payment timeout');
+});
+it('rejects duplicate, missing, unrelated or cross-booking movement data', async () => {
+  const repository = {
+    showtimes: async () => [],
+    bookings: async () => [row, { ...row, reference: 'OTHER' }],
+  };
+  const first = { bookingReference: row.reference, facts: [fact] };
+  for (const batch of [
+    [first],
+    [first, null],
+    [first, first],
+    [first, { bookingReference: 'UNKNOWN', facts: [] }],
+    [first, { bookingReference: 'OTHER', facts: [fact] }],
+  ]) {
+    await expect(
+      buildReport({ repository, readFacts: async () => batch }, manager, dates),
+    ).rejects.toThrow(/Incomplete|Conflicting/);
+  }
 });
 it('rejects untrusted scope fields and unrelated clusters before loading rows', async () => {
   for (const extra of [{ role: 'admin' }, { clusterId: randomUUID() }])

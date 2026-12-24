@@ -11,6 +11,15 @@ const scope = z.discriminatedUnion('role', [
   z.strictObject({ role: z.literal('admin') }),
   z.strictObject({ role: z.literal('manager'), clusterIds: z.array(z.uuid()) }),
 ]);
+// The caller unwraps the Payment envelope. A null or missing list is not zero.
+const factsBatch = z
+  .array(
+    z.object({
+      bookingReference: z.string().min(1),
+      facts: z.array(z.unknown()),
+    }),
+  )
+  .max(100);
 const dateFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Ho_Chi_Minh',
   year: 'numeric',
@@ -63,10 +72,11 @@ export async function buildReport({ repository, readFacts }, trustedScope, input
     const rows = await repository.bookings(args, after);
     if (!rows.length) break;
     const refs = rows.map((r) => r.reference);
-    const batch = await readFacts({ bookingReferences: refs });
-    if (!Array.isArray(batch) || batch.length !== refs.length)
+    const batch = factsBatch.safeParse(await readFacts({ bookingReferences: refs }));
+    if (!batch.success || batch.data.length !== refs.length)
       throw new Error('Incomplete reconciliation');
-    const index = new Map(batch.map((r) => [r.bookingReference, r.facts]));
+    const index = new Map(batch.data.map((r) => [r.bookingReference, r.facts]));
+    if (index.size !== refs.length) throw new Error('Incomplete reconciliation');
     for (const row of rows) {
       const facts = index.get(row.reference);
       if (netRevenueVnd(facts, from, to) === null) throw new Error('Incomplete reconciliation');
