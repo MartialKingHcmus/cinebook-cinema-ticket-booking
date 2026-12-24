@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { describePaymentDatabase } from './payment-database.js';
 import { simulatePayment } from '../src/modules/payments/gateway.service.js';
 import { createPayment, refundPayment } from '../src/modules/payments/ledger.service.js';
@@ -56,7 +56,18 @@ async function prepare(db, fetchImpl) {
   const row = () => db('webhook_deliveries').where({ event_id: event.eventId });
   return { run, row, config, event, bookingId };
 }
-describePaymentDatabase('Webhook delivery', (getDb) => {
+describePaymentDatabase('Webhook delivery', (suiteDb) => {
+  // A crashed/expired claim intentionally stays pending. Isolate each case so
+  // another worker test cannot pick it up when the real database clock advances.
+  let transaction;
+  const getDb = () => transaction;
+  beforeEach(async () => {
+    transaction = await suiteDb().transaction();
+  });
+  afterEach(async () => {
+    await transaction?.rollback();
+    transaction = undefined;
+  });
   it('does not dispatch after the lease lapses within a longer retry window', async () => {
     const send = vi.fn();
     const { config } = await prepare(getDb(), send);
