@@ -7,10 +7,13 @@ const policy = z
   .strictObject({
     backoffMs: z.array(z.int().min(1000).max(2147483647)),
     windowMs: z.int().positive().max(2147483647),
-    timeoutMs: z.int().positive().max(2147483647),
+    timeoutMs: z.int().positive().max(5000),
     leaseMs: z.int().positive().max(2147483647),
   })
-  .refine((p) => p.leaseMs > p.timeoutMs);
+  .refine((p) => p.leaseMs > p.timeoutMs)
+  // One initial send plus one retry per delay. Even with instant responses
+  // the last retry must have positive time left inside the configured window.
+  .refine((p) => p.backoffMs.reduce((sum, delay) => sum + delay, 0) < p.windowMs);
 
 async function send(url, signed, timeoutMs, fetchImpl) {
   const signal = AbortSignal.timeout(timeoutMs);
@@ -40,8 +43,20 @@ async function send(url, signed, timeoutMs, fetchImpl) {
   }
 }
 
+// Keep the lease and window on the PostgreSQL clock even if the host clock drifts.
+function deliveryTime(job) {
+  return job.now + Math.ceil(performance.now() - job.sampledAt);
+}
+
 // One bounded tick. Only a trusted service origin may be supplied by the composition root.
-export function createDeliveryWorker({ db, coreOrigin, secret, schedule, fetchImpl = fetch }) {
+export function createDeliveryWorker({
+  db,
+  coreOrigin,
+  secret,
+  schedule,
+  fetchImpl = fetch,
+  clock = deliveryTime,
+}) {
   const origin = new URL(coreOrigin);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== coreOrigin)
     throw new Error('Invalid Core origin');
@@ -52,15 +67,26 @@ export function createDeliveryWorker({ db, coreOrigin, secret, schedule, fetchIm
     const job = await claimDelivery(db, options);
     if (!job) return 'IDLE';
     if (job.exhausted) return 'FAILED';
+    const now = () => Math.max(job.now, clock(job));
     const signed = signDelivery({
       rawBody: job.rawBody,
       secret,
-      now: job.now,
+      now: now(),
       requestId: randomUUID(),
     });
-    const result = await send(url, signed, options.timeoutMs, fetchImpl);
+    // Claim/commit and signing consume part of both budgets. A zero-length
+    // timeout would still let fetch start before the abort event fires.
+    const start = now();
+    const remaining = Math.min(job.deadlineMs, job.leaseUntil.getTime()) - start;
+    if (remaining <= 0) {
+      if (start >= job.leaseUntil.getTime()) return 'SUPERSEDED';
+      const failed = await finishDelivery(db, job, { status: 'FAILED' }, 'RETRY_EXHAUSTED');
+      return failed ? 'FAILED' : 'SUPERSEDED';
+    }
+    const result = await send(url, signed, Math.min(options.timeoutMs, remaining), fetchImpl);
     const plan = planDelivery({
       ...result,
+      now: now(),
       attemptCount: job.attemptCount,
       backoffMs: options.backoffMs,
       deadlineMs: job.deadlineMs,

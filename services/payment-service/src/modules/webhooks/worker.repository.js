@@ -8,12 +8,14 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
       .skipLocked()
       .first();
     if (!row) return null;
+    // Start before sampling PostgreSQL so the query and commit also spend budget.
+    const sampledAt = performance.now();
     const {
       rows: [{ now }],
     } = await trx.raw('select clock_timestamp() as now');
     const deadlineMs = row.created_at.getTime() + windowMs;
     const query = trx('webhook_deliveries').where({ id: row.id });
-    if (now.getTime() > deadlineMs || row.attempt_count >= backoffMs.length + 1) {
+    if (now.getTime() >= deadlineMs || row.attempt_count >= backoffMs.length + 1) {
       await query.update({
         status: 'FAILED',
         last_error_code: 'RETRY_EXHAUSTED',
@@ -40,6 +42,7 @@ export function claimDelivery(db, { backoffMs, windowMs, leaseMs }) {
       attemptCount,
       leaseUntil,
       deadlineMs,
+      sampledAt,
       now: now.getTime(),
     };
   });
