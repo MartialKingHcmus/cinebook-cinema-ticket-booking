@@ -1,4 +1,11 @@
 import {
+  createErrorMiddleware,
+  createNotFoundHandler,
+  createRateLimitExceededHandler,
+  sendErrorResponse,
+  toSafeDiagnosticError,
+} from '@cinebook/contracts/http-errors';
+import {
   REQUEST_ID_HEADER,
   createRequestIdMiddleware,
   createSafeHttpSerializers,
@@ -76,10 +83,7 @@ export function createApp({
       limit: 120,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      handler: (req, res) =>
-        res.status(429).json({
-          error: { code: 'RATE_LIMITED', message: 'Too many requests', requestId: req.id },
-        }),
+      handler: createRateLimitExceededHandler(),
     }),
   );
   app.get('/health', (req, res) =>
@@ -90,14 +94,11 @@ export function createApp({
       await database.raw('select 1');
       res.json({ data: { status: 'ready', service: 'core' }, meta: { requestId: req.id } });
     } catch (error) {
-      req.log.warn({ err: error }, 'database not ready');
-      res.status(503).json({
-        error: {
-          code: 'SERVICE_UNAVAILABLE',
-          message: 'Service is not ready',
-          requestId: req.id,
-        },
-      });
+      req.log.warn(
+        { err: toSafeDiagnosticError(error), httpStatus: 503, errorCode: 'SERVICE_UNAVAILABLE' },
+        'database not ready',
+      );
+      return sendErrorResponse(res, req, 503, 'SERVICE_UNAVAILABLE', 'Service is not ready');
     }
   });
   const openapi = createOpenApi();
@@ -133,53 +134,7 @@ export function createApp({
   if (internalRouter) {
     app.use('/internal', ...withRouteBase('/internal', internalRouter));
   }
-  app.use((req, res) =>
-    res
-      .status(404)
-      .json({ error: { code: 'NOT_FOUND', message: 'Resource not found', requestId: req.id } }),
-  );
-  app.use((error, req, res, _next) => {
-    if (error?.isAppError) {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.status(error.status).json({
-        error: {
-          code: error.code,
-          message: error.message,
-          details: error.details ?? [],
-          requestId: req.id,
-        },
-      });
-    }
-    req.log.error({ err: error }, 'request failed');
-    res.setHeader('Cache-Control', 'no-store');
-    if (error?.type === 'entity.parse.failed') {
-      return res.status(400).json({
-        error: {
-          code: 'INVALID_REQUEST',
-          message: 'Invalid request',
-          details: [],
-          requestId: req.id,
-        },
-      });
-    }
-    if (error?.type === 'entity.too.large') {
-      return res.status(413).json({
-        error: {
-          code: 'PAYLOAD_TOO_LARGE',
-          message: 'Payload too large',
-          details: [],
-          requestId: req.id,
-        },
-      });
-    }
-    const status = error.status && error.status >= 400 && error.status < 500 ? error.status : 500;
-    return res.status(status).json({
-      error: {
-        code: status === 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
-        message: status === 500 ? 'Internal server error' : 'Invalid request',
-        requestId: req.id,
-      },
-    });
-  });
+  app.use(createNotFoundHandler());
+  app.use(createErrorMiddleware({ service: 'core', logger: appLogger }));
   return app;
 }
