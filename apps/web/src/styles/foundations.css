@@ -1,0 +1,90 @@
+@theme static {
+  --font-sans: 'Be Vietnam Pro', Arial, sans-serif;
+  --font-display: 'Playfair Display', Georgia, serif;
+  --text-metadata: 0.75rem;
+  --text-metadata--line-height: 1.125rem;
+  --text-small: 0.875rem;
+  --text-small--line-height: 1.25rem;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5rem;
+  --text-heading-sm: 1.25rem;
+  --text-heading-sm--line-height: 1.75rem;
+  --text-heading-md: 1.5rem;
+  --text-heading-md--line-height: 2rem;
+  --text-heading-lg: 2rem;
+  --text-heading-lg--line-height: 2.5rem;
+  --text-heading-xl: 2.5rem;
+  --text-heading-xl--line-height: 3rem;
+  --text-hero: clamp(2.5rem, 1.5rem + 4vw, 4.5rem);
+  --text-hero--line-height: 1.1;
+  --radius-small: 0.25rem;
+  --radius-control: 0.5rem;
+  --radius-dialog: 0.75rem;
+  --spacing: 0.25rem;
+  --default-transition-duration: 150ms;
+}
+:root {
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  color: var(--foreground);
+  background: var(--background);
+  --elevation-0: none;
+  --elevation-1: 0 1px 3px rgb(0 0 0 / 12%);
+  --elevation-overlay: 0 16px 48px rgb(0 0 0 / 20%);
+  --layer-base: 0;
+  --layer-sticky: 10;
+  --layer-dropdown: 20;
+  --layer-drawer: 30;
+  --layer-dialog: 40;
+  --layer-toast: 50;
+  --gutter: 1rem;
+  --columns: 4;
+}
+:root[data-theme='dark'] {
+  --elevation-1: 0 1px 3px rgb(0 0 0 / 24%);
+  --elevation-overlay: 0 16px 48px rgb(0 0 0 / 48%);
+}
+@media (min-width: 768px) {
+  :root {
+    --gutter: 1.5rem;
+    --columns: 8;
+  }
+}
+@media (min-width: 1024px) {
+  :root {
+    --gutter: 2.5rem;
+    --columns: 12;
+  }
+}
+.content-container {
+  width: min(75rem, 100% - 2 * var(--gutter));
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.content-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+}
+.film-title,
+.major-display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  /* Leave room for Vietnamese marks when display text wraps. */
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.major-display {
+  font-weight: 600;
+  font-size: var(--text-hero);
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation: none !important;
+  }
+}
