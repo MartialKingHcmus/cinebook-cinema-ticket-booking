@@ -13,6 +13,7 @@ export {
   isValidUuid,
   normalizeUtcIso,
   OPS_BOOKING_STATUS_OPTIONS,
+  resolveAdminBookingsSessionId,
   shouldRefreshOnCancelError,
 } from './admin-bookings.api.js';
 

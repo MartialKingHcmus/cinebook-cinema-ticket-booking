@@ -516,4 +516,226 @@ describe('TV4 manager/admin bookings UI', () => {
     await router.navigate(-1);
     expect(await screen.findByDisplayValue('CBKFIRST1')).toBeTruthy();
   });
+
+  it('isolates list and detail drawer cache across manager A -> logout -> manager B without putting tokens in queryKey', async () => {
+    let resolveManagerB;
+    const promiseManagerB = new Promise((resolve) => {
+      resolveManagerB = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      if (options?.headers?.Authorization === 'Bearer jwt-manager-a') {
+        if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              data: {
+                id: BOOKING_ID,
+                bookingCode: 'CBKCLUSTERA1',
+                cinemaId: CINEMA_ID,
+                showtimeId: SHOWTIME_ID,
+                startAt: '2026-12-27T13:00:00.000Z',
+                status: 'CONFIRMED',
+                refundStatus: 'NONE',
+                totalVnd: 250000,
+                createdAt: '2026-12-25T09:00:00.000Z',
+                seatCodes: ['G1', 'G2'],
+                combos: [],
+              },
+            }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: BOOKING_ID,
+                bookingCode: 'CBKCLUSTERA1',
+                cinemaId: CINEMA_ID,
+                showtimeId: SHOWTIME_ID,
+                startAt: '2026-12-27T13:00:00.000Z',
+                status: 'CONFIRMED',
+                refundStatus: 'NONE',
+                totalVnd: 250000,
+                createdAt: '2026-12-25T09:00:00.000Z',
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+          }),
+        });
+      }
+      return promiseManagerB;
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const router = createMemoryRouter(
+      [{ path: '/manager/bookings', Component: ManagerBookingsPage }],
+      { initialEntries: ['/manager/bookings?status=CONFIRMED'] },
+    );
+
+    const { rerender } = render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-manager-a',
+          user: { id: 'mgr-a', roles: ['manager'], clusterIds: ['cluster-a'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('CBKCLUSTERA1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết' }));
+    expect(await screen.findByText('G1, G2')).toBeTruthy();
+
+    // Logout clears list and closes drawer immediately.
+    rerender(
+      <AuthContext.Provider value={{ accessToken: null, user: null, setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByText('CBKCLUSTERA1')).toBeNull();
+    expect(screen.queryByText('G1, G2')).toBeNull();
+
+    // Login as Manager B (different cluster) within 10s using identical filters.
+    const callsBeforeB = fetchSpy.mock.calls.length;
+    rerender(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-manager-b',
+          user: { id: 'mgr-b', roles: ['manager'], clusterIds: ['cluster-b'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    // While B is loading, A's booking and drawer MUST NOT be visible.
+    expect(screen.queryByText('CBKCLUSTERA1')).toBeNull();
+    expect(screen.queryByText('G1, G2')).toBeNull();
+    await waitFor(() => expect(fetchSpy.mock.calls.length).toBe(callsBeforeB + 1));
+
+    resolveManagerB({
+      ok: true,
+      json: async () => ({
+        data: [],
+        meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
+      }),
+    });
+
+    expect(await screen.findByText(/Không tìm thấy đơn đặt vé phù hợp/i)).toBeTruthy();
+    expect(screen.queryByText('CBKCLUSTERA1')).toBeNull();
+    expect(screen.queryByText('G1, G2')).toBeNull();
+
+    const serializedKeys = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    );
+    expect(serializedKeys).not.toContain('jwt-manager-a');
+    expect(serializedKeys).not.toContain('jwt-manager-b');
+  });
+
+  it('resets drawer and isolates cache when clusterIds scope changes within the same token', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              id: BOOKING_ID,
+              bookingCode: 'CBKSCOPE01',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T13:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 200000,
+              createdAt: '2026-12-25T09:00:00.000Z',
+              seatCodes: ['C1'],
+              combos: [],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          data: [
+            {
+              id: BOOKING_ID,
+              bookingCode: 'CBKSCOPE01',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T13:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 200000,
+              createdAt: '2026-12-25T09:00:00.000Z',
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+        }),
+      };
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{ path: '/manager/bookings', Component: ManagerBookingsPage }],
+      { initialEntries: ['/manager/bookings'] },
+    );
+
+    const { rerender } = render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-same-token',
+          user: { id: 'mgr-1', roles: ['manager'], clusterIds: ['cluster-a'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('CBKSCOPE01')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết' }));
+    expect(await screen.findByText('C1')).toBeTruthy();
+
+    const callsBeforeScopeChange = fetchSpy.mock.calls.length;
+    rerender(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-same-token',
+          user: { id: 'mgr-1', roles: ['manager'], clusterIds: ['cluster-b'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText('C1')).toBeNull();
+    });
+    await waitFor(() => {
+      expect(fetchSpy.mock.calls.length).toBeGreaterThan(callsBeforeScopeChange);
+    });
+  });
 });

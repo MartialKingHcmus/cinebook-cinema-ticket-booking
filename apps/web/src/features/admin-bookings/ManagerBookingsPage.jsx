@@ -20,6 +20,7 @@ import {
   isValidUuid,
   normalizeUtcIso,
   OPS_BOOKING_STATUS_OPTIONS,
+  resolveAdminBookingsSessionId,
   shouldRefreshOnCancelError,
 } from './admin-bookings.api.js';
 
@@ -34,7 +35,13 @@ function parsePositiveInt(raw, fallback, max = 100) {
   return Math.min(parsed, max);
 }
 
-function BookingDetailDrawer({ bookingId, accessToken, canAttemptAdminCancel, onClose }) {
+function BookingDetailDrawer({
+  bookingId,
+  sessionId,
+  accessToken,
+  canAttemptAdminCancel,
+  onClose,
+}) {
   const queryClient = useQueryClient();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
@@ -51,9 +58,9 @@ function BookingDetailDrawer({ bookingId, accessToken, canAttemptAdminCancel, on
   }, [bookingId]);
 
   const detailQuery = useQuery({
-    queryKey: adminBookingsQueryKeys.detail(bookingId),
+    queryKey: adminBookingsQueryKeys.detail(bookingId, sessionId),
     queryFn: ({ signal }) => fetchManagerBookingDetail(bookingId, { accessToken, signal }),
-    enabled: Boolean(accessToken) && Boolean(bookingId),
+    enabled: Boolean(accessToken) && Boolean(bookingId) && sessionId > 0,
     staleTime: 5_000,
   });
 
@@ -304,6 +311,20 @@ export function ManagerBookingsPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
+  const sessionId = resolveAdminBookingsSessionId(accessToken, user);
+
+  useEffect(() => {
+    setSelectedBookingId(null);
+    if (sessionId === 0) {
+      queryClient.cancelQueries({ queryKey: adminBookingsQueryKeys.all });
+      queryClient.removeQueries({ queryKey: adminBookingsQueryKeys.all });
+      return;
+    }
+    const predicate = (query) =>
+      query.queryKey[0] === adminBookingsQueryKeys.all[0] && query.queryKey[2] !== sessionId;
+    queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+  }, [queryClient, sessionId]);
 
   const page = parsePositiveInt(searchParams.get('page'), 1, 10000);
   const pageSize = parsePositiveInt(searchParams.get('pageSize'), 20, 100);
@@ -343,9 +364,9 @@ export function ManagerBookingsPage() {
   const canAttemptAdminCancel = hasAdminRole(user);
 
   const listQuery = useQuery({
-    queryKey: adminBookingsQueryKeys.list(queryParams),
+    queryKey: adminBookingsQueryKeys.list(queryParams, sessionId),
     queryFn: ({ signal }) => fetchManagerBookings(queryParams, { accessToken, signal }),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken) && sessionId > 0,
     staleTime: 10_000,
   });
 
@@ -689,8 +710,9 @@ export function ManagerBookingsPage() {
 
             {selectedBookingId && (
               <BookingDetailDrawer
-                key={selectedBookingId}
+                key={`${selectedBookingId}:${sessionId}`}
                 bookingId={selectedBookingId}
+                sessionId={sessionId}
                 accessToken={accessToken}
                 canAttemptAdminCancel={canAttemptAdminCancel}
                 onClose={() => setSelectedBookingId(null)}

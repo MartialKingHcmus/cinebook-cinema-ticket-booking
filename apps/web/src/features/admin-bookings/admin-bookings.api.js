@@ -19,10 +19,65 @@ export const adminCancelSchema = z.object({
   reason: z.enum(['CUSTOMER_REQUEST', 'OPERATIONAL_ISSUE']),
 });
 
+let lastTokenFp = null;
+let lastScopeFp = '';
+let adminBookingsSessionCounter = 0;
+
+function fingerprintToken(token) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < token.length; i += 1) {
+    const code = token.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
+function fingerprintUserScope(user) {
+  const id = typeof user?.id === 'string' || typeof user?.id === 'number' ? String(user.id) : '';
+  const roles = Array.isArray(user?.roles)
+    ? [...user.roles]
+        .filter((role) => typeof role === 'string')
+        .map((role) => role.trim().toLowerCase())
+        .sort()
+        .join(',')
+    : '';
+  const clusterIds = Array.isArray(user?.clusterIds)
+    ? [...user.clusterIds]
+        .filter((clusterId) => typeof clusterId === 'string' || typeof clusterId === 'number')
+        .map((clusterId) => String(clusterId).trim())
+        .sort()
+        .join(',')
+    : '';
+  return `${id}|${roles}|${clusterIds}`;
+}
+
+export function resolveAdminBookingsSessionId(accessToken, user) {
+  if (!accessToken || typeof accessToken !== 'string') {
+    if (lastTokenFp !== null) {
+      lastTokenFp = null;
+      lastScopeFp = '';
+      adminBookingsSessionCounter += 1;
+    }
+    return 0;
+  }
+  const tokenFp = fingerprintToken(accessToken);
+  const scopeFp = fingerprintUserScope(user);
+  if (tokenFp !== lastTokenFp || scopeFp !== lastScopeFp) {
+    lastTokenFp = tokenFp;
+    lastScopeFp = scopeFp;
+    adminBookingsSessionCounter += 1;
+  }
+  return adminBookingsSessionCounter;
+}
+
 export const adminBookingsQueryKeys = {
   all: ['tv4-admin-bookings'],
-  list: (params) => ['tv4-admin-bookings', 'list', params],
-  detail: (bookingId) => ['tv4-admin-bookings', 'detail', bookingId],
+  list: (params, sessionId = 0) => ['tv4-admin-bookings', 'list', sessionId, params],
+  detail: (bookingId, sessionId = 0) => ['tv4-admin-bookings', 'detail', sessionId, bookingId],
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
