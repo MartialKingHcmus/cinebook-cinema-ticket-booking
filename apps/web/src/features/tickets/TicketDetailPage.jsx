@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, Copy, EyeOff, QrCode, ShieldAlert } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
@@ -169,27 +169,27 @@ function TicketCard({ ticket, onHide }) {
   );
 }
 
-export function TicketDetailPage() {
-  const { ticketCode: rawTicketCode = '' } = useParams();
-  const { accessToken } = useAuth();
+function TicketDetailContent({ normalizedTicketCode, accessToken }) {
   const [guestTicket, setGuestTicket] = useState(null);
+  const [guestError, setGuestError] = useState(null);
   const [forceGuestMode, setForceGuestMode] = useState(false);
-
-  const parsedCode = ticketCodeSchema.safeParse(rawTicketCode);
-  const normalizedTicketCode = parsedCode.success ? parsedCode.data : null;
+  const mountedRef = useRef(true);
+  const activeTicketCodeRef = useRef(normalizedTicketCode);
+  const lookupSessionRef = useRef(0);
 
   useEffect(() => {
-    setGuestTicket(null);
+    mountedRef.current = true;
+    activeTicketCodeRef.current = normalizedTicketCode;
     return () => {
-      setGuestTicket(null);
+      mountedRef.current = false;
+      lookupSessionRef.current += 1;
     };
   }, [normalizedTicketCode]);
 
-  const useCustomerLookup =
-    Boolean(accessToken) && !forceGuestMode && Boolean(normalizedTicketCode);
+  const useCustomerLookup = Boolean(accessToken) && !forceGuestMode;
 
   const customerTicketQuery = useQuery({
-    queryKey: ticketsQueryKeys.ticket(normalizedTicketCode ?? ''),
+    queryKey: ticketsQueryKeys.ticket(normalizedTicketCode),
     queryFn: ({ signal }) => fetchCustomerTicket(normalizedTicketCode, { accessToken, signal }),
     enabled: useCustomerLookup,
     gcTime: 0,
@@ -209,14 +209,146 @@ export function TicketDetailPage() {
     },
   });
 
+  const isCurrentSession = (variables) =>
+    mountedRef.current &&
+    activeTicketCodeRef.current === variables.ticketCode &&
+    lookupSessionRef.current === variables.sessionId;
+
   const guestAccessMutation = useMutation({
-    mutationFn: (values) => accessGuestTicket(normalizedTicketCode, values),
-    onSuccess: (data) => {
+    mutationFn: ({ ticketCode, values }) => accessGuestTicket(ticketCode, values),
+    onSuccess: (data, variables) => {
+      if (!isCurrentSession(variables)) return;
+      setGuestError(null);
       setGuestTicket(data);
+    },
+    onError: (error, variables) => {
+      if (!isCurrentSession(variables)) return;
+      setGuestTicket(null);
+      setGuestError(error);
     },
   });
 
   const activeTicket = useCustomerLookup ? customerTicketQuery.data : guestTicket;
+
+  if (activeTicket) {
+    return (
+      <div className="flex flex-col gap-4">
+        <TicketCard
+          ticket={activeTicket}
+          onHide={
+            !useCustomerLookup
+              ? () => {
+                  lookupSessionRef.current += 1;
+                  setGuestTicket(null);
+                  setGuestError(null);
+                }
+              : undefined
+          }
+        />
+        <div className="flex justify-center">
+          <Button asChild variant="outline">
+            <Link to={`/bookings/${activeTicket.bookingCode}`}>Xem thông tin đơn đặt vé</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (useCustomerLookup) {
+    if (customerTicketQuery.isPending) {
+      return <LoadingState label="Đang xác thực và tải mã vé QR…" />;
+    }
+    return (
+      <div className="flex flex-col gap-4">
+        <ErrorState
+          message={getTicketErrorMessage(customerTicketQuery.error)}
+          onRetry={() => customerTicketQuery.refetch()}
+        />
+        <div className="flex flex-wrap gap-3">
+          <Button type="button" variant="outline" onClick={() => setForceGuestMode(true)}>
+            Xác minh bằng mã đơn & email (khách)
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit((values) => {
+        lookupSessionRef.current += 1;
+        setGuestError(null);
+        guestAccessMutation.mutate({
+          ticketCode: normalizedTicketCode,
+          sessionId: lookupSessionRef.current,
+          values,
+        });
+      })}
+      noValidate
+      className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
+    >
+      <div>
+        <h2 className="text-lg font-bold text-[var(--foreground)]">Xác minh quyền sở hữu vé</h2>
+        <p className="mt-1 text-sm text-[var(--muted-foreground)]">
+          Nhập mã đơn đặt vé và email đã dùng khi mua. Thông tin được gửi bảo mật trong nội dung yêu
+          cầu POST và không xuất hiện trên URL.
+        </p>
+      </div>
+
+      <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
+        Mã đơn đặt vé
+        <input
+          type="text"
+          placeholder="Ví dụ: CBK9F4K2M8"
+          autoComplete="off"
+          className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-sm font-normal uppercase text-[var(--foreground)]"
+          {...register('bookingCode')}
+        />
+        {errors.bookingCode && (
+          <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
+            {errors.bookingCode.message}
+          </span>
+        )}
+      </label>
+
+      <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
+        Email đặt vé
+        <input
+          type="email"
+          placeholder="khachhang@example.com"
+          autoComplete="email"
+          className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal text-[var(--foreground)]"
+          {...register('email')}
+        />
+        {errors.email && (
+          <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
+            {errors.email.message}
+          </span>
+        )}
+      </label>
+
+      {guestError && <ErrorState message={getTicketErrorMessage(guestError)} />}
+
+      <div className="flex flex-wrap gap-3 pt-1">
+        <Button type="submit" variant="primary" disabled={guestAccessMutation.isPending}>
+          {guestAccessMutation.isPending ? 'Đang xác minh…' : 'Mở vé & mã QR'}
+        </Button>
+        {accessToken && forceGuestMode && (
+          <Button type="button" variant="outline" onClick={() => setForceGuestMode(false)}>
+            Thử lại bằng tài khoản đang đăng nhập
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+export function TicketDetailPage() {
+  const { ticketCode: rawTicketCode = '' } = useParams();
+  const { accessToken } = useAuth();
+
+  const parsedCode = ticketCodeSchema.safeParse(rawTicketCode);
+  const normalizedTicketCode = parsedCode.success ? parsedCode.data : null;
 
   return (
     <section className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8">
@@ -239,95 +371,12 @@ export function TicketDetailPage() {
 
       {!normalizedTicketCode ? (
         <ErrorState message={parsedCode.error.issues[0]?.message || 'Mã vé không hợp lệ.'} />
-      ) : activeTicket ? (
-        <div className="flex flex-col gap-4">
-          <TicketCard
-            ticket={activeTicket}
-            onHide={!useCustomerLookup ? () => setGuestTicket(null) : undefined}
-          />
-          <div className="flex justify-center">
-            <Button asChild variant="outline">
-              <Link to={`/bookings/${activeTicket.bookingCode}`}>Xem thông tin đơn đặt vé</Link>
-            </Button>
-          </div>
-        </div>
-      ) : useCustomerLookup ? (
-        customerTicketQuery.isPending ? (
-          <LoadingState label="Đang xác thực và tải mã vé QR…" />
-        ) : (
-          <div className="flex flex-col gap-4">
-            <ErrorState
-              message={getTicketErrorMessage(customerTicketQuery.error)}
-              onRetry={() => customerTicketQuery.refetch()}
-            />
-            <div className="flex flex-wrap gap-3">
-              <Button type="button" variant="outline" onClick={() => setForceGuestMode(true)}>
-                Xác minh bằng mã đơn & email (khách)
-              </Button>
-            </div>
-          </div>
-        )
       ) : (
-        <form
-          onSubmit={handleSubmit((values) => guestAccessMutation.mutate(values))}
-          noValidate
-          className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
-        >
-          <div>
-            <h2 className="text-lg font-bold text-[var(--foreground)]">Xác minh quyền sở hữu vé</h2>
-            <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-              Nhập mã đơn đặt vé và email đã dùng khi mua. Thông tin được gửi bảo mật trong nội dung
-              yêu cầu POST và không xuất hiện trên URL.
-            </p>
-          </div>
-
-          <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
-            Mã đơn đặt vé
-            <input
-              type="text"
-              placeholder="Ví dụ: CBK9F4K2M8"
-              autoComplete="off"
-              className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-sm font-normal uppercase text-[var(--foreground)]"
-              {...register('bookingCode')}
-            />
-            {errors.bookingCode && (
-              <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
-                {errors.bookingCode.message}
-              </span>
-            )}
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
-            Email đặt vé
-            <input
-              type="email"
-              placeholder="khachhang@example.com"
-              autoComplete="email"
-              className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal text-[var(--foreground)]"
-              {...register('email')}
-            />
-            {errors.email && (
-              <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
-                {errors.email.message}
-              </span>
-            )}
-          </label>
-
-          {guestAccessMutation.isError && (
-            <ErrorState message={getTicketErrorMessage(guestAccessMutation.error)} />
-          )}
-
-          <div className="flex flex-wrap gap-3 pt-1">
-            <Button type="submit" variant="primary" disabled={guestAccessMutation.isPending}>
-              {guestAccessMutation.isPending ? 'Đang xác minh…' : 'Mở vé & mã QR'}
-            </Button>
-            {accessToken && forceGuestMode && (
-              <Button type="button" variant="outline" onClick={() => setForceGuestMode(false)}>
-                Thử lại bằng tài khoản đang đăng nhập
-              </Button>
-            )}
-          </div>
-        </form>
+        <TicketDetailContent
+          key={normalizedTicketCode}
+          normalizedTicketCode={normalizedTicketCode}
+          accessToken={accessToken}
+        />
       )}
     </section>
   );

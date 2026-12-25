@@ -57,20 +57,26 @@ export const ticketsQueryKeys = {
   ticket: (ticketCode) => ['tv4-tickets', 'detail', ticketCode],
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function getSafePaymentContinuation(paymentUrl) {
-  if (!paymentUrl || typeof paymentUrl !== 'string') return null;
-  if (paymentUrl.startsWith('/') && !paymentUrl.startsWith('//')) {
-    return paymentUrl;
-  }
-  try {
-    const parsed = new URL(paymentUrl);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
+  if (!paymentUrl || typeof paymentUrl !== 'string' || !URL.canParse(paymentUrl)) {
     return null;
   }
+  const parsed = new URL(paymentUrl);
+  const paymentId = parsed.searchParams.get('paymentId');
+  if (
+    (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    !parsed.username &&
+    !parsed.password &&
+    parsed.origin === window.location.origin &&
+    parsed.pathname === '/payment/mock' &&
+    typeof paymentId === 'string' &&
+    UUID_REGEX.test(paymentId)
+  ) {
+    return `/payment/mock?paymentId=${encodeURIComponent(paymentId)}`;
+  }
+  return null;
 }
 
 export function getBookingStatusMeta(status) {

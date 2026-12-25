@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
+import { getSafePaymentContinuation } from './tickets.api.js';
 import { MyBookingsPage } from './MyBookingsPage.jsx';
 import { TicketDetailPage } from './TicketDetailPage.jsx';
 
@@ -194,5 +195,100 @@ describe('TV4 tickets & customer history UI', () => {
 
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('ignores stale guest ticket A response after navigating to ticket B and resets form', async () => {
+    let resolveTicketA;
+    const promiseA = new Promise((resolve) => {
+      resolveTicketA = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      if (url.includes('/tickets/TKAAAA1111/access')) {
+        return promiseA;
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const router = createMemoryRouter(
+      [{ path: '/tickets/:ticketCode', Component: TicketDetailPage }],
+      {
+        initialEntries: ['/tickets/TKAAAA1111'],
+      },
+    );
+
+    render(
+      <AuthContext.Provider value={{ accessToken: null, setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Mã đơn đặt vé/i), {
+      target: { value: 'CBKAAAA111' },
+    });
+    fireEvent.change(screen.getByLabelText(/Email đặt vé/i), {
+      target: { value: 'alice@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Mở vé & mã QR/i }));
+
+    // Navigate to ticket B before ticket A resolves.
+    await router.navigate('/tickets/TKBBBB2222');
+
+    await waitFor(() => {
+      expect(screen.getByText(/Chi tiết vé TKBBBB2222/i)).toBeTruthy();
+    });
+    expect(screen.getByLabelText(/Mã đơn đặt vé/i).value).toBe('');
+    expect(screen.getByLabelText(/Email đặt vé/i).value).toBe('');
+
+    // Resolve ticket A late — QR token A MUST NOT appear on ticket B.
+    resolveTicketA({
+      ok: true,
+      json: async () => ({
+        data: {
+          ticketCode: 'TKAAAA1111',
+          bookingCode: 'CBKAAAA111',
+          status: 'VALID',
+          seatCode: 'B1',
+          seatType: 'NORMAL',
+          qrToken: 'qr_stale_ticket_a_secret',
+          showtime: {
+            movieTitle: 'Phim A',
+            cinemaName: 'Cinebook A',
+            roomName: 'Phòng A',
+            startAt: '2026-12-28T11:00:00.000Z',
+          },
+          checkedInAt: null,
+        },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Chi tiết vé TKBBBB2222/i)).toBeTruthy();
+    });
+    expect(screen.queryByTestId('ticket-qr-token')).toBeNull();
+    expect(screen.queryByText(/qr_stale_ticket_a_secret/i)).toBeNull();
+  });
+
+  it('validates paymentUrl strictly against same-origin /payment/mock and valid UUID paymentId', () => {
+    const validId = '01937651-9100-7b3a-9d22-112233445566';
+    const origin = window.location.origin;
+
+    expect(
+      getSafePaymentContinuation(`${origin}/payment/mock?paymentId=${validId}&extra=ignored#frag`),
+    ).toBe(`/payment/mock?paymentId=${validId}`);
+
+    expect(
+      getSafePaymentContinuation(`https://evil.example/payment/mock?paymentId=${validId}`),
+    ).toBeNull();
+    expect(getSafePaymentContinuation(`${origin}/other/path?paymentId=${validId}`)).toBeNull();
+    expect(getSafePaymentContinuation(`${origin}/payment/mock?paymentId=not-a-uuid`)).toBeNull();
+    expect(getSafePaymentContinuation(`${origin}/payment/mock`)).toBeNull();
+    expect(getSafePaymentContinuation('/payment/result?bookingCode=CBK12345')).toBeNull();
+    expect(getSafePaymentContinuation('javascript:alert(1)')).toBeNull();
   });
 });
