@@ -28,3 +28,15 @@ Phạm vi độc lập dựa trên [contract nháp của PR #57](https://github.
 - Mỗi lô gửi một POST /internal/payments/facts/batch với 1–100 mã khác nhau. Không theo redirect, không tự retry. Timeout bao gồm cấp token, gửi và đọc body, luôn chịu giới hạn thời gian còn lại của báo cáo.
 - Chỉ nhận 200 JSON có X-Request-Id và meta.requestId trùng với request. Mỗi mã phải có đúng một dòng, thứ tự tùy ý. Mảng rỗng cho biết chưa có biến động. Null, sai mã, lỗi HTTP hoặc dữ liệu không hợp lệ làm dừng báo cáo. Lỗi PaymentFactsUnavailable cần được ánh xạ sang 503 khi tích hợp HTTP. Không đưa nội dung lỗi từ Payment vào log hoặc response.
 - Kiểm tra bằng npm run test -w @cinebook/core-service -- tests/reports-payment-client.test.js. Test dùng dữ liệu giả, không cần khóa thật. OpenAPI phía provider nằm trong PR #57. Client không bổ sung API công khai.
+
+## Kiểm thử tích hợp M08 qua HTTP
+
+Cần router Payment của [PR #57](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/pull/57) và client Reports. Chuẩn bị hai PostgreSQL 17 riêng theo [hướng dẫn database test](../../../../../docs/database/test-infrastructure.md), đặt `CORE_TEST_DATABASE_URL` và `PAYMENT_TEST_DATABASE_URL` cho `cinebook_core_test` và `cinebook_payment_test`. Core cần extension `btree_gist`. Không dùng database runtime. Chạy từ root:
+
+```sh
+npm run test -w @cinebook/core-service -- tests/reports-payment-http.test.js
+```
+
+Xác nhận một test thực sự chạy. Khi thiếu URL ở local, Vitest bỏ qua ca này. Trong CI, thiếu URL sẽ làm test thất bại. Test dùng schema tạm của từng database, Payment Express trên cổng loopback tự cấp, API key và cặp khóa Ed25519 sinh trong bộ nhớ. Core đọc booking theo quyền từ database Core và gọi Payment bằng HTTP với token 45 giây. Gateway giả lập được gọi nội bộ. Test không kích hoạt webhook, không mở API Reports và không xác thực người dùng thật.
+
+Hai cụm có mỗi cụm một giao dịch 95.000 đồng. Báo cáo admin phải dừng khi một mã chưa có giao dịch, còn manager chỉ gửi mã thuộc cụm mình. Token sai scope nhận 401. Sau hai lần thu, tổng là 190.000 đồng. Hoàn giao dịch đầu và gửi lại cùng idempotency key phải cho cùng kết quả, tổng còn 95.000 đồng.
