@@ -5,6 +5,7 @@ import { Calendar, MapPin } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
@@ -41,11 +42,6 @@ export function ShowtimesDiscoverySection({
   pageSize = DEFAULT_SHOWTIME_PAGE_SIZE,
   heading = 'Lịch chiếu',
 } = {}) {
-  const cinemaSelectId = useId();
-  const dateInputId = useId();
-  const formatSelectId = useId();
-  const timeFromId = useId();
-  const timeToId = useId();
   const timeErrorId = useId();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -200,87 +196,57 @@ export function ShowtimesDiscoverySection({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {!fixedCinemaId && (
-            <div>
-              <label htmlFor={cinemaSelectId} className="mb-1 block text-sm font-medium">
-                Rạp chiếu
-              </label>
-              <select
-                id={cinemaSelectId}
-                value={filters.cinemaId}
-                onChange={(event) => updateFilters({ cinemaId: event.target.value })}
-                className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-              >
-                <option value="">Tất cả rạp</option>
-                {cinemas.map((cinema) => (
-                  <option key={cinema.id} value={cinema.id}>
-                    {cinema.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor={dateInputId} className="mb-1 block text-sm font-medium">
-              Ngày chiếu
-            </label>
-            <input
-              id={dateInputId}
-              type="date"
-              value={filters.date}
-              onChange={(event) => updateFilters({ date: event.target.value })}
-              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={formatSelectId} className="mb-1 block text-sm font-medium">
-              Định dạng
-            </label>
-            <select
-              id={formatSelectId}
-              value={filters.format}
-              onChange={(event) => updateFilters({ format: event.target.value })}
-              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
+            <Select
+              label="Rạp chiếu"
+              value={filters.cinemaId}
+              onChange={(event) => updateFilters({ cinemaId: event.target.value })}
             >
-              <option value="">Tất cả định dạng</option>
-              {SHOWTIME_FORMATS.map((fmt) => (
-                <option key={fmt} value={fmt}>
-                  {fmt}
+              <option value="">Tất cả rạp</option>
+              {cinemas.map((cinema) => (
+                <option key={cinema.id} value={cinema.id}>
+                  {cinema.name}
                 </option>
               ))}
-            </select>
-          </div>
+            </Select>
+          )}
 
-          <div>
-            <label htmlFor={timeFromId} className="mb-1 block text-sm font-medium">
-              Từ giờ
-            </label>
-            <input
-              id={timeFromId}
-              type="time"
-              value={filters.timeFrom}
-              aria-invalid={Boolean(timeWindowError)}
-              aria-describedby={timeWindowError ? timeErrorId : undefined}
-              onChange={(event) => updateFilters({ timeFrom: event.target.value })}
-              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
+          <Input
+            label="Ngày chiếu"
+            type="date"
+            value={filters.date}
+            onChange={(event) => updateFilters({ date: event.target.value })}
+          />
 
-          <div>
-            <label htmlFor={timeToId} className="mb-1 block text-sm font-medium">
-              Đến giờ
-            </label>
-            <input
-              id={timeToId}
-              type="time"
-              value={filters.timeTo}
-              aria-invalid={Boolean(timeWindowError)}
-              aria-describedby={timeWindowError ? timeErrorId : undefined}
-              onChange={(event) => updateFilters({ timeTo: event.target.value })}
-              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
+          <Select
+            label="Định dạng"
+            value={filters.format}
+            onChange={(event) => updateFilters({ format: event.target.value })}
+          >
+            <option value="">Tất cả định dạng</option>
+            {SHOWTIME_FORMATS.map((fmt) => (
+              <option key={fmt} value={fmt}>
+                {fmt}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            label="Từ giờ"
+            type="time"
+            value={filters.timeFrom}
+            aria-invalid={Boolean(timeWindowError)}
+            aria-describedby={timeWindowError ? timeErrorId : undefined}
+            onChange={(event) => updateFilters({ timeFrom: event.target.value })}
+          />
+
+          <Input
+            label="Đến giờ"
+            type="time"
+            value={filters.timeTo}
+            aria-invalid={Boolean(timeWindowError)}
+            aria-describedby={timeWindowError ? timeErrorId : undefined}
+            onChange={(event) => updateFilters({ timeTo: event.target.value })}
+          />
         </div>
 
         {timeWindowError && (

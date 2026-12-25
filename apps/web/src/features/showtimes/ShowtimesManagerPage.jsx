@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, useWatch } from 'react-hook-form';
@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/async-sta
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
 import {
   Table,
@@ -137,15 +138,6 @@ function ShowtimesManagerPageContent({
   listManagerCinemas,
   listManagerRooms,
 }) {
-  const movieIdField = useId();
-  const cinemaIdField = useId();
-  const roomIdField = useId();
-  const formatField = useId();
-  const startField = useId();
-  const filterStatusId = useId();
-  const filterCinemaId = useId();
-  const filterDateId = useId();
-
   const queryClient = useQueryClient();
   const mountedRef = useRef(true);
   const headingRef = useRef(null);
@@ -412,135 +404,74 @@ function ShowtimesManagerPageContent({
               });
             })}
             noValidate
-            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+            className="space-y-4 rounded-control border border-border bg-surface p-4"
           >
             <h2 className="text-base font-semibold text-foreground">
               {editingShowtime ? 'Chỉnh sửa suất chiếu nháp' : 'Tạo suất chiếu nháp mới'}
             </h2>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              <div>
-                <label htmlFor={movieIdField} className="mb-1 block text-sm font-medium">
-                  Phim
-                </label>
-                <select
-                  id={movieIdField}
-                  aria-invalid={Boolean(errors.movieId)}
-                  aria-describedby={errors.movieId ? `${movieIdField}-err` : undefined}
-                  {...register('movieId')}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                >
-                  <option value="">Chọn phim</option>
-                  {movies.map((movie) => (
-                    <option key={movie.id} value={movie.id}>
-                      {movie.title} ({movie.durationMinutes}p)
-                    </option>
-                  ))}
-                </select>
-                {errors.movieId && (
-                  <p id={`${movieIdField}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.movieId.message}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor={cinemaIdField} className="mb-1 block text-sm font-medium">
-                  Rạp chiếu
-                </label>
-                <select
-                  id={cinemaIdField}
-                  disabled={!hasScopedCinemasProvider}
-                  aria-invalid={Boolean(errors.cinemaId)}
-                  aria-describedby={errors.cinemaId ? `${cinemaIdField}-err` : undefined}
-                  {...register('cinemaId', {
-                    onChange: () => setValue('roomId', ''),
-                  })}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
-                >
-                  <option value="">
-                    {hasScopedCinemasProvider ? 'Chọn rạp' : 'Chưa tích hợp phạm vi rạp'}
+              <Select label="Phim" error={errors.movieId?.message} {...register('movieId')}>
+                <option value="">Chọn phim</option>
+                {movies.map((movie) => (
+                  <option key={movie.id} value={movie.id}>
+                    {movie.title} ({movie.durationMinutes}p)
                   </option>
-                  {cinemas.map((cinema) => (
-                    <option key={cinema.id} value={cinema.id}>
-                      {cinema.name}
-                    </option>
-                  ))}
-                </select>
-                {errors.cinemaId && (
-                  <p id={`${cinemaIdField}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.cinemaId.message}
-                  </p>
-                )}
-              </div>
+                ))}
+              </Select>
 
-              <div>
-                <label htmlFor={roomIdField} className="mb-1 block text-sm font-medium">
-                  Phòng chiếu
-                </label>
-                <select
-                  id={roomIdField}
-                  disabled={!hasScopedRoomsProvider || !watchedCinemaId}
-                  aria-invalid={Boolean(errors.roomId)}
-                  aria-describedby={errors.roomId ? `${roomIdField}-err` : undefined}
-                  {...register('roomId')}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
-                >
-                  <option value="">
-                    {!hasScopedRoomsProvider
-                      ? 'Chưa tích hợp phạm vi phòng'
-                      : watchedCinemaId
-                        ? 'Chọn phòng'
-                        : 'Chọn rạp trước'}
+              <Select
+                label="Rạp chiếu"
+                disabled={!hasScopedCinemasProvider}
+                error={errors.cinemaId?.message}
+                {...register('cinemaId', {
+                  onChange: () => setValue('roomId', ''),
+                })}
+              >
+                <option value="">
+                  {hasScopedCinemasProvider ? 'Chọn rạp' : 'Chưa tích hợp phạm vi rạp'}
+                </option>
+                {cinemas.map((cinema) => (
+                  <option key={cinema.id} value={cinema.id}>
+                    {cinema.name}
                   </option>
-                  {rooms.map((room) => (
-                    <option key={room.id} value={room.id}>
-                      {room.name} ({(room.supportedFormats ?? []).join('/')})
-                    </option>
-                  ))}
-                </select>
-                {errors.roomId && (
-                  <p id={`${roomIdField}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.roomId.message}
-                  </p>
-                )}
-              </div>
+                ))}
+              </Select>
 
-              <div>
-                <label htmlFor={formatField} className="mb-1 block text-sm font-medium">
-                  Định dạng
-                </label>
-                <select
-                  id={formatField}
-                  {...register('format')}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                >
-                  {SHOWTIME_FORMATS.map((fmt) => (
-                    <option key={fmt} value={fmt}>
-                      {fmt}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <Select
+                label="Phòng chiếu"
+                disabled={!hasScopedRoomsProvider || !watchedCinemaId}
+                error={errors.roomId?.message}
+                {...register('roomId')}
+              >
+                <option value="">
+                  {!hasScopedRoomsProvider
+                    ? 'Chưa tích hợp phạm vi phòng'
+                    : watchedCinemaId
+                      ? 'Chọn phòng'
+                      : 'Chọn rạp trước'}
+                </option>
+                {rooms.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.name} ({(room.supportedFormats ?? []).join('/')})
+                  </option>
+                ))}
+              </Select>
 
-              <div>
-                <label htmlFor={startField} className="mb-1 block text-sm font-medium">
-                  Giờ bắt đầu (UTC+7)
-                </label>
-                <input
-                  id={startField}
-                  type="datetime-local"
-                  aria-invalid={Boolean(errors.startLocal)}
-                  aria-describedby={errors.startLocal ? `${startField}-err` : undefined}
-                  {...register('startLocal')}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                />
-                {errors.startLocal && (
-                  <p id={`${startField}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.startLocal.message}
-                  </p>
-                )}
-              </div>
+              <Select label="Định dạng" {...register('format')}>
+                {SHOWTIME_FORMATS.map((fmt) => (
+                  <option key={fmt} value={fmt}>
+                    {fmt}
+                  </option>
+                ))}
+              </Select>
+
+              <Input
+                label="Giờ bắt đầu (UTC+7)"
+                type="datetime-local"
+                error={errors.startLocal?.message}
+                {...register('startLocal')}
+              />
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -562,70 +493,52 @@ function ShowtimesManagerPageContent({
             </div>
           </form>
 
-          <div className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-3">
-            <div>
-              <label htmlFor={filterCinemaId} className="mb-1 block text-sm font-medium">
-                Lọc theo rạp
-              </label>
-              <select
-                id={filterCinemaId}
-                disabled={!hasScopedCinemasProvider}
-                value={filterCinema}
-                onChange={(event) => {
-                  setFilterCinema(event.target.value);
-                  setPage(1);
-                }}
-                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60"
-              >
-                <option value="">
-                  {hasScopedCinemasProvider ? 'Tất cả rạp' : 'Chưa tích hợp phạm vi rạp'}
+          <Card className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Select
+              label="Lọc theo rạp"
+              disabled={!hasScopedCinemasProvider}
+              value={filterCinema}
+              onChange={(event) => {
+                setFilterCinema(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">
+                {hasScopedCinemasProvider ? 'Tất cả rạp' : 'Chưa tích hợp phạm vi rạp'}
+              </option>
+              {cinemas.map((cinema) => (
+                <option key={cinema.id} value={cinema.id}>
+                  {cinema.name}
                 </option>
-                {cinemas.map((cinema) => (
-                  <option key={cinema.id} value={cinema.id}>
-                    {cinema.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+              ))}
+            </Select>
 
-            <div>
-              <label htmlFor={filterDateId} className="mb-1 block text-sm font-medium">
-                Lọc theo ngày
-              </label>
-              <input
-                id={filterDateId}
-                type="date"
-                value={filterDate}
-                onChange={(event) => {
-                  setFilterDate(event.target.value);
-                  setPage(1);
-                }}
-                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-              />
-            </div>
+            <Input
+              label="Lọc theo ngày"
+              type="date"
+              value={filterDate}
+              onChange={(event) => {
+                setFilterDate(event.target.value);
+                setPage(1);
+              }}
+            />
 
-            <div>
-              <label htmlFor={filterStatusId} className="mb-1 block text-sm font-medium">
-                Lọc trạng thái
-              </label>
-              <select
-                id={filterStatusId}
-                value={filterStatus}
-                onChange={(event) => {
-                  setFilterStatus(event.target.value);
-                  setPage(1);
-                }}
-                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-              >
-                <option value="">Tất cả trạng thái</option>
-                {ALL_SHOWTIME_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {SHOWTIME_STATUS_LABELS[st]}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+            <Select
+              label="Lọc trạng thái"
+              value={filterStatus}
+              onChange={(event) => {
+                setFilterStatus(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">Tất cả trạng thái</option>
+              {ALL_SHOWTIME_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {SHOWTIME_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </Select>
+          </Card>
 
           {showtimesQuery.isPending && (
             <LoadingState label="Đang tải danh sách suất chiếu quản trị…" />

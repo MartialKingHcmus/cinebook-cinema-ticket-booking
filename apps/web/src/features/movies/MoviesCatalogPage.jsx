@@ -1,9 +1,9 @@
-import { useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
+import { Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
 import {
   DEFAULT_MOVIE_PAGE_SIZE,
@@ -22,8 +22,6 @@ const STATUS_TABS = [
 ];
 
 export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE_SIZE } = {}) {
-  const genreSelectId = useId();
-  const sortSelectId = useId();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const filters = parseMovieFiltersFromSearchParams(searchParams);
@@ -117,44 +115,32 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE
         />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <label htmlFor={genreSelectId} className="mb-1 block text-sm font-medium">
-              Thể loại
-            </label>
-            <select
-              id={genreSelectId}
-              value={filters.genreId}
-              onChange={(event) => updateFilters({ genreId: event.target.value })}
-              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">Tất cả thể loại</option>
-              {genres.map((genre) => (
-                <option key={genre.id} value={genre.id}>
-                  {genre.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Select
+            label="Thể loại"
+            value={filters.genreId}
+            onChange={(event) => updateFilters({ genreId: event.target.value })}
+          >
+            <option value="">Tất cả thể loại</option>
+            {genres.map((genre) => (
+              <option key={genre.id} value={genre.id}>
+                {genre.name}
+              </option>
+            ))}
+          </Select>
 
-          <div>
-            <label htmlFor={sortSelectId} className="mb-1 block text-sm font-medium">
-              Sắp xếp theo
-            </label>
-            <select
-              id={sortSelectId}
-              value={`${filters.sort}:${filters.order}`}
-              onChange={(event) => {
-                const [sort, order] = event.target.value.split(':');
-                updateFilters({ sort, order });
-              }}
-              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              <option value="releaseDate:desc">Mới khởi chiếu</option>
-              <option value="releaseDate:asc">Khởi chiếu cũ nhất</option>
-              <option value="title:asc">Tên phim A → Z</option>
-              <option value="title:desc">Tên phim Z → A</option>
-            </select>
-          </div>
+          <Select
+            label="Sắp xếp theo"
+            value={`${filters.sort}:${filters.order}`}
+            onChange={(event) => {
+              const [sort, order] = event.target.value.split(':');
+              updateFilters({ sort, order });
+            }}
+          >
+            <option value="releaseDate:desc">Mới khởi chiếu</option>
+            <option value="releaseDate:asc">Khởi chiếu cũ nhất</option>
+            <option value="title:asc">Tên phim A → Z</option>
+            <option value="title:desc">Tên phim Z → A</option>
+          </Select>
 
           {hasActiveFilters && (
             <div className="flex items-end">

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Input } from '../../components/ui/fields.jsx';
 import {
   Table,
   TableBody,
@@ -80,8 +81,6 @@ export function GenresAdminPage({ accessToken, cacheScope } = {}) {
 }
 
 function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
-  const nameId = useId();
-  const slugId = useId();
   const queryClient = useQueryClient();
   const mountedRef = useRef(true);
   const headingRef = useRef(null);
@@ -236,58 +235,29 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
               });
             })}
             noValidate
-            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+            className="space-y-4 rounded-control border border-border bg-surface p-4"
           >
             <h2 className="text-base font-semibold text-foreground">
               {editingGenre ? `Chỉnh sửa thể loại: ${editingGenre.name}` : 'Thêm thể loại mới'}
             </h2>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor={nameId} className="mb-1 block text-sm font-medium">
-                  Tên thể loại
-                </label>
-                <input
-                  id={nameId}
-                  type="text"
-                  aria-invalid={Boolean(errors.name)}
-                  aria-describedby={errors.name ? `${nameId}-err` : undefined}
-                  {...register('name', {
-                    onBlur: () => {
-                      if (!editingGenre && !getValues('slug')) {
-                        setValue('slug', slugifyVietnamese(getValues('name')), {
-                          shouldValidate: true,
-                        });
-                      }
-                    },
-                  })}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                />
-                {errors.name && (
-                  <p id={`${nameId}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.name.message}
-                  </p>
-                )}
-              </div>
+              <Input
+                label="Tên thể loại"
+                type="text"
+                error={errors.name?.message}
+                {...register('name', {
+                  onBlur: () => {
+                    if (!editingGenre && !getValues('slug')) {
+                      setValue('slug', slugifyVietnamese(getValues('name')), {
+                        shouldValidate: true,
+                      });
+                    }
+                  },
+                })}
+              />
 
-              <div>
-                <label htmlFor={slugId} className="mb-1 block text-sm font-medium">
-                  Slug
-                </label>
-                <input
-                  id={slugId}
-                  type="text"
-                  aria-invalid={Boolean(errors.slug)}
-                  aria-describedby={errors.slug ? `${slugId}-err` : undefined}
-                  {...register('slug')}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                />
-                {errors.slug && (
-                  <p id={`${slugId}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.slug.message}
-                  </p>
-                )}
-              </div>
+              <Input label="Slug" type="text" error={errors.slug?.message} {...register('slug')} />
             </div>
 
             <div className="flex flex-wrap gap-2">

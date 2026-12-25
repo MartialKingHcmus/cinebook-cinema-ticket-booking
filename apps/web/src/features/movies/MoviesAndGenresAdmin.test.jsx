@@ -179,7 +179,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'INVALID SLUG!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
     expect(
-      await screen.findByText('Slug chỉ gồm chữ thường a-z, số 0-9 và dấu gạch nối.'),
+      await screen.findByText(/Slug chỉ gồm chữ thường a-z, số 0-9 và dấu gạch nối\./),
     ).toBeTruthy();
 
     // Valid slug submits POST /admin/genres
