@@ -16,6 +16,7 @@ import {
   getAdminBookingsErrorMessage,
   getBookingStatusMeta,
   getRefundStatusMeta,
+  hasAdminRole,
   isValidUuid,
   normalizeUtcIso,
   OPS_BOOKING_STATUS_OPTIONS,
@@ -71,7 +72,7 @@ export function ManagerBookingsPage() {
     createdTo: createdTo || undefined,
   };
 
-  const canAttemptAdminCancel = !user?.role || user.role.toUpperCase() === 'ADMIN';
+  const canAttemptAdminCancel = hasAdminRole(user);
 
   const listQuery = useQuery({
     queryKey: adminBookingsQueryKeys.list(queryParams),
@@ -173,7 +174,7 @@ export function ManagerBookingsPage() {
   }
 
   function handleConfirmCancel() {
-    if (!selectedBookingId) return;
+    if (!canAttemptAdminCancel || !selectedBookingId) return;
     const parsed = adminCancelSchema.safeParse({ reason: cancelReason });
     if (!parsed.success) return;
     cancelMutation.mutate({ bookingId: selectedBookingId, reason: parsed.data.reason });

@@ -9,6 +9,7 @@ export {
   getAdminBookingsErrorMessage,
   getBookingStatusMeta,
   getRefundStatusMeta,
+  hasAdminRole,
   isValidUuid,
   normalizeUtcIso,
   OPS_BOOKING_STATUS_OPTIONS,

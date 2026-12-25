@@ -10,7 +10,11 @@ const BOOKING_ID = '33333333-3333-4333-8333-333333333333';
 const CINEMA_ID = '44444444-4444-4444-8444-444444444444';
 const SHOWTIME_ID = '55555555-5555-4555-8555-555555555555';
 
-function renderPage({ initialEntry = '/manager/bookings', role = 'ADMIN' } = {}) {
+function renderPage(options = {}) {
+  const initialEntry = options.initialEntry ?? '/manager/bookings';
+  const user = Object.prototype.hasOwnProperty.call(options, 'user')
+    ? options.user
+    : { roles: ['admin'] };
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -26,9 +30,7 @@ function renderPage({ initialEntry = '/manager/bookings', role = 'ADMIN' } = {})
   );
 
   return render(
-    <AuthContext.Provider
-      value={{ accessToken: 'jwt-ops-token', user: { role }, setAccessToken: vi.fn() }}
-    >
+    <AuthContext.Provider value={{ accessToken: 'jwt-ops-token', user, setAccessToken: vi.fn() }}>
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
       </QueryClientProvider>
@@ -99,7 +101,7 @@ describe('TV4 manager/admin bookings UI', () => {
       };
     });
 
-    renderPage({ initialEntry: '/admin/bookings?status=CONFIRMED', role: 'ADMIN' });
+    renderPage({ initialEntry: '/admin/bookings?status=CONFIRMED', user: { roles: ['admin'] } });
 
     await waitFor(() => {
       expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();
@@ -190,7 +192,7 @@ describe('TV4 manager/admin bookings UI', () => {
       };
     });
 
-    renderPage({ initialEntry: '/admin/bookings', role: 'ADMIN' });
+    renderPage({ initialEntry: '/admin/bookings', user: { roles: ['ADMIN'] } });
 
     await waitFor(() => {
       expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();
@@ -257,7 +259,69 @@ describe('TV4 manager/admin bookings UI', () => {
       };
     });
 
-    renderPage({ initialEntry: '/manager/bookings', role: 'MANAGER' });
+    renderPage({ initialEntry: '/manager/bookings', user: { roles: ['manager'] } });
+
+    await waitFor(() => {
+      expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết' }));
+    await waitFor(() => {
+      expect(screen.getByText('E5')).toBeTruthy();
+    });
+
+    expect(screen.queryByRole('button', { name: /Hủy đơn vận hành/i })).toBeNull();
+  });
+
+  it.each([
+    ['missing user', undefined],
+    ['missing roles array', {}],
+    ['legacy singular role string only', { role: 'ADMIN' }],
+    ['empty roles array', { roles: [] }],
+  ])('hides admin cancel control when %s (fail closed)', async (_label, userValue) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              id: BOOKING_ID,
+              bookingCode: 'CBK9F4K2M8',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T13:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 250000,
+              createdAt: '2026-12-25T09:00:00.000Z',
+              seatCodes: ['E5'],
+              combos: [],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          data: [
+            {
+              id: BOOKING_ID,
+              bookingCode: 'CBK9F4K2M8',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T13:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 250000,
+              createdAt: '2026-12-25T09:00:00.000Z',
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+        }),
+      };
+    });
+
+    renderPage({ initialEntry: '/admin/bookings', user: userValue });
 
     await waitFor(() => {
       expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();

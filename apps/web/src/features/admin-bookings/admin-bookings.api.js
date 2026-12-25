@@ -106,6 +106,13 @@ export function shouldRefreshOnCancelError(error) {
   return error?.status === 409;
 }
 
+export function hasAdminRole(user) {
+  return (
+    Array.isArray(user?.roles) &&
+    user.roles.some((role) => typeof role === 'string' && role.trim().toLowerCase() === 'admin')
+  );
+}
+
 export function getAdminBookingsErrorMessage(error) {
   if (!error) return 'Không thể tải dữ liệu vận hành đơn đặt vé.';
 
