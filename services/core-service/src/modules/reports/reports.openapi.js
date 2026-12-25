@@ -27,8 +27,9 @@ export function registerReportsDraft(registry) {
         400: { description: 'Invalid filters', content: json(validationError) },
         401: failure('Sign in required'),
         403: failure('Forbidden'),
-        404: failure('Cluster not found'),
-        503: failure('Reconciliation unavailable'),
+        404: failure('Resource not found'),
+        500: failure('Internal report error'),
+        503: failure('Temporary dependency failure or timeout'),
       },
     });
   }

@@ -28,7 +28,7 @@ function validateFactsRows(rawData, expectedReferences) {
   const data = factsDataSchema.parse(rawData);
   const remaining = new Set(expectedReferences);
   if (data.some((row) => !remaining.delete(row.bookingReference)) || remaining.size > 0) {
-    throw new PaymentFactsUnavailable();
+    throw new Error('Unexpected Payment facts references');
   }
   return data;
 }
@@ -56,9 +56,16 @@ export function createM065PaymentFactsReader({ client, requestId, timeoutMs }) {
         deadline.throwIfAborted();
         return validateFactsRows(raw, body.bookingReferences);
       });
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
-      throw new PaymentFactsUnavailable();
+      if (
+        deadline.aborted ||
+        [429, 502, 503, 504].includes(error?.status) ||
+        error?.code === 'DEPENDENCY_UNAVAILABLE' ||
+        error?.code === 'ECONNRESET'
+      )
+        throw new PaymentFactsUnavailable();
+      throw error;
     }
   };
 }

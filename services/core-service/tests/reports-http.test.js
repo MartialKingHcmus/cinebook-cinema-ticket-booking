@@ -1,3 +1,7 @@
+import { AppError } from '@cinebook/contracts/http-errors';
+import { PaymentFactsUnavailable } from '../src/modules/reports/payment-facts.client.js';
+import { ReportLimitExceeded } from '../src/modules/reports/reports.errors.js';
+import { httpLimits } from '../src/modules/reports/reports.routes.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
@@ -40,10 +44,18 @@ function harness(role = 'manager', clusterIds = [clusterId]) {
   app.use(
     '/api/v1/reports',
     createReportsRouter({
-      authenticate: (req, _res, next) => {
+      authenticate: () => (req, _res, next) => {
         if (role) req.user = user;
         next();
       },
+      authorize:
+        (...roles) =>
+        (req, _res, next) => {
+          if (!req.user) return next(new AppError(401, 'UNAUTHENTICATED', 'Sign in required'));
+          if (!req.user.roles.some((r) => roles.includes(r)))
+            return next(new AppError(403, 'FORBIDDEN', 'Forbidden'));
+          next();
+        },
       repository,
       createReader,
       limits: { maxDays: 2, maxBookings: 100, maxBatches: 1, timeoutMs: 5000 },
@@ -175,7 +187,8 @@ it.each([
   ['admin', { ...range, movieId: 'not-a-uuid' }, 400],
 ])('rejects %s with %j before I/O', async (role, query, status) => {
   const { get, repository, createReader } = harness(role);
-  await get('tickets', query).expect(status);
+  const response = await get('tickets', query).expect(status);
+  if (status === 404) expect(response.body.error.code).toBe('RESOURCE_NOT_FOUND');
   expect(repository.snapshot).not.toHaveBeenCalled();
   expect(createReader).not.toHaveBeenCalled();
 });
@@ -188,7 +201,7 @@ it('logs safely and does not disclose partial results when Payment or budget fai
     showtimes: [],
   });
   createReader.mockReturnValueOnce(async () => {
-    throw new Error('sensitive_upstream_secret');
+    throw new PaymentFactsUnavailable();
   });
   const res = await get().expect(503);
   expect(res.body.error.code).toBe('SERVICE_UNAVAILABLE');
@@ -197,8 +210,35 @@ it('logs safely and does not disclose partial results when Payment or budget fai
   expect(log.warn).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(log.warn.mock.calls[0])).not.toContain('sensitive_upstream_secret');
 
-  repository.snapshot.mockRejectedValueOnce(new RangeError('Report booking budget exceeded'));
-  const budgetRes = await get('overview').expect(503);
-  expect(budgetRes.body.error.code).toBe('SERVICE_UNAVAILABLE');
+  repository.snapshot.mockRejectedValueOnce(new ReportLimitExceeded());
+  const budgetRes = await get('overview').expect(400);
+  expect(budgetRes.body.error.code).toBe('INVALID_REQUEST');
   expect(budgetRes.body.data).toBeUndefined();
+});
+
+it('keeps bugs and invalid report projections distinct from dependency failures', async () => {
+  const { get, repository } = harness('admin');
+  repository.snapshot.mockRejectedValueOnce(new TypeError('sensitive_upstream_secret'));
+  const res = await get().expect(500);
+  expect(res.text).not.toContain('sensitive_upstream_secret');
+  repository.snapshot.mockResolvedValueOnce({ bookings: [], showtimes: [], coreReadAt: 'invalid' });
+  await get().expect(500);
+});
+it.each([
+  { maxDays: 32 },
+  { maxBookings: 5001 },
+  { maxBatches: 51 },
+  { maxBookings: 101, maxBatches: 1 },
+  { timeoutMs: 499 },
+  { timeoutMs: 5001 },
+])('rejects unsafe report limits %j', (invalid) => {
+  expect(
+    httpLimits.safeParse({
+      maxDays: 31,
+      maxBookings: 5000,
+      maxBatches: 50,
+      timeoutMs: 5000,
+      ...invalid,
+    }).success,
+  ).toBe(false);
 });

@@ -259,15 +259,25 @@ it('adapts M06.5 getPaymentFactsBatch with strict validation and safe failure ma
       requestId,
       timeoutMs: 500,
     });
-    await expect(badReader(input, options)).rejects.toThrow(PaymentFactsUnavailable);
+    await expect(badReader(input, options)).rejects.not.toBeInstanceOf(PaymentFactsUnavailable);
   }
 
+  const bug = new TypeError('implementation error');
+  const broken = createM065PaymentFactsReader({
+    client: {
+      getPaymentFactsBatch: async () => {
+        throw bug;
+      },
+    },
+    requestId,
+    timeoutMs: 500,
+  });
+  await expect(broken(input, options)).rejects.toBe(bug);
   // Upstream errors mapped without leakage
   for (const err of [
-    Object.assign(new Error('secret_upstream_401'), { status: 401 }),
     Object.assign(new Error('secret_upstream_429'), { status: 429 }),
     Object.assign(new Error('secret_upstream_503'), { status: 503 }),
-    new Error('network_reset_leak'),
+    Object.assign(new Error('network_reset_leak'), { code: 'ECONNRESET' }),
   ]) {
     const failing = createM065PaymentFactsReader({
       client: {

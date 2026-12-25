@@ -45,7 +45,7 @@ Hai cụm có mỗi cụm một giao dịch 95.000 đồng. Báo cáo admin ph�
 
 Router nhận middleware xác thực từ Core, repository, limits và hàm tạo reader theo requestId (đã hỗ trợ adapter `createM065PaymentFactsReader` để bọc trực tiếp `createHttpPaymentFactsClient().getPaymentFactsBatch` của M06.5 khi PR #60 merge). Sáu đường dẫn GET dưới `/api/v1/reports` theo registry gồm `overview`, `revenue`, `tickets`, `occupancy`, `by-movie` và `by-cinema`. `overview` trả `metadata`, `totals`, `daily`, `byMovie`, `byCinema`. Ba đường chuỗi ngày trả `metadata`, `total` và `daily`. Hai đường cuối trả `metadata` và `rows` theo phim hoặc rạp. Cần TV1 duyệt DTO, middleware, giới hạn và chi phí truy vấn trước khi gắn vào Core. Xem `reports.openapi.js` và `tests/reports-http.test.js`.
 
-Filter lỗi trả 400 (`ReportValidationError`), thiếu xác thực 401, sai vai trò 403, cụm ngoài quyền 404. Khi vượt ngân sách hoặc thiếu dữ liệu đối soát, API log diagnostic an toàn qua `toSafeDiagnosticError`, trả 503 và không công bố số liệu một phần.
+Filter lỗi trả 400 (`ReportValidationError`), thiếu xác thực 401, sai vai trò 403, cụm ngoài quyền 404. Vượt ngân sách số đơn trả 400 để thu hẹp bộ lọc. Manager chọn cụm hoặc rạp ngoài phạm vi nhận 404 RESOURCE_NOT_FOUND. Timeout và lỗi phụ thuộc tạm thời trả 503. Lỗi lập trình hoặc schema kết quả đi qua middleware lỗi chung, không trả số liệu một phần.
 
 ## Baseline EXPLAIN (ANALYZE, BUFFERS) trên PostgreSQL 17 (chưa thêm index)
 
@@ -59,3 +59,7 @@ Filter lỗi trả 400 (`ReportValidationError`), thiếu xác thực 401, sai v
 | Showtimes + Tickets — manager 1 cụm (31 ngày) | 1,689 ms |  4,094 ms |                    117 | 40 nhóm / 1.000 dòng join; HashAggregate 105 kB               |
 
 Đề xuất cấu hình ban đầu để TV1/owner xác nhận khi mount M08: `maxDays = 31`, `maxBookings = 5000`, `maxBatches = 50` (tối đa 100 mã/batch), `timeoutMs = 5000`. Khi dữ liệu thực tế lớn hơn, đề xuất đánh giá các index sau trong `DB-PERF-01` (không thêm migration trong nhánh này): `bookings(created_at, showtime_id)`, `bookings(showtime_id)`, `tickets(booking_id)`, `showtimes(start_at, cinema_id)` và `cinemas(cluster_id)`.
+
+### Bàn giao cho TV1
+
+TV1 truyền authenticate, authorize dạng factory, repository, createReader và limits vào createReportsRouter. Dùng createM065PaymentFactsReader với client của Core. Giới hạn HTTP bắt buộc gồm maxDays 1–31, maxBookings 1–5000, maxBatches 1–50 (100 mã mỗi batch, đủ cho maxBookings) và timeoutMs 500–5000. TV1 đăng ký OpenAPI và gắn router tại /api/v1/reports. UI dùng /manager/reports.

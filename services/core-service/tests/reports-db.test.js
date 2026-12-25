@@ -1,3 +1,4 @@
+import { ReportResourceNotFound } from '../src/modules/reports/reports.errors.js';
 import { randomUUID } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
 import { reportRepository } from '../src/modules/reports/reports.repository.js';
@@ -31,6 +32,14 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       }
       expect(readFacts).not.toHaveBeenCalled();
       const { ids, a, b } = await seedReportBookings(db);
+      await expect(
+        buildReport(deps, user('manager', [a.cluster]), {
+          from: '2026-12-19',
+          to: '2026-12-21',
+          cinemaId: b.cinema,
+        }),
+      ).rejects.toThrow(ReportResourceNotFound);
+      expect(readFacts).not.toHaveBeenCalled();
       await db('seats').where({ id: a.seat }).update({ status: 'INACTIVE' });
       await db('tickets').where({ booking_id: a.booking }).update({
         status: 'CHECKED_IN',

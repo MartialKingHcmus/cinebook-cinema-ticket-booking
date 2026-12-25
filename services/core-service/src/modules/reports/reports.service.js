@@ -1,3 +1,4 @@
+import { ReportLimitExceeded, ReportDeadlineExceeded } from './reports.errors.js';
 import { withCancellation } from './with-cancellation.js';
 import { z } from 'zod';
 import { netRevenueVnd, showtimeKpis } from './kpi.js';
@@ -55,7 +56,7 @@ function complete(row) {
 // forward the signal to cancel I/O rather than only discarding its result.
 async function readBatch(readFacts, bookingReferences, signal, deadline) {
   signal.throwIfAborted();
-  if (performance.now() >= deadline) throw new Error('Report deadline exceeded');
+  if (performance.now() >= deadline) throw new ReportDeadlineExceeded();
   return withCancellation(signal, () => readFacts({ bookingReferences }, { signal }));
 }
 
@@ -84,7 +85,7 @@ export async function buildReport({ repository, readFacts, limits }, user, input
     deadline,
   );
   signal.throwIfAborted();
-  if (bookings.length > maxBookings) throw new RangeError('Report booking budget exceeded');
+  if (bookings.length > maxBookings) throw new ReportLimitExceeded();
   const movies = new Map(),
     cinemas = new Map(),
     days = new Map();
@@ -134,7 +135,7 @@ export async function buildReport({ repository, readFacts, limits }, user, input
       }
     }
   }
-  if (performance.now() >= deadline) throw new Error('Report deadline exceeded');
+  if (performance.now() >= deadline) throw new ReportDeadlineExceeded();
   const sorted = (map) =>
     Array.from(map.values(), complete).sort((a, b) => a.id.localeCompare(b.id));
   return {
