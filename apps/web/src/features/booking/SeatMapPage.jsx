@@ -351,13 +351,6 @@ export function SeatMapPage() {
     : null;
   const hoveredSeatGroupId =
     hoveredSeat?.seatType === 'COUPLE' && hoveredSeat?.seatGroupId ? hoveredSeat.seatGroupId : null;
-  const hoveredSeat = hoveredSeatId
-    ? (seats.find((s) => s.seatId === hoveredSeatId) ?? null)
-    : null;
-  const hoveredSeatGroupId =
-    hoveredSeat?.seatType === 'COUPLE' && hoveredSeat?.seatGroupId
-      ? hoveredSeat.seatGroupId
-      : null;
 
   function handleSeatClick(seat) {
     setFocusedSeatId(seat.seatId);
