@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
 import { BookingLookupPage, getSafePaymentContinuation } from './index.js';
 
@@ -46,8 +46,26 @@ function renderLookup(entry, { accessToken = null } = {}) {
 }
 
 describe('BookingLookupPage (T4-03)', () => {
+  let originalShowModal;
+  let originalClose;
+
+  beforeEach(() => {
+    originalShowModal = HTMLDialogElement.prototype.showModal;
+    originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute('open');
+    };
+  });
+
   afterEach(() => {
     cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
     vi.restoreAllMocks();
   });
 
@@ -84,7 +102,8 @@ describe('BookingLookupPage (T4-03)', () => {
     fireEvent.change(screen.getByLabelText(/Email đã dùng khi đặt vé/i), {
       target: { value: 'guest@example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục hủy/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     expect(await screen.findByText(/automatic retry has stopped/i)).toBeTruthy();
   });
@@ -114,7 +133,7 @@ describe('BookingLookupPage (T4-03)', () => {
 
     renderLookup('/bookings/CBK9F4K2M8', { accessToken: 'cust-jwt' });
     fireEvent.click(await screen.findByRole('button', { name: /Hủy đơn & Hoàn tiền/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     expect(await screen.findByText(/không tự gửi lại yêu cầu hủy/i)).toBeTruthy();
     await waitFor(() => expect(getCount).toBeGreaterThanOrEqual(2));
@@ -179,7 +198,8 @@ describe('BookingLookupPage (T4-03)', () => {
     fireEvent.change(screen.getByLabelText(/Email đã dùng khi đặt vé/i), {
       target: { value: 'alice@example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục hủy/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     // Switch to booking B before booking A cancel response arrives.
     fireEvent.change(screen.getByLabelText(/Mã đặt chỗ/i), { target: { value: 'CBKBBBB111' } });

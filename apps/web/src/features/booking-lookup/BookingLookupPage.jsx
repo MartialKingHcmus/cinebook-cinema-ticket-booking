@@ -8,6 +8,9 @@ import { z } from 'zod';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import {
   bookingCodeSchema,
@@ -68,6 +71,8 @@ function getCancelErrorMessage(error) {
 function BookingDetailSection({ normalizedCode, accessToken }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [pendingCancelPayload, setPendingCancelPayload] = useState(null);
   const [cancelFeedback, setCancelFeedback] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const mountedRef = useRef(true);
@@ -108,6 +113,8 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
         return;
       }
       const result = response?.data;
+      setConfirmCancelOpen(false);
+      setPendingCancelPayload(null);
       setShowCancelForm(false);
       cancelForm.reset({ email: '' });
       if (result?.status === 'CANCELLED' && result?.refundStatus === 'SUCCEEDED') {
@@ -139,6 +146,8 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       if (!mountedRef.current || activeCodeRef.current !== variables.targetCode) {
         return;
       }
+      setConfirmCancelOpen(false);
+      setPendingCancelPayload(null);
       setCancelFeedback({
         kind: 'error',
         message: getCancelErrorMessage(error),
@@ -180,7 +189,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
   }
 
   return (
-    <section className="space-y-5 rounded-xl border border-border bg-surface p-5 md:p-6">
+    <Card className="space-y-5 p-5 md:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
         <div className="space-y-1">
           <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -188,12 +197,10 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
           </p>
           <p className="font-mono text-xl font-bold text-foreground">{booking.bookingCode}</p>
         </div>
-        <div className="text-right">
-          <p className={`text-sm font-bold ${statusMeta.tone}`}>{statusMeta.label}</p>
+        <div className="flex flex-col items-end gap-1.5">
+          <Badge className={statusMeta.tone}>{statusMeta.label}</Badge>
           {booking.refundStatus !== 'NONE' && (
-            <p className="text-xs text-muted-foreground">
-              {REFUND_LABELS[booking.refundStatus] ?? booking.refundStatus}
-            </p>
+            <Badge>{REFUND_LABELS[booking.refundStatus] ?? booking.refundStatus}</Badge>
           )}
         </div>
       </div>
@@ -298,7 +305,12 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
             variant="destructive"
             onClick={() => {
               setCancelFeedback(null);
-              setShowCancelForm(true);
+              if (accessToken) {
+                setPendingCancelPayload({ targetCode: normalizedCode });
+                setConfirmCancelOpen(true);
+              } else {
+                setShowCancelForm(true);
+              }
             }}
           >
             Hủy đơn & Hoàn tiền
@@ -306,70 +318,67 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
         )}
       </div>
 
-      {showCancelForm && (
+      {showCancelForm && !accessToken && (
         <section
-          aria-label="Xác nhận hủy đơn"
+          aria-label="Xác minh hủy đơn"
           className="space-y-3 rounded-lg border border-destructive bg-surface-elevated p-4"
         >
           <h3 className="text-sm font-bold text-foreground">
-            Xác nhận hủy toàn bộ đơn {booking.bookingCode}?
+            Xác minh email chủ đơn {booking.bookingCode}
           </h3>
           <p className="text-xs text-muted-foreground">
             Vé sẽ chỉ bị hủy và ghế được mở lại sau khi cổng thanh toán xác nhận hoàn tiền thành
             công.
           </p>
 
-          {accessToken ? (
+          <form
+            onSubmit={cancelForm.handleSubmit((values) => {
+              setPendingCancelPayload({ targetCode: normalizedCode, email: values.email });
+              setConfirmCancelOpen(true);
+            })}
+            className="space-y-3"
+          >
+            <Input
+              id="cancelEmail"
+              type="email"
+              label="Email đã dùng khi đặt vé (xác minh chủ đơn)"
+              autoComplete="email"
+              error={cancelForm.formState.errors.email?.message}
+              {...cancelForm.register('email')}
+            />
             <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={cancelMutation.isPending}
-                onClick={() => cancelMutation.mutate({ targetCode: normalizedCode })}
-              >
-                {cancelMutation.isPending ? 'Đang xử lý…' : 'Xác nhận hủy'}
+              <Button type="submit" variant="destructive" disabled={cancelMutation.isPending}>
+                Tiếp tục hủy
               </Button>
               <Button type="button" variant="outline" onClick={() => setShowCancelForm(false)}>
                 Đóng
               </Button>
             </div>
-          ) : (
-            <form
-              onSubmit={cancelForm.handleSubmit((values) =>
-                cancelMutation.mutate({ targetCode: normalizedCode, email: values.email }),
-              )}
-              className="space-y-3"
-            >
-              <div className="space-y-1">
-                <label htmlFor="cancelEmail" className="text-xs font-bold text-foreground">
-                  Email đã dùng khi đặt vé (xác minh chủ đơn)
-                </label>
-                <input
-                  id="cancelEmail"
-                  type="email"
-                  autoComplete="email"
-                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
-                  {...cancelForm.register('email')}
-                />
-                {cancelForm.formState.errors.email && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {cancelForm.formState.errors.email.message}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" variant="destructive" disabled={cancelMutation.isPending}>
-                  {cancelMutation.isPending ? 'Đang xử lý…' : 'Xác nhận hủy'}
-                </Button>
-                <Button type="button" variant="outline" onClick={() => setShowCancelForm(false)}>
-                  Đóng
-                </Button>
-              </div>
-            </form>
-          )}
+          </form>
         </section>
       )}
-    </section>
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        loading={cancelMutation.isPending}
+        variant="destructive"
+        title={`Xác nhận hủy toàn bộ đơn ${booking.bookingCode}?`}
+        description="Vé sẽ chỉ bị hủy và ghế được mở lại sau khi cổng thanh toán xác nhận hoàn tiền thành công."
+        confirmLabel="Xác nhận hủy đơn"
+        cancelLabel="Đóng"
+        onClose={() => {
+          if (!cancelMutation.isPending) {
+            setConfirmCancelOpen(false);
+            setPendingCancelPayload(null);
+          }
+        }}
+        onConfirm={() => {
+          if (pendingCancelPayload) {
+            cancelMutation.mutate(pendingCancelPayload);
+          }
+        }}
+      />
+    </Card>
   );
 }
 
@@ -391,37 +400,31 @@ export function BookingLookupPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <header className="space-y-3 rounded-xl border border-border bg-surface p-5">
+      <Card className="space-y-3 p-5">
         <h1 className="font-display text-2xl font-bold leading-[1.35]">Tra cứu đơn đặt vé</h1>
         <form
           onSubmit={searchForm.handleSubmit(({ code }) => {
             navigate(`/bookings/${encodeURIComponent(code)}`);
           })}
-          className="flex flex-col gap-3 sm:flex-row"
+          className="flex flex-col gap-3 sm:flex-row sm:items-end"
         >
-          <div className="flex-1 space-y-1">
-            <label htmlFor="bookingCodeSearch" className="sr-only">
-              Mã đặt chỗ
-            </label>
-            <input
+          <div className="flex-1">
+            <Input
               id="bookingCodeSearch"
+              label="Mã đặt chỗ"
               type="text"
               placeholder="Nhập mã đặt chỗ (ví dụ: CBK9F4K2M8)"
-              className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground uppercase focus-visible:outline-2 focus-visible:outline-focus"
+              error={searchForm.formState.errors.code?.message}
+              className="uppercase"
               {...searchForm.register('code')}
             />
-            {searchForm.formState.errors.code && (
-              <p role="alert" className="text-xs text-destructive">
-                {searchForm.formState.errors.code.message}
-              </p>
-            )}
           </div>
-          <Button type="submit" className="min-h-10">
+          <Button type="submit" className="min-h-11">
             <Search aria-hidden="true" size={16} className="mr-1.5" />
             Tra cứu
           </Button>
         </form>
-      </header>
+      </Card>
 
       {paramCode && !normalizedCode ? (
         <EmptyState
