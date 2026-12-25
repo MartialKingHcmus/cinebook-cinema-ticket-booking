@@ -276,7 +276,7 @@ jobs:
             const skipped = metric("skipped");
             const todo = metric("todo");
             if (
-              tests < 30 ||
+              tests < 31 ||
               pass !== tests ||
               fail !== 0 ||
               cancelled !== 0 ||
