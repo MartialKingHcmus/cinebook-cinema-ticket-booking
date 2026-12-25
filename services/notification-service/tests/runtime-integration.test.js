@@ -4,6 +4,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { REQUEST_ID_HEADER } from '@cinebook/contracts/request-context';
 import { createApp } from '../src/app.js';
+import { sendTemplateEmail } from '../src/modules/templates/index.js';
 import { startServer } from '../src/server.js';
 import {
   createNotificationInternalRouter,
@@ -113,5 +114,32 @@ describe('Notification runtime integration preparation (TASK 2)', () => {
     const stopRes = await started.stop('SIGTERM');
     expect(stopRes.timedOut).toBe(false);
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('enforces Auth email expiresAt deadline prior to SMTP dispatch', async () => {
+    const sendMail = vi.fn(async () => ({ accepted: ['user@example.test'] }));
+    const res = await sendTemplateEmail({
+      transport: { sendMail },
+      from: 'no-reply@cinebook.local',
+      webOrigin: 'http://localhost:5173',
+      template: {
+        code: 'VERIFY_EMAIL',
+        subject_template: 'Verify {{recipientName}}',
+        body_template: 'Open {{actionUrl}}',
+      },
+      message: {
+        templateCode: 'VERIFY_EMAIL',
+        recipientName: 'User',
+        recipientEmail: 'user@example.test',
+        payload: {
+          actionUrl: 'http://localhost:5173/verify-email?token=abc',
+          expiresAt: '2026-12-25T10:00:00.000Z',
+        },
+      },
+      clock: () => Date.parse('2026-12-25T10:00:01.000Z'),
+      deadlineMs: Date.parse('2026-12-25T11:00:00.000Z'),
+    });
+    expect(res).toEqual({ outcome: 'EXPIRED' });
+    expect(sendMail).not.toHaveBeenCalled();
   });
 });

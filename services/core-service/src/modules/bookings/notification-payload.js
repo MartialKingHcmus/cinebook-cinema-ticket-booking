@@ -103,6 +103,7 @@ export function classifyNotificationDeliveryFailure(
     retryScheduleMs = null,
     deadlineMs = null,
     confirmedAt = null,
+    requireDeadline = Boolean(retryScheduleMs),
   } = {},
 ) {
   const rawStatus = error?.status ?? error?.statusCode ?? error?.response?.status;
@@ -145,6 +146,15 @@ export function classifyNotificationDeliveryFailure(
     typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
       ? deadlineMs
       : computeBookingNotifyDeadlineMs(confirmedAt);
+
+  if (requireDeadline && (effectiveDeadlineMs === null || !Number.isFinite(effectiveDeadlineMs))) {
+    return {
+      permanent: false,
+      terminal: true,
+      nextRetryAt: null,
+      delayMs: null,
+    };
+  }
 
   if (
     !Number.isFinite(nowMs) ||

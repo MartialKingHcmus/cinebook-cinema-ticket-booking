@@ -205,6 +205,21 @@ export function createBookingSweeper({
             return { skip: true };
           }
 
+          const retryDeadlineMs = retryScheduleMs
+            ? computeBookingNotifyDeadlineMs(booking.confirmedAt)
+            : null;
+          if (retryScheduleMs && (retryDeadlineMs === null || now.getTime() >= retryDeadlineMs)) {
+            await tx.updateBookingNotificationState({
+              bookingId: booking.id,
+              notificationStatus: 'FAILED',
+              notificationRetryCount: booking.notificationRetryCount,
+              notificationNextRetryAt: null,
+              notificationId: booking.notificationId,
+              now,
+            });
+            return { skip: true };
+          }
+
           if (booking.notificationRetryCount >= maxNotifyRetries) {
             await tx.updateBookingNotificationState({
               bookingId: booking.id,
@@ -281,8 +296,9 @@ export function createBookingSweeper({
               now,
               retryScheduleMs,
               deadlineMs: retryScheduleMs
-                ? computeBookingNotifyDeadlineMs(booking.confirmedAt ?? now)
+                ? computeBookingNotifyDeadlineMs(booking.confirmedAt)
                 : null,
+              requireDeadline: Boolean(retryScheduleMs),
             });
             await tx.updateBookingNotificationState({
               bookingId: booking.id,

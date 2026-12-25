@@ -197,14 +197,29 @@ export async function loadCoreRuntimeEntrypointOptions(
   }
 
   if (enableSeatReservations) {
+    const holdSecret = resolveHoldSecretFromEnv(env, 'ENABLE_TV4_SEAT_RESERVATIONS');
+    const guestSessionSecret =
+      typeof env.SEAT_GUEST_SESSION_SECRET === 'string' ? env.SEAT_GUEST_SESSION_SECRET.trim() : '';
+    const ipHashPepper =
+      typeof env.SEAT_IP_HASH_PEPPER === 'string' ? env.SEAT_IP_HASH_PEPPER.trim() : '';
+    const isProd = env.NODE_ENV === 'production';
+    if (isProd) {
+      if (guestSessionSecret.length < 32 || guestSessionSecret === holdSecret) {
+        throw new Error(
+          'Core startup blocked: production SEAT_GUEST_SESSION_SECRET must be >= 32 chars and distinct from SEAT_HOLD_SECRET',
+        );
+      }
+      if (ipHashPepper.length < 32 || ipHashPepper === holdSecret) {
+        throw new Error(
+          'Core startup blocked: production SEAT_IP_HASH_PEPPER must be >= 32 chars and distinct from SEAT_HOLD_SECRET',
+        );
+      }
+    }
     featureConfig.seatReservations = {
-      holdSecret: resolveHoldSecretFromEnv(env, 'ENABLE_TV4_SEAT_RESERVATIONS'),
-      ...(typeof env.SEAT_GUEST_SESSION_SECRET === 'string' && env.SEAT_GUEST_SESSION_SECRET.trim()
-        ? { guestSessionSecret: env.SEAT_GUEST_SESSION_SECRET.trim() }
-        : {}),
-      ...(typeof env.SEAT_IP_HASH_PEPPER === 'string' && env.SEAT_IP_HASH_PEPPER.trim()
-        ? { ipHashPepper: env.SEAT_IP_HASH_PEPPER.trim() }
-        : {}),
+      holdSecret,
+      requireDistinctSecrets: isProd,
+      ...(guestSessionSecret ? { guestSessionSecret } : {}),
+      ...(ipHashPepper ? { ipHashPepper } : {}),
     };
   }
 
@@ -415,6 +430,26 @@ export function mountCoreProtectedFeatureRouters({
         'seatReservations configuration requires a holdSecret of at least 32 characters',
       );
     }
+    if (srConfig.requireDistinctSecrets) {
+      if (
+        typeof srConfig.guestSessionSecret !== 'string' ||
+        srConfig.guestSessionSecret.trim().length < 32 ||
+        srConfig.guestSessionSecret.trim() === srConfig.holdSecret.trim()
+      ) {
+        throw new TypeError(
+          'seatReservations production configuration requires distinct guestSessionSecret (>= 32 chars)',
+        );
+      }
+      if (
+        typeof srConfig.ipHashPepper !== 'string' ||
+        srConfig.ipHashPepper.trim().length < 32 ||
+        srConfig.ipHashPepper.trim() === srConfig.holdSecret.trim()
+      ) {
+        throw new TypeError(
+          'seatReservations production configuration requires distinct ipHashPepper (>= 32 chars)',
+        );
+      }
+    }
     const srModule = createSeatReservationsModule({
       database,
       pricingProvider:
@@ -466,6 +501,11 @@ export function mountCoreProtectedFeatureRouters({
     if (!bConfig.paymentClient) {
       throw new TypeError('bookings configuration requires paymentClient');
     }
+    if (bConfig.notifyPolicy !== undefined && bConfig.notifyPolicy !== 'gov-d09') {
+      throw new Error(
+        `Core startup blocked (M065-D09-01): bookings runtime requires notifyPolicy 'gov-d09', received '${bConfig.notifyPolicy}'`,
+      );
+    }
     bookingsModule = createBookingsModule({
       database,
       pricingProvider: bConfig.pricingProvider,
@@ -478,7 +518,7 @@ export function mountCoreProtectedFeatureRouters({
       qrSecrets: bConfig.qrSecrets,
       qrSecret: bConfig.qrSecret,
       qrKeyVersion: bConfig.qrKeyVersion ?? 1,
-      notifyPolicy: bConfig.notifyPolicy ?? 'gov-d09',
+      notifyPolicy: 'gov-d09',
     });
     app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));
     app.use('/internal', ...withRouteBase('/internal', bookingsModule.webhookRouter));

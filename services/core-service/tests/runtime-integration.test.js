@@ -4,13 +4,17 @@ import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { createBookingSweeper } from '../src/modules/bookings/sweeper.js';
 import {
   classifyNotificationDeliveryFailure,
   computeBookingNotifyDeadlineMs,
   GOV_D09_RETRY_DELAYS_MS,
 } from '../src/modules/bookings/notification-payload.js';
 import { startServer } from '../src/server.js';
-import { loadCoreRuntimeEntrypointOptions } from '../src/shared/runtime-assembly.js';
+import {
+  loadCoreRuntimeEntrypointOptions,
+  mountCoreProtectedFeatureRouters,
+} from '../src/shared/runtime-assembly.js';
 
 function createDbStub() {
   const db = () => {
@@ -220,6 +224,109 @@ describe('Core runtime integration preparation (TASK 2)', () => {
       terminal: true,
       nextRetryAt: null,
       delayMs: null,
+    });
+
+    // Missing confirmedAt fails closed when deadline is required (never resets clock)
+    expect(
+      classifyNotificationDeliveryFailure(Object.assign(new Error('503'), { status: 503 }), {
+        retryCount: 0,
+        now: confirmedAt,
+        retryScheduleMs: GOV_D09_RETRY_DELAYS_MS,
+        confirmedAt: null,
+      }),
+    ).toEqual({
+      permanent: false,
+      terminal: true,
+      nextRetryAt: null,
+      delayMs: null,
+    });
+  });
+
+  it('rejects legacy notifyPolicy fallback and production secret reuse, and expires restarted bookings past 15m without dispatching', async () => {
+    const authKp = await generateKeyPair('EdDSA', { extractable: true });
+    const holdSecret = 'h'.repeat(32);
+
+    await expect(
+      loadCoreRuntimeEntrypointOptions({
+        NODE_ENV: 'production',
+        WEB_ORIGIN: 'https://cinebook.example.test',
+        ENABLE_TV4_SEAT_RESERVATIONS: 'true',
+        JWT_ACCESS_KEY_ID: 'auth-k1',
+        JWT_ACCESS_PRIVATE_KEY: await exportPKCS8(authKp.privateKey),
+        JWT_ACCESS_PUBLIC_KEY: await exportSPKI(authKp.publicKey),
+        SEAT_HOLD_SECRET: holdSecret,
+        SEAT_GUEST_SESSION_SECRET: holdSecret,
+        SEAT_IP_HASH_PEPPER: 'p'.repeat(32),
+      }),
+    ).rejects.toThrow(/SEAT_GUEST_SESSION_SECRET/);
+
+    const app = createApp({
+      database: createDbStub(),
+      settings: { webOrigin: 'http://localhost:5173' },
+    });
+    const fakeAuthModule = {
+      middlewares: {
+        authenticate: () => (_r, _s, n) => n(),
+        optionalAuthenticate: () => (_r, _s, n) => n(),
+        authorize: () => (_r, _s, n) => n(),
+        scopeToCinema: () => (_r, _s, n) => n(),
+      },
+    };
+    expect(() =>
+      mountCoreProtectedFeatureRouters({
+        app,
+        database: createDbStub(),
+        authModule: fakeAuthModule,
+        featureConfig: {
+          enableTv2Admin: false,
+          enableTv3Protected: false,
+          bookings: {
+            holdSecret,
+            webhookSecret: 'w'.repeat(32),
+            qrSecrets: { 1: 'q'.repeat(32) },
+            paymentClient: { createPayment: async () => null },
+            notifyPolicy: 'legacy',
+          },
+        },
+      }),
+    ).toThrow(/notifyPolicy 'gov-d09'/);
+
+    // Sweeper restart 16 minutes after confirmedAt must stop terminal without calling notificationClient
+    const confirmedAt = new Date('2026-12-25T10:00:00.000Z');
+    const restartedNow = new Date('2026-12-25T10:16:00.000Z');
+    const updates = [];
+    const sendSpy = vi.fn();
+    const tx = {
+      lockBookingForUpdate: async () => ({
+        id: randomUUID(),
+        status: 'CONFIRMED',
+        confirmedAt: confirmedAt.toISOString(),
+        notificationStatus: 'FAILED',
+        notificationRetryCount: 1,
+        notificationNextRetryAt: new Date('2026-12-25T10:02:00.000Z').toISOString(),
+        notificationId: null,
+      }),
+      getClock: async () => restartedNow,
+      updateBookingNotificationState: async (arg) => updates.push(arg),
+    };
+    const sweeper = createBookingSweeper({
+      store: {
+        findNotificationRetryCandidateIds: async () => ['booking-1'],
+        withTransaction: async (fn) => fn(tx),
+      },
+      refundService: {},
+      notificationClient: { sendBookingTicketsEmail: sendSpy },
+      qrSecrets: { 1: 'q'.repeat(32) },
+      notifyPolicy: 'gov-d09',
+    });
+
+    const processed = await sweeper.processNotificationRetries();
+    expect(processed).toBe(0);
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      notificationStatus: 'FAILED',
+      notificationNextRetryAt: null,
     });
   });
 });
