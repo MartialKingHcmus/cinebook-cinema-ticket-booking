@@ -102,6 +102,63 @@ describe('GOV.3 & GOV.4 governance unit tests (TLS, seeds, CLI)', () => {
     } finally {
       await fs.rm(tmpFile, { force: true });
     }
+
+    // Isolated Docker Compose DB service hostnames only allow plaintext when both local + compose private flags are enabled outside production/shared
+    const composeUrl = 'postgresql://cb_core_app:pw@core-db:5432/core_db';
+    const composeOk = resolvePostgresTlsConfig({
+      rawUrl: composeUrl,
+      env: {
+        NODE_ENV: 'development',
+        DB_GOVERNANCE_MODE: 'governed',
+        DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1',
+        DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1',
+        DB_SSL_MODE: 'disable',
+      },
+    });
+    assert.equal(composeOk.mode, 'plaintext-isolated-fixture');
+    assert.equal(composeOk.ssl, undefined);
+
+    assert.throws(
+      () =>
+        resolvePostgresTlsConfig({
+          rawUrl: composeUrl,
+          env: {
+            NODE_ENV: 'development',
+            DB_GOVERNANCE_MODE: 'governed',
+            DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1',
+            DB_SSL_MODE: 'disable',
+          },
+        }),
+      (e) => e.code === 'GOV3_TLS_DOWNGRADE_FORBIDDEN',
+    );
+    assert.throws(
+      () =>
+        resolvePostgresTlsConfig({
+          rawUrl: prodUrl,
+          env: {
+            NODE_ENV: 'development',
+            DB_GOVERNANCE_MODE: 'governed',
+            DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1',
+            DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1',
+            DB_SSL_MODE: 'disable',
+          },
+        }),
+      (e) => e.code === 'GOV3_TLS_DOWNGRADE_FORBIDDEN',
+    );
+    assert.throws(
+      () =>
+        resolvePostgresTlsConfig({
+          rawUrl: composeUrl,
+          env: {
+            NODE_ENV: 'production',
+            DB_GOVERNANCE_MODE: 'governed',
+            DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1',
+            DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1',
+            DB_SSL_MODE: 'disable',
+          },
+        }),
+      (e) => e.code === 'GOV3_TLS_DOWNGRADE_FORBIDDEN',
+    );
   });
 
   it('validates seed-cli & inspect-cli strict allowlists without exposing secrets', () => {
