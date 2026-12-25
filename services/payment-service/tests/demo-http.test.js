@@ -1,4 +1,4 @@
-import { matchesApiKey } from '../src/shared/service-auth.js';
+import { createRequireApiKeyMiddleware } from '../src/shared/service-auth.js';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { once } from 'node:events';
@@ -21,12 +21,10 @@ const demoSecret = 'demo_grant_secret_must_be_32_chars_min!';
 const otherSecret = 'other_demo_secret_must_be_32_chars_min!';
 
 const apiKey = randomUUID();
-// Stand-in for TV1's allowlisted M06.5 API-key middleware until runtime assembly.
-function requireCore(req, res, next) {
-  if (matchesApiKey(req.get('X-Api-Key'), apiKey))
-    req.internalAuth = { authenticated: true, service: 'core-service', mechanism: 'api-key' };
-  next();
-}
+const requireCore = createRequireApiKeyMiddleware({
+  apiKey,
+  allowedEndpoints: [{ method: 'POST', pattern: /^\/internal\/payments\/[^/]+\/mock-result$/ }],
+});
 function buildApp(options) {
   const internalRouter = Router();
   internalRouter.use('/payments', createDemoRouter({ requireCore, ...options }));
@@ -162,6 +160,12 @@ describePaymentDatabase('demo grant HTTP endpoint', (getDb) => {
     }
     expect(await db('payment_events').where({ transaction_id: paymentId })).toHaveLength(0);
 
+    await request(buildApp({ db, enabled: true, nodeEnv: 'test', verifyGrant }))
+      .post(path(paymentId))
+      .set('X-Api-Key', apiKey)
+      .auth(token, { type: 'bearer' })
+      .send(result)
+      .expect(400);
     // Missing / malformed Authorization -> 401 no-store
     const noAuth = await api.post(path(paymentId)).send(result).expect(401);
     expect(noAuth.headers['cache-control']).toBe('no-store');
