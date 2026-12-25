@@ -17,6 +17,10 @@ export const DEFAULT_S2S_MAX_RESPONSE_BYTES = 1048576;
 export const MAX_S2S_MAX_RESPONSE_BYTES = 1048576;
 
 const ERROR_CODE_REGEX = /^[A-Z][A-Z0-9_]{1,63}$/;
+const HEADER_NAME_REGEX = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const MAX_JS_DATE_MS = 8640000000000000;
+const RETRY_AFTER_KINDS = new Set(['missing', 'invalid', 'valid', 'unrepresentable']);
+const RETRY_AFTER_DISPATCH_VALUES = new WeakMap();
 const TIMEOUT_ABORT_REASON = Symbol('cinebookS2sDeadlineTimeout');
 
 const PRIVATE_RESERVED_S2S_HEADERS = Object.freeze([
@@ -33,6 +37,16 @@ const PRIVATE_RESERVED_S2S_HEADERS = Object.freeze([
 const RESERVED_S2S_HEADER_SET = new Set(PRIVATE_RESERVED_S2S_HEADERS);
 
 export const RESERVED_S2S_HEADERS = Object.freeze([...PRIVATE_RESERVED_S2S_HEADERS]);
+
+const DEFAULT_ALLOWLIST_STATUS_CODES = Object.freeze({
+  IDEMPOTENCY_CONFLICT: Object.freeze([409]),
+  REFUND_REJECTED: Object.freeze([409]),
+  PAYMENT_NOT_FOUND: Object.freeze([404]),
+  NOTIFICATION_NOT_FOUND: Object.freeze([404]),
+  VALIDATION_ERROR: Object.freeze([422]),
+  INVALID_REQUEST: Object.freeze([400]),
+  RATE_LIMITED: Object.freeze([429]),
+});
 
 const DEFAULT_ALLOWLIST_MESSAGES = Object.freeze({
   IDEMPOTENCY_CONFLICT: 'Idempotency key conflict returned by upstream service',
@@ -54,7 +68,49 @@ function hasControlChars(value) {
   return false;
 }
 
+/**
+ * @typedef {'missing' | 'invalid' | 'valid' | 'unrepresentable'} RetryAfterKind
+ */
+
+/**
+ * Structured representation of an upstream HTTP `Retry-After` directive.
+ * @typedef {Object} RetryAfterInfo
+ * @property {RetryAfterKind} kind Classification of the upstream `Retry-After` header.
+ * @property {number | null} delayMs Finite non-negative safe-integer delay in milliseconds when `kind === 'valid'`; otherwise `null`.
+ */
+
+function normalizeRetryAfterInfo(retryAfterInfo, retryAfterMs) {
+  if (
+    retryAfterInfo &&
+    typeof retryAfterInfo === 'object' &&
+    RETRY_AFTER_KINDS.has(retryAfterInfo.kind)
+  ) {
+    if (retryAfterInfo.kind === 'valid') {
+      if (Number.isSafeInteger(retryAfterInfo.delayMs) && retryAfterInfo.delayMs >= 0) {
+        return Object.freeze({ kind: 'valid', delayMs: retryAfterInfo.delayMs });
+      }
+      return Object.freeze({ kind: 'unrepresentable', delayMs: null });
+    }
+    return Object.freeze({ kind: retryAfterInfo.kind, delayMs: null });
+  }
+  if (Number.isSafeInteger(retryAfterMs) && retryAfterMs >= 0) {
+    return Object.freeze({ kind: 'valid', delayMs: retryAfterMs });
+  }
+  return Object.freeze({ kind: 'missing', delayMs: null });
+}
+
 export class S2sTransportError extends Error {
+  /**
+   * @param {string} message
+   * @param {Object} [options]
+   * @param {string} [options.kind]
+   * @param {string} [options.code]
+   * @param {number} [options.status]
+   * @param {string} [options.upstreamCode]
+   * @param {string} [options.upstreamRequestId]
+   * @param {number | null} [options.retryAfterMs]
+   * @param {RetryAfterInfo} [options.retryAfterInfo]
+   */
   constructor(
     message,
     {
@@ -64,6 +120,7 @@ export class S2sTransportError extends Error {
       upstreamCode = undefined,
       upstreamRequestId = undefined,
       retryAfterMs = null,
+      retryAfterInfo = undefined,
     } = {},
   ) {
     super(message);
@@ -73,7 +130,9 @@ export class S2sTransportError extends Error {
     this.status = status;
     this.upstreamCode = upstreamCode;
     this.upstreamRequestId = upstreamRequestId;
-    this.retryAfterMs = retryAfterMs;
+    const normalizedRetryAfter = normalizeRetryAfterInfo(retryAfterInfo, retryAfterMs);
+    this.retryAfterInfo = normalizedRetryAfter;
+    this.retryAfterMs = normalizedRetryAfter.delayMs;
     if (typeof Error.captureStackTrace === 'function') {
       Error.captureStackTrace(this, S2sTransportError);
     }
@@ -110,16 +169,53 @@ export function validatePeerOrigin(baseUrl) {
   return parsed.origin;
 }
 
+export function hasUnsafeInternalPath(pathname) {
+  if (
+    typeof pathname !== 'string' ||
+    !pathname.startsWith('/') ||
+    pathname.startsWith('//') ||
+    pathname.includes('\\') ||
+    hasControlChars(pathname) ||
+    /\s/.test(pathname)
+  ) {
+    return true;
+  }
+  const pathPart = pathname.split(/[?#]/, 1)[0];
+  if (/%(?:00|2f|5c|3f|23)/i.test(pathPart)) {
+    return true;
+  }
+  for (const segment of pathPart.split('/')) {
+    if (segment === '.' || segment === '..') {
+      return true;
+    }
+    if (/%2e/i.test(segment)) {
+      return true;
+    }
+    if (segment.includes('%')) {
+      try {
+        const decoded = decodeURIComponent(segment);
+        if (
+          decoded === '.' ||
+          decoded === '..' ||
+          decoded.includes('/') ||
+          decoded.includes('\\') ||
+          decoded.includes('?') ||
+          decoded.includes('#') ||
+          hasControlChars(decoded)
+        ) {
+          return true;
+        }
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function resolvePeerRequestUrl(origin, relativePath) {
   const canonicalOrigin = validatePeerOrigin(origin);
-  if (
-    typeof relativePath !== 'string' ||
-    !relativePath.startsWith('/') ||
-    relativePath.startsWith('//') ||
-    relativePath.includes('\\') ||
-    hasControlChars(relativePath) ||
-    /\s/.test(relativePath)
-  ) {
+  if (hasUnsafeInternalPath(relativePath)) {
     throw new TypeError('S2S request path must be a safe relative path starting with /');
   }
   let resolved;
@@ -128,29 +224,136 @@ export function resolvePeerRequestUrl(origin, relativePath) {
   } catch {
     throw new TypeError('Invalid S2S relative request path');
   }
-  if (resolved.origin !== canonicalOrigin) {
+  if (resolved.origin !== canonicalOrigin || hasUnsafeInternalPath(resolved.pathname)) {
     throw new TypeError('S2S request path cannot escape configured peer origin');
   }
   return resolved.toString();
 }
 
-export function parseRetryAfterMs(headerValue, nowMs = Date.now()) {
+function classifyRetryAfter(headerValue, nowMs = Date.now()) {
   if (headerValue == null) {
-    return null;
+    return {
+      info: Object.freeze({ kind: 'missing', delayMs: null }),
+      dispatchHeaderValue: null,
+    };
   }
   const trimmed = String(headerValue).trim();
   if (!trimmed || hasControlChars(trimmed)) {
-    return null;
+    return {
+      info: Object.freeze({ kind: 'invalid', delayMs: null }),
+      dispatchHeaderValue: null,
+    };
   }
   if (/^\d+$/.test(trimmed)) {
-    const seconds = Number(trimmed);
+    // Strip leading zeros cleanly so e.g. '0'.repeat(4100) + '5' resolves to 5s, while preserving canonical huge digits.
+    const canonicalDigits = trimmed.replace(/^0+(?=\d)/, '');
+    if (canonicalDigits.length > 16) {
+      return {
+        info: Object.freeze({ kind: 'unrepresentable', delayMs: null }),
+        dispatchHeaderValue: canonicalDigits,
+      };
+    }
+    const seconds = Number(canonicalDigits);
+    const maxSafeSeconds = Math.floor(Number.MAX_SAFE_INTEGER / 1000);
+    if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > maxSafeSeconds) {
+      return {
+        info: Object.freeze({ kind: 'unrepresentable', delayMs: null }),
+        dispatchHeaderValue: canonicalDigits,
+      };
+    }
     const ms = seconds * 1000;
-    return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
+    if (
+      !Number.isSafeInteger(ms) ||
+      !Number.isSafeInteger(nowMs) ||
+      !Number.isFinite(nowMs + ms) ||
+      Math.abs(nowMs + ms) > MAX_JS_DATE_MS
+    ) {
+      return {
+        info: Object.freeze({ kind: 'unrepresentable', delayMs: null }),
+        dispatchHeaderValue: canonicalDigits,
+      };
+    }
+    return {
+      info: Object.freeze({ kind: 'valid', delayMs: ms }),
+      dispatchHeaderValue: canonicalDigits,
+    };
   }
   const parsed = new Date(trimmed);
   const ts = parsed.getTime();
-  if (Number.isFinite(ts) && parsed.toUTCString() === trimmed && Number.isSafeInteger(nowMs)) {
-    return Math.max(0, ts - nowMs);
+  if (Number.isFinite(ts) && Math.abs(ts) <= MAX_JS_DATE_MS && parsed.toUTCString() === trimmed) {
+    const utcDate = parsed.toUTCString();
+    if (!Number.isSafeInteger(nowMs)) {
+      return {
+        info: Object.freeze({ kind: 'unrepresentable', delayMs: null }),
+        dispatchHeaderValue: utcDate,
+      };
+    }
+    const delta = ts - nowMs;
+    if (!Number.isFinite(delta) || !Number.isSafeInteger(delta) || delta > MAX_JS_DATE_MS) {
+      return {
+        info: Object.freeze({ kind: 'unrepresentable', delayMs: null }),
+        dispatchHeaderValue: utcDate,
+      };
+    }
+    return {
+      info: Object.freeze({ kind: 'valid', delayMs: Math.max(0, delta) }),
+      dispatchHeaderValue: utcDate,
+    };
+  }
+  return {
+    info: Object.freeze({ kind: 'invalid', delayMs: null }),
+    dispatchHeaderValue: null,
+  };
+}
+
+/**
+ * Classifies an HTTP `Retry-After` header into `missing`, `invalid`, `valid` (with finite safe
+ * `delayMs`), or `unrepresentable` without clamping valid delays or silently turning overflow
+ * into `null`-equivalent short defaults.
+ *
+ * @param {string | number | null | undefined} headerValue
+ * @param {number} [nowMs]
+ * @returns {RetryAfterInfo}
+ */
+export function parseRetryAfter(headerValue, nowMs = Date.now()) {
+  return classifyRetryAfter(headerValue, nowMs).info;
+}
+
+/**
+ * Returns the finite millisecond delay for valid `Retry-After` headers, or `null` otherwise.
+ * Callers distinguishing malformed headers from numeric/date overflow should prefer
+ * {@link parseRetryAfter}.
+ *
+ * @param {string | number | null | undefined} headerValue
+ * @param {number} [nowMs]
+ * @returns {number | null}
+ */
+export function parseRetryAfterMs(headerValue, nowMs = Date.now()) {
+  const info = parseRetryAfter(headerValue, nowMs);
+  return info.kind === 'valid' ? info.delayMs : null;
+}
+
+/**
+ * Resolves a validated ASCII decimal-seconds or canonical UTC HTTP-date string from an
+ * {@link S2sTransportError} for downstream schedulers such as `planDelivery`, without exposing
+ * arbitrary raw upstream headers.
+ *
+ * @param {unknown} error
+ * @returns {string | null}
+ */
+export function resolveRetryAfterDispatchValue(error) {
+  if (error && typeof error === 'object') {
+    const mapped = RETRY_AFTER_DISPATCH_VALUES.get(error);
+    if (typeof mapped === 'string') {
+      return mapped;
+    }
+    if (
+      error.retryAfterInfo?.kind === 'valid' &&
+      Number.isSafeInteger(error.retryAfterInfo.delayMs) &&
+      error.retryAfterInfo.delayMs >= 0
+    ) {
+      return String(Math.ceil(error.retryAfterInfo.delayMs / 1000));
+    }
   }
   return null;
 }
@@ -167,7 +370,13 @@ function assertCleanCallerHeaders(headers, { allowAuthHeaders = false } = {}) {
     if (value === undefined) {
       continue;
     }
+    if (!HEADER_NAME_REGEX.test(rawKey)) {
+      throw new TypeError(`Invalid S2S header name: ${rawKey}`);
+    }
     const lower = rawKey.toLowerCase();
+    if (lower === '__proto__' || lower === 'constructor' || lower === 'prototype') {
+      throw new TypeError(`Disallowed S2S header key: ${rawKey}`);
+    }
     if (lower === 'cookie' || lower === 'host' || lower === REQUEST_ID_HEADER_LOWER) {
       throw new TypeError(`Caller cannot override reserved S2S header: ${rawKey}`);
     }
@@ -209,9 +418,15 @@ function extractSafeUpstreamError(bodyText, status, responseHeaders) {
 
   const retryAfterHeader =
     status === 429 || status === 503 ? responseHeaders?.get?.('retry-after') : null;
-  const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+  const { info: retryAfterInfo, dispatchHeaderValue } = classifyRetryAfter(retryAfterHeader);
 
-  return { upstreamCode, upstreamRequestId, retryAfterMs };
+  return {
+    upstreamCode,
+    upstreamRequestId,
+    retryAfterMs: retryAfterInfo.delayMs,
+    retryAfterInfo,
+    dispatchHeaderValue,
+  };
 }
 
 async function readBoundedResponseText(response, maxResponseBytes, abortState) {
@@ -268,33 +483,71 @@ async function readBoundedResponseText(response, maxResponseBytes, abortState) {
 
 export function createEndpointErrorMapper({
   allowlist = [],
+  allowedStatusCodes = undefined,
   localMessages = {},
   notFoundAsNull = false,
   endpointLabel = 'Peer service',
 } = {}) {
-  const allowedCodes = new Set(allowlist);
+  const statusMap = new Map();
+  if (allowedStatusCodes !== undefined) {
+    if (
+      !allowedStatusCodes ||
+      typeof allowedStatusCodes !== 'object' ||
+      Array.isArray(allowedStatusCodes)
+    ) {
+      throw new TypeError('allowedStatusCodes must be a plain code -> HTTP status map');
+    }
+    for (const [code, statuses] of Object.entries(allowedStatusCodes)) {
+      if (!ERROR_CODE_REGEX.test(code)) {
+        throw new TypeError(`Invalid S2S allowlist error code: ${code}`);
+      }
+      const list = Array.isArray(statuses) ? statuses : [statuses];
+      const valid = list.filter(
+        (status) => isValidHttpErrorStatus(status) && status >= 400 && status < 500,
+      );
+      if (valid.length === 0 || valid.length !== list.length) {
+        throw new TypeError(`Invalid allowed HTTP status list for S2S code: ${code}`);
+      }
+      statusMap.set(code, new Set(valid));
+    }
+  } else {
+    for (const code of allowlist) {
+      const defaults = DEFAULT_ALLOWLIST_STATUS_CODES[code];
+      if (!defaults) {
+        throw new TypeError(
+          `Explicit allowedStatusCodes mapping is required for S2S code: ${code}`,
+        );
+      }
+      statusMap.set(code, new Set(defaults));
+    }
+  }
 
   return (error) => {
     if (error instanceof S2sTransportError && error.kind === 'CALLER_ABORT') {
       throw error;
     }
 
-    if (
-      error instanceof S2sTransportError &&
-      error.kind === 'HTTP_ERROR' &&
-      error.upstreamCode &&
-      allowedCodes.has(error.upstreamCode)
-    ) {
+    const allowedStatuses =
+      error instanceof S2sTransportError && error.kind === 'HTTP_ERROR' && error.upstreamCode
+        ? statusMap.get(error.upstreamCode)
+        : undefined;
+
+    const retryAfterInfo =
+      error instanceof S2sTransportError
+        ? error.retryAfterInfo
+        : Object.freeze({ kind: 'missing', delayMs: null });
+
+    if (allowedStatuses && Number.isInteger(error.status) && allowedStatuses.has(error.status)) {
       if (notFoundAsNull && error.status === 404) {
         return null;
       }
-      const status = isValidHttpErrorStatus(error.status) ? error.status : 502;
       const localMessage =
         localMessages[error.upstreamCode] ??
         DEFAULT_ALLOWLIST_MESSAGES[error.upstreamCode] ??
         `${endpointLabel} rejected the request`;
-      const mapped = new AppError(status, error.upstreamCode, localMessage);
+      const mapped = new AppError(error.status, error.upstreamCode, localMessage);
       mapped.retryAfterMs = error.retryAfterMs ?? null;
+      mapped.retryAfterInfo = retryAfterInfo;
       mapped.upstreamRequestId = error.upstreamRequestId;
       throw mapped;
     }
@@ -305,6 +558,7 @@ export function createEndpointErrorMapper({
       'Dependent service temporarily unavailable',
     );
     fallback.retryAfterMs = error?.retryAfterMs ?? null;
+    fallback.retryAfterInfo = retryAfterInfo;
     fallback.upstreamRequestId = error?.upstreamRequestId;
     throw fallback;
   };
@@ -347,6 +601,7 @@ export function createS2sHttpClient({
       method = 'GET',
       headers = undefined,
       authHeaders = undefined,
+      prepareAuthHeaders = undefined,
       body = undefined,
       requestId = undefined,
       fallbackGenerateRequestId = true,
@@ -372,25 +627,6 @@ export function createS2sHttpClient({
     const traceHeaders = activeRequestId
       ? createTraceHeaders({}, { requestId: activeRequestId })
       : {};
-
-    let serializedBody = body;
-    const mergedHeaders = {
-      ...cleanDefaults,
-      ...cleanCallerHeaders,
-      ...cleanAuthHeaders,
-      ...traceHeaders,
-    };
-
-    if (body !== undefined && typeof body !== 'string' && !Buffer.isBuffer(body)) {
-      serializedBody = JSON.stringify(body);
-      if (
-        !Object.keys(mergedHeaders).some(
-          (headerName) => headerName.toLowerCase() === 'content-type',
-        )
-      ) {
-        mergedHeaders['Content-Type'] = 'application/json';
-      }
-    }
 
     if (signal?.aborted) {
       throw new S2sTransportError('S2S request was cancelled by caller', {
@@ -431,6 +667,44 @@ export function createS2sHttpClient({
     };
 
     try {
+      const preparedRaw =
+        typeof prepareAuthHeaders === 'function'
+          ? await prepareAuthHeaders({ signal: combinedSignal })
+          : undefined;
+      let preparedHeaders = {};
+      if (preparedRaw !== undefined) {
+        try {
+          preparedHeaders = assertCleanCallerHeaders(preparedRaw, { allowAuthHeaders: true });
+        } catch (headerErr) {
+          headerErr.isHeaderValidationError = true;
+          throw headerErr;
+        }
+      }
+
+      if (abortState.aborted()) {
+        throw abortState.toError();
+      }
+
+      let serializedBody = body;
+      const mergedHeaders = {
+        ...cleanDefaults,
+        ...cleanCallerHeaders,
+        ...cleanAuthHeaders,
+        ...preparedHeaders,
+        ...traceHeaders,
+      };
+
+      if (body !== undefined && typeof body !== 'string' && !Buffer.isBuffer(body)) {
+        serializedBody = JSON.stringify(body);
+        if (
+          !Object.keys(mergedHeaders).some(
+            (headerName) => headerName.toLowerCase() === 'content-type',
+          )
+        ) {
+          mergedHeaders['Content-Type'] = 'application/json';
+        }
+      }
+
       const response = await fetchImpl(targetUrl, {
         method,
         headers: mergedHeaders,
@@ -447,14 +721,22 @@ export function createS2sHttpClient({
 
       if (response.status >= 400) {
         const meta = extractSafeUpstreamError(text, response.status, response.headers);
-        throw new S2sTransportError('Peer service returned an HTTP error response', {
-          kind: 'HTTP_ERROR',
-          code: 'DEPENDENCY_UNAVAILABLE',
-          status: response.status,
-          upstreamCode: meta.upstreamCode,
-          upstreamRequestId: meta.upstreamRequestId,
-          retryAfterMs: meta.retryAfterMs,
-        });
+        const transportError = new S2sTransportError(
+          'Peer service returned an HTTP error response',
+          {
+            kind: 'HTTP_ERROR',
+            code: 'DEPENDENCY_UNAVAILABLE',
+            status: response.status,
+            upstreamCode: meta.upstreamCode,
+            upstreamRequestId: meta.upstreamRequestId,
+            retryAfterMs: meta.retryAfterMs,
+            retryAfterInfo: meta.retryAfterInfo,
+          },
+        );
+        if (typeof meta.dispatchHeaderValue === 'string') {
+          RETRY_AFTER_DISPATCH_VALUES.set(transportError, meta.dispatchHeaderValue);
+        }
+        throw transportError;
       }
 
       if (response.status === 204 || !expectJson || text.length === 0) {
@@ -498,6 +780,9 @@ export function createS2sHttpClient({
       if (abortState.aborted()) {
         throw abortState.toError();
       }
+      if (error?.isHeaderValidationError) {
+        throw error;
+      }
       throw new S2sTransportError('Failed to reach peer service', {
         kind: 'NETWORK_ERROR',
         code: 'DEPENDENCY_UNAVAILABLE',
@@ -529,12 +814,16 @@ export function extractSingleRawHeader(req, headerLower) {
         values.push(req.rawHeaders[i + 1]);
       }
     }
-  } else {
-    const v = req?.headers?.[headerLower];
-    if (Array.isArray(v)) {
-      values.push(...v);
-    } else if (v !== undefined) {
-      values.push(v);
+  } else if (req?.headers && typeof req.headers === 'object') {
+    for (const [key, v] of Object.entries(req.headers)) {
+      if (key.toLowerCase() !== headerLower) {
+        continue;
+      }
+      if (Array.isArray(v)) {
+        values.push(...v);
+      } else if (v !== undefined) {
+        values.push(v);
+      }
     }
   }
   if (values.length === 0) {
@@ -615,6 +904,9 @@ export function createServiceTokenAuthMiddleware({
   if (!publicKeys || typeof publicKeys !== 'object' || Object.keys(publicKeys).length === 0) {
     throw new TypeError('createServiceTokenAuthMiddleware requires non-empty publicKeys map');
   }
+  if (!Array.isArray(allowedEndpoints) || allowedEndpoints.length === 0) {
+    throw new TypeError('createServiceTokenAuthMiddleware requires a non-empty endpoint allowlist');
+  }
 
   const trustedRequestId = adoptRequestId
     ? createTrustedInternalRequestIdMiddleware({ requireHeader: true, allowLegacyFormat: false })
@@ -644,9 +936,10 @@ export function createServiceTokenAuthMiddleware({
     const token = match[1];
 
     const pathOnly = getRequestPathname(req);
-    const matchedRule = allowedEndpoints.find(
-      (rule) => rule.method === req.method && rule.pattern.test(pathOnly),
-    );
+    const safePath = !hasUnsafeInternalPath(pathOnly);
+    const matchedRule = safePath
+      ? allowedEndpoints.find((rule) => rule.method === req.method && rule.pattern.test(pathOnly))
+      : undefined;
     const candidateScopes = matchedRule ? [matchedRule.scope] : allowedScopes;
 
     let verifiedScope = null;

@@ -6,6 +6,7 @@ import {
   createServiceTokenAuthMiddleware,
   extractSingleRawHeader,
   getRequestPathname,
+  hasUnsafeInternalPath,
 } from '@cinebook/contracts/s2s-client';
 
 const KEY_ID_REGEX = /^[A-Za-z0-9_-]{1,32}$/;
@@ -126,6 +127,9 @@ export function createRequireApiKeyMiddleware({
   if (typeof apiKey !== 'string' || apiKey.trim().length < 32) {
     throw new TypeError('createRequireApiKeyMiddleware requires a valid CORE_TO_PAYMENT_API_KEY');
   }
+  if (!Array.isArray(allowedEndpoints) || allowedEndpoints.length === 0) {
+    throw new TypeError('createRequireApiKeyMiddleware requires a non-empty endpoint allowlist');
+  }
 
   const trustedRequestId = adoptRequestId
     ? createTrustedInternalRequestIdMiddleware({ requireHeader: true, allowLegacyFormat: false })
@@ -147,9 +151,9 @@ export function createRequireApiKeyMiddleware({
     }
 
     const pathOnly = getRequestPathname(req);
-    const endpointAllowed = allowedEndpoints.some(
-      (rule) => rule.method === req.method && rule.pattern.test(pathOnly),
-    );
+    const endpointAllowed =
+      !hasUnsafeInternalPath(pathOnly) &&
+      allowedEndpoints.some((rule) => rule.method === req.method && rule.pattern.test(pathOnly));
     if (!endpointAllowed) {
       return sendErrorResponse(
         res,

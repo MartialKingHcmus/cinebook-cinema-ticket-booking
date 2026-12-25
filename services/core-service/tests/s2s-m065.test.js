@@ -26,6 +26,7 @@ import {
   RESERVED_S2S_HEADERS,
   S2sTransportError,
   createS2sHttpClient,
+  parseRetryAfter,
   parseRetryAfterMs,
   resolvePeerRequestUrl,
   validatePeerOrigin,
@@ -147,11 +148,19 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
     }
   });
 
-  it('cancels chunked response exceeding 1 MiB limit cleanly and drops raw upstream messages', async () => {
+  it('cancels chunked response exceeding 1 MiB limit cleanly, succeeds at exact limit, unlocks stream and drops raw upstream messages', async () => {
     const sentinel = 'SENTINEL_SECRET_VALUE_MUST_NOT_LEAK';
     let calls = 0;
     const srv = await startLoopbackServer((req, res) => {
       calls += 1;
+      if (req.url === '/internal/exact-limit') {
+        const prefix = '{"data":{"pad":"';
+        const suffix = '"}}';
+        const fill = 'x'.repeat(DEFAULT_S2S_MAX_RESPONSE_BYTES - prefix.length - suffix.length);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(`${prefix}${fill}${suffix}`);
+        return;
+      }
       if (req.url === '/internal/overflow') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.write(`{"pad":"${'a'.repeat(700000)}`);
@@ -179,11 +188,32 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
     });
     try {
       const client = createS2sHttpClient({ baseUrl: srv.baseUrl, maxResponseBytes: 1048576 });
+      const exactRes = await client.get('/internal/exact-limit');
+      expect(exactRes.rawBytes).toBe(DEFAULT_S2S_MAX_RESPONSE_BYTES);
       await expect(client.get('/internal/overflow')).rejects.toMatchObject({
         name: 'ExternalServiceError',
         kind: 'RESPONSE_TOO_LARGE',
         status: 503,
       });
+
+      // Verify exact 1 MiB + 1 rejection and reader lock release via synthetic ReadableStream.
+      const overStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(DEFAULT_S2S_MAX_RESPONSE_BYTES));
+          controller.enqueue(new Uint8Array(1));
+          controller.close();
+        },
+      });
+      const streamClient = createS2sHttpClient({
+        baseUrl: 'http://127.0.0.1:3002',
+        maxResponseBytes: DEFAULT_S2S_MAX_RESPONSE_BYTES,
+        fetchImpl: async () => new Response(overStream, { status: 200 }),
+      });
+      await expect(streamClient.get('/internal/payments')).rejects.toMatchObject({
+        kind: 'RESPONSE_TOO_LARGE',
+        status: 503,
+      });
+      expect(overStream.locked).toBe(false);
 
       const paymentClient = createHttpPaymentClient({
         baseUrl: srv.baseUrl,
@@ -204,7 +234,7 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
       expect(thrown.message).not.toContain(sentinel);
       expect(thrown.upstreamRequestId).toBeUndefined();
       expect(JSON.stringify(toSafeDiagnosticError(thrown))).not.toContain(sentinel);
-      expect(calls).toBe(2);
+      expect(calls).toBe(3);
     } finally {
       await srv.close();
     }
@@ -231,9 +261,10 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
   it('executes strictly 1 transport attempt on 429/503, parses Retry-After and maps allowlisted errors', async () => {
     let attempts = 0;
     const upstreamReqId = randomUUID();
+    const payId = randomUUID();
     const srv = await startLoopbackServer((req, res) => {
       attempts += 1;
-      if (req.url === '/internal/payments/p1/refund') {
+      if (req.url === `/internal/payments/${payId}/refund`) {
         res.writeHead(429, {
           'Content-Type': 'application/json',
           'Retry-After': '17',
@@ -250,7 +281,7 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
         );
         return;
       }
-      res.writeHead(422, { 'Content-Type': 'application/json' });
+      res.writeHead(409, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
           error: {
@@ -269,7 +300,7 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
       });
       let err429;
       try {
-        await paymentClient.refundPayment('p1', { amountVnd: 1000 }, { idempotencyKey: 'ref:1' });
+        await paymentClient.refundPayment(payId, { amountVnd: 1000 }, { idempotencyKey: 'ref:1' });
       } catch (e) {
         err429 = e;
       }
@@ -364,17 +395,18 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
     });
 
     const received = [];
+    const notifUuid = randomUUID();
     const srv = await startLoopbackServer((req, res) => {
       received.push({
         url: req.url,
         auth: req.headers.authorization,
         reqId: req.headers['x-request-id'],
       });
-      if (req.url === '/internal/notifications/notif-1') {
+      if (req.url === `/internal/notifications/${notifUuid}`) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            data: { notificationId: 'notif-1', status: 'SENT' },
+            data: { notificationId: notifUuid, status: 'SENT' },
             meta: { requestId: req.headers['x-request-id'] },
           }),
         );
@@ -383,7 +415,7 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
       res.writeHead(202, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          data: { notificationId: 'notif-1', status: 'QUEUED' },
+          data: { notificationId: notifUuid, status: 'QUEUED' },
           meta: { requestId: req.headers['x-request-id'] },
         }),
       );
@@ -398,10 +430,10 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
           { idempotencyKey: 'notify:1' },
         );
         expect(ack.status).toBe('QUEUED');
-        const status = await notifClient.getNotificationStatus('notif-1');
+        const status = await notifClient.getNotificationStatus(notifUuid);
         expect(status.status).toBe('SENT');
         const facts = await factsClient.getPaymentFactsBatch({ bookingReferences: ['CBK1'] });
-        expect(facts.notificationId).toBe('notif-1');
+        expect(facts.notificationId).toBe(notifUuid);
       });
       expect(received).toHaveLength(3);
       for (const r of received) {
@@ -544,5 +576,457 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
     expect(new S2sTransportError('probe')).toBeInstanceOf(Error);
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.some((entry) => entry.requestId === traceA)).toBe(true);
+  });
+
+  it('enforces A3-M01 strict (status, code) pairs and fail-closes mismatches/malformed JSON/cross-endpoint codes to 503', async () => {
+    const { privateKey } = await generateKeyPair('EdDSA');
+    const signer = await createEd25519ServiceTokenSigner({ privateKey, keyId: 'k1' });
+    const payId = randomUUID();
+    const notifId = randomUUID();
+
+    let nextResp = { status: 200, body: '{}' };
+    const fetchMock = async () =>
+      new Response(nextResp.body, {
+        status: nextResp.status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    const payClient = createHttpPaymentClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      apiKey: 'p'.repeat(32),
+      fetchImpl: fetchMock,
+    });
+    const factsClient = createHttpPaymentFactsClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      signer,
+      fetchImpl: fetchMock,
+    });
+    const notifClient = createHttpNotificationClient({
+      baseUrl: 'http://127.0.0.1:3003',
+      signer,
+      fetchImpl: fetchMock,
+    });
+
+    // Refund: 409 + REFUND_REJECTED allowed; 422 / 500 + REFUND_REJECTED fail closed -> 503
+    nextResp = {
+      status: 409,
+      body: JSON.stringify({ error: { code: 'REFUND_REJECTED', message: 'raw' } }),
+    };
+    await expect(
+      payClient.refundPayment(payId, { amountVnd: 1000 }, { idempotencyKey: 'ref:ok' }),
+    ).rejects.toMatchObject({ status: 409, code: 'REFUND_REJECTED' });
+
+    for (const badStatus of [422, 500]) {
+      nextResp = {
+        status: badStatus,
+        body: JSON.stringify({ error: { code: 'REFUND_REJECTED', message: 'spoofed' } }),
+      };
+      await expect(
+        payClient.refundPayment(payId, { amountVnd: 1000 }, { idempotencyKey: 'ref:bad' }),
+      ).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+    }
+
+    // Lookup (A3-L01.9): 404 + PAYMENT_NOT_FOUND -> null; 400 + PAYMENT_NOT_FOUND -> 503; 404 + unknown -> 503; 200 -> data
+    nextResp = {
+      status: 200,
+      body: JSON.stringify({ data: { paymentId: payId, status: 'PAID' } }),
+    };
+    expect(await payClient.getPaymentById(payId)).toMatchObject({ paymentId: payId });
+    expect(await payClient.getPaymentByBookingReference('CBK9F4K2M8')).toMatchObject({
+      paymentId: payId,
+    });
+
+    nextResp = {
+      status: 404,
+      body: JSON.stringify({ error: { code: 'PAYMENT_NOT_FOUND', message: 'missing' } }),
+    };
+    expect(await payClient.getPaymentById(payId)).toBeNull();
+    expect(await payClient.getPaymentByBookingReference('CBK9F4K2M8')).toBeNull();
+
+    nextResp = {
+      status: 400,
+      body: JSON.stringify({ error: { code: 'PAYMENT_NOT_FOUND', message: 'mismatch' } }),
+    };
+    await expect(payClient.getPaymentById(payId)).rejects.toMatchObject({
+      status: 503,
+      code: 'DEPENDENCY_UNAVAILABLE',
+    });
+
+    nextResp = {
+      status: 404,
+      body: JSON.stringify({ error: { code: 'OTHER_404', message: 'x' } }),
+    };
+    await expect(payClient.getPaymentByBookingReference('CBK9F4K2M8')).rejects.toMatchObject({
+      status: 503,
+      code: 'DEPENDENCY_UNAVAILABLE',
+    });
+
+    // Refund 404 + PAYMENT_NOT_FOUND keeps 404 (notFoundAsNull: false)
+    nextResp = {
+      status: 404,
+      body: JSON.stringify({ error: { code: 'PAYMENT_NOT_FOUND', message: 'missing' } }),
+    };
+    await expect(
+      payClient.refundPayment(payId, { amountVnd: 1000 }, { idempotencyKey: 'ref:404' }),
+    ).rejects.toMatchObject({ status: 404, code: 'PAYMENT_NOT_FOUND' });
+
+    // Malformed JSON on 4xx error envelope -> 503 DEPENDENCY_UNAVAILABLE
+    nextResp = { status: 409, body: '<html>bad gateway</html>' };
+    await expect(
+      payClient.createPayment({ bookingReference: 'CBK1' }, { idempotencyKey: 'pay:malformed' }),
+    ).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+
+    // Cross-endpoint code isolation: facts cannot map REFUND_REJECTED or PAYMENT_NOT_FOUND; notify send cannot map REFUND_REJECTED
+    nextResp = {
+      status: 409,
+      body: JSON.stringify({ error: { code: 'REFUND_REJECTED', message: 'wrong ep' } }),
+    };
+    await expect(
+      factsClient.getPaymentFactsBatch({ bookingReferences: ['CBK1'] }),
+    ).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+    await expect(
+      notifClient.sendEmail({ templateCode: 'VERIFY_EMAIL' }, { idempotencyKey: 'n:1' }),
+    ).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+
+    nextResp = {
+      status: 404,
+      body: JSON.stringify({ error: { code: 'NOTIFICATION_NOT_FOUND', message: 'missing' } }),
+    };
+    expect(await notifClient.getNotificationStatus(notifId)).toBeNull();
+  });
+
+  it('hardens A3-L01 Retry-After bounds, dot/encoded traversal, header injection, webhook boundaries & A3-V11 monotonic signing deadline', async () => {
+    // A3-L01.1: finite overflow safety without artificial 24h cap
+    expect(parseRetryAfterMs('864000', 1_700_000_000_000)).toBe(864_000_000);
+    expect(parseRetryAfterMs('9999999999999999', 1_700_000_000_000)).toBeNull();
+    expect(parseRetryAfterMs('9007199254741', 1_700_000_000_000)).toBeNull();
+    expect(parseRetryAfterMs('-1')).toBeNull();
+    expect(parseRetryAfterMs('not-a-date')).toBeNull();
+    const fixedNow = Date.UTC(2026, 11, 24, 12, 0, 0);
+    expect(parseRetryAfterMs(new Date(fixedNow + 35000).toUTCString(), fixedNow)).toBe(35000);
+    expect(parseRetryAfterMs(new Date(fixedNow - 5000).toUTCString(), fixedNow)).toBe(0);
+
+    // A3-L01.2: raw & percent-encoded dot segments, encoded separators & strict UUID client validation
+    for (const badPath of [
+      '/internal/../admin',
+      '/internal/./payments',
+      '/internal/%2e%2e/admin',
+      '/internal/%2E/payments',
+      '/internal/payments/%2f/id',
+      '/internal/payments/a%5cb',
+      '/internal/payments/a%3fb',
+      '/internal/payments/a%00b',
+    ]) {
+      expect(() => resolvePeerRequestUrl('http://127.0.0.1:3002', badPath)).toThrow(TypeError);
+    }
+
+    const payClient = createHttpPaymentClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      apiKey: 'p'.repeat(32),
+      fetchImpl: async () => new Response('{}', { status: 200 }),
+    });
+    const { privateKey } = await generateKeyPair('EdDSA');
+    const validSigner = await createEd25519ServiceTokenSigner({ privateKey, keyId: 'k1' });
+    const notifClient = createHttpNotificationClient({
+      baseUrl: 'http://127.0.0.1:3003',
+      signer: validSigner,
+      fetchImpl: async () => new Response('{}', { status: 200 }),
+    });
+    for (const badId of ['not-a-uuid', '../other', '%2e%2e', '1234', 'a%2fb']) {
+      await expect(payClient.getPaymentById(badId)).rejects.toThrow(TypeError);
+      await expect(
+        payClient.refundPayment(badId, { amountVnd: 1000 }, { idempotencyKey: 'ref:badid' }),
+      ).rejects.toThrow(TypeError);
+      await expect(notifClient.getNotificationStatus(badId)).rejects.toThrow(TypeError);
+    }
+
+    // A3-L01.3: defaultHeaders & mixed-case/whitespace header override rejection
+    for (const hdr of [
+      'Authorization',
+      'authorization',
+      'X-API-Key',
+      'x-request-id',
+      'CoOkIe',
+      'HOST',
+      'x-webhook-signature',
+    ]) {
+      expect(() =>
+        createS2sHttpClient({ baseUrl: 'http://127.0.0.1:3002', defaultHeaders: { [hdr]: 'v' } }),
+      ).toThrow(TypeError);
+    }
+    const cleanClient = createS2sHttpClient({ baseUrl: 'http://127.0.0.1:3002' });
+    await expect(
+      cleanClient.get('/internal/payments', { headers: { 'Authorization ': 'Bearer x' } }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      cleanClient.get('/internal/payments', { headers: { 'X-Webhook-Timestamp': '123' } }),
+    ).rejects.toThrow(TypeError);
+
+    // A3-L01.4: TTL boundaries & RSA key rejection on signer
+    const rsaKp = await generateKeyPair('RS256');
+    await expect(
+      createEd25519ServiceTokenSigner({ privateKey: rsaKp.privateKey, keyId: 'k1' }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      createEd25519ServiceTokenSigner({ privateKey, keyId: 'k1', ttlSeconds: 4 }),
+    ).rejects.toThrow(RangeError);
+    await expect(
+      createEd25519ServiceTokenSigner({ privateKey, keyId: 'k1', ttlSeconds: 61 }),
+    ).rejects.toThrow(RangeError);
+    await expect(validSigner.mintToken({ audience: 'unknown', scope: 'x' })).rejects.toThrow(
+      TypeError,
+    );
+
+    // A3-L01.5 & L01.6: HMAC ±300s bounds, future +301s, duplicate mixed-case headers, missing rawBody & retired secret
+    const webhookSecret = 'primary_webhook_secret_32chars_ok';
+    const prevSecret = 'retired_webhook_secret_32chars_ok';
+    const fixedClockSec = 1_795_944_000;
+    const whApp = express();
+    whApp.use(createRequestIdMiddleware());
+    const okAppRouter = express.Router();
+    okAppRouter.post(
+      '/payment-events',
+      express.raw({ type: 'application/json', limit: '1mb' }),
+      createPaymentWebhookAuthMiddleware({
+        webhookSecret,
+        nowSeconds: () => fixedClockSec,
+      }),
+      (req, res) => res.status(200).json({ data: { ok: true }, meta: { requestId: req.id } }),
+    );
+    const missingRawRouter = express.Router();
+    missingRawRouter.post(
+      '/payment-events-parsed',
+      express.json(),
+      createPaymentWebhookAuthMiddleware({ webhookSecret, nowSeconds: () => fixedClockSec }),
+      (_req, res) => res.status(200).json({ data: { ok: true } }),
+    );
+    whApp.use('/internal', okAppRouter, missingRawRouter);
+
+    const evId = randomUUID();
+    const raw = JSON.stringify({ eventId: evId, status: 'SUCCEEDED' });
+    const signAt = (sec, secret = webhookSecret) =>
+      `v1=${createHmac('sha256', secret).update(`${sec}.${evId}.${raw}`).digest('hex')}`;
+
+    // Exact +300s allowed, +301s rejected
+    expect(
+      (
+        await request(whApp)
+          .post('/internal/payment-events')
+          .set('Content-Type', 'application/json')
+          .set('X-Webhook-Timestamp', String(fixedClockSec + 300))
+          .set('X-Webhook-Event-Id', evId)
+          .set('X-Webhook-Signature', signAt(fixedClockSec + 300))
+          .set(REQUEST_ID_HEADER, randomUUID())
+          .send(raw)
+      ).status,
+    ).toBe(200);
+
+    const futureRes = await request(whApp)
+      .post('/internal/payment-events')
+      .set('Content-Type', 'application/json')
+      .set('X-Webhook-Timestamp', String(fixedClockSec + 301))
+      .set('X-Webhook-Event-Id', evId)
+      .set('X-Webhook-Signature', signAt(fixedClockSec + 301))
+      .set(REQUEST_ID_HEADER, randomUUID())
+      .send(raw);
+    expect(futureRes.status).toBe(401);
+    expect(futureRes.body.error.code).toBe('STALE_TIMESTAMP');
+
+    // Retired secret rejected 401
+    expect(
+      (
+        await request(whApp)
+          .post('/internal/payment-events')
+          .set('Content-Type', 'application/json')
+          .set('X-Webhook-Timestamp', String(fixedClockSec))
+          .set('X-Webhook-Event-Id', evId)
+          .set('X-Webhook-Signature', signAt(fixedClockSec, prevSecret))
+          .set(REQUEST_ID_HEADER, randomUUID())
+          .send(raw)
+      ).status,
+    ).toBe(401);
+
+    // Duplicate mixed-case signature header rejected 401 via real HTTP
+    const dupRes = await request(whApp)
+      .post('/internal/payment-events')
+      .set('Content-Type', 'application/json')
+      .set('X-Webhook-Timestamp', String(fixedClockSec))
+      .set('X-Webhook-Event-Id', evId)
+      .set('X-Webhook-Signature', [signAt(fixedClockSec), signAt(fixedClockSec)])
+      .set(REQUEST_ID_HEADER, randomUUID())
+      .send(raw);
+    expect(dupRes.status).toBe(401);
+    expect(dupRes.body.error.code).toBe('INVALID_WEBHOOK_SIGNATURE');
+
+    // Missing rawBody (express.json before auth) fails closed 400 INVALID_REQUEST
+    const noRawRes = await request(whApp)
+      .post('/internal/payment-events-parsed')
+      .set('Content-Type', 'application/json')
+      .send(raw);
+    expect(noRawRes.status).toBe(400);
+    expect(noRawRes.body.error.code).toBe('INVALID_REQUEST');
+
+    // A3-V11: total monotonic deadline includes signing + fetch + body, pre-aborted skips signer/fetch
+    let signCalled = 0;
+    let fetchCalled = 0;
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const slowFacts = createHttpPaymentFactsClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      timeoutMs: 500,
+      signer: {
+        async mintToken() {
+          signCalled += 1;
+          await new Promise((r) => setTimeout(r, 350));
+          return 'jwt-token';
+        },
+      },
+      fetchImpl: async (_url, opts) => {
+        fetchCalled += 1;
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      },
+    });
+    await expect(
+      slowFacts.getPaymentFactsBatch(
+        { bookingReferences: ['CBK1'] },
+        { signal: preAborted.signal },
+      ),
+    ).rejects.toMatchObject({ kind: 'CALLER_ABORT', code: 'ABORT_ERR' });
+    expect(signCalled).toBe(0);
+    expect(fetchCalled).toBe(0);
+
+    // Total budget 500ms: signing takes 350ms, fetch hangs past remaining 150ms -> expires around ~500ms total
+    const t0 = Date.now();
+    await expect(
+      slowFacts.getPaymentFactsBatch({ bookingReferences: ['CBK1'] }),
+    ).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(Date.now() - t0).toBeLessThan(950);
+    expect(signCalled).toBe(1);
+    expect(fetchCalled).toBe(1);
+  });
+
+  it('classifies missing, invalid, valid and unrepresentable Retry-After across S2S transport and Core adapters without clamping or raw header leaks', async () => {
+    const fixedNow = Date.UTC(2026, 11, 24, 12, 0, 0);
+    expect(parseRetryAfter(undefined, fixedNow)).toEqual({ kind: 'missing', delayMs: null });
+    expect(parseRetryAfter('', fixedNow)).toEqual({ kind: 'invalid', delayMs: null });
+    expect(parseRetryAfter('-5', fixedNow)).toEqual({ kind: 'invalid', delayMs: null });
+    expect(parseRetryAfter('1.5', fixedNow)).toEqual({ kind: 'invalid', delayMs: null });
+    expect(parseRetryAfter('12\r\nX-Inject: 1', fixedNow)).toEqual({
+      kind: 'invalid',
+      delayMs: null,
+    });
+    expect(parseRetryAfter('0', fixedNow)).toEqual({ kind: 'valid', delayMs: 0 });
+    expect(parseRetryAfter(`${'0'.repeat(4100)}5`, fixedNow)).toEqual({
+      kind: 'valid',
+      delayMs: 5000,
+    });
+    expect(parseRetryAfter('0'.repeat(5000), fixedNow)).toEqual({ kind: 'valid', delayMs: 0 });
+    expect(parseRetryAfter('864000', fixedNow)).toEqual({ kind: 'valid', delayMs: 864_000_000 });
+    expect(parseRetryAfter('9007199254741', fixedNow)).toEqual({
+      kind: 'unrepresentable',
+      delayMs: null,
+    });
+    expect(parseRetryAfter('9'.repeat(4096), fixedNow)).toEqual({
+      kind: 'unrepresentable',
+      delayMs: null,
+    });
+    expect(parseRetryAfter('9'.repeat(4097), fixedNow)).toEqual({
+      kind: 'unrepresentable',
+      delayMs: null,
+    });
+    expect(parseRetryAfter('9'.repeat(20_000), fixedNow)).toEqual({
+      kind: 'unrepresentable',
+      delayMs: null,
+    });
+    expect(parseRetryAfter('8639999999999', fixedNow)).toEqual({
+      kind: 'unrepresentable',
+      delayMs: null,
+    });
+    expect(parseRetryAfter(new Date(fixedNow + 45_000).toUTCString(), fixedNow)).toEqual({
+      kind: 'valid',
+      delayMs: 45_000,
+    });
+    expect(parseRetryAfter(new Date(8_640_000_000_000_000).toUTCString(), -1_000_000)).toEqual({
+      kind: 'unrepresentable',
+      delayMs: null,
+    });
+
+    const { privateKey } = await generateKeyPair('EdDSA');
+    const signer = await createEd25519ServiceTokenSigner({ privateKey, keyId: 'k1' });
+    let nextHeaders = {};
+    const fetchStub = async () =>
+      new Response(
+        JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'secret raw text' } }),
+        {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', ...nextHeaders },
+        },
+      );
+
+    const payClient = createHttpPaymentClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      apiKey: 'p'.repeat(32),
+      fetchImpl: fetchStub,
+    });
+    const factsClient = createHttpPaymentFactsClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      signer,
+      fetchImpl: fetchStub,
+    });
+    const notifClient = createHttpNotificationClient({
+      baseUrl: 'http://127.0.0.1:3003',
+      signer,
+      fetchImpl: fetchStub,
+    });
+
+    const sentinelHeader = '9007199254741';
+    for (const [hdrObj, expectedInfo, expectedMs] of [
+      [{}, { kind: 'missing', delayMs: null }, null],
+      [{ 'Retry-After': 'malformed-delay' }, { kind: 'invalid', delayMs: null }, null],
+      [{ 'Retry-After': '42' }, { kind: 'valid', delayMs: 42_000 }, 42_000],
+      [{ 'Retry-After': sentinelHeader }, { kind: 'unrepresentable', delayMs: null }, null],
+    ]) {
+      nextHeaders = hdrObj;
+      for (const invoke of [
+        () => payClient.createPayment({ bookingReference: 'CBK1' }, { idempotencyKey: 'p:ra' }),
+        () => factsClient.getPaymentFactsBatch({ bookingReferences: ['CBK1'] }),
+        () => notifClient.sendEmail({ templateCode: 'VERIFY_EMAIL' }, { idempotencyKey: 'n:ra' }),
+      ]) {
+        let caught;
+        try {
+          await invoke();
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(AppError);
+        expect(caught.status).toBe(429);
+        expect(caught.retryAfterInfo).toEqual(expectedInfo);
+        expect(caught.retryAfterMs).toBe(expectedMs);
+        expect(JSON.stringify(caught.retryAfterInfo)).not.toContain(sentinelHeader);
+        expect(JSON.stringify(toSafeDiagnosticError(caught))).not.toContain(sentinelHeader);
+      }
+    }
+
+    // Fallback 503 mapping in createEndpointErrorMapper also preserves retryAfterInfo & retryAfterMs
+    const fallbackStub = async () =>
+      new Response('not-json', {
+        status: 503,
+        headers: { 'Retry-After': '9'.repeat(4097) },
+      });
+    const payFallbackClient = createHttpPaymentClient({
+      baseUrl: 'http://127.0.0.1:3002',
+      apiKey: 'p'.repeat(32),
+      fetchImpl: fallbackStub,
+    });
+    await expect(
+      payFallbackClient.createPayment({ bookingReference: 'CBK1' }, { idempotencyKey: 'p:fb' }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'DEPENDENCY_UNAVAILABLE',
+      retryAfterMs: null,
+      retryAfterInfo: { kind: 'unrepresentable', delayMs: null },
+    });
   });
 });

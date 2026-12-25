@@ -1,16 +1,26 @@
 import { createEndpointErrorMapper, createS2sHttpClient } from '@cinebook/contracts/s2s-client';
 
-function assertSafePathSegment(value, label) {
+const UUID_SEGMENT_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function assertSafePathSegment(value, label, { requireUuid = false } = {}) {
   if (
     typeof value !== 'string' ||
     value.length === 0 ||
+    value === '.' ||
+    value === '..' ||
     value.includes('/') ||
     value.includes('\\') ||
     value.includes('..') ||
     value.includes('?') ||
-    value.includes('#')
+    value.includes('#') ||
+    /\s/.test(value) ||
+    /%(?:00|2e|2f|5c|3f|23)/i.test(value)
   ) {
     throw new TypeError(`${label} must be a single safe path identifier`);
+  }
+  if (requireUuid && !UUID_SEGMENT_REGEX.test(value)) {
+    throw new TypeError(`${label} must be a valid UUID`);
   }
   return encodeURIComponent(value);
 }
@@ -36,7 +46,12 @@ export function createHttpPaymentClient({
   const http = createS2sHttpClient({ baseUrl, timeoutMs, maxResponseBytes, fetchImpl });
 
   const mapCreateError = createEndpointErrorMapper({
-    allowlist: ['IDEMPOTENCY_CONFLICT', 'VALIDATION_ERROR', 'INVALID_REQUEST', 'RATE_LIMITED'],
+    allowedStatusCodes: {
+      IDEMPOTENCY_CONFLICT: [409],
+      VALIDATION_ERROR: [422],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
     localMessages: {
       IDEMPOTENCY_CONFLICT: 'Payment idempotency key conflict',
       VALIDATION_ERROR: 'Payment initiation payload failed validation',
@@ -47,7 +62,12 @@ export function createHttpPaymentClient({
   });
 
   const mapLookupError = createEndpointErrorMapper({
-    allowlist: ['PAYMENT_NOT_FOUND', 'VALIDATION_ERROR', 'INVALID_REQUEST', 'RATE_LIMITED'],
+    allowedStatusCodes: {
+      PAYMENT_NOT_FOUND: [404],
+      VALIDATION_ERROR: [422],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
     notFoundAsNull: true,
     localMessages: {
       VALIDATION_ERROR: 'Payment lookup parameters failed validation',
@@ -58,14 +78,14 @@ export function createHttpPaymentClient({
   });
 
   const mapRefundError = createEndpointErrorMapper({
-    allowlist: [
-      'REFUND_REJECTED',
-      'IDEMPOTENCY_CONFLICT',
-      'PAYMENT_NOT_FOUND',
-      'VALIDATION_ERROR',
-      'INVALID_REQUEST',
-      'RATE_LIMITED',
-    ],
+    allowedStatusCodes: {
+      REFUND_REJECTED: [409],
+      IDEMPOTENCY_CONFLICT: [409],
+      PAYMENT_NOT_FOUND: [404],
+      VALIDATION_ERROR: [422],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
     localMessages: {
       REFUND_REJECTED: 'Payment cannot be refunded in current state',
       IDEMPOTENCY_CONFLICT: 'Refund idempotency key conflict',
@@ -108,7 +128,7 @@ export function createHttpPaymentClient({
     },
 
     async getPaymentById(paymentId, { signal, requestId } = {}) {
-      const encodedId = assertSafePathSegment(paymentId, 'paymentId');
+      const encodedId = assertSafePathSegment(paymentId, 'paymentId', { requireUuid: true });
       try {
         const res = await http.get(`/internal/payments/${encodedId}`, {
           authHeaders: { 'X-Api-Key': apiKey },
@@ -122,7 +142,7 @@ export function createHttpPaymentClient({
     },
 
     async refundPayment(paymentId, payload, { idempotencyKey, signal, requestId } = {}) {
-      const encodedId = assertSafePathSegment(paymentId, 'paymentId');
+      const encodedId = assertSafePathSegment(paymentId, 'paymentId', { requireUuid: true });
       const key = assertIdempotencyKey(idempotencyKey);
       try {
         const res = await http.post(`/internal/payments/${encodedId}/refund`, payload, {
@@ -151,22 +171,28 @@ export function createHttpPaymentFactsClient({
   const http = createS2sHttpClient({ baseUrl, timeoutMs, maxResponseBytes, fetchImpl });
 
   const mapFactsError = createEndpointErrorMapper({
-    allowlist: ['VALIDATION_ERROR', 'INVALID_REQUEST', 'RATE_LIMITED'],
+    allowedStatusCodes: {
+      VALIDATION_ERROR: [422],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
     endpointLabel: 'Payment facts service',
   });
 
   return Object.freeze({
     async getPaymentFactsBatch({ bookingReferences }, { signal, requestId } = {}) {
-      const token = await signer.mintToken({
-        audience: 'payment-service',
-        scope: 'payments:facts:read',
-      });
       try {
         const res = await http.post(
           '/internal/payments/facts/batch',
           { bookingReferences },
           {
-            authHeaders: { Authorization: `Bearer ${token}` },
+            prepareAuthHeaders: async () => {
+              const token = await signer.mintToken({
+                audience: 'payment-service',
+                scope: 'payments:facts:read',
+              });
+              return { Authorization: `Bearer ${token}` };
+            },
             signal,
             requestId,
           },
@@ -179,6 +205,19 @@ export function createHttpPaymentFactsClient({
   });
 }
 
+/**
+ * Core -> Notification Service S2S HTTP adapter.
+ *
+ * Deferred integration finding `M065-D09-01` (Notification Retry-After overflow and deadline
+ * compatibility):
+ * - All adapter errors expose structured `err.retryAfterInfo` (`missing | invalid | valid | unrepresentable`)
+ *   and compatible `err.retryAfterMs`.
+ * - Existing member-owned `classifyNotificationDeliveryFailure` falls back to `expBackoffMs` when
+ *   `retryAfterMs === null`, does not inspect `retryAfterInfo.kind === 'unrepresentable'`, does not
+ *   guard `new Date(now.getTime() + delayMs)` against `Invalid Date`, and lacks an authoritative retry
+ *   deadline (`deadlineMs`).
+ * - Do not mount Core-to-Notification delivery integration until owner review closes `M065-D09-01`.
+ */
 export function createHttpNotificationClient({
   baseUrl,
   signer,
@@ -192,25 +231,37 @@ export function createHttpNotificationClient({
   const http = createS2sHttpClient({ baseUrl, timeoutMs, maxResponseBytes, fetchImpl });
 
   const mapSendError = createEndpointErrorMapper({
-    allowlist: ['IDEMPOTENCY_CONFLICT', 'VALIDATION_ERROR', 'INVALID_REQUEST', 'RATE_LIMITED'],
+    allowedStatusCodes: {
+      IDEMPOTENCY_CONFLICT: [409],
+      VALIDATION_ERROR: [422],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
     endpointLabel: 'Notification service',
   });
 
   const mapGetError = createEndpointErrorMapper({
-    allowlist: ['NOTIFICATION_NOT_FOUND', 'VALIDATION_ERROR', 'INVALID_REQUEST', 'RATE_LIMITED'],
+    allowedStatusCodes: {
+      NOTIFICATION_NOT_FOUND: [404],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
     notFoundAsNull: true,
     endpointLabel: 'Notification service',
   });
 
   async function sendEmail(emailRequest, { idempotencyKey, signal, requestId } = {}) {
     const key = assertIdempotencyKey(idempotencyKey);
-    const token = await signer.mintToken({
-      audience: 'notification-service',
-      scope: 'notifications:send',
-    });
     try {
       const res = await http.post('/internal/notifications/email', emailRequest, {
-        authHeaders: { Authorization: `Bearer ${token}`, 'Idempotency-Key': key },
+        authHeaders: { 'Idempotency-Key': key },
+        prepareAuthHeaders: async () => {
+          const token = await signer.mintToken({
+            audience: 'notification-service',
+            scope: 'notifications:send',
+          });
+          return { Authorization: `Bearer ${token}` };
+        },
         signal,
         requestId,
       });
@@ -225,14 +276,18 @@ export function createHttpNotificationClient({
     sendBookingTicketsEmail: sendEmail,
 
     async getNotificationStatus(notificationId, { signal, requestId } = {}) {
-      const encodedId = assertSafePathSegment(notificationId, 'notificationId');
-      const token = await signer.mintToken({
-        audience: 'notification-service',
-        scope: 'notifications:read',
+      const encodedId = assertSafePathSegment(notificationId, 'notificationId', {
+        requireUuid: true,
       });
       try {
         const res = await http.get(`/internal/notifications/${encodedId}`, {
-          authHeaders: { Authorization: `Bearer ${token}` },
+          prepareAuthHeaders: async () => {
+            const token = await signer.mintToken({
+              audience: 'notification-service',
+              scope: 'notifications:read',
+            });
+            return { Authorization: `Bearer ${token}` };
+          },
           signal,
           requestId,
         });

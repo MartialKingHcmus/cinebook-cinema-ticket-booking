@@ -87,6 +87,16 @@ export function createRequireServiceTokenMiddleware({
   allowedEndpoints = NOTIFICATION_ENDPOINT_ALLOWLIST,
   adoptRequestId = true,
 } = {}) {
+  if (!Array.isArray(allowedEndpoints) || allowedEndpoints.length === 0) {
+    throw new TypeError(
+      'createRequireServiceTokenMiddleware requires a non-empty endpoint allowlist',
+    );
+  }
+  if (!Array.isArray(allowedEndpoints) || allowedEndpoints.length === 0) {
+    throw new TypeError(
+      'createRequireServiceTokenMiddleware requires a non-empty endpoint allowlist',
+    );
+  }
   return createServiceTokenAuthMiddleware({
     audience: 'notification-service',
     verifyToken: acceptsServiceToken,

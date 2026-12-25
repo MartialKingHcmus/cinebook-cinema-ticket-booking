@@ -1,5 +1,11 @@
-import { createS2sHttpClient, S2sTransportError } from '@cinebook/contracts/s2s-client';
+import {
+  createS2sHttpClient,
+  resolveRetryAfterDispatchValue,
+  S2sTransportError,
+} from '@cinebook/contracts/s2s-client';
 import { signDelivery } from '../modules/webhooks/delivery.js';
+
+const MISSING_RETRY_AFTER_INFO = Object.freeze({ kind: 'missing', delayMs: null });
 
 export function createHttpWebhookDispatcher({
   coreBaseUrl,
@@ -38,6 +44,7 @@ export function createHttpWebhookDispatcher({
           code: null,
           retryAfter: null,
           retryAfterMs: null,
+          retryAfterInfo: MISSING_RETRY_AFTER_INFO,
           data: res.data?.data ?? null,
         };
       } catch (err) {
@@ -51,6 +58,7 @@ export function createHttpWebhookDispatcher({
               code: 'TIMEOUT',
               retryAfter: null,
               retryAfterMs: null,
+              retryAfterInfo: MISSING_RETRY_AFTER_INFO,
               data: null,
             };
           }
@@ -58,11 +66,9 @@ export function createHttpWebhookDispatcher({
             return {
               status: err.status,
               code: err.upstreamCode ?? null,
-              retryAfter:
-                typeof err.retryAfterMs === 'number'
-                  ? String(Math.ceil(err.retryAfterMs / 1000))
-                  : null,
+              retryAfter: resolveRetryAfterDispatchValue(err),
               retryAfterMs: err.retryAfterMs ?? null,
+              retryAfterInfo: err.retryAfterInfo ?? MISSING_RETRY_AFTER_INFO,
               data: null,
             };
           }
@@ -72,6 +78,7 @@ export function createHttpWebhookDispatcher({
           code: 'DEPENDENCY_UNAVAILABLE',
           retryAfter: null,
           retryAfterMs: null,
+          retryAfterInfo: MISSING_RETRY_AFTER_INFO,
           data: null,
         };
       }

@@ -142,11 +142,125 @@ describe('M06.5 Notification Service S2S Token Middleware, Allowlist & Rotation'
     expect(resSendOk.status).toBe(202);
     expect(resSendOk.headers['x-request-id']).toBe(reqUuid);
 
+    const notifId = randomUUID();
     const resGetOk = await request(app)
-      .get('/internal/notifications/notif-123')
+      .get(`/internal/notifications/${notifId}`)
       .set('Authorization', `Bearer ${readTok}`)
       .set(REQUEST_ID_HEADER, reqUuid);
     expect(resGetOk.status).toBe(200);
     expect(resGetOk.headers['x-request-id']).toBe(reqUuid);
+
+    // A3-L01.2 / L01.3 / L01.4 / L01.7: traversal, duplicate auth headers, wrong auth type, JWT alg/array/iat/ttl bounds, empty allowlist
+    expect(() =>
+      createRequireServiceTokenMiddleware({
+        publicKeys: cfg.ed25519PublicKeys,
+        allowedEndpoints: [],
+      }),
+    ).toThrow(/non-empty endpoint allowlist/);
+
+    const rsaPair = await generateKeyPair('RS256', { extractable: true });
+    await expect(
+      loadNotificationS2sConfig(
+        {
+          NODE_ENV: 'production',
+          S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: await exportSPKI(rsaPair.publicKey) }),
+        },
+        { requireTokenVerifier: true },
+      ),
+    ).rejects.toThrow(/S2S_ED25519_PUBLIC_KEYS_JSON/);
+
+    expect(
+      await acceptsServiceToken({
+        token: await new SignJWT({
+          iss: 'core-service',
+          aud: 'notification-service',
+          scope: 'notifications:send',
+          iat: now,
+          exp: now + 30,
+        })
+          .setProtectedHeader({ alg: 'HS256', typ: 'JWT', kid: 'k1' })
+          .sign(new TextEncoder().encode('n'.repeat(32))),
+        publicKeys: cfg.ed25519PublicKeys,
+        scope: 'notifications:send',
+      }),
+    ).toBe(false);
+
+    expect(
+      await acceptsServiceToken({
+        token: await signToken(k2.privateKey, 'k2', { aud: ['notification-service'] }),
+        publicKeys: cfg.ed25519PublicKeys,
+        scope: 'notifications:send',
+      }),
+    ).toBe(false);
+    expect(
+      await acceptsServiceToken({
+        token: await signToken(k2.privateKey, 'k2', { scope: ['notifications:send'] }),
+        publicKeys: cfg.ed25519PublicKeys,
+        scope: 'notifications:send',
+      }),
+    ).toBe(false);
+    expect(
+      await acceptsServiceToken({
+        token: await signToken(k2.privateKey, 'k2', { iat: now + 10, exp: now + 40 }),
+        publicKeys: cfg.ed25519PublicKeys,
+        scope: 'notifications:send',
+      }),
+    ).toBe(false);
+
+    // Duplicate mixed-case Authorization headers rejected 401
+    expect(
+      (
+        await request(app)
+          .post('/internal/notifications/email')
+          .set('Authorization', [`Bearer ${sendTok}`, `Bearer ${sendTok}`])
+          .set(REQUEST_ID_HEADER, reqUuid)
+          .send({})
+      ).status,
+    ).toBe(401);
+
+    // API key rejected fail-closed 401
+    expect(
+      (
+        await request(app)
+          .post('/internal/notifications/email')
+          .set('X-Api-Key', 'p'.repeat(40))
+          .set(REQUEST_ID_HEADER, reqUuid)
+          .send({})
+      ).status,
+    ).toBe(401);
+
+    // Traversal / encoded separators rejected 403
+    for (const badPath of [
+      '/internal/notifications/%2e%2e',
+      '/internal/notifications/a%2fb',
+      '/internal/notifications/a%5cb',
+    ]) {
+      expect(
+        (
+          await request(app)
+            .get(badPath)
+            .set('Authorization', `Bearer ${readTok}`)
+            .set(REQUEST_ID_HEADER, reqUuid)
+        ).status,
+      ).toBe(403);
+    }
+    let rawTravStatus;
+    await authMw(
+      {
+        method: 'GET',
+        originalUrl: '/internal/notifications/../other',
+        rawHeaders: ['Authorization', `Bearer ${readTok}`, 'X-Request-Id', reqUuid],
+      },
+      {
+        locals: {},
+        setHeader() {},
+        status(code) {
+          rawTravStatus = code;
+          return { json() {} };
+        },
+      },
+      () => {},
+    );
+    expect(rawTravStatus).toBe(403);
   });
 });
