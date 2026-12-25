@@ -1,5 +1,7 @@
+import fs from 'node:fs';
 import {
   FORBIDDEN_COMPOSE_BOOTSTRAP_USERS,
+  LOOPBACK_HOSTS,
   assertSafeIdentifier,
   getServiceProfile,
 } from './profiles.js';
@@ -21,7 +23,123 @@ export const SERVICE_ENV_VARS = Object.freeze({
 });
 
 const ALLOWED_GOVERNANCE_MODES = new Set(['governed', 'legacy']);
+const ALLOWED_SSL_MODES = new Set(['verify-full', 'disable']);
 const FORBIDDEN_BOOTSTRAP_USERS = new Set(['postgres', ...FORBIDDEN_COMPOSE_BOOTSTRAP_USERS]);
+
+export function resolvePostgresTlsConfig({
+  rawUrl,
+  env = process.env,
+  nodeEnv = env?.NODE_ENV,
+  governanceMode = undefined,
+  requireExplicitTls = false,
+} = {}) {
+  const mode = resolveGovernanceMode(env, governanceMode);
+  let parsed;
+  if (typeof rawUrl === 'string' && rawUrl.trim() !== '') {
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      parsed = null;
+    }
+  }
+  const urlSslMode = parsed?.searchParams?.get('sslmode')?.toLowerCase();
+  if (urlSslMode && urlSslMode !== 'verify-full') {
+    throw new GovernanceError(
+      'GOV2_TLS_DOWNGRADE_FORBIDDEN',
+      `Connection URL ?sslmode=${urlSslMode} cannot downgrade TLS policy`,
+    );
+  }
+  const pgSslMode =
+    typeof env?.PGSSLMODE === 'string' && env.PGSSLMODE.trim() !== ''
+      ? env.PGSSLMODE.trim().toLowerCase()
+      : undefined;
+  if (
+    pgSslMode &&
+    pgSslMode !== 'verify-full' &&
+    (nodeEnv === 'production' || mode === 'governed')
+  ) {
+    throw new GovernanceError(
+      'GOV2_TLS_DOWNGRADE_FORBIDDEN',
+      'PGSSLMODE cannot weaken governed or production PostgreSQL TLS requirements',
+    );
+  }
+
+  const rawSslMode =
+    typeof env?.DB_SSL_MODE === 'string' && env.DB_SSL_MODE.trim() !== ''
+      ? env.DB_SSL_MODE.trim().toLowerCase()
+      : undefined;
+  if (rawSslMode !== undefined && !ALLOWED_SSL_MODES.has(rawSslMode)) {
+    throw new GovernanceError(
+      'GOV3_TLS_POLICY_VIOLATION',
+      'DB_SSL_MODE must be "verify-full" (or "disable" strictly for isolated local fixtures)',
+    );
+  }
+
+  const isSharedDeployment = env?.DB_DEPLOYMENT_ENV === 'shared';
+  const isLoopback = parsed?.hostname ? LOOPBACK_HOSTS.includes(parsed.hostname) : false;
+  const allowLocalPlaintext =
+    env?.DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE === '1' &&
+    nodeEnv !== 'production' &&
+    !isSharedDeployment &&
+    isLoopback;
+
+  const mustEnforceVerifyFull =
+    nodeEnv === 'production' ||
+    isSharedDeployment ||
+    rawSslMode === 'verify-full' ||
+    requireExplicitTls ||
+    (mode === 'governed' && Boolean(parsed?.hostname) && !isLoopback);
+
+  if (mustEnforceVerifyFull) {
+    if (rawSslMode === 'disable') {
+      throw new GovernanceError(
+        'GOV3_TLS_DOWNGRADE_FORBIDDEN',
+        'Plaintext DB_SSL_MODE=disable is forbidden in production, shared, or non-loopback deployments',
+      );
+    }
+    const rootCert = env?.DB_SSL_ROOT_CERT;
+    if (typeof rootCert !== 'string' || rootCert.trim() === '') {
+      throw new GovernanceError(
+        'GOV3_MISSING_TLS_ROOT_CERT',
+        'DB_SSL_ROOT_CERT is required for verify-full PostgreSQL TLS',
+      );
+    }
+    const trimmedCert = rootCert.trim();
+    let ca;
+    if (trimmedCert.includes('-----BEGIN CERTIFICATE-----')) {
+      ca = trimmedCert;
+    } else if (fs.existsSync(trimmedCert)) {
+      ca = fs.readFileSync(trimmedCert, 'utf8');
+    } else {
+      throw new GovernanceError(
+        'GOV3_INVALID_TLS_ROOT_CERT',
+        'DB_SSL_ROOT_CERT path does not exist or is unreadable',
+      );
+    }
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) {
+      throw new GovernanceError(
+        'GOV3_INVALID_TLS_ROOT_CERT',
+        'DB_SSL_ROOT_CERT must contain a valid PEM certificate bundle',
+      );
+    }
+    return Object.freeze({
+      mode: 'verify-full',
+      ssl: Object.freeze({ rejectUnauthorized: true, ca }),
+    });
+  }
+
+  if (rawSslMode === 'disable' && !allowLocalPlaintext && !isLoopback) {
+    throw new GovernanceError(
+      'GOV3_TLS_DOWNGRADE_FORBIDDEN',
+      'Plaintext PostgreSQL connection requires isolated loopback fixture configuration',
+    );
+  }
+
+  return Object.freeze({
+    mode: 'plaintext-isolated-fixture',
+    ssl: undefined,
+  });
+}
 
 const SAFE_TOKEN_REGEX = /^[A-Za-z0-9_.:-]{1,64}$/;
 const SAFE_PATH_REGEX = /^[A-Za-z0-9_.[\]-]{1,64}$/;
@@ -519,6 +637,12 @@ export function loadGovernedMigrationConfig({
     }
   }
 
+  const tls = resolvePostgresTlsConfig({
+    rawUrl: parsedMigration.url,
+    env,
+    governanceMode: 'governed',
+  });
+
   return Object.freeze({
     service: profile.service,
     profile,
@@ -528,6 +652,8 @@ export function loadGovernedMigrationConfig({
     ownerRole: profile.ownerRole,
     migratorRole: profile.migratorRole,
     appRole: profile.appRole,
+    ssl: tls.ssl,
+    tlsMode: tls.mode,
   });
 }
 
@@ -565,6 +691,11 @@ export function loadGovernedRuntimeConfig({
       expectedUser: profile.appRole,
       forbidBootstrapUsers: true,
     });
+    const tls = resolvePostgresTlsConfig({
+      rawUrl: parsedRuntime.url,
+      env,
+      governanceMode: 'governed',
+    });
     return Object.freeze({
       service: profile.service,
       profile,
@@ -572,6 +703,8 @@ export function loadGovernedRuntimeConfig({
       databaseUrl: parsedRuntime.url,
       databaseName: parsedRuntime.databaseName,
       user: parsedRuntime.user,
+      ssl: tls.ssl,
+      tlsMode: tls.mode,
     });
   }
 

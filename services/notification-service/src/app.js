@@ -6,6 +6,7 @@ import {
   toSafeDiagnosticError,
 } from '@cinebook/contracts/http-errors';
 import { sendSuccess } from '@cinebook/contracts/http-responses';
+import { DEFAULT_READINESS_TIMEOUT_MS, createReadinessProbe } from '@cinebook/contracts/lifecycle';
 import {
   REQUEST_ID_HEADER,
   createRequestIdMiddleware,
@@ -29,7 +30,15 @@ export function createApp({
   settings = loadConfig(),
   logger: appLogger = logger,
   internalRouter,
+  lifecycle,
+  readinessTimeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
 } = {}) {
+  const readinessProbe = createReadinessProbe({
+    database,
+    timeoutMs: readinessTimeoutMs,
+    isShuttingDown: () => lifecycle?.isShuttingDown?.() ?? false,
+    isStarted: () => lifecycle?.isStarted?.() ?? true,
+  });
   const app = express();
   const safeSerializers = createSafeHttpSerializers();
   app.disable('x-powered-by');
@@ -84,7 +93,7 @@ export function createApp({
   );
   app.get('/ready', async (req, res) => {
     try {
-      await database.raw('select 1');
+      await readinessProbe.check();
       return sendSuccess(res, req, { status: 'ready', service: 'notification' });
     } catch (error) {
       req.log.warn(
