@@ -83,7 +83,8 @@ it('fails closed on invalid retry timing or exhausted retry windows', () => {
   ]) {
     expect(planDelivery({ ...budget, status: 429, ...patch })).toEqual({ status: 'FAILED' });
   }
-  expect(planDelivery({ ...budget, status: 429, retryAfter: '60' }).nextRetryAt).toEqual(
-    new Date(budget.deadlineMs),
+  expect(planDelivery({ ...budget, status: 429, retryAfter: '60' })).toEqual({ status: 'FAILED' });
+  expect(planDelivery({ ...budget, status: 429, retryAfter: '59' }).nextRetryAt).toEqual(
+    new Date(budget.deadlineMs - 1000),
   );
 });
