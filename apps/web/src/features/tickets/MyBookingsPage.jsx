@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, ExternalLink, Ticket } from 'lucide-react';
+import { ExternalLink, Ticket } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import {
   BOOKING_SORT_OPTIONS,
@@ -94,11 +97,7 @@ export function MyBookingsPage() {
       </header>
 
       {!accessToken ? (
-        <div
-          role="region"
-          aria-label="Yêu cầu đăng nhập"
-          className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
-        >
+        <Card role="region" aria-label="Yêu cầu đăng nhập" className="flex flex-col gap-4 p-6">
           <div className="flex items-start gap-3">
             <Ticket className="mt-0.5 h-5 w-5 shrink-0 text-[var(--primary)]" aria-hidden="true" />
             <div>
@@ -119,58 +118,39 @@ export function MyBookingsPage() {
               <Link to="/bookings">Tra cứu đơn khách</Link>
             </Button>
           </div>
-        </div>
+        </Card>
       ) : (
         <>
-          <form
-            aria-label="Bộ lọc lịch sử đặt vé"
-            className="grid gap-3 border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-3"
-          >
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Trạng thái
-              <select
+          <Card>
+            <form aria-label="Bộ lọc lịch sử đặt vé" className="grid gap-3 sm:grid-cols-3">
+              <Select
+                label="Trạng thái"
                 aria-label="Lọc theo trạng thái"
                 value={status}
                 onChange={(event) => updateFilters({ status: event.target.value, page: 1 })}
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-              >
-                {BOOKING_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value || 'all'} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={BOOKING_STATUS_OPTIONS}
+              />
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Sắp xếp theo
-              <select
+              <Select
+                label="Sắp xếp theo"
                 aria-label="Sắp xếp theo"
                 value={sort}
                 onChange={(event) => updateFilters({ sort: event.target.value, page: 1 })}
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-              >
-                {BOOKING_SORT_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={BOOKING_SORT_OPTIONS}
+              />
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Thứ tự
-              <select
+              <Select
+                label="Thứ tự"
                 aria-label="Thứ tự sắp xếp"
                 value={order}
                 onChange={(event) => updateFilters({ order: event.target.value, page: 1 })}
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-              >
-                <option value="desc">Mới nhất trước</option>
-                <option value="asc">Cũ nhất trước</option>
-              </select>
-            </label>
-          </form>
+                options={[
+                  { value: 'desc', label: 'Mới nhất trước' },
+                  { value: 'asc', label: 'Cũ nhất trước' },
+                ]}
+              />
+            </form>
+          </Card>
 
           {bookingsQuery.isPending ? (
             <LoadingState label="Đang tải lịch sử đặt vé…" />
@@ -196,107 +176,83 @@ export function MyBookingsPage() {
                       : null;
 
                   return (
-                    <li
-                      key={booking.bookingId}
-                      className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-5 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm font-bold text-[var(--foreground)]">
-                            {booking.bookingCode}
-                          </span>
-                          <span
-                            className="border px-2 py-0.5 text-xs font-bold"
-                            style={statusMeta.style}
-                          >
-                            {statusMeta.label}
-                          </span>
-                          {refundLabel && (
-                            <span className="border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted-foreground)]">
-                              {refundLabel}
+                    <li key={booking.bookingId}>
+                      <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 flex-1 flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-[var(--foreground)]">
+                              {booking.bookingCode}
                             </span>
-                          )}
+                            <Badge className="border bg-transparent" style={statusMeta.style}>
+                              {statusMeta.label}
+                            </Badge>
+                            {refundLabel && <Badge>{refundLabel}</Badge>}
+                          </div>
+
+                          <h2 className="font-display text-xl font-bold leading-[1.35] text-[var(--foreground)]">
+                            {booking.movieTitle}
+                          </h2>
+
+                          <p className="text-sm text-[var(--muted-foreground)]">
+                            {booking.cinemaName} · {booking.roomName} ·{' '}
+                            {formatVietnamTime(booking.showtimeStartAt)}
+                          </p>
+
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--muted-foreground)]">
+                            <span>
+                              Ghế:{' '}
+                              <strong className="font-bold text-[var(--foreground)]">
+                                {booking.seatCodes.join(', ')}
+                              </strong>
+                            </span>
+                            <span>Đặt lúc: {formatVietnamTime(booking.createdAt)}</span>
+                          </div>
                         </div>
 
-                        <h2 className="font-display text-xl font-bold leading-[1.35] text-[var(--foreground)]">
-                          {booking.movieTitle}
-                        </h2>
-
-                        <p className="text-sm text-[var(--muted-foreground)]">
-                          {booking.cinemaName} · {booking.roomName} ·{' '}
-                          {formatVietnamTime(booking.showtimeStartAt)}
-                        </p>
-
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--muted-foreground)]">
-                          <span>
-                            Ghế:{' '}
-                            <strong className="font-bold text-[var(--foreground)]">
-                              {booking.seatCodes.join(', ')}
-                            </strong>
-                          </span>
-                          <span>Đặt lúc: {formatVietnamTime(booking.createdAt)}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 flex-col items-start gap-3 sm:items-end">
-                        <p className="text-lg font-bold text-[var(--foreground)]">
-                          {formatVnd(booking.totalVnd)}
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {safePaymentUrl && (
-                            <Button asChild variant="primary">
-                              <a
-                                href={safePaymentUrl}
-                                rel="noopener noreferrer"
-                                referrerPolicy="no-referrer"
-                              >
-                                Thanh toán tiếp
-                                <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                              </a>
+                        <div className="flex shrink-0 flex-col items-start gap-3 sm:items-end">
+                          <p className="text-lg font-bold text-[var(--foreground)]">
+                            {formatVnd(booking.totalVnd)}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {safePaymentUrl && (
+                              <Button asChild variant="primary">
+                                <a
+                                  href={safePaymentUrl}
+                                  rel="noopener noreferrer"
+                                  referrerPolicy="no-referrer"
+                                >
+                                  Thanh toán tiếp
+                                  <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                                </a>
+                              </Button>
+                            )}
+                            <Button asChild variant="outline">
+                              <Link to={`/bookings/${booking.bookingCode}`}>Chi tiết đơn & vé</Link>
                             </Button>
-                          )}
-                          <Button asChild variant="outline">
-                            <Link to={`/bookings/${booking.bookingCode}`}>Chi tiết đơn & vé</Link>
-                          </Button>
+                          </div>
                         </div>
-                      </div>
+                      </Card>
                     </li>
                   );
                 })}
               </ul>
 
-              <nav
-                aria-label="Phân trang lịch sử đặt vé"
-                className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4 text-sm"
-              >
-                <p className="text-[var(--muted-foreground)]">
-                  Trang <strong className="font-bold text-[var(--foreground)]">{page}</strong> /{' '}
+              <div className="space-y-2 border-t border-[var(--border)] pt-4">
+                <p className="text-sm text-[var(--muted-foreground)]">
+                  Tổng:{' '}
                   <strong className="font-bold text-[var(--foreground)]">
-                    {Math.max(bookingsQuery.data.meta.totalPages ?? 1, 1)}
+                    {bookingsQuery.data.meta.totalItems ?? bookingsQuery.data.data.length}
                   </strong>{' '}
-                  ({bookingsQuery.data.meta.totalItems ?? bookingsQuery.data.data.length} đơn)
+                  đơn
                 </p>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={page <= 1}
-                    onClick={() => updateFilters({ page: Math.max(page - 1, 1) })}
-                  >
-                    <ChevronLeft className="mr-1 h-4 w-4" aria-hidden="true" />
-                    Trước
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={page >= (bookingsQuery.data.meta.totalPages ?? 1)}
-                    onClick={() => updateFilters({ page: page + 1 })}
-                  >
-                    Sau
-                    <ChevronRight className="ml-1 h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </div>
-              </nav>
+                <Pagination
+                  page={page}
+                  totalPages={Math.max(bookingsQuery.data.meta.totalPages ?? 1, 1)}
+                  onPageChange={(nextPage) => updateFilters({ page: nextPage })}
+                  disabled={bookingsQuery.isFetching}
+                  label="Phân trang lịch sử đặt vé"
+                />
+              </div>
             </div>
           )}
         </>

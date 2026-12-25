@@ -7,6 +7,8 @@ import { Link, useParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
   accessGuestTicket,
@@ -60,12 +62,9 @@ function TicketCard({ ticket, onHide }) {
               {ticket.showtime.movieTitle}
             </h2>
           </div>
-          <span
-            className="border bg-[var(--background)] px-2.5 py-1 text-xs font-bold"
-            style={statusMeta.style}
-          >
+          <Badge className="border bg-[var(--background)]" style={statusMeta.style}>
             {statusMeta.label}
-          </span>
+          </Badge>
         </div>
 
         <dl className="grid grid-cols-2 gap-4 text-sm">
@@ -281,72 +280,61 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
   }
 
   return (
-    <form
-      onSubmit={handleSubmit((values) => {
-        lookupSessionRef.current += 1;
-        setGuestError(null);
-        guestAccessMutation.mutate({
-          ticketCode: normalizedTicketCode,
-          sessionId: lookupSessionRef.current,
-          values,
-        });
-      })}
-      noValidate
-      className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
-    >
-      <div>
-        <h2 className="text-lg font-bold text-[var(--foreground)]">Xác minh quyền sở hữu vé</h2>
-        <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-          Nhập mã đơn đặt vé và email đã dùng khi mua. Thông tin được gửi bảo mật trong nội dung yêu
-          cầu POST và không xuất hiện trên URL.
-        </p>
-      </div>
+    <Card className="p-6">
+      <form
+        onSubmit={handleSubmit((values) => {
+          lookupSessionRef.current += 1;
+          setGuestError(null);
+          guestAccessMutation.mutate({
+            ticketCode: normalizedTicketCode,
+            sessionId: lookupSessionRef.current,
+            values,
+          });
+        })}
+        noValidate
+        className="flex flex-col gap-4"
+      >
+        <div>
+          <h2 className="text-lg font-bold text-[var(--foreground)]">Xác minh quyền sở hữu vé</h2>
+          <p className="mt-1 text-sm text-[var(--muted-foreground)]">
+            Nhập mã đơn đặt vé và email đã dùng khi mua. Thông tin được gửi bảo mật trong nội dung
+            yêu cầu POST và không xuất hiện trên URL.
+          </p>
+        </div>
 
-      <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
-        Mã đơn đặt vé
-        <input
+        <Input
+          label="Mã đơn đặt vé"
           type="text"
           placeholder="Ví dụ: CBK9F4K2M8"
           autoComplete="off"
-          className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-sm font-normal uppercase text-[var(--foreground)]"
+          className="font-mono uppercase"
+          error={errors.bookingCode?.message}
           {...register('bookingCode')}
         />
-        {errors.bookingCode && (
-          <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
-            {errors.bookingCode.message}
-          </span>
-        )}
-      </label>
 
-      <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
-        Email đặt vé
-        <input
+        <Input
+          label="Email đặt vé"
           type="email"
           placeholder="khachhang@example.com"
           autoComplete="email"
-          className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal text-[var(--foreground)]"
+          error={errors.email?.message}
           {...register('email')}
         />
-        {errors.email && (
-          <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
-            {errors.email.message}
-          </span>
-        )}
-      </label>
 
-      {guestError && <ErrorState message={getTicketErrorMessage(guestError)} />}
+        {guestError && <ErrorState message={getTicketErrorMessage(guestError)} />}
 
-      <div className="flex flex-wrap gap-3 pt-1">
-        <Button type="submit" variant="primary" disabled={guestAccessMutation.isPending}>
-          {guestAccessMutation.isPending ? 'Đang xác minh…' : 'Mở vé & mã QR'}
-        </Button>
-        {accessToken && forceGuestMode && (
-          <Button type="button" variant="outline" onClick={() => setForceGuestMode(false)}>
-            Thử lại bằng tài khoản đang đăng nhập
+        <div className="flex flex-wrap gap-3 pt-1">
+          <Button type="submit" variant="primary" disabled={guestAccessMutation.isPending}>
+            {guestAccessMutation.isPending ? 'Đang xác minh…' : 'Mở vé & mã QR'}
           </Button>
-        )}
-      </div>
-    </form>
+          {accessToken && forceGuestMode && (
+            <Button type="button" variant="outline" onClick={() => setForceGuestMode(false)}>
+              Thử lại bằng tài khoản đang đăng nhập
+            </Button>
+          )}
+        </div>
+      </form>
+    </Card>
   );
 }
 
