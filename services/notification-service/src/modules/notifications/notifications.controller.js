@@ -1,19 +1,62 @@
 import { ZodError } from 'zod';
+import {
+  resolveCanonicalRequestId,
+  sendErrorResponse,
+  toSafeDiagnosticError,
+} from '@cinebook/contracts/http-errors';
 import { createTrustedInternalRequestIdMiddleware } from '@cinebook/contracts/request-context';
 
-function reply(req, res, { status, data, code }) {
-  const requestId = req.id;
+const DEFAULT_ERROR_MESSAGES = Object.freeze({
+  INVALID_REQUEST: 'Invalid request',
+  VALIDATION_ERROR: 'Request validation failed',
+  INVALID_SERVICE_TOKEN: 'Service token is missing, expired or has invalid scope',
+  NOTIFICATION_NOT_FOUND: 'Notification not found',
+  IDEMPOTENCY_CONFLICT: 'Idempotency key already used with different payload',
+  TEMPLATE_UNAVAILABLE: 'Notification template is temporarily unavailable',
+  QUEUE_UNAVAILABLE: 'Notification queue is temporarily unavailable',
+  SERVICE_UNAVAILABLE: 'Service temporarily unavailable',
+});
+
+export function readSingleHeader(req, name) {
+  const raw = req.headers[name.toLowerCase()];
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function extractBearerToken(req) {
+  const header = readSingleHeader(req, 'authorization');
+  if (!header) return undefined;
+  return /^Bearer ([^\s]+)$/i.exec(header)?.[1];
+}
+
+export function formatSafeValidationDetails(error, fallbackPath = 'body') {
+  if (!(error instanceof ZodError) || error.issues.length === 0) {
+    return [{ path: fallbackPath, issue: 'Invalid input' }];
+  }
+  return error.issues.map((issue) => ({
+    path: issue.path.length > 0 ? issue.path.map(String).join('.') : fallbackPath,
+    issue: 'Invalid input',
+  }));
+}
+
+function reply(req, res, { status, data, code, message, details }) {
   res.set('Cache-Control', 'no-store');
-  if (data !== undefined) return res.status(status).json({ data, meta: { requestId } });
-  const validation = code === 'INVALID_REQUEST' || code === 'VALIDATION_ERROR';
-  const error = {
-    requestId,
-    code,
-    message: validation ? 'Dữ liệu không hợp lệ.' : 'Không thể thực hiện yêu cầu.',
-  };
-  if (validation)
-    error.details = [{ path: status === 400 ? 'request' : 'body', issue: 'Invalid input' }];
-  return res.status(status).json({ error });
+  if (data !== undefined) {
+    return res.status(status).json({
+      data,
+      meta: { requestId: resolveCanonicalRequestId(req, res) },
+    });
+  }
+  const resolvedMessage =
+    message ?? DEFAULT_ERROR_MESSAGES[code] ?? 'Request could not be completed';
+  const isValidation = code === 'INVALID_REQUEST' || code === 'VALIDATION_ERROR';
+  const resolvedDetails =
+    details ??
+    (isValidation
+      ? [{ path: status === 400 ? 'request' : 'body', issue: 'Invalid input' }]
+      : undefined);
+  return sendErrorResponse(res, req, status, code, resolvedMessage, resolvedDetails);
 }
 
 export function handle(authorize, operation) {
@@ -30,13 +73,22 @@ export function handle(authorize, operation) {
       try {
         return reply(req, res, await operation(req));
       } catch (error) {
-        return reply(
-          req,
-          res,
-          error instanceof ZodError
-            ? { status: 422, code: 'VALIDATION_ERROR' }
-            : { status: 503, code: 'SERVICE_UNAVAILABLE' },
+        if (error instanceof ZodError) {
+          return reply(req, res, {
+            status: 422,
+            code: 'VALIDATION_ERROR',
+            details: formatSafeValidationDetails(error, 'body'),
+          });
+        }
+        req.log?.warn?.(
+          {
+            err: toSafeDiagnosticError(error),
+            httpStatus: 503,
+            errorCode: 'SERVICE_UNAVAILABLE',
+          },
+          'notification HTTP operation failed',
         );
+        return reply(req, res, { status: 503, code: 'SERVICE_UNAVAILABLE' });
       }
     },
   ];
