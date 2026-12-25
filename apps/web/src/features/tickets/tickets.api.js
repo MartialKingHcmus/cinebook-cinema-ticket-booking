@@ -71,6 +71,7 @@ export function getSafePaymentContinuation(paymentUrl) {
     !parsed.password &&
     parsed.origin === window.location.origin &&
     parsed.pathname === '/payment/mock' &&
+    parsed.searchParams.getAll('paymentId').length === 1 &&
     typeof paymentId === 'string' &&
     UUID_REGEX.test(paymentId)
   ) {

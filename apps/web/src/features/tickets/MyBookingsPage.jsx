@@ -65,7 +65,7 @@ export function MyBookingsPage() {
           <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
             Tài khoản khách hàng
           </p>
-          <h1 className="mt-1 font-serif text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
             Lịch sử đặt vé
           </h1>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
@@ -202,7 +202,7 @@ export function MyBookingsPage() {
                           )}
                         </div>
 
-                        <h2 className="font-serif text-xl font-bold leading-[1.35] text-[var(--foreground)]">
+                        <h2 className="font-display text-xl font-bold leading-[1.35] text-[var(--foreground)]">
                           {booking.movieTitle}
                         </h2>
 
@@ -229,7 +229,11 @@ export function MyBookingsPage() {
                         <div className="flex flex-wrap gap-2">
                           {safePaymentUrl && (
                             <Button asChild variant="primary">
-                              <a href={safePaymentUrl} rel="noopener noreferrer">
+                              <a
+                                href={safePaymentUrl}
+                                rel="noopener noreferrer"
+                                referrerPolicy="no-referrer"
+                              >
                                 Thanh toán tiếp
                                 <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
                               </a>

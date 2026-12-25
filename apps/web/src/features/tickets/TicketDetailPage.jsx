@@ -55,7 +55,7 @@ function TicketCard({ ticket, onHide }) {
             <p className="text-xs font-bold uppercase tracking-widest opacity-80">
               Vé xem phim Cinebook
             </p>
-            <h2 className="mt-1 font-serif text-2xl font-bold leading-[1.35]">
+            <h2 className="mt-1 font-display text-2xl font-bold leading-[1.35]">
               {ticket.showtime.movieTitle}
             </h2>
           </div>
@@ -185,6 +185,12 @@ function TicketDetailContent({ normalizedTicketCode, accessToken }) {
       lookupSessionRef.current += 1;
     };
   }, [normalizedTicketCode]);
+
+  useEffect(() => {
+    lookupSessionRef.current += 1;
+    setGuestTicket(null);
+    setGuestError(null);
+  }, [accessToken]);
 
   const useCustomerLookup = Boolean(accessToken) && !forceGuestMode;
 
@@ -357,7 +363,7 @@ export function TicketDetailPage() {
           <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
             Vé điện tử
           </p>
-          <h1 className="mt-1 font-serif text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
             Chi tiết vé {normalizedTicketCode || rawTicketCode.toUpperCase()}
           </h1>
         </div>

@@ -285,10 +285,90 @@ describe('TV4 tickets & customer history UI', () => {
     expect(
       getSafePaymentContinuation(`https://evil.example/payment/mock?paymentId=${validId}`),
     ).toBeNull();
+    expect(
+      getSafePaymentContinuation(
+        `${origin.replace('://', '://user:pass@')}/payment/mock?paymentId=${validId}`,
+      ),
+    ).toBeNull();
+    expect(
+      getSafePaymentContinuation(
+        `${origin}/payment/mock?paymentId=${validId}&paymentId=${validId}`,
+      ),
+    ).toBeNull();
     expect(getSafePaymentContinuation(`${origin}/other/path?paymentId=${validId}`)).toBeNull();
     expect(getSafePaymentContinuation(`${origin}/payment/mock?paymentId=not-a-uuid`)).toBeNull();
     expect(getSafePaymentContinuation(`${origin}/payment/mock`)).toBeNull();
     expect(getSafePaymentContinuation('/payment/result?bookingCode=CBK12345')).toBeNull();
     expect(getSafePaymentContinuation('javascript:alert(1)')).toBeNull();
+  });
+
+  it('renders payment continuation link only for canonical same-origin /payment/mock URLs', async () => {
+    const validId = '01937651-9100-7b3a-9d22-112233445566';
+    const origin = window.location.origin;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            bookingId: '11111111-1111-4111-8111-111111111111',
+            bookingCode: 'CBKVALID01',
+            status: 'PENDING_PAYMENT',
+            refundStatus: 'NONE',
+            paymentUrl: `${origin}/payment/mock?paymentId=${validId}&ignored=1`,
+            movieTitle: 'Phim Hợp Lệ',
+            cinemaName: 'Cinebook Q1',
+            roomName: 'Phòng 01',
+            showtimeStartAt: '2026-12-26T12:30:00.000Z',
+            seatCodes: ['A1'],
+            totalVnd: 100000,
+            createdAt: '2026-12-25T10:00:00.000Z',
+          },
+          {
+            bookingId: '22222222-2222-4222-8222-222222222222',
+            bookingCode: 'CBKEVIL002',
+            status: 'PENDING_PAYMENT',
+            refundStatus: 'NONE',
+            paymentUrl: `https://evil.example/payment/mock?paymentId=${validId}`,
+            movieTitle: 'Phim Ngoài Origin',
+            cinemaName: 'Cinebook Q1',
+            roomName: 'Phòng 02',
+            showtimeStartAt: '2026-12-26T14:30:00.000Z',
+            seatCodes: ['A2'],
+            totalVnd: 100000,
+            createdAt: '2026-12-25T10:05:00.000Z',
+          },
+          {
+            bookingId: '33333333-3333-4333-8333-333333333333',
+            bookingCode: 'CBKPATH003',
+            status: 'PENDING_PAYMENT',
+            refundStatus: 'NONE',
+            paymentUrl: `${origin}/wrong/path?paymentId=${validId}`,
+            movieTitle: 'Phim Sai Đường Dẫn',
+            cinemaName: 'Cinebook Q1',
+            roomName: 'Phòng 03',
+            showtimeStartAt: '2026-12-26T16:30:00.000Z',
+            seatCodes: ['A3'],
+            totalVnd: 100000,
+            createdAt: '2026-12-25T10:10:00.000Z',
+          },
+        ],
+        meta: { page: 1, pageSize: 10, totalItems: 3, totalPages: 1 },
+      }),
+    });
+
+    renderWithProviders([{ path: '/account/bookings', Component: MyBookingsPage }], {
+      initialEntry: '/account/bookings',
+      accessToken: 'jwt-customer-token',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('CBKVALID01')).toBeTruthy();
+    });
+
+    const continueLinks = screen.getAllByRole('link', { name: /Thanh toán tiếp/i });
+    expect(continueLinks).toHaveLength(1);
+    expect(continueLinks[0].getAttribute('href')).toBe(`/payment/mock?paymentId=${validId}`);
+    expect(continueLinks[0].getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 });
