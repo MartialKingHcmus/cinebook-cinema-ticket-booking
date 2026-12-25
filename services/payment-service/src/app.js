@@ -5,6 +5,7 @@ import {
   sendErrorResponse,
   toSafeDiagnosticError,
 } from '@cinebook/contracts/http-errors';
+import { sendSuccess } from '@cinebook/contracts/http-responses';
 import {
   REQUEST_ID_HEADER,
   createRequestIdMiddleware,
@@ -78,13 +79,11 @@ export function createApp({
       handler: createRateLimitExceededHandler(),
     }),
   );
-  app.get('/health', (req, res) =>
-    res.json({ data: { status: 'ok', service: 'payment' }, meta: { requestId: req.id } }),
-  );
+  app.get('/health', (req, res) => sendSuccess(res, req, { status: 'ok', service: 'payment' }));
   app.get('/ready', async (req, res) => {
     try {
       await database.raw('select 1');
-      res.json({ data: { status: 'ready', service: 'payment' }, meta: { requestId: req.id } });
+      return sendSuccess(res, req, { status: 'ready', service: 'payment' });
     } catch (error) {
       req.log.warn(
         { err: toSafeDiagnosticError(error), httpStatus: 503, errorCode: 'SERVICE_UNAVAILABLE' },

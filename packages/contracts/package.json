@@ -5,7 +5,10 @@
   "exports": {
     ".": "./src/index.js",
     "./request-context": "./src/request-context.js",
-    "./http-errors": "./src/http-errors.js"
+    "./http-errors": "./src/http-errors.js",
+    "./http-validation": "./src/http-validation.js",
+    "./http-responses": "./src/http-responses.js",
+    "./s2s-client": "./src/s2s-client.js"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^8.0.0",
