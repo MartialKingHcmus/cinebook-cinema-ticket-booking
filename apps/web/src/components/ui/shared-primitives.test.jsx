@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Checkbox, Select } from './fields.jsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table.jsx';
+import { Pagination } from './pagination.jsx';
+import { ConfirmDialog } from './confirm-dialog.jsx';
+import { Skeleton } from './skeleton.jsx';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it('keeps Select and Checkbox controlled, labeled, and associated with helper/error text', () => {
+  const selected = vi.fn();
+  const changed = vi.fn();
+  render(
+    <>
+      <Select label="Trạng thái" value="active" error="Chọn trạng thái hợp lệ." onChange={selected}>
+        <option value="active">Đang hoạt động</option>
+        <option value="locked">Đã khóa</option>
+      </Select>
+      <Checkbox
+        label="Cho phép sử dụng"
+        description="Có thể đổi lại sau."
+        checked
+        onChange={changed}
+      />
+    </>,
+  );
+  const select = screen.getByLabelText('Trạng thái');
+  expect(select.value).toBe('active');
+  expect(select.getAttribute('aria-invalid')).toBe('true');
+  expect(document.getElementById(select.getAttribute('aria-describedby')).textContent).toBe(
+    'Lỗi: Chọn trạng thái hợp lệ.',
+  );
+  fireEvent.change(select, { target: { value: 'locked' } });
+  expect(selected).toHaveBeenCalledOnce();
+  const checkbox = screen.getByRole('checkbox', { name: 'Cho phép sử dụng' });
+  expect(checkbox.checked).toBe(true);
+  fireEvent.click(checkbox);
+  expect(changed).toHaveBeenCalledOnce();
+  expect(document.getElementById(checkbox.getAttribute('aria-describedby')).textContent).toBe(
+    'Có thể đổi lại sau.',
+  );
+});
+
+it('keeps a controlled native checkbox unchecked/checked and synchronizes its mixed state', () => {
+  const changed = vi.fn();
+  const { rerender } = render(<Checkbox label="Tri-state" checked={false} onChange={changed} />);
+  const checkbox = screen.getByRole('checkbox', { name: 'Tri-state' });
+  expect(checkbox.type).toBe('checkbox');
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.indeterminate).toBe(false);
+  expect(checkbox.getAttribute('aria-checked')).toBe(null);
+
+  rerender(<Checkbox label="Tri-state" checked onChange={changed} />);
+  expect(checkbox.checked).toBe(true);
+  expect(checkbox.indeterminate).toBe(false);
+
+  rerender(<Checkbox label="Tri-state" checked={false} indeterminate onChange={changed} />);
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.indeterminate).toBe(true);
+  expect(checkbox.getAttribute('aria-checked')).toBe('mixed');
+
+  rerender(<Checkbox label="Tri-state" checked onChange={changed} indeterminate={false} />);
+  expect(checkbox.checked).toBe(true);
+  expect(checkbox.indeterminate).toBe(false);
+  expect(checkbox.getAttribute('aria-checked')).toBe(null);
+});
+
+it('does not cancel Space so the native checkbox can use browser activation', () => {
+  render(<Checkbox label="Space checkbox" checked={false} onChange={vi.fn()} />);
+  const checkbox = screen.getByRole('checkbox', { name: 'Space checkbox' });
+  checkbox.focus();
+  const event = new KeyboardEvent('keydown', {
+    key: ' ',
+    code: 'Space',
+    bubbles: true,
+    cancelable: true,
+  });
+  checkbox.dispatchEvent(event);
+  expect(document.activeElement).toBe(checkbox);
+  expect(event.defaultPrevented).toBe(false);
+});
+
+it('renders a semantic named table and keyboard-focusable horizontal viewport', () => {
+  render(
+    <Table label="Danh sách người dùng" className="min-w-[40rem]">
+      <TableHeader>
+        <TableRow>
+          <TableHead>Email</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow>
+          <TableCell>khoa@example.test</TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>,
+  );
+  expect(screen.getByRole('region', { name: 'Danh sách người dùng' }).tabIndex).toBe(0);
+  expect(screen.getByRole('table')).toBeTruthy();
+  expect(screen.getByRole('columnheader', { name: 'Email' }).getAttribute('scope')).toBe('col');
+});
+
+it('keeps pagination controlled and disables boundary actions', () => {
+  const change = vi.fn();
+  render(<Pagination page={2} totalPages={4} onPageChange={change} />);
+  expect(screen.getByText('Trang 2 / 4')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+  expect(change).toHaveBeenCalledWith(3);
+  cleanup();
+  render(<Pagination page={4} totalPages={4} onPageChange={change} />);
+  expect(screen.getByRole('button', { name: 'Trang sau' }).disabled).toBe(true);
+});
+
+it('presents confirmation as a controlled native dialog with an accessible title', () => {
+  const originalShowModal = HTMLDialogElement.prototype.showModal;
+  const originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+  try {
+    const confirm = vi.fn();
+    const close = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        onClose={close}
+        onConfirm={confirm}
+        title="Khóa tài khoản?"
+        description="Người dùng sẽ mất phiên hiện tại."
+        confirmLabel="Khóa tài khoản"
+      />,
+    );
+    expect(screen.getByRole('dialog', { name: 'Khóa tài khoản?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Khóa tài khoản' }));
+    expect(confirm).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    expect(close).toHaveBeenCalledOnce();
+    cleanup();
+  } finally {
+    HTMLDialogElement.prototype.showModal = originalShowModal;
+    HTMLDialogElement.prototype.close = originalClose;
+  }
+});
+
+it('keeps Skeleton decorative and respects reduced-motion utility', () => {
+  render(<Skeleton data-testid="row-skeleton" className="h-5 w-full" />);
+  const skeleton = screen.getByTestId('row-skeleton');
+  expect(skeleton.getAttribute('aria-hidden')).toBe('true');
+  expect(skeleton.className).toContain('motion-reduce:animate-none');
+  expect(skeleton.className).toContain('h-5');
+});
