@@ -28,13 +28,28 @@ function renderWithProviders(routes, { initialEntry, accessToken = 'jwt-staff-to
 }
 
 describe('TV4 staff check-in & attendees UI', () => {
+  let originalShowModal;
+  let originalClose;
+
   beforeEach(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
+    originalShowModal = HTMLDialogElement.prototype.showModal;
+    originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute('open');
+    };
   });
 
   afterEach(() => {
     cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
     vi.restoreAllMocks();
   });
 
@@ -76,6 +91,7 @@ describe('TV4 staff check-in & attendees UI', () => {
     const qrInput = screen.getByLabelText(/Mã QR vé/i);
     fireEvent.change(qrInput, { target: { value: 'qr_valid_ticket_1' } });
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Check-in thành công/i)).toBeTruthy();
@@ -92,12 +108,14 @@ describe('TV4 staff check-in & attendees UI', () => {
 
     fireEvent.change(qrInput, { target: { value: 'qr_valid_ticket_1' } });
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
     await waitFor(() => {
       expect(screen.getByText(/Vé đã được sử dụng/i)).toBeTruthy();
     });
 
     fireEvent.change(qrInput, { target: { value: 'qr_late_ticket' } });
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
     await waitFor(() => {
       expect(screen.getByText(/Ngoài khung giờ check-in/i)).toBeTruthy();
     });
@@ -206,6 +224,7 @@ describe('TV4 staff check-in & attendees UI', () => {
 
     fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_showtime_a' } });
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
 
     await router.navigate(`/staff/check-ins?showtimeId=${SHOWTIME_B}`);
     await waitFor(() => {
@@ -260,12 +279,14 @@ describe('TV4 staff check-in & attendees UI', () => {
     const qrInput = screen.getByLabelText(/Mã QR vé/i);
     fireEvent.change(qrInput, { target: { value: 'qr_wrong_showtime' } });
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
     await waitFor(() => {
       expect(screen.getByText(/Vé không thuộc suất chiếu này/i)).toBeTruthy();
     });
 
     fireEvent.change(qrInput, { target: { value: 'qr_unconfirmed' } });
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
     await waitFor(() => {
       expect(screen.getByText(/Đơn đặt vé chưa được xác nhận/i)).toBeTruthy();
     });

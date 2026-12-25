@@ -1,10 +1,22 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, ScanLine } from 'lucide-react';
+import { ScanLine } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
   ATTENDEE_STATUS_OPTIONS,
@@ -115,7 +127,7 @@ export function ShowtimeAttendeesPage() {
       </header>
 
       {!accessToken ? (
-        <div className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6">
+        <Card className="flex flex-col gap-4 p-6">
           <p className="text-sm text-[var(--foreground)]">
             Vui lòng đăng nhập bằng tài khoản nhân viên rạp để xem danh sách khách tham dự.
           </p>
@@ -124,49 +136,42 @@ export function ShowtimeAttendeesPage() {
               <Link to="/login">Đăng nhập</Link>
             </Button>
           </div>
-        </div>
+        </Card>
       ) : !showtimeId ? (
         <ErrorState message={parsedShowtimeId.error.issues[0]?.message || 'ID suất chiếu sai.'} />
       ) : (
         <>
-          <form
-            onSubmit={handleSearchSubmit}
-            aria-label="Bộ lọc khách tham dự"
-            className="grid gap-3 border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-3"
-          >
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)] sm:col-span-2">
-              Tìm theo tên khách, mã đơn, mã vé hoặc ghế
-              <div className="flex gap-2">
-                <input
-                  type="search"
-                  value={searchDraft}
-                  maxLength={100}
-                  onChange={(event) => setSearchDraft(event.target.value)}
-                  placeholder="Ví dụ: CBK9F4K2M8 hoặc C5"
-                  className="w-full border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-                />
+          <Card>
+            <form
+              onSubmit={handleSearchSubmit}
+              aria-label="Bộ lọc khách tham dự"
+              className="grid gap-3 sm:grid-cols-3 sm:items-end"
+            >
+              <div className="flex items-end gap-2 sm:col-span-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    label="Tìm theo tên khách, mã đơn, mã vé hoặc ghế"
+                    type="search"
+                    value={searchDraft}
+                    maxLength={100}
+                    onChange={(event) => setSearchDraft(event.target.value)}
+                    placeholder="Ví dụ: CBK9F4K2M8 hoặc C5"
+                  />
+                </div>
                 <Button type="submit" variant="outline">
                   Tìm
                 </Button>
               </div>
-            </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Trạng thái vé
-              <select
+              <Select
+                label="Trạng thái vé"
                 aria-label="Lọc theo trạng thái vé"
                 value={status}
                 onChange={(event) => updateFilters({ status: event.target.value, page: 1 })}
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-              >
-                {ATTENDEE_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value || 'all'} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </form>
+                options={ATTENDEE_STATUS_OPTIONS}
+              />
+            </form>
+          </Card>
 
           {attendeesQuery.isPending ? (
             <LoadingState label="Đang tải danh sách khách tham dự…" />
@@ -182,88 +187,67 @@ export function ShowtimeAttendeesPage() {
             />
           ) : (
             <div className="flex flex-col gap-4">
-              <div className="overflow-x-auto border border-[var(--border)] bg-[var(--surface)]">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="border-b border-[var(--border)] text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-                    <tr>
-                      <th className="px-4 py-3">Ghế</th>
-                      <th className="px-4 py-3">Khách hàng</th>
-                      <th className="px-4 py-3">Mã vé</th>
-                      <th className="px-4 py-3">Mã đơn</th>
-                      <th className="px-4 py-3">Trạng thái vé</th>
-                      <th className="px-4 py-3">Giờ check-in</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border)]">
+              <Card className="p-4">
+                <Table label="Danh sách khách tham dự suất chiếu" className="min-w-[42rem]">
+                  <TableCaption>
+                    Hiển thị {attendeesQuery.data.data.length} /{' '}
+                    {attendeesQuery.data.meta.totalItems ?? attendeesQuery.data.data.length} vé
+                    thuộc suất chiếu.
+                  </TableCaption>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Ghế</TableHead>
+                      <TableHead>Khách hàng</TableHead>
+                      <TableHead>Mã vé</TableHead>
+                      <TableHead>Mã đơn</TableHead>
+                      <TableHead>Trạng thái vé</TableHead>
+                      <TableHead>Giờ check-in</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {attendeesQuery.data.data.map((item) => {
                       const statusMeta = getTicketStatusMeta(item.ticketStatus);
                       return (
-                        <tr key={item.ticketCode}>
-                          <td className="px-4 py-3 font-bold text-[var(--foreground)]">
+                        <TableRow key={item.ticketCode}>
+                          <TableCell className="font-bold text-[var(--foreground)]">
                             {item.seatCode}{' '}
                             <span className="text-xs font-normal text-[var(--muted-foreground)]">
                               ({item.seatType})
                             </span>
-                          </td>
-                          <td className="px-4 py-3 text-[var(--foreground)]">
+                          </TableCell>
+                          <TableCell className="text-[var(--foreground)]">
                             {item.customerName}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[var(--foreground)]">
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-[var(--foreground)]">
                             {item.ticketCode}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[var(--muted-foreground)]">
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-[var(--muted-foreground)]">
                             {item.bookingCode}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span
-                              className="inline-block border px-2 py-0.5 text-xs font-bold"
-                              style={statusMeta.style}
-                            >
+                          </TableCell>
+                          <TableCell>
+                            <Badge className="border bg-transparent" style={statusMeta.style}>
                               {statusMeta.label}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-xs text-[var(--muted-foreground)]">
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs text-[var(--muted-foreground)]">
                             {item.checkedInAt ? formatVietnamTime(item.checkedInAt) : '—'}
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
+                  </TableBody>
+                </Table>
+              </Card>
 
-              <nav
-                aria-label="Phân trang danh sách khách"
-                className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4 text-sm"
-              >
-                <p className="text-[var(--muted-foreground)]">
-                  Trang <strong className="font-bold text-[var(--foreground)]">{page}</strong> /{' '}
-                  <strong className="font-bold text-[var(--foreground)]">
-                    {Math.max(attendeesQuery.data.meta.totalPages ?? 1, 1)}
-                  </strong>{' '}
-                  ({attendeesQuery.data.meta.totalItems ?? attendeesQuery.data.data.length} vé)
-                </p>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={page <= 1}
-                    onClick={() => updateFilters({ page: Math.max(page - 1, 1) })}
-                  >
-                    <ChevronLeft className="mr-1 h-4 w-4" aria-hidden="true" />
-                    Trước
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={page >= (attendeesQuery.data.meta.totalPages ?? 1)}
-                    onClick={() => updateFilters({ page: page + 1 })}
-                  >
-                    Sau
-                    <ChevronRight className="ml-1 h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </div>
-              </nav>
+              <div className="border-t border-[var(--border)] pt-4">
+                <Pagination
+                  page={page}
+                  totalPages={Math.max(attendeesQuery.data.meta.totalPages ?? 1, 1)}
+                  onPageChange={(nextPage) => updateFilters({ page: nextPage })}
+                  disabled={attendeesQuery.isFetching}
+                  label="Phân trang danh sách khách"
+                />
+              </div>
             </div>
           )}
         </>

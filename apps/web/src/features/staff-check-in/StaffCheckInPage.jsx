@@ -6,6 +6,9 @@ import { useForm } from 'react-hook-form';
 import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
   getStaffCheckInErrorInfo,
@@ -20,6 +23,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const queryClient = useQueryClient();
   const [lastResult, setLastResult] = useState(null);
   const [checkInError, setCheckInError] = useState(null);
+  const [pendingCheckIn, setPendingCheckIn] = useState(null);
   const mountedRef = useRef(true);
   const attemptIdRef = useRef(0);
   const focusTimerRef = useRef(null);
@@ -64,6 +68,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
         return;
       }
+      setPendingCheckIn(null);
       setCheckInError(null);
       setLastResult(data);
       resetField('qrToken', { defaultValue: '' });
@@ -81,6 +86,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
         return;
       }
+      setPendingCheckIn(null);
       setLastResult(null);
       setCheckInError(error);
     },
@@ -114,10 +120,10 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       </header>
 
       {!accessToken ? (
-        <div
+        <Card
           role="region"
           aria-label="Yêu cầu đăng nhập nhân viên"
-          className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
+          className="flex flex-col gap-4 p-6"
         >
           <p className="text-sm text-[var(--foreground)]">
             Vui lòng đăng nhập bằng tài khoản Nhân viên / Quản lý cụm rạp / Quản trị viên để sử dụng
@@ -128,80 +134,92 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
               <Link to="/login">Đăng nhập</Link>
             </Button>
           </div>
-        </div>
+        </Card>
       ) : (
         <>
-          <form
-            onSubmit={handleSubmit((values) => {
-              attemptIdRef.current += 1;
-              setCheckInError(null);
-              checkInMutation.mutate({
-                ...values,
-                attemptId: attemptIdRef.current,
-              });
-            })}
-            noValidate
-            className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
-          >
-            <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
-              ID suất chiếu (UUID)
-              <input
+          <Card className="p-6">
+            <form
+              onSubmit={handleSubmit((values) => {
+                setCheckInError(null);
+                setPendingCheckIn(values);
+              })}
+              noValidate
+              className="flex flex-col gap-4"
+            >
+              <Input
+                label="ID suất chiếu (UUID)"
                 type="text"
                 placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
                 autoComplete="off"
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-sm font-normal text-[var(--foreground)]"
+                className="font-mono"
+                error={errors.showtimeId?.message}
                 {...register('showtimeId')}
               />
-              {errors.showtimeId && (
-                <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
-                  {errors.showtimeId.message}
-                </span>
-              )}
-            </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-bold text-[var(--foreground)]">
-              Mã QR vé
-              <input
+              <Input
+                label="Mã QR vé"
                 type="text"
                 placeholder="Quét hoặc nhập mã QR từ vé khách hàng"
                 autoComplete="off"
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-sm font-normal text-[var(--foreground)]"
+                className="font-mono"
+                error={errors.qrToken?.message}
                 {...register('qrToken')}
               />
-              {errors.qrToken && (
-                <span role="alert" className="text-xs font-normal text-[var(--destructive)]">
-                  {errors.qrToken.message}
-                </span>
-              )}
-            </label>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button type="submit" variant="primary" disabled={checkInMutation.isPending}>
-                <ScanLine className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                {checkInMutation.isPending ? 'Đang xác thực vé…' : 'Xác nhận check-in'}
-              </Button>
-              <span className="text-xs text-[var(--muted-foreground)]">
-                Mã QR không được lưu vào bộ nhớ trình duyệt sau khi gửi.
-              </span>
-            </div>
-          </form>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Button type="submit" variant="primary" disabled={checkInMutation.isPending}>
+                  <ScanLine className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                  {checkInMutation.isPending ? 'Đang xác thực vé…' : 'Xác nhận check-in'}
+                </Button>
+                <span className="text-xs text-[var(--muted-foreground)]">
+                  Mã QR không được lưu vào bộ nhớ trình duyệt sau khi gửi.
+                </span>
+              </div>
+            </form>
+          </Card>
+
+          <ConfirmDialog
+            open={Boolean(pendingCheckIn)}
+            loading={checkInMutation.isPending}
+            variant="primary"
+            title="Xác nhận check-in vé"
+            description="Vé hợp lệ sẽ được đánh dấu đã sử dụng nguyên tử và không thể quét lại lần thứ hai."
+            confirmLabel="Xác nhận vào phòng"
+            cancelLabel="Hủy"
+            onClose={() => {
+              if (!checkInMutation.isPending) {
+                setPendingCheckIn(null);
+              }
+            }}
+            onConfirm={() => {
+              if (!pendingCheckIn) return;
+              attemptIdRef.current += 1;
+              setCheckInError(null);
+              checkInMutation.mutate({
+                ...pendingCheckIn,
+                attemptId: attemptIdRef.current,
+              });
+            }}
+          />
 
           {lastResult && (
-            <div
+            <Card
               role="status"
               aria-live="polite"
-              className="flex flex-col gap-3 border p-6"
-              style={{
-                borderColor: 'var(--success-foreground)',
-                backgroundColor: 'var(--surface)',
-              }}
+              className="flex flex-col gap-3 p-6"
+              style={{ borderColor: 'var(--success-foreground)' }}
             >
-              <div
-                className="flex items-center gap-2 font-bold"
-                style={{ color: 'var(--success-foreground)' }}
-              >
-                <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>Check-in thành công</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  className="inline-flex items-center gap-1.5 border bg-transparent"
+                  style={{
+                    color: 'var(--success-foreground)',
+                    borderColor: 'var(--success-foreground)',
+                  }}
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Check-in thành công
+                </Badge>
               </div>
               <dl className="grid gap-3 text-sm sm:grid-cols-2">
                 <div>
@@ -235,20 +253,17 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   </dd>
                 </div>
               </dl>
-            </div>
+            </Card>
           )}
 
           {errorInfo && (
-            <div
-              role="alert"
-              className="flex flex-col gap-2 border border-[var(--destructive)] bg-[var(--surface)] p-6"
-            >
+            <Card role="alert" className="flex flex-col gap-2 border-[var(--destructive)] p-6">
               <div className="flex items-center gap-2 font-bold text-[var(--destructive)]">
                 <ShieldAlert className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>{errorInfo.title}</span>
               </div>
               <p className="text-sm text-[var(--foreground)]">{errorInfo.message}</p>
-            </div>
+            </Card>
           )}
         </>
       )}
