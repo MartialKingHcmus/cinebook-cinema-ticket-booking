@@ -10,7 +10,16 @@ import {
   computeSeatPovMetrics,
 } from './booking.helpers.js';
 
-function PovAuditoriumSvg({ seat, maxCol, maxRow, selectedSeats, movieTitle, lookOffset }) {
+function PovAuditoriumSvg({
+  seat,
+  maxCol,
+  maxRow,
+  selectedSeats,
+  movieTitle,
+  lookOffset,
+  camCol,
+  camRow,
+}) {
   const uid = useId().replace(/:/g, '');
   const screenGradId = `povScreenGrad-${uid}`;
   const lampGlowId = `povLampGlow-${uid}`;
@@ -22,8 +31,10 @@ function PovAuditoriumSvg({ seat, maxCol, maxRow, selectedSeats, movieTitle, loo
         maxRow,
         selectedSeatCoords: selectedSeats,
         lookOffset,
+        camCol,
+        camRow,
       }),
-    [seat, maxCol, maxRow, selectedSeats, lookOffset],
+    [seat, maxCol, maxRow, selectedSeats, lookOffset, camCol, camRow],
   );
 
   return (
@@ -148,6 +159,52 @@ export function SeatPovPreview({
   const closeButtonRef = useRef(null);
   const metrics = computeSeatPovMetrics(seat, maxCol, maxRow);
 
+  const safeRows = Math.max(1, maxRow);
+  const safeCols = Math.max(1, maxCol);
+  const targetRow = seat
+    ? Math.max(0, Math.min(safeRows - 1, Number(seat.positionY ?? 3)))
+    : Math.floor(safeRows / 2);
+  const targetCol = seat
+    ? Math.max(0, Math.min(safeCols - 1, Number(seat.positionX ?? safeCols / 2)))
+    : Math.floor(safeCols / 2);
+
+  const [animatedCam, setAnimatedCam] = useState({ col: targetCol, row: targetRow });
+  const animatedCamRef = useRef({ col: targetCol, row: targetRow });
+
+  useEffect(() => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion || typeof window === 'undefined' || !window.requestAnimationFrame) {
+      animatedCamRef.current = { col: targetCol, row: targetRow };
+      setAnimatedCam({ col: targetCol, row: targetRow });
+      return undefined;
+    }
+
+    let rafId = null;
+    const tick = () => {
+      const curr = animatedCamRef.current;
+      const dx = targetCol - curr.col;
+      const dy = targetRow - curr.row;
+      if (Math.hypot(dx, dy) < 0.01) {
+        animatedCamRef.current = { col: targetCol, row: targetRow };
+        setAnimatedCam({ col: targetCol, row: targetRow });
+        return;
+      }
+      const next = { col: curr.col + dx * 0.28, row: curr.row + dy * 0.28 };
+      animatedCamRef.current = next;
+      setAnimatedCam(next);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [targetCol, targetRow]);
+
   useEffect(() => {
     if (!modalOpen) return undefined;
     closeButtonRef.current?.focus();
@@ -207,7 +264,7 @@ export function SeatPovPreview({
         </div>
 
         <div
-          className="relative aspect-[16/9] w-full bg-cinematic-background"
+          className="relative aspect-[16/9] w-full overflow-hidden bg-cinematic-background"
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setLookOffset({ x: 0, y: 0 })}
         >
@@ -218,6 +275,8 @@ export function SeatPovPreview({
             selectedSeats={selectedSeats}
             movieTitle={movieTitle}
             lookOffset={lookOffset}
+            camCol={animatedCam.col}
+            camRow={animatedCam.row}
           />
         </div>
 
@@ -271,6 +330,8 @@ export function SeatPovPreview({
                   selectedSeats={selectedSeats}
                   movieTitle={movieTitle}
                   lookOffset={lookOffset}
+                  camCol={animatedCam.col}
+                  camRow={animatedCam.row}
                 />
               </div>
             </Card>

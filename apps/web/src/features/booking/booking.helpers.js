@@ -308,15 +308,25 @@ export function buildPovSceneGeometry({
   maxRow = 7,
   selectedSeatCoords = [],
   lookOffset = { x: 0, y: 0 },
+  camCol = null,
+  camRow = null,
 }) {
   const safeRows = Math.max(1, maxRow);
   const safeCols = Math.max(1, maxCol);
-  const viewerRow = seat
+  const targetRow = seat
     ? Math.max(0, Math.min(safeRows - 1, Number(seat.positionY ?? 3)))
     : Math.floor(safeRows / 2);
-  const viewerCol = seat
+  const targetCol = seat
     ? Math.max(0, Math.min(safeCols - 1, Number(seat.positionX ?? safeCols / 2)))
     : Math.floor(safeCols / 2);
+
+  const smoothRow = Number.isFinite(camRow)
+    ? Math.max(0, Math.min(safeRows - 1, camRow))
+    : targetRow;
+  const smoothCol = Number.isFinite(camCol)
+    ? Math.max(0, Math.min(safeCols - 1, camCol))
+    : targetCol;
+  const viewerRow = Math.max(0, Math.min(safeRows - 1, Math.round(smoothRow)));
 
   const colToWorldX = (col) => {
     const center = (safeCols - 1) / 2;
@@ -328,7 +338,7 @@ export function buildPovSceneGeometry({
   const rowFloorY = (r) => 0.25 + r * 0.42;
   const eyeY = (r) => rowFloorY(r) + 1.18;
 
-  const camPos = [colToWorldX(viewerCol), eyeY(viewerRow), rowZ(viewerRow)];
+  const camPos = [colToWorldX(smoothCol), eyeY(smoothRow), rowZ(smoothRow)];
   const scrCenterY = (ROOM.scrBotY + ROOM.scrTopY) / 2;
   const target = [
     camPos[0] * 0.16 + (lookOffset.x || 0),

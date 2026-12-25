@@ -64,6 +64,7 @@ export function SeatMapPage() {
   const mountedRef = useRef(true);
   const activeShowtimeIdRef = useRef(showtimeId);
   const [focusedSeatId, setFocusedSeatId] = useState(null);
+  const [hoveredSeatId, setHoveredSeatId] = useState(null);
   const [isTabVisible, setIsTabVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible',
   );
@@ -80,6 +81,7 @@ export function SeatMapPage() {
     activeShowtimeIdRef.current = showtimeId;
     holdKeyRef.current = null;
     setFocusedSeatId(null);
+    setHoveredSeatId(null);
     if (validShowtimeId) {
       dispatch({ type: 'INIT_SHOWTIME', showtimeId });
       etagRef.current = null;
@@ -344,6 +346,18 @@ export function SeatMapPage() {
     activeHold.seatIds.every((id) => selectedSeatIdSet.has(id));
 
   const selectedSeats = seats.filter((s) => selectedSeatIdSet.has(s.seatId));
+  const hoveredSeat = hoveredSeatId
+    ? (seats.find((s) => s.seatId === hoveredSeatId) ?? null)
+    : null;
+  const hoveredSeatGroupId =
+    hoveredSeat?.seatType === 'COUPLE' && hoveredSeat?.seatGroupId ? hoveredSeat.seatGroupId : null;
+  const hoveredSeat = hoveredSeatId
+    ? (seats.find((s) => s.seatId === hoveredSeatId) ?? null)
+    : null;
+  const hoveredSeatGroupId =
+    hoveredSeat?.seatType === 'COUPLE' && hoveredSeat?.seatGroupId
+      ? hoveredSeat.seatGroupId
+      : null;
 
   function handleSeatClick(seat) {
     setFocusedSeatId(seat.seatId);
@@ -443,18 +457,21 @@ export function SeatMapPage() {
               role="region"
               aria-label="Bản đồ ghế có thể cuộn ngang"
               tabIndex={0}
-              className="max-w-full overflow-x-auto pb-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              className="max-w-full overflow-x-auto px-1 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
-              <div className="mx-auto flex w-max min-w-full flex-col items-center gap-2.5 sm:gap-3">
+              <div
+                onMouseLeave={() => setHoveredSeatId(null)}
+                className="mx-auto flex w-max min-w-full flex-col items-center gap-1.5 sm:gap-2"
+              >
                 {rows.map((row) => (
-                  <div key={row.rowLabel} className="flex items-center gap-2.5">
+                  <div key={row.rowLabel} className="flex items-center gap-2">
                     <span
                       aria-hidden="true"
                       className="w-6 text-center text-sm font-bold text-muted-foreground"
                     >
                       {row.rowLabel}
                     </span>
-                    <div className="flex items-center gap-1.5 sm:gap-2">
+                    <div className="flex items-center gap-1">
                       {row.seats.map((seat, colIdx) => {
                         const prevSeat = colIdx > 0 ? row.seats[colIdx - 1] : null;
                         const isAisleBreak =
@@ -468,6 +485,10 @@ export function SeatMapPage() {
                         const isCurrentHold = heldSeatIdSet.has(seat.seatId);
                         const isSelected = selectedSeatIdSet.has(seat.seatId);
                         const selectable = isSeatSelectable(seat, heldSeatIdSet);
+                        const isHovered =
+                          hoveredSeatId === seat.seatId ||
+                          (Boolean(hoveredSeatGroupId) && seat.seatGroupId === hoveredSeatGroupId);
+                        const isPovActive = focusedSeat?.seatId === seat.seatId;
                         const seatState = resolveSeatIndicatorState(seat, {
                           isSelected,
                           isCurrentHold,
@@ -485,28 +506,43 @@ export function SeatMapPage() {
                             : formatVnd(seat.priceVnd ?? 0);
 
                         return (
-                          <button
+                          <span
                             key={seat.seatId}
-                            type="button"
-                            disabled={!selectable}
-                            aria-disabled={!selectable}
-                            aria-pressed={isSelected}
-                            aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
-                            onFocus={() => setFocusedSeatId(seat.seatId)}
-                            onMouseEnter={() => setFocusedSeatId(seat.seatId)}
-                            onClick={() => handleSeatClick(seat)}
-                            className={cn(
-                              'rounded-small p-0.5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
-                              '[&>span]:min-h-12 [&>span]:min-w-12 [&>span]:gap-0.5 [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
-                              isAisleBreak ? 'ml-4 sm:ml-6' : '',
-                              selectable ? 'hover:opacity-90' : 'opacity-80',
-                              seat.seatType === 'COUPLE'
-                                ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
-                                : '',
-                            )}
+                            onMouseEnter={() => {
+                              setHoveredSeatId(seat.seatId);
+                              setFocusedSeatId(seat.seatId);
+                            }}
+                            className={cn('inline-flex', isAisleBreak ? 'ml-3 sm:ml-4' : '')}
                           >
-                            <SeatIndicator state={seatState} code={seat.seatCode} />
-                          </button>
+                            <button
+                              type="button"
+                              disabled={!selectable}
+                              aria-disabled={!selectable}
+                              aria-pressed={isSelected}
+                              aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
+                              onFocus={() => setFocusedSeatId(seat.seatId)}
+                              onClick={() => handleSeatClick(seat)}
+                              className={cn(
+                                'relative rounded-small p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
+                                '[&>span]:min-h-12 [&>span]:min-w-12 [&>span]:gap-0.5 [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
+                                selectable ? 'cursor-pointer' : 'opacity-75',
+                                seat.seatType === 'COUPLE'
+                                  ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
+                                  : '',
+                                selectable && isHovered
+                                  ? 'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
+                                  : '',
+                                !selectable && isHovered
+                                  ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
+                                  : '',
+                                !isHovered && isPovActive && !isSelected
+                                  ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-surface'
+                                  : '',
+                              )}
+                            >
+                              <SeatIndicator state={seatState} code={seat.seatCode} />
+                            </button>
+                          </span>
                         );
                       })}
                     </div>
