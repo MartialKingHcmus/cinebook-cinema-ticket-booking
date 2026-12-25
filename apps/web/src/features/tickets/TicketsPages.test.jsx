@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthContext } from '../../app/auth-context.js';
+import { MyBookingsPage } from './MyBookingsPage.jsx';
+import { TicketDetailPage } from './TicketDetailPage.jsx';
+
+function renderWithProviders(routes, { initialEntry, accessToken = null } = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
+
+  return render(
+    <AuthContext.Provider value={{ accessToken, setAccessToken: vi.fn() }}>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </AuthContext.Provider>,
+  );
+}
+
+describe('TV4 tickets & customer history UI', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('prompts login on /account/bookings without calling API when unauthenticated', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    renderWithProviders([{ path: '/account/bookings', Component: MyBookingsPage }], {
+      initialEntry: '/account/bookings',
+      accessToken: null,
+    });
+
+    expect(screen.getByText(/Đăng nhập để xem lịch sử đơn đặt vé/i)).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('loads filtered customer booking history and updates query params', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            bookingId: '11111111-1111-4111-8111-111111111111',
+            bookingCode: 'CBK9F4K2M8',
+            status: 'CONFIRMED',
+            refundStatus: 'NONE',
+            paymentUrl: null,
+            movieTitle: 'Địa Đạo: Mặt Trời Trong Bóng Tối',
+            cinemaName: 'Cinebook Quận 1',
+            roomName: 'Phòng 02',
+            showtimeStartAt: '2026-12-26T12:30:00.000Z',
+            seatCodes: ['C5', 'C6'],
+            totalVnd: 220000,
+            createdAt: '2026-12-25T10:00:00.000Z',
+          },
+        ],
+        meta: { page: 1, pageSize: 10, totalItems: 1, totalPages: 1 },
+      }),
+    });
+
+    renderWithProviders([{ path: '/account/bookings', Component: MyBookingsPage }], {
+      initialEntry: '/account/bookings?status=CONFIRMED&sort=showtimeStartAt&order=asc',
+      accessToken: 'jwt-customer-token',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();
+    });
+
+    expect(screen.getByText('Địa Đạo: Mặt Trời Trong Bóng Tối')).toBeTruthy();
+    expect(screen.getByText('C5, C6')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchSpy.mock.calls[0];
+    expect(url).toContain('/users/me/bookings?');
+    expect(url).toContain('status=CONFIRMED');
+    expect(url).toContain('sort=showtimeStartAt');
+    expect(url).toContain('order=asc');
+    expect(options.headers.Authorization).toBe('Bearer jwt-customer-token');
+  });
+
+  it('displays customer ticket QR in memory only without persistent storage', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: {
+          ticketCode: 'TK9F4K2M8A',
+          bookingCode: 'CBK9F4K2M8',
+          status: 'VALID',
+          seatCode: 'C5',
+          seatType: 'VIP',
+          qrToken: 'qr_ephemeral_signed_token_001',
+          showtime: {
+            movieTitle: 'Mưa Đỏ',
+            cinemaName: 'Cinebook Bình Thạnh',
+            roomName: 'Phòng 01',
+            startAt: '2026-12-27T13:00:00.000Z',
+          },
+          checkedInAt: null,
+        },
+      }),
+    });
+
+    renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
+      initialEntry: '/tickets/TK9F4K2M8A',
+      accessToken: 'jwt-customer-token',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ticket-qr-token').textContent).toBe(
+        'qr_ephemeral_signed_token_001',
+      );
+    });
+
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('verifies guest ticket via POST JSON body (never query string) and handles 503 QR outage', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        json: async () => ({
+          error: { code: 'QR_SIGNING_UNAVAILABLE', message: 'Signing unavailable' },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          data: {
+            ticketCode: 'TKABC12345',
+            bookingCode: 'CBKABC1234',
+            status: 'VALID',
+            seatCode: 'A1',
+            seatType: 'NORMAL',
+            qrToken: 'qr_guest_memory_token',
+            showtime: {
+              movieTitle: 'Mai',
+              cinemaName: 'Cinebook Thủ Đức',
+              roomName: 'Phòng 03',
+              startAt: '2026-12-28T11:00:00.000Z',
+            },
+            checkedInAt: null,
+          },
+        }),
+      });
+
+    renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
+      initialEntry: '/tickets/TKABC12345',
+      accessToken: null,
+    });
+
+    fireEvent.change(screen.getByLabelText(/Mã đơn đặt vé/i), {
+      target: { value: 'cbkabc1234' },
+    });
+    fireEvent.change(screen.getByLabelText(/Email đặt vé/i), {
+      target: { value: 'Guest@Example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Mở vé & mã QR/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Hệ thống cấp mã QR tạm thời gián đoạn/i)).toBeTruthy();
+    });
+
+    const [firstUrl, firstOptions] = fetchSpy.mock.calls[0];
+    expect(firstUrl).toMatch(/\/tickets\/TKABC12345\/access$/);
+    expect(firstUrl).not.toContain('?');
+    expect(firstOptions.method).toBe('POST');
+    expect(JSON.parse(firstOptions.body)).toEqual({
+      bookingCode: 'CBKABC1234',
+      email: 'guest@example.com',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Mở vé & mã QR/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ticket-qr-token').textContent).toBe('qr_guest_memory_token');
+    });
+
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+});
