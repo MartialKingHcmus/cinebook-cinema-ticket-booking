@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Armchair, Clock3, Eye, Lock, RefreshCw, X } from 'lucide-react';
+import { Armchair, Clock3, Lock, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
@@ -21,7 +21,6 @@ import {
   SEAT_MAP_POLL_INTERVAL_MS,
   SEAT_STATUS_LABELS,
   SEAT_TYPE_LABELS,
-  computeSeatPovPreview,
   computeSeatSubtotal,
   formatCountdown,
   getBookingErrorMessage,
@@ -30,6 +29,7 @@ import {
   isValidUuid,
   toggleSeatSelection,
 } from './booking.helpers.js';
+import { SeatPovPreview } from './SeatPovPreview.jsx';
 import { useBooking } from './booking-context.js';
 
 function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
@@ -64,7 +64,6 @@ export function SeatMapPage() {
   const mountedRef = useRef(true);
   const activeShowtimeIdRef = useRef(showtimeId);
   const [focusedSeatId, setFocusedSeatId] = useState(null);
-  const [showPov, setShowPov] = useState(true);
   const [isTabVisible, setIsTabVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible',
   );
@@ -167,7 +166,12 @@ export function SeatMapPage() {
     }
     return null;
   }, [focusedSeatId, seats, state.selectedSeatIds]);
-  const povPreview = useMemo(() => computeSeatPovPreview(focusedSeat, seats), [focusedSeat, seats]);
+  const { maxCol, maxRow } = useMemo(() => {
+    if (seats.length === 0) return { maxCol: 10, maxRow: 7 };
+    const maxX = Math.max(...seats.map((item) => Number(item.positionX ?? 0)));
+    const maxY = Math.max(...seats.map((item) => Number(item.positionY ?? 0)));
+    return { maxCol: maxX + 1, maxRow: maxY + 1 };
+  }, [seats]);
 
   const holdMutation = useMutation({
     mutationFn: async ({ targetShowtimeId, targetSeatIds, replaceHoldId, replaceHoldToken }) => {
@@ -353,7 +357,7 @@ export function SeatMapPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="w-full space-y-6 xl:relative xl:left-1/2 xl:w-[min(90rem,calc(100vw-6rem))] xl:-translate-x-1/2">
       <header className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1">
           <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -416,17 +420,17 @@ export function SeatMapPage() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
         <section
           aria-label="Sơ đồ ghế phòng chiếu"
-          className="space-y-5 rounded-xl border border-border bg-surface p-4 md:p-6"
+          className="space-y-6 rounded-xl border border-border bg-surface p-5 md:p-6"
         >
-          <div className="rounded-lg bg-cinematic-background px-4 py-3 text-center text-cinematic-foreground">
+          <div className="rounded-lg bg-cinematic-background px-4 py-4 text-center text-cinematic-foreground">
             <div
               aria-hidden="true"
-              className="mx-auto mb-2 h-1.5 w-3/4 rounded-full bg-cinematic-action"
+              className="mx-auto mb-2.5 h-2 w-4/5 rounded-full bg-cinematic-action"
             />
-            <span className="text-xs font-bold uppercase tracking-[0.2em]">Màn hình chiếu</span>
+            <span className="text-xs font-bold uppercase tracking-[0.22em]">Màn hình chiếu</span>
           </div>
 
           {rows.length === 0 ? (
@@ -441,17 +445,26 @@ export function SeatMapPage() {
               tabIndex={0}
               className="max-w-full overflow-x-auto pb-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
-              <div className="mx-auto flex w-max min-w-full flex-col items-center gap-2">
+              <div className="mx-auto flex w-max min-w-full flex-col items-center gap-2.5 sm:gap-3">
                 {rows.map((row) => (
-                  <div key={row.rowLabel} className="flex items-center gap-2">
+                  <div key={row.rowLabel} className="flex items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="w-6 text-center text-xs font-bold text-muted-foreground"
+                      className="w-6 text-center text-sm font-bold text-muted-foreground"
                     >
                       {row.rowLabel}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      {row.seats.map((seat) => {
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      {row.seats.map((seat, colIdx) => {
+                        const prevSeat = colIdx > 0 ? row.seats[colIdx - 1] : null;
+                        const isAisleBreak =
+                          row.seats.length >= 6 &&
+                          colIdx === Math.floor(row.seats.length / 2) &&
+                          !(
+                            seat.seatType === 'COUPLE' &&
+                            seat.seatGroupId &&
+                            prevSeat?.seatGroupId === seat.seatGroupId
+                          );
                         const isCurrentHold = heldSeatIdSet.has(seat.seatId);
                         const isSelected = selectedSeatIdSet.has(seat.seatId);
                         const selectable = isSeatSelectable(seat, heldSeatIdSet);
@@ -484,6 +497,8 @@ export function SeatMapPage() {
                             onClick={() => handleSeatClick(seat)}
                             className={cn(
                               'rounded-small p-0.5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
+                              '[&>span]:min-h-12 [&>span]:min-w-12 [&>span]:gap-0.5 [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
+                              isAisleBreak ? 'ml-4 sm:ml-6' : '',
                               selectable ? 'hover:opacity-90' : 'opacity-80',
                               seat.seatType === 'COUPLE'
                                 ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
@@ -497,7 +512,7 @@ export function SeatMapPage() {
                     </div>
                     <span
                       aria-hidden="true"
-                      className="w-6 text-center text-xs font-bold text-muted-foreground"
+                      className="w-6 text-center text-sm font-bold text-muted-foreground"
                     >
                       {row.rowLabel}
                     </span>
@@ -526,50 +541,13 @@ export function SeatMapPage() {
         </section>
 
         <aside className="space-y-4">
-          <Card>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 text-sm font-bold text-foreground">
-                <Eye aria-hidden="true" size={16} />
-                Góc nhìn mô phỏng
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowPov((prev) => !prev)}
-                className="text-xs font-bold text-primary underline"
-              >
-                {showPov ? 'Ẩn' : 'Hiện'}
-              </button>
-            </div>
-            {showPov && (
-              <div className="overflow-hidden rounded-lg bg-cinematic-background p-4 text-center text-cinematic-foreground">
-                {focusedSeat && povPreview ? (
-                  <div className="space-y-3">
-                    <div className="flex h-20 items-center justify-center">
-                      <div
-                        className="flex h-12 w-4/5 items-center justify-center rounded border-2 border-cinematic-action bg-surface-elevated/10 text-xs font-bold tracking-widest uppercase transition-transform duration-200"
-                        style={{
-                          transform: `perspective(220px) translateX(${povPreview.translateX}px) skewY(${povPreview.skewY}deg) scale(${povPreview.scale})`,
-                        }}
-                      >
-                        {showtime?.format || 'SCREEN'}
-                      </div>
-                    </div>
-                    <p className="text-base font-bold text-cinematic-action">
-                      {focusedSeat.seatCode} ·{' '}
-                      {SEAT_TYPE_LABELS[focusedSeat.seatType] ?? focusedSeat.seatType}
-                    </p>
-                    <p className="text-xs text-cinematic-foreground/80">
-                      {povPreview.vantageLabel}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="py-5 text-xs text-cinematic-foreground/80">
-                    Di chuột hoặc chọn một ghế để xem hướng nhìn tới màn chiếu.
-                  </p>
-                )}
-              </div>
-            )}
-          </Card>
+          <SeatPovPreview
+            seat={focusedSeat}
+            maxCol={maxCol}
+            maxRow={maxRow}
+            selectedSeats={selectedSeats}
+            movieTitle={showtime?.movieTitle || ''}
+          />
 
           <Card aria-label="Tóm tắt chọn ghế" className="space-y-4 p-5">
             <div className="flex items-center justify-between border-b border-border pb-3">

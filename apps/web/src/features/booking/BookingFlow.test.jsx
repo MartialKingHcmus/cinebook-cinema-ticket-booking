@@ -587,4 +587,33 @@ describe('TV4 Booking UI flow', () => {
     const seatBtn = await screen.findByRole('button', { name: /Ghế D01/i });
     expect(seatBtn.textContent).toContain('Bạn đang giữ');
   });
+
+  it('updates 3D pinhole POV preview on seat focus and toggles the 3D zoom dialog with Escape', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(JSON.stringify(seatMapPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    const seatA01 = await screen.findByRole('button', { name: /Ghế A01/i });
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('---');
+
+    fireEvent.click(seatA01);
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
+
+    const zoomBtn = screen.getByRole('button', { name: /Phóng to 3D/i });
+    fireEvent.click(zoomBtn);
+    expect(screen.getByRole('dialog', { name: /Phóng to góc nhìn ghế A01/i })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Phóng to góc nhìn ghế A01/i })).toBeNull();
+    });
+    expect(document.activeElement).toBe(zoomBtn);
+  });
 });

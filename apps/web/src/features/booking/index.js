@@ -6,6 +6,7 @@ export { BookingLayout, BookingProvider } from './booking-context.jsx';
 export { useBooking } from './booking-context.js';
 export { CheckoutPage } from './CheckoutPage.jsx';
 export { SeatMapPage } from './SeatMapPage.jsx';
+export { SeatPovPreview } from './SeatPovPreview.jsx';
 export {
   bookingQueryKeys,
   createBooking,
@@ -21,7 +22,9 @@ export {
   SEAT_MAP_POLL_INTERVAL_MS,
   SEAT_STATUS_LABELS,
   SEAT_TYPE_LABELS,
+  buildPovSceneGeometry,
   computeComboSubtotal,
+  computeSeatPovMetrics,
   computeSeatPovPreview,
   computeSeatSubtotal,
   formatCountdown,
