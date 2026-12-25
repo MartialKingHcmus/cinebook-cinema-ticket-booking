@@ -10,6 +10,12 @@ Mỗi lần gọi worker chỉ claim một delivery bằng khóa dòng, tăng at
 
 Các module chạy độc lập trong test. Chưa mount route, chưa bật lịch gửi hoặc kết nối Core. TV1 và TV4 cần duyệt contract và cấu hình trước khi tích hợp.
 
+### Đề xuất demo chờ TV1 phê duyệt
+
+POST /internal/payments/{paymentId}/mock-result chỉ dùng trong development hoặc test với cờ bật rõ ràng. Router chưa gắn vào server. Giả định để review là credential Bearer demo riêng có hạn sử dụng, ràng buộc với đúng paymentId. Không truyền API key Core hay bí mật cho SPA. Việc phát credential và xác thực chính thức chờ TV1 và M06.5.
+
+Body chỉ nhận status SUCCEEDED hoặc FAILED. Thành công trả data.outcome RECORDED hoặc REPLAY. Không trả raw event. Thiếu quyền hoặc hết hạn trả 401, sai giao dịch 403, không tồn tại 404, giao dịch hết hạn hoặc đổi kết quả 409. Xem tests/demo-http.test.js. Booking chỉ được xác nhận qua webhook.
+
 ### Giới hạn gửi webhook (§4.2)
 
 Worker gửi lần đầu và thử lại tối đa một lần cho mỗi phần tử của `backoffMs`. Mảng rỗng chỉ cho gửi lần đầu. Contract không ấn định số lượt hoặc độ dài cửa sổ riêng cho webhook. Cấu hình phải hữu hạn, mỗi khoảng chờ từ 1.000 ms để ký lại theo giây và tổng các khoảng chờ phải nhỏ hơn `windowMs`. Lượt đã claim vẫn tính vào ngân sách nếu tiến trình dừng.
@@ -28,9 +34,3 @@ npm test -w @cinebook/payment-service
 ```
 
 Lệnh test:db:validate cần đủ cả ba URL test khi dùng để kiểm tra môi trường CI.
-
-### ?? xu?t demo ch? TV1 ph? duy?t
-
-POST /internal/payments/{paymentId}/mock-result ch? ???c d?ng trong development ho?c test v?i c? b?t r? r?ng. Router kh?ng g?n v?o server m?c ??nh. Gi? ??nh cho review l? credential Bearer demo ri?ng, ???c b?n c?p quy?n x?c minh v? r?ng bu?c v?i ??ng paymentId c? h?n s? d?ng. Kh?ng truy?n API key Core hay b? m?t v?o SPA. Vi?c ph?t credential v? c? ch? x?c th?c ch?nh th?c ch? TV1 v? M06.5.
-
-Body ch? nh?n status SUCCEEDED ho?c FAILED. Th?nh c?ng tr? data.outcome RECORDED ho?c REPLAY. Kh?ng tr? raw event. L?i 401 khi thi?u ho?c h?t h?n, 403 khi sai giao d?ch, 404 khi kh?ng t?n t?i, 409 khi h?t h?n ho?c ??i k?t qu?. Xem test demo-http.test.js ?? ki?m tra l?i v? idempotency. Booking ch? ???c c?p nh?t qua webhook.
