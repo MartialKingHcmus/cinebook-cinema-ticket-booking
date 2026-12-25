@@ -423,7 +423,7 @@ export function SeatMapPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
         <section
           aria-label="Sơ đồ ghế phòng chiếu"
-          className="space-y-6 rounded-xl border border-border bg-surface p-5 md:p-6"
+          className="min-w-0 space-y-6 rounded-xl border border-border bg-surface p-5 md:p-6"
         >
           <div className="rounded-lg bg-cinematic-background px-4 py-4 text-center text-cinematic-foreground">
             <div
@@ -540,7 +540,7 @@ export function SeatMapPage() {
           </ul>
         </section>
 
-        <aside className="space-y-4">
+        <aside className="min-w-0 space-y-4">
           <SeatPovPreview
             seat={focusedSeat}
             maxCol={maxCol}

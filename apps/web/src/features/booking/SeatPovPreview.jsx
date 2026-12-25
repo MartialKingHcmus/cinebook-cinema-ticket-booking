@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Maximize2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
@@ -226,53 +227,56 @@ export function SeatPovPreview({
         </div>
       </Card>
 
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Phóng to góc nhìn ghế ${metrics.seatCode}`}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-cinematic-background/85 p-4 backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeModal();
-          }}
-        >
-          <Card className="w-full max-w-4xl overflow-hidden border-primary/50 p-0 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-              <div className="flex flex-wrap items-baseline gap-3">
-                <span className="text-2xl font-extrabold text-primary tabular-nums">
-                  Ghế {metrics.seatCode}
-                </span>
-                <span className="text-sm text-muted-foreground">{metrics.zoneLabel}</span>
+      {modalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Phóng to góc nhìn ghế ${metrics.seatCode}`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-cinematic-background/85 p-4 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closeModal();
+            }}
+          >
+            <Card className="w-full max-w-4xl overflow-hidden border-primary/50 p-0 shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+                <div className="flex flex-wrap items-baseline gap-3">
+                  <span className="text-2xl font-extrabold text-primary tabular-nums">
+                    Ghế {metrics.seatCode}
+                  </span>
+                  <span className="text-sm text-muted-foreground">{metrics.zoneLabel}</span>
+                </div>
+                <Button
+                  ref={closeButtonRef}
+                  type="button"
+                  variant="outline"
+                  aria-label="Đóng xem trước 3D"
+                  onClick={closeModal}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  <X className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                  <span>Đóng</span>
+                </Button>
               </div>
-              <Button
-                ref={closeButtonRef}
-                type="button"
-                variant="outline"
-                aria-label="Đóng xem trước 3D"
-                onClick={closeModal}
-                className="shrink-0 whitespace-nowrap"
+              <div
+                className="aspect-[16/9] w-full overflow-hidden rounded-b-control bg-cinematic-background"
+                onMouseMove={handleMouseMove}
+                onMouseLeave={() => setLookOffset({ x: 0, y: 0 })}
               >
-                <X className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                <span>Đóng</span>
-              </Button>
-            </div>
-            <div
-              className="aspect-[16/9] w-full bg-cinematic-background"
-              onMouseMove={handleMouseMove}
-              onMouseLeave={() => setLookOffset({ x: 0, y: 0 })}
-            >
-              <PovAuditoriumSvg
-                seat={seat}
-                maxCol={maxCol}
-                maxRow={maxRow}
-                selectedSeats={selectedSeats}
-                movieTitle={movieTitle}
-                lookOffset={lookOffset}
-              />
-            </div>
-          </Card>
-        </div>
-      )}
+                <PovAuditoriumSvg
+                  seat={seat}
+                  maxCol={maxCol}
+                  maxRow={maxRow}
+                  selectedSeats={selectedSeats}
+                  movieTitle={movieTitle}
+                  lookOffset={lookOffset}
+                />
+              </div>
+            </Card>
+          </div>,
+          document.body,
+        )}
     </>
   );
 }
