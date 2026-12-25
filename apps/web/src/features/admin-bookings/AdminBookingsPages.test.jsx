@@ -334,4 +334,186 @@ describe('TV4 manager/admin bookings UI', () => {
 
     expect(screen.queryByRole('button', { name: /Hủy đơn vận hành/i })).toBeNull();
   });
+
+  it('isolates cancel feedback and resets cancelReason when switching detail drawer from booking A to B', async () => {
+    const BOOKING_B_ID = '66666666-6666-4666-8666-666666666666';
+    let resolveCancelA;
+    const cancelPromiseA = new Promise((resolve) => {
+      resolveCancelA = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      if (options?.method === 'POST' && url.includes(`/admin/bookings/${BOOKING_ID}/cancel`)) {
+        return cancelPromiseA;
+      }
+      if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              id: BOOKING_ID,
+              bookingCode: 'CBKAAAA111',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T13:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 250000,
+              createdAt: '2026-12-25T09:00:00.000Z',
+              seatCodes: ['A1'],
+              combos: [],
+            },
+          }),
+        };
+      }
+      if (url.includes(`/manager/bookings/${BOOKING_B_ID}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              id: BOOKING_B_ID,
+              bookingCode: 'CBKBBBB222',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T15:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 180000,
+              createdAt: '2026-12-25T09:10:00.000Z',
+              seatCodes: ['B2'],
+              combos: [],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          data: [
+            {
+              id: BOOKING_ID,
+              bookingCode: 'CBKAAAA111',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T13:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 250000,
+              createdAt: '2026-12-25T09:00:00.000Z',
+            },
+            {
+              id: BOOKING_B_ID,
+              bookingCode: 'CBKBBBB222',
+              cinemaId: CINEMA_ID,
+              showtimeId: SHOWTIME_ID,
+              startAt: '2026-12-27T15:00:00.000Z',
+              status: 'CONFIRMED',
+              refundStatus: 'NONE',
+              totalVnd: 180000,
+              createdAt: '2026-12-25T09:10:00.000Z',
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 2, totalPages: 1 },
+        }),
+      };
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const router = createMemoryRouter(
+      [{ path: '/admin/bookings', Component: ManagerBookingsPage }],
+      {
+        initialEntries: ['/admin/bookings'],
+      },
+    );
+
+    render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-ops-token',
+          user: { roles: ['admin'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('CBKAAAA111')).toBeTruthy());
+    const detailButtons = screen.getAllByRole('button', { name: 'Chi tiết' });
+    fireEvent.click(detailButtons[0]);
+    await waitFor(() => expect(screen.getByText('A1')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
+    fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
+      target: { value: 'CUSTOMER_REQUEST' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy đơn/i }));
+
+    // Switch drawer to booking B before booking A cancel response arrives.
+    fireEvent.click(detailButtons[1]);
+    await waitFor(() => expect(screen.getByText('B2')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
+    expect(screen.getByLabelText(/Lý do hủy đơn/i).value).toBe('OPERATIONAL_ISSUE');
+
+    resolveCancelA({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          bookingCode: 'CBKAAAA111',
+          status: 'CANCELLED',
+          refundStatus: 'SUCCEEDED',
+          refundedAmountVnd: 250000,
+          cancelledAt: '2026-12-25T10:00:00.000Z',
+        },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tv4-admin-bookings'] });
+    });
+    expect(screen.queryByText(/Đã hủy và hoàn tiền thành công/i)).toBeNull();
+    expect(screen.getByLabelText(/Lý do hủy đơn/i).value).toBe('OPERATIONAL_ISSUE');
+  });
+
+  it('syncs filterDraft inputs with URL params during Back/Forward navigation', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [],
+        meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
+      }),
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{ path: '/manager/bookings', Component: ManagerBookingsPage }],
+      { initialEntries: ['/manager/bookings?bookingCode=CBKFIRST1'] },
+    );
+
+    render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-ops-token',
+          user: { roles: ['manager'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByDisplayValue('CBKFIRST1')).toBeTruthy();
+    await router.navigate('/manager/bookings?bookingCode=CBKSECOND2');
+    expect(await screen.findByDisplayValue('CBKSECOND2')).toBeTruthy();
+    await router.navigate(-1);
+    expect(await screen.findByDisplayValue('CBKFIRST1')).toBeTruthy();
+  });
 });

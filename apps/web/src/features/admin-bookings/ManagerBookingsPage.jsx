@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
@@ -26,6 +26,7 @@ import {
 const VALID_STATUS_SET = new Set(
   OPS_BOOKING_STATUS_OPTIONS.map((item) => item.value).filter(Boolean),
 );
+const BOOKING_CODE_FILTER_REGEX = /^[A-Z0-9]{1,16}$/i;
 
 function parsePositiveInt(raw, fallback, max = 100) {
   const parsed = Number.parseInt(raw ?? '', 10);
@@ -33,14 +34,276 @@ function parsePositiveInt(raw, fallback, max = 100) {
   return Math.min(parsed, max);
 }
 
+function BookingDetailDrawer({ bookingId, accessToken, canAttemptAdminCancel, onClose }) {
+  const queryClient = useQueryClient();
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
+  const [cancelFeedback, setCancelFeedback] = useState(null);
+  const mountedRef = useRef(true);
+  const activeBookingIdRef = useRef(bookingId);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    activeBookingIdRef.current = bookingId;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [bookingId]);
+
+  const detailQuery = useQuery({
+    queryKey: adminBookingsQueryKeys.detail(bookingId),
+    queryFn: ({ signal }) => fetchManagerBookingDetail(bookingId, { accessToken, signal }),
+    enabled: Boolean(accessToken) && Boolean(bookingId),
+    staleTime: 5_000,
+  });
+
+  const refreshAuthoritativeState = () => {
+    queryClient.invalidateQueries({ queryKey: adminBookingsQueryKeys.all });
+  };
+
+  const cancelMutation = useMutation({
+    mutationFn: ({ bookingId: targetBookingId, reason }) =>
+      adminCancelBooking(targetBookingId, { reason }, { accessToken }),
+    onSuccess: (data, variables) => {
+      refreshAuthoritativeState();
+      if (!mountedRef.current || activeBookingIdRef.current !== variables.bookingId) {
+        return;
+      }
+      setConfirmingCancel(false);
+      setCancelFeedback({
+        kind: data?.status === 'CANCELLED' ? 'success' : 'pending',
+        data,
+      });
+    },
+    onError: (error, variables) => {
+      if (shouldRefreshOnCancelError(error)) {
+        refreshAuthoritativeState();
+      }
+      if (!mountedRef.current || activeBookingIdRef.current !== variables.bookingId) {
+        return;
+      }
+      setConfirmingCancel(false);
+      setCancelFeedback({
+        kind: 'error',
+        error,
+      });
+    },
+  });
+
+  function handleConfirmCancel() {
+    if (!canAttemptAdminCancel || !bookingId) return;
+    const parsed = adminCancelSchema.safeParse({ reason: cancelReason });
+    if (!parsed.success) return;
+    cancelMutation.mutate({ bookingId, reason: parsed.data.reason });
+  }
+
+  const selectedDetail = detailQuery.data;
+
+  return (
+    <aside
+      aria-label="Chi tiết đơn đặt vé"
+      className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5"
+    >
+      <div className="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
+            Chi tiết vận hành
+          </p>
+          <h2 className="mt-1 font-mono text-lg font-bold text-[var(--foreground)]">
+            {selectedDetail?.bookingCode || bookingId}
+          </h2>
+        </div>
+        <Button type="button" variant="ghost" aria-label="Đóng chi tiết" onClick={onClose}>
+          <X className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </div>
+
+      {detailQuery.isPending ? (
+        <LoadingState label="Đang tải chi tiết đơn…" />
+      ) : detailQuery.isError ? (
+        <ErrorState
+          message={getAdminBookingsErrorMessage(detailQuery.error)}
+          onRetry={() => detailQuery.refetch()}
+        />
+      ) : selectedDetail ? (
+        <div className="flex flex-col gap-4 text-sm">
+          <dl className="grid grid-cols-2 gap-3">
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
+                Trạng thái đơn
+              </dt>
+              <dd className="mt-1 font-bold text-[var(--foreground)]">
+                {getBookingStatusMeta(selectedDetail.status).label}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
+                Trạng thái hoàn tiền
+              </dt>
+              <dd className="mt-1 font-bold text-[var(--foreground)]">
+                {getRefundStatusMeta(selectedDetail.refundStatus).label}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
+                Tổng tiền
+              </dt>
+              <dd className="mt-1 font-bold text-[var(--foreground)]">
+                {formatVnd(selectedDetail.totalVnd)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
+                Giờ chiếu
+              </dt>
+              <dd className="mt-1 text-[var(--foreground)]">
+                {formatVietnamTime(selectedDetail.startAt)}
+              </dd>
+            </div>
+          </dl>
+
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
+              Ghế đã đặt
+            </p>
+            <p className="mt-1 font-mono font-bold text-[var(--foreground)]">
+              {selectedDetail.seatCodes.join(', ')}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
+              Combo đi kèm
+            </p>
+            {selectedDetail.combos.length === 0 ? (
+              <p className="mt-1 text-xs text-[var(--muted-foreground)]">Không có combo.</p>
+            ) : (
+              <ul className="mt-1 divide-y divide-[var(--border)] border border-[var(--border)]">
+                {selectedDetail.combos.map((combo, index) => (
+                  <li
+                    key={`${combo.name}-${index}`}
+                    className="flex items-center justify-between px-3 py-2 text-xs"
+                  >
+                    <span>
+                      {combo.name} × {combo.quantity}
+                    </span>
+                    <span className="font-bold">
+                      {formatVnd(combo.unitPriceVnd * combo.quantity)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {cancelFeedback?.kind === 'success' && (
+            <div
+              role="status"
+              className="flex flex-col gap-1 border p-3 text-xs"
+              style={{ borderColor: 'var(--success-foreground)' }}
+            >
+              <p
+                className="flex items-center gap-1.5 font-bold"
+                style={{ color: 'var(--success-foreground)' }}
+              >
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                Đã hủy và hoàn tiền thành công
+              </p>
+              <p>
+                Số tiền hoàn: <strong>{formatVnd(cancelFeedback.data.refundedAmountVnd)}</strong>
+              </p>
+            </div>
+          )}
+
+          {cancelFeedback?.kind === 'pending' && (
+            <div
+              role="status"
+              className="flex flex-col gap-1 border p-3 text-xs"
+              style={{ borderColor: 'var(--warning-foreground)' }}
+            >
+              <p
+                className="flex items-center gap-1.5 font-bold"
+                style={{ color: 'var(--warning-foreground)' }}
+              >
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
+                  ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
+                  : 'Đang chờ xử lý hoàn tiền (202)'}
+              </p>
+              <p>{cancelFeedback.data.message}</p>
+            </div>
+          )}
+
+          {cancelFeedback?.kind === 'error' && (
+            <ErrorState message={getAdminBookingsErrorMessage(cancelFeedback.error)} />
+          )}
+
+          {canAttemptAdminCancel && selectedDetail.status === 'CONFIRMED' && (
+            <div className="border-t border-[var(--border)] pt-4">
+              {!confirmingCancel ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => {
+                    setConfirmingCancel(true);
+                    setCancelFeedback(null);
+                  }}
+                >
+                  Hủy đơn vận hành (Admin)
+                </Button>
+              ) : (
+                <div className="flex flex-col gap-3 border border-[var(--destructive)] bg-[var(--background)] p-4">
+                  <p className="text-xs font-bold text-[var(--destructive)]">
+                    Xác nhận hủy đơn và khởi tạo hoàn tiền toàn phần
+                  </p>
+                  <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
+                    Lý do hủy
+                    <select
+                      aria-label="Lý do hủy đơn"
+                      value={cancelReason}
+                      onChange={(event) => setCancelReason(event.target.value)}
+                      className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
+                    >
+                      {ADMIN_CANCEL_REASON_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={cancelMutation.isPending}
+                      onClick={handleConfirmCancel}
+                    >
+                      {cancelMutation.isPending ? 'Đang xử lý…' : 'Xác nhận hủy đơn'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={cancelMutation.isPending}
+                      onClick={() => setConfirmingCancel(false)}
+                    >
+                      Quay lại
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : null}
+    </aside>
+  );
+}
+
 export function ManagerBookingsPage() {
   const { accessToken, user } = useAuth();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
-  const [cancelFeedback, setCancelFeedback] = useState(null);
 
   const page = parsePositiveInt(searchParams.get('page'), 1, 10000);
   const pageSize = parsePositiveInt(searchParams.get('pageSize'), 20, 100);
@@ -60,6 +323,11 @@ export function ManagerBookingsPage() {
     createdTo,
   });
   const [filterValidationError, setFilterValidationError] = useState(null);
+
+  useEffect(() => {
+    setFilterDraft({ bookingCode, cinemaId, showtimeId, createdFrom, createdTo });
+    setFilterValidationError(null);
+  }, [bookingCode, cinemaId, showtimeId, createdFrom, createdTo]);
 
   const queryParams = {
     page,
@@ -81,39 +349,9 @@ export function ManagerBookingsPage() {
     staleTime: 10_000,
   });
 
-  const detailQuery = useQuery({
-    queryKey: adminBookingsQueryKeys.detail(selectedBookingId ?? ''),
-    queryFn: ({ signal }) => fetchManagerBookingDetail(selectedBookingId, { accessToken, signal }),
-    enabled: Boolean(accessToken) && Boolean(selectedBookingId),
-    staleTime: 5_000,
-  });
-
   const refreshAuthoritativeState = () => {
     queryClient.invalidateQueries({ queryKey: adminBookingsQueryKeys.all });
   };
-
-  const cancelMutation = useMutation({
-    mutationFn: ({ bookingId, reason }) =>
-      adminCancelBooking(bookingId, { reason }, { accessToken }),
-    onSuccess: (data) => {
-      setConfirmingCancel(false);
-      setCancelFeedback({
-        kind: data?.status === 'CANCELLED' ? 'success' : 'pending',
-        data,
-      });
-      refreshAuthoritativeState();
-    },
-    onError: (error) => {
-      setConfirmingCancel(false);
-      setCancelFeedback({
-        kind: 'error',
-        error,
-      });
-      if (shouldRefreshOnCancelError(error)) {
-        refreshAuthoritativeState();
-      }
-    },
-  });
 
   function updateSearchParams(next) {
     const updated = new URLSearchParams(searchParams);
@@ -129,6 +367,11 @@ export function ManagerBookingsPage() {
 
   function handleFilterSubmit(event) {
     event.preventDefault();
+    const trimmedBookingCode = filterDraft.bookingCode.trim().toUpperCase();
+    if (trimmedBookingCode && !BOOKING_CODE_FILTER_REGEX.test(trimmedBookingCode)) {
+      setFilterValidationError('bookingCode chỉ gồm 1–16 ký tự chữ in hoa hoặc số.');
+      return;
+    }
     if (filterDraft.cinemaId.trim() && !isValidUuid(filterDraft.cinemaId)) {
       setFilterValidationError('cinemaId phải là UUID hợp lệ.');
       return;
@@ -169,18 +412,7 @@ export function ManagerBookingsPage() {
 
   function handleOpenDetail(bookingId) {
     setSelectedBookingId(bookingId);
-    setConfirmingCancel(false);
-    setCancelFeedback(null);
   }
-
-  function handleConfirmCancel() {
-    if (!canAttemptAdminCancel || !selectedBookingId) return;
-    const parsed = adminCancelSchema.safeParse({ reason: cancelReason });
-    if (!parsed.success) return;
-    cancelMutation.mutate({ bookingId: selectedBookingId, reason: parsed.data.reason });
-  }
-
-  const selectedDetail = detailQuery.data;
 
   return (
     <section className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-8">
@@ -189,7 +421,7 @@ export function ManagerBookingsPage() {
           <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
             Vận hành · Quản trị đơn đặt vé
           </p>
-          <h1 className="mt-1 font-serif text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
             Quản lý đơn đặt vé
           </h1>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
@@ -456,214 +688,13 @@ export function ManagerBookingsPage() {
             </div>
 
             {selectedBookingId && (
-              <aside
-                aria-label="Chi tiết đơn đặt vé"
-                className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5"
-              >
-                <div className="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-3">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
-                      Chi tiết vận hành
-                    </p>
-                    <h2 className="mt-1 font-mono text-lg font-bold text-[var(--foreground)]">
-                      {selectedDetail?.bookingCode || selectedBookingId}
-                    </h2>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    aria-label="Đóng chi tiết"
-                    onClick={() => {
-                      setSelectedBookingId(null);
-                      setConfirmingCancel(false);
-                      setCancelFeedback(null);
-                    }}
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </div>
-
-                {detailQuery.isPending ? (
-                  <LoadingState label="Đang tải chi tiết đơn…" />
-                ) : detailQuery.isError ? (
-                  <ErrorState
-                    message={getAdminBookingsErrorMessage(detailQuery.error)}
-                    onRetry={() => detailQuery.refetch()}
-                  />
-                ) : selectedDetail ? (
-                  <div className="flex flex-col gap-4 text-sm">
-                    <dl className="grid grid-cols-2 gap-3">
-                      <div>
-                        <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
-                          Trạng thái đơn
-                        </dt>
-                        <dd className="mt-1 font-bold text-[var(--foreground)]">
-                          {getBookingStatusMeta(selectedDetail.status).label}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
-                          Trạng thái hoàn tiền
-                        </dt>
-                        <dd className="mt-1 font-bold text-[var(--foreground)]">
-                          {getRefundStatusMeta(selectedDetail.refundStatus).label}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
-                          Tổng tiền
-                        </dt>
-                        <dd className="mt-1 font-bold text-[var(--foreground)]">
-                          {formatVnd(selectedDetail.totalVnd)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
-                          Giờ chiếu
-                        </dt>
-                        <dd className="mt-1 text-[var(--foreground)]">
-                          {formatVietnamTime(selectedDetail.startAt)}
-                        </dd>
-                      </div>
-                    </dl>
-
-                    <div>
-                      <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-                        Ghế đã đặt
-                      </p>
-                      <p className="mt-1 font-mono font-bold text-[var(--foreground)]">
-                        {selectedDetail.seatCodes.join(', ')}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-                        Combo đi kèm
-                      </p>
-                      {selectedDetail.combos.length === 0 ? (
-                        <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                          Không có combo.
-                        </p>
-                      ) : (
-                        <ul className="mt-1 divide-y divide-[var(--border)] border border-[var(--border)]">
-                          {selectedDetail.combos.map((combo, index) => (
-                            <li
-                              key={`${combo.name}-${index}`}
-                              className="flex items-center justify-between px-3 py-2 text-xs"
-                            >
-                              <span>
-                                {combo.name} × {combo.quantity}
-                              </span>
-                              <span className="font-bold">
-                                {formatVnd(combo.unitPriceVnd * combo.quantity)}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
-                    {cancelFeedback?.kind === 'success' && (
-                      <div
-                        role="status"
-                        className="flex flex-col gap-1 border p-3 text-xs"
-                        style={{ borderColor: 'var(--success-foreground)' }}
-                      >
-                        <p
-                          className="flex items-center gap-1.5 font-bold"
-                          style={{ color: 'var(--success-foreground)' }}
-                        >
-                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                          Đã hủy và hoàn tiền thành công
-                        </p>
-                        <p>
-                          Số tiền hoàn:{' '}
-                          <strong>{formatVnd(cancelFeedback.data.refundedAmountVnd)}</strong>
-                        </p>
-                      </div>
-                    )}
-
-                    {cancelFeedback?.kind === 'pending' && (
-                      <div
-                        role="status"
-                        className="flex flex-col gap-1 border p-3 text-xs"
-                        style={{ borderColor: 'var(--warning-foreground)' }}
-                      >
-                        <p
-                          className="flex items-center gap-1.5 font-bold"
-                          style={{ color: 'var(--warning-foreground)' }}
-                        >
-                          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                          {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                            ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
-                            : 'Đang chờ xử lý hoàn tiền (202)'}
-                        </p>
-                        <p>{cancelFeedback.data.message}</p>
-                      </div>
-                    )}
-
-                    {cancelFeedback?.kind === 'error' && (
-                      <ErrorState message={getAdminBookingsErrorMessage(cancelFeedback.error)} />
-                    )}
-
-                    {canAttemptAdminCancel && selectedDetail.status === 'CONFIRMED' && (
-                      <div className="border-t border-[var(--border)] pt-4">
-                        {!confirmingCancel ? (
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            onClick={() => {
-                              setConfirmingCancel(true);
-                              setCancelFeedback(null);
-                            }}
-                          >
-                            Hủy đơn vận hành (Admin)
-                          </Button>
-                        ) : (
-                          <div className="flex flex-col gap-3 border border-[var(--destructive)] bg-[var(--background)] p-4">
-                            <p className="text-xs font-bold text-[var(--destructive)]">
-                              Xác nhận hủy đơn và khởi tạo hoàn tiền toàn phần
-                            </p>
-                            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-                              Lý do hủy
-                              <select
-                                aria-label="Lý do hủy đơn"
-                                value={cancelReason}
-                                onChange={(event) => setCancelReason(event.target.value)}
-                                className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-                              >
-                                {ADMIN_CANCEL_REASON_OPTIONS.map((option) => (
-                                  <option key={option.value} value={option.value}>
-                                    {option.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <div className="flex flex-wrap gap-2">
-                              <Button
-                                type="button"
-                                variant="destructive"
-                                disabled={cancelMutation.isPending}
-                                onClick={handleConfirmCancel}
-                              >
-                                {cancelMutation.isPending ? 'Đang xử lý…' : 'Xác nhận hủy đơn'}
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                disabled={cancelMutation.isPending}
-                                onClick={() => setConfirmingCancel(false)}
-                              >
-                                Quay lại
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
-              </aside>
+              <BookingDetailDrawer
+                key={selectedBookingId}
+                bookingId={selectedBookingId}
+                accessToken={accessToken}
+                canAttemptAdminCancel={canAttemptAdminCancel}
+                onClose={() => setSelectedBookingId(null)}
+              />
             )}
           </div>
         </>
