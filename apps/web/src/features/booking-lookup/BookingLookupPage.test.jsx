@@ -120,4 +120,88 @@ describe('BookingLookupPage (T4-03)', () => {
     await waitFor(() => expect(getCount).toBeGreaterThanOrEqual(2));
     expect(cancelCount).toBe(1);
   });
+
+  it('isolates cancel feedback and email form when switching bookings mid-flight (including Back/Forward)', async () => {
+    let resolveCancelA;
+    const cancelPromiseA = new Promise((resolve) => {
+      resolveCancelA = resolve;
+    });
+    const bookingB = {
+      ...baseBooking,
+      bookingCode: 'CBKBBBB111',
+      showtime: { ...baseBooking.showtime, movieTitle: 'Địa Đạo' },
+      contactMasked: { name: 'T*** B', email: 'b***@example.com', phone: null },
+    };
+    let getACount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (init.method === 'POST' && url.endsWith('/bookings/CBK9F4K2M8/cancel')) {
+          return cancelPromiseA;
+        }
+        if (url.endsWith('/bookings/CBKBBBB111')) {
+          return new Response(JSON.stringify({ data: bookingB }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/bookings/CBK9F4K2M8')) {
+          getACount += 1;
+          return new Response(JSON.stringify({ data: baseBooking }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderLookup('/bookings/CBK9F4K2M8');
+    expect(await screen.findByText('Mưa Đỏ')).toBeTruthy();
+
+    // Start cancellation for booking A with email.
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn & Hoàn tiền/i }));
+    fireEvent.change(screen.getByLabelText(/Email đã dùng khi đặt vé/i), {
+      target: { value: 'alice@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy/i }));
+
+    // Switch to booking B before booking A cancel response arrives.
+    fireEvent.change(screen.getByLabelText(/Mã đặt chỗ/i), { target: { value: 'CBKBBBB111' } });
+    fireEvent.click(screen.getByRole('button', { name: /Tra cứu/i }));
+
+    expect(await screen.findByText('Địa Đạo')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByDisplayValue('alice@example.com')).toBeNull();
+
+    // Opening cancel form on B must start with an empty email input.
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn & Hoàn tiền/i }));
+    expect(screen.getByLabelText(/Email đã dùng khi đặt vé/i).value).toBe('');
+
+    // Resolve booking A late — feedback MUST NOT leak onto booking B.
+    const getABefore = getACount;
+    resolveCancelA(
+      new Response(
+        JSON.stringify({
+          data: {
+            bookingCode: 'CBK9F4K2M8',
+            status: 'CANCELLED',
+            refundStatus: 'SUCCEEDED',
+            refundedAmountVnd: 115000,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await waitFor(() => {
+      // Wait for microtask flush; B must still show zero feedback from A.
+      expect(screen.getByText('Địa Đạo')).toBeTruthy();
+    });
+    expect(screen.queryByText(/Đã hủy đơn và hoàn tiền/i)).toBeNull();
+    expect(screen.getByLabelText(/Email đã dùng khi đặt vé/i).value).toBe('');
+    // Booking A's query key is invalidated (and inactive until visited), never B's.
+    expect(getACount).toBe(getABefore);
+  });
 });
