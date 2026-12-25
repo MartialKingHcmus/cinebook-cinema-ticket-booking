@@ -1,0 +1,75 @@
+import { useId, useLayoutEffect, useRef } from 'react';
+import { Button } from './button.jsx';
+import { cn } from '../../lib/utils.js';
+
+function focusFallback(ref) {
+  ref?.current?.focus();
+}
+
+// Pass a ref to a focusable fallback that stays mounted when the trigger may disappear.
+function Modal({ open, onClose, title, children, drawer, returnFocusRef }) {
+  const ref = useRef(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dialog = ref.current;
+    const trigger = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (trigger?.isConnected && !trigger.matches(':disabled, [aria-disabled="true"]')) {
+        trigger.focus();
+      }
+      if (document.activeElement !== trigger) {
+        focusFallback(returnFocusRef);
+      }
+    };
+  }, [open, returnFocusRef]);
+
+  function containFocus(event) {
+    if (event.key !== 'Tab') return;
+    const items = [
+      ...ref.current.querySelectorAll('a[href],button,input,select,textarea,[tabindex]'),
+    ].filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+    const first = items[0],
+      last = items.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+  return (
+    <dialog
+      onKeyDown={containFocus}
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className={cn(
+        'fixed max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg rounded-dialog bg-surface text-foreground shadow-[var(--elevation-overlay)] backdrop:bg-black/60 open:flex open:flex-col',
+        drawer ? 'inset-y-0 left-auto right-0 m-0 h-dvh max-h-dvh' : 'm-auto',
+      )}
+    >
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 p-4">
+        <h2 id={titleId} className="min-w-0 wrap-anywhere text-heading-sm font-bold">
+          {title}
+        </h2>
+        <Button type="button" variant="outline" onClick={onClose}>
+          Đóng
+        </Button>
+      </header>
+      <div className="overflow-y-auto overscroll-contain p-4 wrap-anywhere">{children}</div>
+    </dialog>
+  );
+}
+export function Dialog(props) {
+  return <Modal {...props} drawer={false} />;
+}
+export function Drawer(props) {
+  return <Modal {...props} drawer />;
+}
