@@ -43,6 +43,19 @@ Hai cụm có mỗi cụm một giao dịch 95.000 đồng. Báo cáo admin ph�
 
 ## HTTP M08 chờ duyệt
 
-Router nhận middleware xác thực từ Core, repository, limits và hàm tạo reader theo requestId. Năm đường dẫn GET dưới /api/v1/reports theo registry gồm revenue, tickets, occupancy, by-movie và by-cinema. Đề xuất ba đường đầu trả metadata, tổng và chuỗi theo ngày cho từng chỉ số. Hai đường cuối trả metadata và rows theo phim hoặc rạp. Cần TV1 duyệt DTO, middleware, giới hạn và chi phí truy vấn trước khi gắn vào Core. Xem reports.openapi.js và tests/reports-http.test.js.
+Router nhận middleware xác thực từ Core, repository, limits và hàm tạo reader theo requestId (đã hỗ trợ adapter `createM065PaymentFactsReader` để bọc trực tiếp `createHttpPaymentFactsClient().getPaymentFactsBatch` của M06.5 khi PR #60 merge). Sáu đường dẫn GET dưới `/api/v1/reports` theo registry gồm `overview`, `revenue`, `tickets`, `occupancy`, `by-movie` và `by-cinema`. `overview` trả `metadata`, `totals`, `daily`, `byMovie`, `byCinema`. Ba đường chuỗi ngày trả `metadata`, `total` và `daily`. Hai đường cuối trả `metadata` và `rows` theo phim hoặc rạp. Cần TV1 duyệt DTO, middleware, giới hạn và chi phí truy vấn trước khi gắn vào Core. Xem `reports.openapi.js` và `tests/reports-http.test.js`.
 
-Filter lỗi trả 400, thiếu xác thực 401, sai vai trò 403, cụm ngoài quyền 404. Khi vượt ngân sách hoặc thiếu dữ liệu đối soát, API trả 503 và không công bố số liệu một phần.
+Filter lỗi trả 400 (`ReportValidationError`), thiếu xác thực 401, sai vai trò 403, cụm ngoài quyền 404. Khi vượt ngân sách hoặc thiếu dữ liệu đối soát, API log diagnostic an toàn qua `toSafeDiagnosticError`, trả 503 và không công bố số liệu một phần.
+
+## Baseline EXPLAIN (ANALYZE, BUFFERS) trên PostgreSQL 17 (chưa thêm index)
+
+Đo trên `cinebook_core_test` cô lập (schema tạm đã `ANALYZE`, sau migration C01–C16): 3 cụm, 6 rạp, 12 phòng, 10 phim, 120 suất (`on_sale`/`completed`), 1.500 booking, 3.000 vé (`VALID`/`CHECKED_IN`/`CANCELLED`), khoảng báo cáo 31 ngày (`2026-12-01` → `2027-01-01` giờ Việt Nam):
+
+| Truy vấn                                      | Planning | Execution | Buffers (`shared hit`) | Dòng / Ghi chú                                                |
+| --------------------------------------------- | -------: | --------: | ---------------------: | ------------------------------------------------------------- |
+| Bookings — admin (31 ngày)                    | 3,902 ms |  3,982 ms |                     42 | 1.500 dòng; quicksort 248 kB; Seq Scan `bookings`/`showtimes` |
+| Bookings — manager 1 cụm (31 ngày)            | 1,371 ms |  2,363 ms |                     42 | 500 dòng; quicksort 91 kB; Seq Scan toàn bộ 1.500 `bookings`  |
+| Showtimes + Tickets — admin (31 ngày)         | 2,580 ms | 12,224 ms |                    142 | 120 nhóm / 3.000 vé; GroupAggregate + quicksort 401 kB        |
+| Showtimes + Tickets — manager 1 cụm (31 ngày) | 1,689 ms |  4,094 ms |                    117 | 40 nhóm / 1.000 dòng join; HashAggregate 105 kB               |
+
+Đề xuất cấu hình ban đầu để TV1/owner xác nhận khi mount M08: `maxDays = 31`, `maxBookings = 5000`, `maxBatches = 50` (tối đa 100 mã/batch), `timeoutMs = 5000`. Khi dữ liệu thực tế lớn hơn, đề xuất đánh giá các index sau trong `DB-PERF-01` (không thêm migration trong nhánh này): `bookings(created_at, showtime_id)`, `bookings(showtime_id)`, `tickets(booking_id)`, `showtimes(start_at, cinema_id)` và `cinemas(cluster_id)`.

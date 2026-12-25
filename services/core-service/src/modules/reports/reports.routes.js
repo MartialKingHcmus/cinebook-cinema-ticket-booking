@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { parseQuery } from '@cinebook/contracts/http-validation';
-import { AppError, sendErrorResponse } from '@cinebook/contracts/http-errors';
+import {
+  AppError,
+  sendErrorResponse,
+  toSafeDiagnosticError,
+} from '@cinebook/contracts/http-errors';
 import { sendSuccess } from '@cinebook/contracts/http-responses';
 import { buildReport, filters, principal, budget } from './reports.service.js';
 import { views } from './reports.views.js';
@@ -35,7 +39,15 @@ export function createReportsRouter({ authenticate, repository, limits, createRe
         const readFacts = createReader({ requestId: req.id });
         const report = await buildReport({ repository, limits: policy, readFacts }, user, query);
         data = view.schema.parse(view.select(report));
-      } catch {
+      } catch (error) {
+        req.log?.warn?.(
+          {
+            err: toSafeDiagnosticError(error),
+            httpStatus: 503,
+            errorCode: 'SERVICE_UNAVAILABLE',
+          },
+          'reports request failed',
+        );
         return sendErrorResponse(
           res,
           req,

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { it, expect, vi } from 'vitest';
 import { payment } from '../../../docs/api-contracts/examples/tv5-review.json';
 import {
+  createM065PaymentFactsReader,
   createPaymentFactsReader,
   PaymentFactsUnavailable,
 } from '../src/modules/reports/payment-facts.client.js';
@@ -203,4 +204,106 @@ it('cancels an in-flight request when the report budget expires first', async ()
   });
   await expect(readFacts(input, { signal: controller.signal })).rejects.toThrow('Report expired');
   expect(outgoing.aborted).toBe(true);
+});
+
+it('adapts M06.5 getPaymentFactsBatch with strict validation and safe failure mapping', async () => {
+  const validRows = structuredClone(payment.success.data.slice(0, 2));
+  const getPaymentFactsBatch = vi.fn(async () => validRows);
+  const readFacts = createM065PaymentFactsReader({
+    client: { getPaymentFactsBatch },
+    requestId,
+    timeoutMs: 500,
+  });
+  expect(await readFacts(input, options)).toEqual(validRows);
+  expect(getPaymentFactsBatch).toHaveBeenCalledWith(input, {
+    signal: expect.any(AbortSignal),
+    requestId,
+  });
+
+  // Invalid config
+  for (const cfg of [
+    { client: {} },
+    { client: { getPaymentFactsBatch }, requestId: 'legacy' },
+    { client: { getPaymentFactsBatch }, timeoutMs: 5001 },
+  ]) {
+    expect(() =>
+      createM065PaymentFactsReader({
+        client: { getPaymentFactsBatch },
+        requestId,
+        timeoutMs: 500,
+        ...cfg,
+      }),
+    ).toThrow();
+  }
+
+  // Strict schema & completeness failures
+  for (const mutate of [
+    (rows) => {
+      rows[0].facts = null;
+    },
+    (rows) => rows.pop(),
+    (rows) => {
+      rows[0].bookingReference = 'UNKNOWN';
+    },
+    (rows) => {
+      rows[1] = structuredClone(rows[0]);
+    },
+    (rows) => {
+      rows[0].extraSecret = 'leak';
+    },
+  ]) {
+    const mutated = structuredClone(validRows);
+    mutate(mutated);
+    const badReader = createM065PaymentFactsReader({
+      client: { getPaymentFactsBatch: async () => mutated },
+      requestId,
+      timeoutMs: 500,
+    });
+    await expect(badReader(input, options)).rejects.toThrow(PaymentFactsUnavailable);
+  }
+
+  // Upstream errors mapped without leakage
+  for (const err of [
+    Object.assign(new Error('secret_upstream_401'), { status: 401 }),
+    Object.assign(new Error('secret_upstream_429'), { status: 429 }),
+    Object.assign(new Error('secret_upstream_503'), { status: 503 }),
+    new Error('network_reset_leak'),
+  ]) {
+    const failing = createM065PaymentFactsReader({
+      client: {
+        getPaymentFactsBatch: async () => {
+          throw err;
+        },
+      },
+      requestId,
+      timeoutMs: 500,
+    });
+    await expect(failing(input, options)).rejects.toEqual(new PaymentFactsUnavailable());
+  }
+
+  // Timeout and caller abort
+  const timedOut = createM065PaymentFactsReader({
+    client: { getPaymentFactsBatch: () => new Promise(() => {}) },
+    requestId,
+    timeoutMs: 25,
+  });
+  await expect(timedOut(input, options)).rejects.toThrow(PaymentFactsUnavailable);
+
+  const callerCtl = new AbortController();
+  let seenSignal;
+  const abortedReader = createM065PaymentFactsReader({
+    client: {
+      getPaymentFactsBatch: (_payload, { signal }) => {
+        seenSignal = signal;
+        callerCtl.abort(new Error('caller cancelled'));
+        return new Promise(() => {});
+      },
+    },
+    requestId,
+    timeoutMs: 500,
+  });
+  await expect(abortedReader(input, { signal: callerCtl.signal })).rejects.toThrow(
+    'caller cancelled',
+  );
+  expect(seenSignal.aborted).toBe(true);
 });

@@ -11,22 +11,56 @@ const batch = z.strictObject({
     .max(100)
     .refine((refs) => new Set(refs).size === refs.length),
 });
+const factsDataSchema = z
+  .array(
+    z.strictObject({
+      bookingReference: reference,
+      facts: z.array(movement.strict()),
+    }),
+  )
+  .max(100);
 const envelope = z.strictObject({
   meta: z.strictObject({ requestId: z.string() }),
-  data: z
-    .array(
-      z.strictObject({
-        bookingReference: reference,
-        facts: z.array(movement.strict()),
-      }),
-    )
-    .max(100),
+  data: factsDataSchema,
 });
+
+function validateFactsRows(rawData, expectedReferences) {
+  const data = factsDataSchema.parse(rawData);
+  const remaining = new Set(expectedReferences);
+  if (data.some((row) => !remaining.delete(row.bookingReference)) || remaining.size > 0) {
+    throw new PaymentFactsUnavailable();
+  }
+  return data;
+}
 
 export class PaymentFactsUnavailable extends Error {
   constructor() {
     super('Payment facts unavailable');
   }
+}
+
+// Adapter for M06.5 createHttpPaymentFactsClient().getPaymentFactsBatch(...).
+export function createM065PaymentFactsReader({ client, requestId, timeoutMs }) {
+  if (typeof client?.getPaymentFactsBatch !== 'function') {
+    throw new TypeError('Expected an M06.5 Payment facts client');
+  }
+  if (!isValidUuidV4OrV7(requestId)) throw new TypeError('Invalid report request ID');
+  z.int().positive().max(5000).parse(timeoutMs);
+
+  return async function readFacts(input, { signal }) {
+    const body = batch.parse(input);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+    try {
+      return await withCancellation(deadline, async () => {
+        const raw = await client.getPaymentFactsBatch(body, { signal: deadline, requestId });
+        deadline.throwIfAborted();
+        return validateFactsRows(raw, body.bookingReferences);
+      });
+    } catch {
+      signal.throwIfAborted();
+      throw new PaymentFactsUnavailable();
+    }
+  };
 }
 
 // Per-request adapter. The composition root owns the trusted origin and token issuer.

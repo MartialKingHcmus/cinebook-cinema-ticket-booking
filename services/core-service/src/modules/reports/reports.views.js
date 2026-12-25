@@ -11,6 +11,23 @@ const metrics = {
   sold: z.int().nonnegative(),
   occupancyPercent: z.number().min(0).max(100).nullable(),
 };
+const rowSchema = z.strictObject({ id: z.uuid(), label: z.string(), ...metrics });
+const overview = {
+  schema: z.strictObject({
+    metadata,
+    totals: z.strictObject(metrics),
+    daily: z.array(z.strictObject({ day: z.iso.date(), ...metrics })),
+    byMovie: z.array(rowSchema),
+    byCinema: z.array(rowSchema),
+  }),
+  select: (r) => ({
+    metadata: r.metadata,
+    totals: r.totals,
+    daily: r.daily,
+    byMovie: r.byMovie,
+    byCinema: r.byCinema,
+  }),
+};
 function series(key) {
   const value = metrics[key];
   return {
@@ -30,12 +47,13 @@ function groups(key) {
   return {
     schema: z.strictObject({
       metadata,
-      rows: z.array(z.strictObject({ id: z.uuid(), label: z.string(), ...metrics })),
+      rows: z.array(rowSchema),
     }),
     select: (r) => ({ metadata: r.metadata, rows: r[key] }),
   };
 }
 export const views = {
+  overview,
   revenue: series('revenueVnd'),
   tickets: series('sold'),
   occupancy: series('occupancyPercent'),

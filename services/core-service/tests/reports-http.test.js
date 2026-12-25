@@ -7,26 +7,40 @@ import { createErrorMiddleware } from '@cinebook/contracts/http-errors';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { createReportsRouter } from '../src/modules/reports/reports.routes.js';
 import { registerReportsDraft } from '../src/modules/reports/reports.openapi.js';
+
 const day = '2026-12-20';
-const clusterId = randomUUID();
+const clusterId = randomUUID().toLowerCase();
+const otherClusterId = randomUUID().toLowerCase();
+const movieId = randomUUID().toLowerCase();
+const cinemaId = randomUUID().toLowerCase();
 const range = { from: day, to: day };
-function harness(role = 'manager') {
+
+function harness(role = 'manager', clusterIds = [clusterId]) {
   const user = {
     id: randomUUID(),
     sessionId: randomUUID(),
-    roles: [role],
-    clusterIds: [clusterId],
+    roles: role ? [role] : [],
+    clusterIds,
   };
+  const log = { warn: vi.fn(), error: vi.fn() };
   const app = express();
   app.use(createRequestIdMiddleware());
+  app.use((req, _res, next) => {
+    req.log = log;
+    next();
+  });
   const repository = {
-    snapshot: vi.fn(async () => ({ coreReadAt: day + 'T00:00:00Z', bookings: [], showtimes: [] })),
+    snapshot: vi.fn(async () => ({
+      coreReadAt: day + 'T00:00:00.000Z',
+      bookings: [],
+      showtimes: [],
+    })),
   };
   const createReader = vi.fn(() => async () => []);
   app.use(
     '/api/v1/reports',
     createReportsRouter({
-      authenticate: (req, res, next) => {
+      authenticate: (req, _res, next) => {
         if (role) req.user = user;
         next();
       },
@@ -35,7 +49,7 @@ function harness(role = 'manager') {
       limits: { maxDays: 2, maxBookings: 100, maxBatches: 1, timeoutMs: 5000 },
     }),
   );
-  app.use(createErrorMiddleware({ service: 'core', logger: { error: vi.fn(), warn: vi.fn() } }));
+  app.use(createErrorMiddleware({ service: 'core', logger: log }));
   return {
     get: (path = 'revenue', query = range) =>
       request(app)
@@ -43,9 +57,11 @@ function harness(role = 'manager') {
         .query(query),
     repository,
     createReader,
+    log,
   };
 }
-it('registers all five projections in the review spec', () => {
+
+it('registers all six projections including overview in the review spec', () => {
   const r = new OpenAPIRegistry();
   r.registerComponent('securitySchemes', 'bearerAuth', { type: 'http', scheme: 'bearer' });
   registerReportsDraft(r);
@@ -53,11 +69,22 @@ it('registers all five projections in the review spec', () => {
     openapi: '3.1.0',
     info: { title: 'Reports', version: 'draft' },
   });
-  expect(Object.keys(doc.paths)).toHaveLength(5);
+  expect(Object.keys(doc.paths)).toHaveLength(6);
+  expect(doc.paths['/api/v1/reports/overview']).toBeDefined();
+  expect(
+    doc.paths['/api/v1/reports/overview'].get.responses['400'].content['application/json'].schema,
+  ).toBeDefined();
 });
-it('filters by the authenticated manager and propagates the request ID', async () => {
+
+it('filters all six projections by authenticated manager scope and propagates request ID', async () => {
   const { get, createReader, repository } = harness();
   for (const [name, result] of Object.entries({
+    overview: {
+      totals: { revenueVnd: 0, sold: 0, occupancyPercent: null },
+      daily: [],
+      byMovie: [],
+      byCinema: [],
+    },
     revenue: { total: 0 },
     tickets: { total: 0 },
     occupancy: { total: null },
@@ -74,29 +101,104 @@ it('filters by the authenticated manager and propagates the request ID', async (
     clusterIds: [clusterId],
   });
 });
+
+it('allows managers with assigned clusterId, empty assignments, and admins with any clusterId', async () => {
+  const assigned = harness('manager', [clusterId]);
+  await assigned.get('overview', { ...range, clusterId }).expect(200);
+
+  const emptyManager = harness('manager', []);
+  const emptyRes = await emptyManager.get('overview').expect(200);
+  expect(emptyRes.body.data.totals).toEqual({ revenueVnd: 0, sold: 0, occupancyPercent: null });
+  expect(emptyManager.repository.snapshot.mock.calls[0][0].scope).toEqual({
+    role: 'manager',
+    clusterIds: [],
+  });
+
+  const admin = harness('admin', []);
+  await admin.get('overview', { ...range, clusterId: otherClusterId }).expect(200);
+  expect(admin.repository.snapshot.mock.calls[0][0].scope).toEqual({ role: 'admin' });
+});
+
+it('supports negative net revenue from cross-period refunds across overview, revenue, and breakdowns', async () => {
+  const { get, repository, createReader } = harness('admin', []);
+  repository.snapshot.mockImplementation(async () => ({
+    coreReadAt: day + 'T00:00:00.000Z',
+    bookings: [
+      { reference: 'CBKREF01', movieId, movieTitle: 'Phim A', cinemaId, cinemaName: 'Rạp 1' },
+    ],
+    showtimes: [],
+  }));
+  createReader.mockImplementation(() => async () => [
+    {
+      bookingReference: 'CBKREF01',
+      facts: [
+        {
+          kind: 'CAPTURE',
+          factId: randomUUID(),
+          amountVnd: 150000,
+          occurredAt: '2026-12-10T10:00:00.000Z',
+        },
+        {
+          kind: 'REFUND',
+          factId: randomUUID(),
+          amountVnd: 150000,
+          occurredAt: day + 'T10:00:00.000Z',
+        },
+      ],
+    },
+  ]);
+
+  const overview = await get('overview').expect(200);
+  expect(overview.body.data.totals.revenueVnd).toBe(-150000);
+  expect(overview.body.data.byMovie[0].revenueVnd).toBe(-150000);
+  expect(overview.body.data.byCinema[0].revenueVnd).toBe(-150000);
+
+  const revenue = await get('revenue').expect(200);
+  expect(revenue.body.data.total).toBe(-150000);
+
+  const byMovie = await get('by-movie').expect(200);
+  expect(byMovie.body.data.rows[0].revenueVnd).toBe(-150000);
+
+  const byCinema = await get('by-cinema').expect(200);
+  expect(byCinema.body.data.rows[0].revenueVnd).toBe(-150000);
+});
+
 it.each([
   [null, range, 401],
   ['customer', range, 403],
-  ['manager', { ...range, clusterId: randomUUID() }, 404],
+  ['manager', { ...range, clusterId: otherClusterId }, 404],
   ['admin', { ...range, roles: 'admin' }, 400],
   ['manager', { ...range, to: '2026-12-23' }, 400],
+  ['admin', { from: '2026-12-22', to: '2026-12-20' }, 400],
+  ['admin', { from: '2026-02-30', to: '2026-02-30' }, 400],
+  ['admin', { ...range, cinemaId: 'not-a-uuid' }, 400],
+  ['admin', { ...range, movieId: 'not-a-uuid' }, 400],
 ])('rejects %s with %j before I/O', async (role, query, status) => {
   const { get, repository, createReader } = harness(role);
   await get('tickets', query).expect(status);
   expect(repository.snapshot).not.toHaveBeenCalled();
   expect(createReader).not.toHaveBeenCalled();
 });
-it('does not disclose a partial result when Payment is unavailable', async () => {
-  const { get, repository, createReader } = harness('admin');
+
+it('logs safely and does not disclose partial results when Payment or budget fails', async () => {
+  const { get, repository, createReader, log } = harness('admin');
   repository.snapshot.mockResolvedValueOnce({
+    coreReadAt: day + 'T00:00:00.000Z',
     bookings: [{ reference: 'CBKTEST' }],
     showtimes: [],
   });
   createReader.mockReturnValueOnce(async () => {
-    throw Error('sensitive');
+    throw new Error('sensitive_upstream_secret');
   });
   const res = await get().expect(503);
   expect(res.body.error.code).toBe('SERVICE_UNAVAILABLE');
-  expect(res.text).not.toContain('sensitive');
+  expect(res.text).not.toContain('sensitive_upstream_secret');
   expect(res.body.data).toBeUndefined();
+  expect(log.warn).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(log.warn.mock.calls[0])).not.toContain('sensitive_upstream_secret');
+
+  repository.snapshot.mockRejectedValueOnce(new RangeError('Report booking budget exceeded'));
+  const budgetRes = await get('overview').expect(503);
+  expect(budgetRes.body.error.code).toBe('SERVICE_UNAVAILABLE');
+  expect(budgetRes.body.data).toBeUndefined();
 });
