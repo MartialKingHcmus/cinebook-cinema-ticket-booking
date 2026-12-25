@@ -1,0 +1,136 @@
+import { Router } from 'express';
+import { createTransport } from 'nodemailer';
+import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
+import {
+  loadNotificationKeyrings,
+  loadNotificationS2sConfig,
+  loadNotificationWorkerConfig,
+} from '../config/s2s-env.js';
+import { notificationRoutes } from '../modules/notifications/notifications.routes.js';
+import { createEmailWorker } from '../modules/notifications/worker.service.js';
+import { sendTemplateEmail } from '../modules/templates/index.js';
+
+function isEnvFlagEnabled(value) {
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'true' || normalized === '1';
+}
+
+export function assertNotificationEntrypointSecurity(env = process.env) {
+  if (isEnvFlagEnabled(env.ENABLE_DEFERRED_NOTIFICATION_DISPATCH)) {
+    throw new Error(
+      'Notification startup blocked (M065-D09-01): deferred notification dispatch integration cannot be enabled before owner sign-off',
+    );
+  }
+}
+
+export async function loadNotificationRuntimeEntrypointOptions(
+  env = process.env,
+  {
+    loadS2sConfigFn = loadNotificationS2sConfig,
+    loadKeyringsFn = loadNotificationKeyrings,
+    loadWorkerConfigFn = loadNotificationWorkerConfig,
+  } = {},
+) {
+  assertNotificationEntrypointSecurity(env);
+
+  const enableInternalApi = isEnvFlagEnabled(env.ENABLE_NOTIFICATION_INTERNAL_API);
+  const enableEmailWorker = isEnvFlagEnabled(env.ENABLE_NOTIFICATION_EMAIL_WORKER);
+
+  let keys;
+  if (enableInternalApi || enableEmailWorker) {
+    keys = loadKeyringsFn(env);
+  }
+
+  let internalConfig;
+  if (enableInternalApi) {
+    const s2s = await loadS2sConfigFn(env, { requireTokenVerifier: true });
+    internalConfig = Object.freeze({
+      ed25519PublicKeys: s2s.ed25519PublicKeys,
+      keys,
+    });
+  }
+
+  let workerConfig;
+  if (enableEmailWorker) {
+    const worker = loadWorkerConfigFn(env);
+    workerConfig = Object.freeze({
+      ...worker,
+      keys,
+    });
+  }
+
+  return Object.freeze({
+    internalConfig,
+    workerConfig,
+  });
+}
+
+export function createNotificationInternalRouter({ database, settings, internalConfig }) {
+  if (!database || !internalConfig) {
+    throw new TypeError('createNotificationInternalRouter requires database and internalConfig');
+  }
+  const internalRouter = Router();
+  internalRouter.use(
+    '/notifications',
+    notificationRoutes({
+      db: database,
+      keys: internalConfig.keys,
+      webOrigin: settings.webOrigin,
+      publicKeys: internalConfig.ed25519PublicKeys,
+    }),
+  );
+  return internalRouter;
+}
+
+export function attachNotificationEmailWorker({
+  database,
+  settings,
+  lifecycle,
+  workerConfig,
+  logger,
+  createTransportFn = createTransport,
+  createWorkerFn = createEmailWorker,
+} = {}) {
+  if (!database || !settings || !lifecycle || !workerConfig) {
+    throw new TypeError(
+      'attachNotificationEmailWorker requires database, settings, lifecycle, and workerConfig',
+    );
+  }
+
+  const transport = createTransportFn({
+    ...workerConfig.smtp,
+    ignoreTLS: !workerConfig.smtp.secure,
+    connectionTimeout: workerConfig.schedule.timeoutMs,
+    socketTimeout: workerConfig.schedule.timeoutMs,
+  });
+
+  const processNext = createWorkerFn({
+    db: database,
+    keys: workerConfig.keys,
+    schedule: workerConfig.schedule,
+    send: (job) =>
+      sendTemplateEmail({
+        ...job,
+        webOrigin: settings.webOrigin,
+        from: workerConfig.from,
+        transport,
+      }),
+  });
+
+  const loop = createPollingWorkerLoop({
+    name: 'notification-email-delivery',
+    tick: processNext,
+    pollIntervalMs: workerConfig.pollIntervalMs,
+    isBusyResult: (result) => result !== 'IDLE',
+    logger,
+    isShuttingDown: () => lifecycle.isShuttingDown(),
+  });
+
+  lifecycle.registerCleanupHook('notification-email-delivery-worker', async () => {
+    await loop.stop();
+    transport?.close?.();
+  });
+
+  return loop;
+}

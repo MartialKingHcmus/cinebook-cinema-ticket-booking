@@ -54,6 +54,7 @@ export function createDeliveryWorker({
   coreOrigin,
   secret,
   schedule,
+  dispatcher,
   fetchImpl = fetch,
   clock = deliveryTime,
 }) {
@@ -68,22 +69,32 @@ export function createDeliveryWorker({
     if (!job) return 'IDLE';
     if (job.exhausted) return 'FAILED';
     const now = () => Math.max(job.now, clock(job));
-    const signed = signDelivery({
-      rawBody: job.rawBody,
-      secret,
-      now: now(),
-      requestId: randomUUID(),
-    });
-    // Claim/commit and signing consume part of both budgets. A zero-length
+    const currentNow = now();
+    // Claim/commit consumes part of both budgets. A zero-length
     // timeout would still let fetch start before the abort event fires.
-    const start = now();
-    const remaining = Math.min(job.deadlineMs, job.leaseUntil.getTime()) - start;
+    const remaining = Math.min(job.deadlineMs, job.leaseUntil.getTime()) - currentNow;
     if (remaining <= 0) {
-      if (start >= job.leaseUntil.getTime()) return 'SUPERSEDED';
+      if (currentNow >= job.leaseUntil.getTime()) return 'SUPERSEDED';
       const failed = await finishDelivery(db, job, { status: 'FAILED' }, 'RETRY_EXHAUSTED');
       return failed ? 'FAILED' : 'SUPERSEDED';
     }
-    const result = await send(url, signed, Math.min(options.timeoutMs, remaining), fetchImpl);
+    const requestId = randomUUID();
+    let result;
+    if (dispatcher && typeof dispatcher.dispatchPaymentEvent === 'function') {
+      result = await dispatcher.dispatchPaymentEvent({
+        rawBody: job.rawBody,
+        requestId,
+        now: currentNow,
+      });
+    } else {
+      const signed = signDelivery({
+        rawBody: job.rawBody,
+        secret,
+        now: currentNow,
+        requestId,
+      });
+      result = await send(url, signed, Math.min(options.timeoutMs, remaining), fetchImpl);
+    }
     const plan = planDelivery({
       ...result,
       now: now(),

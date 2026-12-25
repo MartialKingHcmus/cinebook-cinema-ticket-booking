@@ -176,7 +176,7 @@ export function createApp({
       ...withRouteBase('/api/v1/admin/users', resolvedAuthModule.adminUsersRouter),
     );
     if (featureConfig !== false) {
-      mountCoreProtectedFeatureRouters({
+      app.locals.coreFeatureAssembly = mountCoreProtectedFeatureRouters({
         app,
         database,
         authModule: resolvedAuthModule,

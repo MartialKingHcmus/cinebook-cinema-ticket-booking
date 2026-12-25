@@ -5,25 +5,20 @@ import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
 import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
+import {
+  assertPaymentEntrypointSecurity,
+  attachPaymentWebhookWorker,
+  createPaymentInternalRouter,
+  loadPaymentRuntimeEntrypointOptions,
+} from './shared/runtime-assembly.js';
 
-function isEnvFlagEnabled(value) {
-  if (typeof value !== 'string') return false;
-  const normalized = value.trim().toLowerCase();
-  return normalized === 'true' || normalized === '1';
-}
-
-export function assertPaymentEntrypointSecurity(env = process.env) {
-  if (isEnvFlagEnabled(env.ENABLE_DEFERRED_PAYMENT_WEBHOOKS)) {
-    throw new Error(
-      'Payment startup blocked (M065-PAY-01): deferred payment webhook delivery cannot be enabled before TV5/An review',
-    );
-  }
-}
+export { assertPaymentEntrypointSecurity };
 
 export async function startServer({
   loadConfigFn = loadConfig,
   createDbClientFn = createDbClient,
   createAppFn = createApp,
+  resolveRuntimeOptionsFn = loadPaymentRuntimeEntrypointOptions,
   env = process.env,
   logger: appLogger = logger,
   timeouts,
@@ -31,20 +26,49 @@ export async function startServer({
   exit,
   afterInit,
 } = {}) {
-  return startServiceServer({
+  const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
+  let workerLoop = null;
+
+  const started = await startServiceServer({
     service: 'payment',
     loadConfig: () => {
       assertPaymentEntrypointSecurity(env);
       return loadConfigFn();
     },
     createDbClient: createDbClientFn,
-    createApp: createAppFn,
+    createApp: ({ database, settings, logger: appLog, lifecycle }) => {
+      if (runtimeOptions.workerConfig) {
+        workerLoop = attachPaymentWebhookWorker({
+          database,
+          lifecycle,
+          workerConfig: runtimeOptions.workerConfig,
+          logger: appLog,
+        });
+      }
+      const internalRouter = runtimeOptions.internalConfig
+        ? createPaymentInternalRouter({
+            database,
+            settings,
+            internalConfig: runtimeOptions.internalConfig,
+          })
+        : undefined;
+      return createAppFn({
+        database,
+        settings,
+        logger: appLog,
+        lifecycle,
+        ...(internalRouter ? { internalRouter } : {}),
+      });
+    },
     logger: appLogger,
     timeouts,
     attachSignalHandlers,
     exit,
     afterInit,
   });
+
+  workerLoop?.start();
+  return started;
 }
 
 const isEntrypoint =

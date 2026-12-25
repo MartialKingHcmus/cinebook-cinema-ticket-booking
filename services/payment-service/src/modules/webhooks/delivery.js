@@ -40,6 +40,7 @@ export function planDelivery({
   status,
   code,
   retryAfter,
+  retryAfterInfo,
   attemptCount,
   backoffMs,
   deadlineMs,
@@ -62,7 +63,21 @@ export function planDelivery({
   const delay = backoffMs[attemptCount - 1];
   if (!retryable || !Number.isSafeInteger(delay) || delay < 1000 || !Number.isFinite(deadlineMs))
     return { status: 'FAILED' };
-  const next = Math.max(now + delay, status === 429 ? retryAfterTime(retryAfter, now) : now);
-  if (!Number.isFinite(new Date(next).getTime()) || next >= deadlineMs) return { status: 'FAILED' };
+  if (status === 429 && retryAfterInfo?.kind === 'unrepresentable') {
+    return { status: 'FAILED' };
+  }
+  const hasRetryAfterHeader = typeof retryAfter === 'string' && retryAfter.trim().length > 0;
+  const retryAfterTargetMs =
+    status !== 429
+      ? now
+      : !hasRetryAfterHeader &&
+          retryAfterInfo?.kind === 'valid' &&
+          Number.isSafeInteger(retryAfterInfo.delayMs) &&
+          retryAfterInfo.delayMs >= 0
+        ? now + retryAfterInfo.delayMs
+        : retryAfterTime(retryAfter, now);
+  const next = Math.max(now + delay, retryAfterTargetMs);
+  if (!Number.isFinite(next) || !Number.isFinite(new Date(next).getTime()) || next >= deadlineMs)
+    return { status: 'FAILED' };
   return { status: 'PENDING', nextRetryAt: new Date(next) };
 }

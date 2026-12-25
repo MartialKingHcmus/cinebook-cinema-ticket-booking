@@ -1,6 +1,8 @@
-﻿import {
+import {
   buildBookingTicketsEmailRequest,
   classifyNotificationDeliveryFailure,
+  computeBookingNotifyDeadlineMs,
+  GOV_D09_RETRY_DELAYS_MS,
   isValidNotificationAck,
 } from './notification-payload.js';
 
@@ -21,7 +23,9 @@ export function createBookingSweeper({
   refundSlaMs = DEFAULT_REFUND_SLA_MS,
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
   maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES,
+  notifyPolicy = 'legacy',
 }) {
+  const retryScheduleMs = notifyPolicy === 'gov-d09' ? GOV_D09_RETRY_DELAYS_MS : null;
   async function expirePendingBookings() {
     const candidateIds = await store.findExpiredPendingBookingIds(batchLimit);
     let expiredCount = 0;
@@ -275,6 +279,10 @@ export function createBookingSweeper({
               retryCount: nextRetries,
               maxNotifyRetries,
               now,
+              retryScheduleMs,
+              deadlineMs: retryScheduleMs
+                ? computeBookingNotifyDeadlineMs(booking.confirmedAt ?? now)
+                : null,
             });
             await tx.updateBookingNotificationState({
               bookingId: booking.id,

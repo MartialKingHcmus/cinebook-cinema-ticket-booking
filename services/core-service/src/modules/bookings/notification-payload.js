@@ -4,6 +4,18 @@ import { deriveQrToken, hashQrToken } from './crypto.js';
 const BASE_NOTIFY_BACKOFF_MS = 60_000;
 const MAX_NOTIFY_BACKOFF_MS = 30 * 60_000;
 const DEFAULT_MAX_NOTIFY_RETRIES = 5;
+const MAX_JS_DATE_MS = 8_640_000_000_000_000;
+
+export const GOV_D09_RETRY_DELAYS_MS = Object.freeze([30_000, 60_000, 120_000, 240_000, 420_000]);
+export const GOV_D09_BOOKING_DEADLINE_MS = 15 * 60_000;
+
+export function computeBookingNotifyDeadlineMs(confirmedAt) {
+  if (confirmedAt == null) return null;
+  const confirmedMs =
+    confirmedAt instanceof Date ? confirmedAt.getTime() : Date.parse(String(confirmedAt));
+  if (!Number.isFinite(confirmedMs)) return null;
+  return confirmedMs + GOV_D09_BOOKING_DEADLINE_MS;
+}
 
 export function resolveQrSecret({ qrSecrets, qrSecret, keyVersion = 1, defaultKeyVersion = 1 }) {
   let candidate;
@@ -38,6 +50,17 @@ export function isValidNotificationAck(ack) {
 export function parseRetryAfterMs(error, nowMs = Date.now()) {
   if (!error || typeof error !== 'object') return null;
 
+  if (error.retryAfterInfo?.kind === 'unrepresentable') {
+    return null;
+  }
+  if (
+    error.retryAfterInfo?.kind === 'valid' &&
+    Number.isFinite(error.retryAfterInfo.delayMs) &&
+    error.retryAfterInfo.delayMs >= 0
+  ) {
+    return error.retryAfterInfo.delayMs;
+  }
+
   if (Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0) {
     return error.retryAfterMs;
   }
@@ -59,7 +82,8 @@ export function parseRetryAfterMs(error, nowMs = Date.now()) {
   if (!trimmed) return null;
 
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    return Math.round(Number(trimmed) * 1000);
+    const ms = Math.round(Number(trimmed) * 1000);
+    return Number.isSafeInteger(ms) ? ms : null;
   }
 
   const targetMs = Date.parse(trimmed);
@@ -72,7 +96,14 @@ export function parseRetryAfterMs(error, nowMs = Date.now()) {
 
 export function classifyNotificationDeliveryFailure(
   error,
-  { retryCount = 0, maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES, now = new Date() } = {},
+  {
+    retryCount = 0,
+    maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES,
+    now = new Date(),
+    retryScheduleMs = null,
+    deadlineMs = null,
+    confirmedAt = null,
+  } = {},
 ) {
   const rawStatus = error?.status ?? error?.statusCode ?? error?.response?.status;
   const status =
@@ -82,7 +113,10 @@ export function classifyNotificationDeliveryFailure(
 
   const isPermanent4xx =
     status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
-  if (isPermanent4xx || retryCount >= maxNotifyRetries) {
+  const effectiveMaxRetries = Array.isArray(retryScheduleMs)
+    ? retryScheduleMs.length
+    : maxNotifyRetries;
+  if (isPermanent4xx || retryCount >= effectiveMaxRetries) {
     return {
       permanent: isPermanent4xx,
       terminal: true,
@@ -91,17 +125,46 @@ export function classifyNotificationDeliveryFailure(
     };
   }
 
-  const expBackoffMs = Math.min(
-    BASE_NOTIFY_BACKOFF_MS * 2 ** Math.max(0, retryCount),
-    MAX_NOTIFY_BACKOFF_MS,
-  );
-  const retryAfterMs = parseRetryAfterMs(error, now.getTime());
+  if (error?.retryAfterInfo?.kind === 'unrepresentable') {
+    return {
+      permanent: false,
+      terminal: true,
+      nextRetryAt: null,
+      delayMs: null,
+    };
+  }
+
+  const nowMs = now instanceof Date ? now.getTime() : Number(now);
+  const expBackoffMs = Array.isArray(retryScheduleMs)
+    ? retryScheduleMs[Math.max(0, retryCount)]
+    : Math.min(BASE_NOTIFY_BACKOFF_MS * 2 ** Math.max(0, retryCount), MAX_NOTIFY_BACKOFF_MS);
+  const retryAfterMs = parseRetryAfterMs(error, nowMs);
   const delayMs = retryAfterMs !== null ? Math.max(expBackoffMs, retryAfterMs) : expBackoffMs;
+  const nextRetryMs = nowMs + delayMs;
+  const effectiveDeadlineMs =
+    typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
+      ? deadlineMs
+      : computeBookingNotifyDeadlineMs(confirmedAt);
+
+  if (
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(delayMs) ||
+    !Number.isFinite(nextRetryMs) ||
+    Math.abs(nextRetryMs) > MAX_JS_DATE_MS ||
+    (effectiveDeadlineMs !== null && nextRetryMs > effectiveDeadlineMs)
+  ) {
+    return {
+      permanent: false,
+      terminal: true,
+      nextRetryAt: null,
+      delayMs: null,
+    };
+  }
 
   return {
     permanent: false,
     terminal: false,
-    nextRetryAt: new Date(now.getTime() + delayMs),
+    nextRetryAt: new Date(nextRetryMs),
     delayMs,
   };
 }
