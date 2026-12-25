@@ -160,4 +160,144 @@ describe('TV4 staff check-in & attendees UI', () => {
       expect(screen.getByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
     });
   });
+
+  it('ignores stale check-in response from showtime A after navigating to showtime B and invalidates attendees cache on success', async () => {
+    const SHOWTIME_B = '99999999-9999-4999-8999-999999999999';
+    let resolveCheckInA;
+    const promiseA = new Promise((resolve) => {
+      resolveCheckInA = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      const body = options?.body ? JSON.parse(options.body) : {};
+      if (body.showtimeId === SHOWTIME_ID) {
+        return promiseA;
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          data: {
+            ticketCode: 'TKBBBB2222',
+            bookingCode: 'CBKBBBB222',
+            seatCode: 'B2',
+            customerName: 'Khách B',
+            status: 'CHECKED_IN',
+            checkedInAt: '2026-12-26T12:20:00.000Z',
+          },
+        }),
+      });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const router = createMemoryRouter([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntries: [`/staff/check-ins?showtimeId=${SHOWTIME_ID}`],
+    });
+
+    render(
+      <AuthContext.Provider value={{ accessToken: 'jwt-staff-token', setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_showtime_a' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+
+    await router.navigate(`/staff/check-ins?showtimeId=${SHOWTIME_B}`);
+    await waitFor(() => {
+      expect(screen.getByLabelText(/ID suất chiếu/i).value).toBe(SHOWTIME_B);
+    });
+    expect(screen.getByLabelText(/Mã QR vé/i).value).toBe('');
+
+    // Resolve stale check-in A — must NOT show on B, but invalidates A's attendees cache.
+    resolveCheckInA({
+      ok: true,
+      json: async () => ({
+        data: {
+          ticketCode: 'TKAAAA1111',
+          bookingCode: 'CBKAAAA111',
+          seatCode: 'A1',
+          customerName: 'Khách A Cũ',
+          status: 'CHECKED_IN',
+          checkedInAt: '2026-12-26T12:15:00.000Z',
+        },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['tv4-staff-check-in', 'attendees', SHOWTIME_ID],
+      });
+    });
+    expect(screen.queryByText('Khách A Cũ')).toBeNull();
+  });
+
+  it('shows explicit messages for TICKET_WRONG_SHOWTIME and BOOKING_NOT_CONFIRMED', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          error: { code: 'TICKET_WRONG_SHOWTIME', message: 'Wrong showtime' },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          error: { code: 'BOOKING_NOT_CONFIRMED', message: 'Not confirmed' },
+        }),
+      });
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    const qrInput = screen.getByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: 'qr_wrong_showtime' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Vé không thuộc suất chiếu này/i)).toBeTruthy();
+    });
+
+    fireEvent.change(qrInput, { target: { value: 'qr_unconfirmed' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Đơn đặt vé chưa được xác nhận/i)).toBeTruthy();
+    });
+  });
+
+  it('syncs search input on ShowtimeAttendeesPage during Back/Forward navigation', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [],
+        meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
+      }),
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntries: [`/staff/showtimes/${SHOWTIME_ID}/attendees?q=A1`] },
+    );
+
+    render(
+      <AuthContext.Provider value={{ accessToken: 'jwt-staff-token', setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByDisplayValue('A1')).toBeTruthy();
+    await router.navigate(`/staff/showtimes/${SHOWTIME_ID}/attendees?q=B9`);
+    expect(await screen.findByDisplayValue('B9')).toBeTruthy();
+    await router.navigate(-1);
+    expect(await screen.findByDisplayValue('A1')).toBeTruthy();
+  });
 });

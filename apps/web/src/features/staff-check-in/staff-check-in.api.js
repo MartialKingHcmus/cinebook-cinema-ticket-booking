@@ -85,6 +85,17 @@ export function getStaffCheckInErrorInfo(error) {
         title: 'Ngoài khung giờ check-in',
         message: 'Suất chiếu chưa mở check-in hoặc đã quá thời hạn check-in cho phép.',
       };
+    case 'TICKET_WRONG_SHOWTIME':
+      return {
+        title: 'Vé không thuộc suất chiếu này',
+        message:
+          'Mã QR thuộc về một suất chiếu khác. Vui lòng kiểm tra lại suất chiếu đang soát vé.',
+      };
+    case 'BOOKING_NOT_CONFIRMED':
+      return {
+        title: 'Đơn đặt vé chưa được xác nhận',
+        message: 'Đơn đặt vé chưa hoàn tất xác nhận thanh toán nên không thể check-in.',
+      };
     default:
       break;
   }

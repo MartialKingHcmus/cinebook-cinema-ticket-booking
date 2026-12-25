@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, ScanLine } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
@@ -38,6 +38,10 @@ export function ShowtimeAttendeesPage() {
   const q = searchParams.get('q') || '';
   const [searchDraft, setSearchDraft] = useState(q);
 
+  useEffect(() => {
+    setSearchDraft(q);
+  }, [q, showtimeId]);
+
   const queryParams = { page, pageSize, q: q || undefined, status: status || undefined };
 
   const attendeesQuery = useQuery({
@@ -74,7 +78,7 @@ export function ShowtimeAttendeesPage() {
           <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
             Vận hành rạp · Danh sách soát vé
           </p>
-          <h1 className="mt-1 font-serif text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
             Khách tham dự suất chiếu
           </h1>
           <p className="mt-1 font-mono text-xs text-[var(--muted-foreground)]">

@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, ScanLine, ShieldAlert, Users } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
@@ -10,15 +10,30 @@ import { formatVietnamTime } from '../../lib/format.js';
 import {
   getStaffCheckInErrorInfo,
   showtimeIdSchema,
+  staffCheckInQueryKeys,
   staffCheckInSchema,
   submitStaffCheckIn,
 } from './staff-check-in.api.js';
 
-export function StaffCheckInPage() {
-  const { accessToken } = useAuth();
-  const [searchParams] = useSearchParams();
-  const initialShowtimeId = searchParams.get('showtimeId') || '';
+function StaffCheckInForm({ initialShowtimeId, accessToken }) {
+  const queryClient = useQueryClient();
   const [lastResult, setLastResult] = useState(null);
+  const [checkInError, setCheckInError] = useState(null);
+  const mountedRef = useRef(true);
+  const attemptIdRef = useRef(0);
+  const focusTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      attemptIdRef.current += 1;
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const {
     register,
@@ -39,20 +54,38 @@ export function StaffCheckInPage() {
   const parsedShowtimeId = showtimeIdSchema.safeParse(currentShowtimeId);
 
   const checkInMutation = useMutation({
-    mutationFn: (values) => submitStaffCheckIn(values, { accessToken }),
-    onSuccess: (data) => {
+    mutationFn: ({ showtimeId, qrToken }) =>
+      submitStaffCheckIn({ showtimeId, qrToken }, { accessToken }),
+    onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: [...staffCheckInQueryKeys.all, 'attendees', variables.showtimeId],
+      });
+      if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
+        return;
+      }
+      setCheckInError(null);
       setLastResult(data);
       resetField('qrToken', { defaultValue: '' });
-      window.setTimeout(() => setFocus('qrToken'), 0);
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+      }
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        if (mountedRef.current) {
+          setFocus('qrToken');
+        }
+      }, 0);
     },
-    onError: () => {
+    onError: (error, variables) => {
+      if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
+        return;
+      }
       setLastResult(null);
+      setCheckInError(error);
     },
   });
 
-  const errorInfo = checkInMutation.isError
-    ? getStaffCheckInErrorInfo(checkInMutation.error)
-    : null;
+  const errorInfo = checkInError ? getStaffCheckInErrorInfo(checkInError) : null;
 
   return (
     <section className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8">
@@ -61,7 +94,7 @@ export function StaffCheckInPage() {
           <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
             Vận hành rạp · Nhân viên soát vé
           </p>
-          <h1 className="mt-1 font-serif text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
             Check-in vé QR
           </h1>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
@@ -98,7 +131,14 @@ export function StaffCheckInPage() {
       ) : (
         <>
           <form
-            onSubmit={handleSubmit((values) => checkInMutation.mutate(values))}
+            onSubmit={handleSubmit((values) => {
+              attemptIdRef.current += 1;
+              setCheckInError(null);
+              checkInMutation.mutate({
+                ...values,
+                attemptId: attemptIdRef.current,
+              });
+            })}
             noValidate
             className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6"
           >
@@ -212,5 +252,19 @@ export function StaffCheckInPage() {
         </>
       )}
     </section>
+  );
+}
+
+export function StaffCheckInPage() {
+  const { accessToken } = useAuth();
+  const [searchParams] = useSearchParams();
+  const initialShowtimeId = searchParams.get('showtimeId') || '';
+
+  return (
+    <StaffCheckInForm
+      key={initialShowtimeId}
+      initialShowtimeId={initialShowtimeId}
+      accessToken={accessToken}
+    />
   );
 }
