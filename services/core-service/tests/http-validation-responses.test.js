@@ -40,6 +40,8 @@ import {
   REQUEST_ID_HEADER,
   createServiceLoggerOptions,
   createTrustedInternalRequestIdMiddleware,
+  isValidRequestId,
+  runWithRequestContext,
 } from '@cinebook/contracts/request-context';
 import { createApp as createCoreApp } from '../src/app.js';
 import { createApp as createNotificationApp } from '../../notification-service/src/app.js';
@@ -1280,6 +1282,156 @@ describe.each([
       const oa1 = await request(app).get('/openapi.json').expect(200);
       expect(oa1.headers.etag).toBeTruthy();
       await request(app).get('/openapi.json').set('If-None-Match', oa1.headers.etag).expect(304);
+    });
+
+    it('synchronizes X-Request-Id header with canonical resolved ID across sendSuccess, sendPaginated, and sendNoContent (R52-F01)', async () => {
+      const alsId = '01955e6a-0000-7000-8000-000000000001';
+      const reqObjId = '01955e6a-0000-7000-8000-000000000002';
+      const staleHeaderId = '01955e6a-0000-7000-8000-000000000099';
+      const existingValidHeaderId = '01955e6a-0000-7000-8000-000000000003';
+
+      const makeMockRes = ({ initialHeader = undefined, headersSent = false } = {}) => {
+        const headers = new Map();
+        if (initialHeader !== undefined) {
+          headers.set('x-request-id', initialHeader);
+        }
+        let sentStatus = null;
+        let sentBody;
+        let ended = false;
+        const res = {
+          headersSent,
+          setHeader(name, value) {
+            headers.set(String(name).toLowerCase(), value);
+          },
+          getHeader(name) {
+            return headers.get(String(name).toLowerCase());
+          },
+          status(code) {
+            sentStatus = code;
+            return res;
+          },
+          json(payload) {
+            sentBody = payload;
+            return res;
+          },
+          end(chunk) {
+            ended = true;
+            if (chunk !== undefined) sentBody = chunk;
+            return res;
+          },
+          _snapshot: () => ({
+            status: sentStatus,
+            body: sentBody,
+            ended,
+            headerId: headers.get('x-request-id'),
+            cacheControl: headers.get('cache-control'),
+          }),
+        };
+        return res;
+      };
+
+      // 1. AsyncLocalStorage ID with missing response header across all 3 helpers
+      await runWithRequestContext(alsId, async () => {
+        const r1 = makeMockRes();
+        sendSuccess(r1, { id: reqObjId }, { ok: true }, { noStore: true });
+        expect(r1._snapshot().headerId).toBe(alsId);
+        expect(r1._snapshot().body.meta.requestId).toBe(alsId);
+        expect(r1._snapshot().cacheControl).toBe('no-store');
+
+        const r2 = makeMockRes();
+        sendPaginated(r2, { id: reqObjId }, { items: [], page: 1, pageSize: 20, totalItems: 0 });
+        expect(r2._snapshot().headerId).toBe(alsId);
+        expect(r2._snapshot().body.meta.requestId).toBe(alsId);
+
+        const r3 = makeMockRes();
+        sendNoContent(r3, { id: reqObjId });
+        expect(r3._snapshot().status).toBe(204);
+        expect(r3._snapshot().ended).toBe(true);
+        expect(r3._snapshot().body).toBeUndefined();
+        expect(r3._snapshot().headerId).toBe(alsId);
+      });
+
+      // 2. req.id with missing response header (outside AsyncLocalStorage)
+      for (const helper of ['success', 'paginated', 'noContent']) {
+        const res = makeMockRes();
+        if (helper === 'success') sendSuccess(res, { id: reqObjId }, { ok: 1 });
+        else if (helper === 'paginated')
+          sendPaginated(res, { id: reqObjId }, { items: [], page: 1, pageSize: 20, totalItems: 0 });
+        else sendNoContent(res, { id: reqObjId });
+        expect(res._snapshot().headerId).toBe(reqObjId);
+      }
+
+      // 3. Existing response header differs from canonical ID (both ALS and req.id overwrite stale header)
+      await runWithRequestContext(alsId, async () => {
+        const resA = makeMockRes({ initialHeader: staleHeaderId });
+        sendSuccess(resA, { id: reqObjId }, { ok: true });
+        expect(resA._snapshot().headerId).toBe(alsId);
+
+        const resB = makeMockRes({ initialHeader: staleHeaderId });
+        sendPaginated(resB, { id: reqObjId }, { items: [], page: 1, pageSize: 20, totalItems: 0 });
+        expect(resB._snapshot().headerId).toBe(alsId);
+
+        const resC = makeMockRes({ initialHeader: staleHeaderId });
+        sendNoContent(resC, { id: reqObjId });
+        expect(resC._snapshot().headerId).toBe(alsId);
+      });
+
+      const resReqOverwrites = makeMockRes({ initialHeader: staleHeaderId });
+      sendSuccess(resReqOverwrites, { id: reqObjId }, { ok: true });
+      expect(resReqOverwrites._snapshot().headerId).toBe(reqObjId);
+
+      // 4. Existing valid header preserved when ALS and req.id absent; generated fallback otherwise
+      const resKeepHeader = makeMockRes({ initialHeader: existingValidHeaderId });
+      sendSuccess(resKeepHeader, {}, { ok: true });
+      expect(resKeepHeader._snapshot().headerId).toBe(existingValidHeaderId);
+      expect(resKeepHeader._snapshot().body.meta.requestId).toBe(existingValidHeaderId);
+
+      const resGenerated = makeMockRes();
+      sendNoContent(resGenerated, {});
+      expect(isValidRequestId(resGenerated._snapshot().headerId)).toBe(true);
+      expect(resGenerated._snapshot().status).toBe(204);
+      expect(resGenerated._snapshot().body).toBeUndefined();
+
+      // 5. headersSent guard prevents mutating headers or writing body/status
+      for (const fn of [
+        (r) => sendSuccess(r, { id: reqObjId }, { ok: true }),
+        (r) =>
+          sendPaginated(r, { id: reqObjId }, { items: [], page: 1, pageSize: 20, totalItems: 0 }),
+        (r) => sendNoContent(r, { id: reqObjId }),
+      ]) {
+        const sentRes = makeMockRes({ initialHeader: staleHeaderId, headersSent: true });
+        expect(fn(sentRes)).toBeUndefined();
+        expect(sentRes._snapshot().headerId).toBe(staleHeaderId);
+        expect(sentRes._snapshot().status).toBeNull();
+        expect(sentRes._snapshot().ended).toBe(false);
+      }
+
+      // 6. Real Express integration: stale pre-auth header overwritten when ALS adopts canonical ID before 200/204
+      const syncApp = express();
+      syncApp.use((req, res, next) => {
+        req.id = staleHeaderId;
+        res.setHeader(REQUEST_ID_HEADER, staleHeaderId);
+        next();
+      });
+      syncApp.use((req, _res, next) => runWithRequestContext(alsId, () => next()));
+      syncApp.get('/sync-success', (req, res) => sendSuccess(res, req, { synced: true }));
+      syncApp.get('/sync-page', (req, res) =>
+        sendPaginated(res, req, { items: [], page: 1, pageSize: 20, totalItems: 0 }),
+      );
+      syncApp.delete('/sync-empty', (req, res) => sendNoContent(res, req, { noStore: true }));
+
+      const s1 = await request(syncApp).get('/sync-success').expect(200);
+      expect(s1.headers['x-request-id']).toBe(alsId);
+      expect(s1.body.meta.requestId).toBe(alsId);
+
+      const s2 = await request(syncApp).get('/sync-page').expect(200);
+      expect(s2.headers['x-request-id']).toBe(alsId);
+      expect(s2.body.meta.requestId).toBe(alsId);
+
+      const s3 = await request(syncApp).delete('/sync-empty').expect(204);
+      expect(s3.headers['x-request-id']).toBe(alsId);
+      expect(s3.headers['cache-control']).toBe('no-store');
+      expect(s3.text).toBe('');
     });
   },
 );

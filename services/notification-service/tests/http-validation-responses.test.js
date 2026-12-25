@@ -73,6 +73,7 @@ describe('Notification M06.4 validation & response helpers', () => {
       totalPages: 1,
       requestId: TRACE_ID,
     });
+    expect(pageRes.headers['x-request-id']).toBe(TRACE_ID);
 
     await request(app)
       .get('/internal/messages?page=1abc')
@@ -90,12 +91,14 @@ describe('Notification M06.4 validation & response helpers', () => {
         z.object({ messageId: z.string(), templateCode: z.string() }),
       ).safeParse(okPost.body).success,
     ).toBe(true);
+    expect(okPost.headers['x-request-id']).toBe(TRACE_ID);
 
     const delRes = await request(app)
       .delete(`/internal/messages/${VALID_UUID}`)
       .set(REQUEST_ID_HEADER, TRACE_ID)
       .expect(204);
     expect(delRes.text).toBe('');
+    expect(delRes.headers['x-request-id']).toBe(TRACE_ID);
 
     expect(() =>
       parseHeaders(z.object({ 'idempotency-key': uuidSchema }), {

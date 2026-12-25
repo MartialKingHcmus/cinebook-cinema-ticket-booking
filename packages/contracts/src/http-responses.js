@@ -1,4 +1,13 @@
 import { resolveCanonicalRequestId } from './http-errors.js';
+import { REQUEST_ID_HEADER } from './request-context.js';
+
+function resolveAndSyncRequestId(res, req) {
+  const requestId = resolveCanonicalRequestId(req, res);
+  if (res && !res.headersSent && typeof res.setHeader === 'function') {
+    res.setHeader(REQUEST_ID_HEADER, requestId);
+  }
+  return requestId;
+}
 
 function assertSuccessStatus(status) {
   if (
@@ -46,7 +55,7 @@ export function sendSuccess(res, req, data, { status = 200, noStore = false } = 
   if (res?.headersSent) {
     return undefined;
   }
-  const requestId = resolveCanonicalRequestId(req, res);
+  const requestId = resolveAndSyncRequestId(res, req);
   if (noStore && typeof res?.setHeader === 'function') {
     res.setHeader('Cache-Control', 'no-store');
   }
@@ -70,7 +79,7 @@ export function sendPaginated(
   if (res?.headersSent) {
     return undefined;
   }
-  const requestId = resolveCanonicalRequestId(req, res);
+  const requestId = resolveAndSyncRequestId(res, req);
   if (noStore && typeof res?.setHeader === 'function') {
     res.setHeader('Cache-Control', 'no-store');
   }
@@ -108,7 +117,7 @@ export function sendNoContent(res, reqOrOptions = null, maybeOptions = {}) {
   if (res?.headersSent) {
     return undefined;
   }
-  resolveCanonicalRequestId(req, res);
+  resolveAndSyncRequestId(res, req);
   if (noStore && typeof res?.setHeader === 'function') {
     res.setHeader('Cache-Control', 'no-store');
   }
