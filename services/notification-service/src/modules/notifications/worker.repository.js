@@ -56,7 +56,13 @@ export function claimEmail(db, policy) {
         updated_at: now,
       });
     const template = await tx('notification_templates').where({ id: row.template_id }).first();
-    return { row, attempt, template };
+    return {
+      row,
+      attempt,
+      template,
+      deadlineMs: deadline(row, policy),
+      leaseUntil: now.getTime() + policy.leaseMs,
+    };
   });
 }
 export function finishEmail(db, job, outcome, policy) {
@@ -80,6 +86,7 @@ export function finishEmail(db, job, outcome, policy) {
     if (
       !sent &&
       outcome !== 'EXPIRED' &&
+      outcome !== 'SMTP_PERMANENT' &&
       delay !== undefined &&
       now.getTime() + delay < deadline(row, policy)
     ) {

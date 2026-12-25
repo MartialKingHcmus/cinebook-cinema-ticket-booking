@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-// Only a dedicated maintenance connection may be provided by the deployment owner.
+// PG17 test fixture only. Production requires TV1-approved routines under GOV.4.
+// Never grant the application or maintenance login direct DML to run this fixture.
 export function retainBatch(maintenanceDb, batchSize) {
   const limit = z.int().positive().max(1000).parse(batchSize);
   return maintenanceDb.transaction(async (tx) => {

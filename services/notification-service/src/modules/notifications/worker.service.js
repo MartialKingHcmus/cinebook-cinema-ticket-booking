@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { smtpFailure } from '../templates/mail.js';
 import { open } from './payload.js';
 import { claimEmail, finishEmail } from './worker.repository.js';
 
@@ -7,11 +8,11 @@ const policy = z
   .strictObject({
     timeoutMs: duration,
     leaseMs: duration,
-    maxAgeMs: duration,
-    backoffMs: z.array(duration),
+    maxAgeMs: duration.max(24 * 60 * 60 * 1000),
+    backoffMs: z.array(duration).max(4),
   })
   .refine((p) => p.timeoutMs < p.leaseMs);
-export function createEmailWorker({ db, keys, send, schedule }) {
+export function createEmailWorker({ db, keys, send, schedule, clock = Date.now }) {
   const limits = policy.parse(schedule);
   if (typeof send !== 'function') throw new TypeError('Missing email transport');
   return async function processNext() {
@@ -28,14 +29,28 @@ export function createEmailWorker({ db, keys, send, schedule }) {
         recipientEmail: row.recipient_email,
         payload: open(row, keys.payload),
       };
-      outcome = 'SMTP_ERROR';
-      const timeout = new Promise((resolve) => {
-        timer = setTimeout(() => resolve({ outcome: 'SMTP_TIMEOUT' }), limits.timeoutMs);
-      });
-      const result = await Promise.race([send({ template, message }), timeout]);
-      if (['SENT', 'EXPIRED', 'SMTP_TIMEOUT'].includes(result?.outcome)) outcome = result.outcome;
-    } catch {
-      // Transport errors can include addresses, provider replies or tokens.
+      const deadlineMs = Math.min(job.deadlineMs, job.leaseUntil);
+      const now = clock();
+      if (!Number.isFinite(now) || now >= deadlineMs) {
+        outcome = 'EXPIRED';
+      } else {
+        outcome = 'SMTP_ERROR';
+        const controller = new AbortController();
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve({ outcome: 'SMTP_TIMEOUT' });
+          }, limits.timeoutMs);
+        });
+        const result = await Promise.race([
+          send({ template, message, deadlineMs, clock, signal: controller.signal }),
+          timeout,
+        ]);
+        if (['SENT', 'EXPIRED', 'SMTP_TIMEOUT', 'SMTP_PERMANENT'].includes(result?.outcome))
+          outcome = result.outcome;
+      }
+    } catch (error) {
+      if (outcome === 'SMTP_ERROR') outcome = smtpFailure(error);
     } finally {
       clearTimeout(timer);
     }
