@@ -232,7 +232,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
                     <span
                       className={
                         cluster.status === 'ACTIVE'
-                          ? 'rounded-full bg-seat-available px-2.5 py-0.5 text-xs font-medium'
+                          ? 'rounded-full border border-success-foreground bg-surface px-2.5 py-0.5 text-xs font-medium text-success-foreground'
                           : 'rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-muted'
                       }
                     >
@@ -421,7 +421,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
                     <span
                       className={
                         cinema.status === 'ACTIVE'
-                          ? 'rounded-full bg-seat-available px-2.5 py-0.5 text-xs font-medium'
+                          ? 'rounded-full border border-success-foreground bg-surface px-2.5 py-0.5 text-xs font-medium text-success-foreground'
                           : 'rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-muted'
                       }
                     >
