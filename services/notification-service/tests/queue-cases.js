@@ -26,6 +26,13 @@ export async function fixture(db, kind = 'verify') {
 }
 
 export function queueCases(getDb) {
+  it('preserves queued mail for a worker with the rotated key', async () => {
+    const { keys, enqueue, run, rows } = await fixture(getDb());
+    await enqueue();
+    keys.payload.keys.clear();
+    await expect(run(async () => ({ outcome: 'SENT' }))).rejects.toThrow('payload key version');
+    expect(await rows().first()).toMatchObject({ status: 'QUEUED', attempt_count: 0 });
+  });
   it.each([
     ['verify', 'https://web.example.test'],
     ['reset', 'https://web.example.test/'],

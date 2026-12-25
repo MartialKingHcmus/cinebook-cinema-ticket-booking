@@ -20,7 +20,7 @@ function deadline(row, policy) {
     row.expires_at?.getTime() ?? Infinity,
   );
 }
-export function claimEmail(db, policy) {
+export function claimEmail(db, policy, payloadKeys) {
   return db.transaction(async (tx) => {
     const row = await tx('notification_messages')
       .where({ status: 'QUEUED' })
@@ -30,6 +30,9 @@ export function claimEmail(db, policy) {
       .skipLocked()
       .first();
     if (!row) return null;
+    if (payloadKeys && !payloadKeys.has(row.payload_key_version)) {
+      throw new Error('Unavailable notification payload key version');
+    }
     const now = await databaseTime(tx);
     await tx('notification_attempts')
       .where({ notification_id: row.id, status: 'PENDING' })

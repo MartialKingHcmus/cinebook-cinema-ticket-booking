@@ -68,6 +68,25 @@ describePaymentDatabase('Webhook delivery', (suiteDb) => {
     await transaction?.rollback();
     transaction = undefined;
   });
+  it('hands the stored event to the dispatcher once and keeps only a safe retry code', async () => {
+    const { config, event, row } = await prepare(getDb(), vi.fn());
+    const dispatchPaymentEvent = vi.fn(async () => ({
+      status: 503,
+      code: 'PRIVATE',
+      retryAfterInfo: { kind: 'valid', delayMs: 10000 },
+    }));
+    const dispatcherFactory = vi.fn(() => ({ dispatchPaymentEvent }));
+    const worker = createDeliveryWorker({ ...config, dispatcherFactory });
+    expect(await worker()).toBe('PENDING');
+    expect(dispatchPaymentEvent).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(dispatchPaymentEvent.mock.calls[0][0].rawBody)).toEqual(event);
+    expect(config.fetchImpl).not.toHaveBeenCalled();
+    const saved = await row().first();
+    expect(saved.last_error_code).toBe('HTTP_503');
+    expect(saved.next_retry_at.getTime() - saved.created_at.getTime()).toBeGreaterThanOrEqual(
+      10000,
+    );
+  });
   it('does not dispatch after the lease lapses within a longer retry window', async () => {
     const send = vi.fn();
     const { config } = await prepare(getDb(), send);

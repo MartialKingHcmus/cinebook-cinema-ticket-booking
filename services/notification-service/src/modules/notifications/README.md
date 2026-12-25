@@ -11,3 +11,11 @@ Nhánh độc lập dựa trên N04 (#41). Chưa mount API, cấu hình khóa, c
 - `tests/retention-reference.js` chỉ mô phỏng dọn dữ liệu bằng DML trong schema kiểm thử cô lập. Không import vào ứng dụng. Theo ADR-0001, khi TV1 hoàn tất GOV.4, adapter production chỉ được gọi routine đã duyệt bằng login bảo trì riêng có quyền EXECUTE. DB tự xác định cutoff và giới hạn batch. Không cấp quyền đọc, sửa hoặc xóa trực tiếp cho login này, không cấp DELETE cho cb_notification_app. Chưa có adapter production.
 - Trong test ở ngưỡng 720 giờ, replay giữ `FOR SHARE` đến commit nên purge dùng `FOR UPDATE SKIP LOCKED` bỏ qua dòng. Nếu purge xóa trước, replay chờ giao dịch đó rồi kiểm tra lại điều kiện enqueue khi không còn dòng. Unique key xử lý hai yêu cầu tạo mới cùng lúc. Routine GOV.4 cần giữ hành vi tương đương và kiểm thử lại dưới đúng ACL.
 - Chạy `npm test -w @cinebook/notification-service` với PostgreSQL 17 test cô lập theo CI. Các ca queue dùng transaction rollback của notification-migrations.test.js.
+
+## Ti?n tr?nh SMTP
+
+T? root, sau migration v? seed template, ch?y `node services/notification-service/src/smtp-worker.js`. Th?m `--once` ?? x? l? t?i ?a m?t email. D?ng b?ng SIGTERM/SIGINT. L?i c?u h?nh ho?c DB k?t th?c ti?n tr?nh v?i m? l?i. Kh?ng t? b?t worker trong API ho?c Compose.
+
+D?ng DB ri?ng c?a Notification, WEB_ORIGIN, SMTP_HOST, SMTP_PORT, SMTP_FROM v? NOTIFICATION_PAYLOAD_KEYS. Bi?n cu?i l? JSON object ?nh x? s? phi?n b?n sang kh?a payload 32 byte d?ng base64, c?p ngo?i Git. C?n ?? c?c phi?n b?n ?ang n?m trong queue. Ch? worker ???c c?p quy?n gi?i m?. C?n tri?n khai kh?a m?i cho worker tr??c khi ??i phi?n b?n enqueue. Ki?m tra kh? n?ng gi?i m? trong m?i tr??ng c? l?p tr??c khi ch?y v?i d? li?u th?t.
+
+M?c ??nh ?? xu?t cho demo l? NOTIFICATION_POLL_MS=1000, SMTP timeout 5 gi?y, lease 30 gi?y, t?i ?a 5 l?n trong 24 gi?, ch? 10 gi?y, 1 ph?t, 5 ph?t r?i 30 ph?t. Cho ph?p SMTP kh?ng TLS v?i Mailpit/loopback ngo?i production. Host kh?c y?u c?u TLS. Ch?a c?u h?nh ??ng nh?p SMTP b?n ngo?i. Ch?y v?i Mailpit ri?ng v? TV5_ISOLATED_MAILPIT=1, MAILPIT_SMTP_PORT, MAILPIT_HTTP_PORT v? NOTIFICATION_TEST_DATABASE_URL khi ki?m th?. Ch?a c?p quy?n d?n d? li?u ho?c b?t l?ch retention.

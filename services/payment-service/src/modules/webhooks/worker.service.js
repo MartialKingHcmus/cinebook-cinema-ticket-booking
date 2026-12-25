@@ -55,6 +55,7 @@ export function createDeliveryWorker({
   secret,
   schedule,
   fetchImpl = fetch,
+  dispatcherFactory,
   clock = deliveryTime,
 }) {
   const origin = new URL(coreOrigin);
@@ -68,12 +69,12 @@ export function createDeliveryWorker({
     if (!job) return 'IDLE';
     if (job.exhausted) return 'FAILED';
     const now = () => Math.max(job.now, clock(job));
-    const signed = signDelivery({
+    const event = {
       rawBody: job.rawBody,
-      secret,
       now: now(),
       requestId: randomUUID(),
-    });
+    };
+    const signed = dispatcherFactory ? null : signDelivery({ ...event, secret });
     // Claim/commit and signing consume part of both budgets. A zero-length
     // timeout would still let fetch start before the abort event fires.
     const start = now();
@@ -83,7 +84,35 @@ export function createDeliveryWorker({
       const failed = await finishDelivery(db, job, { status: 'FAILED' }, 'RETRY_EXHAUSTED');
       return failed ? 'FAILED' : 'SUPERSEDED';
     }
-    const result = await send(url, signed, Math.min(options.timeoutMs, remaining), fetchImpl);
+    const timeoutMs = Math.min(options.timeoutMs, remaining);
+    // M06.5 accepts budgets >= 500 ms. Never round up a short remaining lease.
+    let result;
+    if (!dispatcherFactory) result = await send(url, signed, timeoutMs, fetchImpl);
+    else if (timeoutMs < 500) result = { code: 'TIMEOUT' };
+    else {
+      const dispatcher = dispatcherFactory({
+        coreBaseUrl: coreOrigin,
+        webhookSecret: secret,
+        timeoutMs,
+        fetchImpl,
+      });
+      const reply = await dispatcher.dispatchPaymentEvent(event);
+      const { status, code } = reply;
+      // Never persist arbitrary upstream messages or codes.
+      result = {
+        status,
+        code:
+          status === 200
+            ? null
+            : status === 401 && code === 'STALE_TIMESTAMP'
+              ? 'STALE_TIMESTAMP'
+              : status == null
+                ? 'TIMEOUT'
+                : 'HTTP_' + status,
+        retryAfter: reply.retryAfter,
+        retryAfterInfo: reply.retryAfterInfo,
+      };
+    }
     const plan = planDelivery({
       ...result,
       now: now(),

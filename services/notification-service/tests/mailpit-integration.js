@@ -1,12 +1,10 @@
-import { createTransport } from 'nodemailer';
-import { sendTemplateEmail } from '../src/modules/templates/index.js';
 import { z } from 'zod';
 import { expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID, createHmac } from 'node:crypto';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { enqueueEmail, notificationStatus } from '../src/modules/notifications/queue.service.js';
-import { createEmailWorker } from '../src/modules/notifications/worker.service.js';
+import { createSmtpWorker } from '../src/modules/notifications/smtp-runtime.js';
 
 const { M02 } = createRequire(import.meta.url)(
   '../../../docs/api-contracts/examples/merge-readiness-examples.json',
@@ -19,48 +17,46 @@ export function mailpitCases(getDb) {
     await seed(db);
     const keys = { payload: ring(), fingerprint: ring() };
     const webOrigin = 'https://web.example.test';
-    const transport = createTransport({
-      host: '127.0.0.1',
-      port: port.parse(process.env.MAILPIT_SMTP_PORT),
-      secure: false,
-      ignoreTLS: true,
-      connectionTimeout: 3000,
-      socketTimeout: 3000,
+    const worker = await createSmtpWorker(db, {
+      NODE_ENV: 'test',
+      WEB_ORIGIN: webOrigin,
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: process.env.MAILPIT_SMTP_PORT,
+      SMTP_FROM: 'cinebook@example.test',
+      NOTIFICATION_PAYLOAD_KEYS: JSON.stringify({ 1: keys.payload.keys.get(1).toString('base64') }),
     });
-    const run = createEmailWorker({
-      db,
-      keys,
-      schedule: { timeoutMs: 5000, leaseMs: 10000, maxAgeMs: 86400000, backoffMs: [1000] },
-      send: (job) =>
-        sendTemplateEmail({ ...job, webOrigin, from: 'cinebook@example.test', transport }),
-    });
-    for (const kind of ['verify', 'reset', 'ticket']) {
-      const { body, headers } = structuredClone(M02[kind].request);
-      body.recipientEmail = randomUUID() + '@example.test';
-      if (kind !== 'ticket') body.payload.expiresAt = new Date(Date.now() + 600000).toISOString();
-      else
-        body.payload.tickets[0].qrToken =
-          'CBK.' +
-          createHmac('sha256', randomBytes(32))
-            .update('ticket:' + randomUUID() + ':v1')
-            .digest('base64url');
-      const input = { message: body, key: headers['Idempotency-Key'], requestId: randomUUID() };
-      const enqueue = () => enqueueEmail({ db, keys, webOrigin }, input);
-      const result = await enqueue();
-      expect(result.status).toBe(202);
-      expect(await run()).toBe('SENT');
-      expect(await enqueue()).toEqual(result);
-      expect(await run()).toBe('IDLE');
-      expect((await notificationStatus(db, result.data.notificationId)).data.status).toBe('SENT');
-      const response = await fetch(
-        'http://127.0.0.1:' + port.parse(process.env.MAILPIT_HTTP_PORT) + '/api/v1/messages',
-        { redirect: 'error', signal: AbortSignal.timeout(3000) },
-      );
-      const { messages } = await response.json();
-      const count = messages.filter((m) =>
-        m.To.some((t) => t.Address === body.recipientEmail),
-      ).length;
-      expect(count).toBe(1);
+    const { run } = worker;
+    try {
+      for (const kind of ['verify', 'reset', 'ticket']) {
+        const { body, headers } = structuredClone(M02[kind].request);
+        body.recipientEmail = randomUUID() + '@example.test';
+        if (kind !== 'ticket') body.payload.expiresAt = new Date(Date.now() + 600000).toISOString();
+        else
+          body.payload.tickets[0].qrToken =
+            'CBK.' +
+            createHmac('sha256', randomBytes(32))
+              .update('ticket:' + randomUUID() + ':v1')
+              .digest('base64url');
+        const input = { message: body, key: headers['Idempotency-Key'], requestId: randomUUID() };
+        const enqueue = () => enqueueEmail({ db, keys, webOrigin }, input);
+        const result = await enqueue();
+        expect(result.status).toBe(202);
+        expect(await run()).toBe('SENT');
+        expect(await enqueue()).toEqual(result);
+        expect(await run()).toBe('IDLE');
+        expect((await notificationStatus(db, result.data.notificationId)).data.status).toBe('SENT');
+        const response = await fetch(
+          'http://127.0.0.1:' + port.parse(process.env.MAILPIT_HTTP_PORT) + '/api/v1/messages',
+          { redirect: 'error', signal: AbortSignal.timeout(3000) },
+        );
+        const { messages } = await response.json();
+        const count = messages.filter((m) =>
+          m.To.some((t) => t.Address === body.recipientEmail),
+        ).length;
+        expect(count).toBe(1);
+      }
+    } finally {
+      worker.close();
     }
   }, 25000);
 }

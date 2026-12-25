@@ -40,6 +40,7 @@ export function planDelivery({
   status,
   code,
   retryAfter,
+  retryAfterInfo,
   attemptCount,
   backoffMs,
   deadlineMs,
@@ -62,7 +63,17 @@ export function planDelivery({
   const delay = backoffMs[attemptCount - 1];
   if (!retryable || !Number.isSafeInteger(delay) || delay < 1000 || !Number.isFinite(deadlineMs))
     return { status: 'FAILED' };
-  const next = Math.max(now + delay, status === 429 ? retryAfterTime(retryAfter, now) : now);
+  let earliest = now;
+  if (status === 429 || status === 503) {
+    if (retryAfterInfo?.kind === 'unrepresentable') return { status: 'FAILED' };
+    earliest = retryAfterTime(retryAfter, now);
+    if (retryAfterInfo?.kind === 'valid') {
+      const ms = retryAfterInfo.delayMs;
+      if (!Number.isSafeInteger(ms) || ms < 0) return { status: 'FAILED' };
+      earliest = Math.max(earliest, now + ms);
+    }
+  }
+  const next = Math.max(now + delay, earliest);
   if (!Number.isFinite(new Date(next).getTime()) || next >= deadlineMs) return { status: 'FAILED' };
   return { status: 'PENDING', nextRetryAt: new Date(next) };
 }
