@@ -2,56 +2,34 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
-import { pollJobs } from '../../../scripts/tv5-worker.mjs';
+import { createDeliveryWorker } from '../src/modules/webhooks/worker.service.js';
 import { createWebhookWorker } from '../src/modules/webhooks/runtime.js';
 import { createPayment } from '../src/modules/payments/ledger.service.js';
 import { simulatePayment } from '../src/modules/payments/gateway.service.js';
 import { describePaymentDatabase } from './payment-database.js';
 
-it('drains one active tick and interrupts idle sleep on shutdown', async () => {
-  for (const idle of [false, true]) {
-    const ctl = new AbortController();
-    const run = vi.fn(async () => {
-      if (idle) setImmediate(() => ctl.abort());
-      else ctl.abort();
-      return idle ? 'IDLE' : 'DELIVERED';
-    });
-    await pollJobs({ run, signal: ctl.signal, idleMs: 60000, logger: { info: vi.fn() } });
-    expect(run).toHaveBeenCalledTimes(1);
-  }
-});
-it('rejects missing credentials, invalid origins, and enforces NODE_ENV-aware secret length', () => {
-  const env = { CORE_SERVICE_URL: 'http://localhost:3001', PAYMENT_WEBHOOK_SECRET: randomUUID() };
+const schedule = { leaseMs: 15000, windowMs: 3600000, backoffMs: [1000, 5000] };
+const options = {
+  db: () => {},
+  s2s: {
+    coreServiceUrl: 'https://core.example.test',
+    paymentWebhookSecret: randomUUID(),
+    timeoutMs: 5000,
+  },
+  schedule,
+  createHttpWebhookDispatcher: vi.fn(),
+};
+it('requires the shared client, dispatcher and bounded M06.5 timeout', () => {
   for (const patch of [
-    { PAYMENT_WEBHOOK_SECRET: '' },
-    { PAYMENT_WEBHOOK_SECRET: 'short_secret_15' },
-    { PAYMENT_WEBHOOK_SECRET: ' ' + 'a'.repeat(32) },
-    { CORE_SERVICE_URL: 'https://example.test/other' },
-    { CORE_SERVICE_URL: 'https://example.test?foo=bar' },
-    { CORE_SERVICE_URL: 'https://example.test#frag' },
-    { CORE_SERVICE_URL: 'https://user:pass@example.test' },
-    { S2S_HTTP_TIMEOUT_MS: '5001' },
-    { NODE_ENV: 'production', PAYMENT_WEBHOOK_SECRET: 'a'.repeat(31) },
-  ]) {
-    expect(() => createWebhookWorker(null, { ...env, ...patch })).toThrow();
-  }
-  expect(
-    createWebhookWorker(null, {
-      ...env,
-      NODE_ENV: 'test',
-      PAYMENT_WEBHOOK_SECRET: 'a'.repeat(16),
-    }).idleMs,
-  ).toBe(1000);
-  expect(
-    createWebhookWorker(null, {
-      ...env,
-      NODE_ENV: 'production',
-      CORE_SERVICE_URL: 'https://core.example.test/',
-      PAYMENT_WEBHOOK_SECRET: 'a'.repeat(32),
-    }).idleMs,
-  ).toBe(1000);
+    { db: null },
+    { createHttpWebhookDispatcher: undefined },
+    { schedule: { ...schedule, leaseMs: 5000 } },
+  ])
+    expect(() => createWebhookWorker({ ...options, ...patch })).toThrow();
+  for (const timeoutMs of [0, 499, 5001, NaN])
+    expect(() => createWebhookWorker({ ...options, s2s: { ...options.s2s, timeoutMs } })).toThrow();
+  expect(typeof createWebhookWorker(options)).toBe('function');
 });
-
 describePaymentDatabase('Payment worker runtime', (getDb) => {
   it('posts signed bytes to the Core callback and records a successful delivery', async () => {
     const db = getDb();
@@ -96,9 +74,11 @@ describePaymentDatabase('Payment worker runtime', (getDb) => {
     server.listen(0, '127.0.0.1');
     try {
       await once(server, 'listening');
-      const { run } = createWebhookWorker(db, {
-        CORE_SERVICE_URL: 'http://127.0.0.1:' + server.address().port,
-        PAYMENT_WEBHOOK_SECRET: secret,
+      const run = createDeliveryWorker({
+        db,
+        coreOrigin: 'http://127.0.0.1:' + server.address().port,
+        secret,
+        schedule: { ...schedule, timeoutMs: 5000 },
       });
       expect(await run()).toBe('DELIVERED');
       expect(await run()).toBe('IDLE');

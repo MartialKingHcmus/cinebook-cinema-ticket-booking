@@ -12,10 +12,6 @@ Nhánh độc lập dựa trên N04 (#41). Chưa mount API, cấu hình khóa, c
 - Trong test ở ngưỡng 720 giờ, replay giữ `FOR SHARE` đến commit nên purge dùng `FOR UPDATE SKIP LOCKED` bỏ qua dòng. Nếu purge xóa trước, replay chờ giao dịch đó rồi kiểm tra lại điều kiện enqueue khi không còn dòng. Unique key xử lý hai yêu cầu tạo mới cùng lúc. Routine GOV.4 cần giữ hành vi tương đương và kiểm thử lại dưới đúng ACL.
 - Chạy `npm test -w @cinebook/notification-service` với PostgreSQL 17 test cô lập theo CI. Các ca queue dùng transaction rollback của notification-migrations.test.js.
 
-## Tiến trình SMTP
+## Worker SMTP trong tiến trình Notification
 
-Chạy `node services/notification-service/src/smtp-worker.js` từ root sau migration và seed template. Thêm `--once` để xử lý tối đa một email. Dừng bằng SIGTERM/SIGINT. Lỗi cấu hình hoặc DB kết thúc tiến trình với mã lỗi. Không tự bật worker trong API hoặc Compose.
-
-Dùng DB riêng của Notification, WEB_ORIGIN, SMTP_HOST, SMTP_PORT, SMTP_FROM và NOTIFICATION_PAYLOAD_KEYS. Biến cuối là JSON object ánh xạ số phiên bản sang khóa payload 32 byte dạng base64, cấp ngoài Git. Cần đủ các phiên bản đang nằm trong queue. Triển khai khóa mới cho worker trước khi đổi phiên bản enqueue. Kiểm tra giải mã trong môi trường cô lập trước khi chạy với dữ liệu thật.
-
-Đề xuất demo dùng NOTIFICATION_POLL_MS=1000, SMTP timeout 5 giây, lease 30 giây, tối đa 5 lần trong 24 giờ, chờ 10 giây, 1 phút, 5 phút rồi 30 phút. Cho phép SMTP không TLS với Mailpit/loopback ngoài production. Host khác yêu cầu TLS. Chưa cấu hình đăng nhập SMTP bên ngoài. Khi test dùng Mailpit riêng với TV5_ISOLATED_MAILPIT=1, MAILPIT_SMTP_PORT, MAILPIT_HTTP_PORT và NOTIFICATION_TEST_DATABASE_URL. Chưa cấp quyền dọn dữ liệu hoặc bật lịch retention.
+TV1 quản lý createDbClient(), transport, keyring, lịch chạy và shutdown. createSmtpWorker nhận các dependency đó, kiểm tra phiên bản khóa đang dùng trong queue rồi trả hàm xử lý một job. Cấp khóa mới cho worker trước khi chuyển phiên bản enqueue và giữ khóa cũ đến khi xử lý hết queue.

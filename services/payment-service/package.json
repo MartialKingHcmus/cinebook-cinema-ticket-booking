@@ -5,8 +5,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "worker": "node src/webhook-worker.js",
-    "build": "node --check src/app.js && node --check src/server.js && node --check src/webhook-worker.js",
+    "build": "node --check src/app.js && node --check src/server.js",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "migrate:latest": "knex migrate:latest --knexfile knexfile.js",

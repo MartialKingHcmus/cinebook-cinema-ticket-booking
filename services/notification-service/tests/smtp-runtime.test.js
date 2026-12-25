@@ -6,82 +6,20 @@ import * as messages from '../src/db/migrations/202612140002_create_notification
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
 import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
-import { createSmtpWorker, loadPayloadKeys } from '../src/modules/notifications/smtp-runtime.js';
+import { createSmtpWorker } from '../src/modules/notifications/smtp-runtime.js';
 
-const key1 = randomBytes(32).toString('base64');
-const key2 = randomBytes(32).toString('base64');
-const baseEnv = {
-  NODE_ENV: 'test',
-  SMTP_HOST: '127.0.0.1',
-  SMTP_PORT: '11025',
-  SMTP_FROM: 'cinebook@example.test',
-  WEB_ORIGIN: 'https://web.example.test',
-  NOTIFICATION_PAYLOAD_KEYS: JSON.stringify({ 1: key1, 2: key2 }),
+const options = {
+  transport: { sendMail: async () => {} },
+  webOrigin: 'https://web.example.test',
+  from: 'cinebook@example.test',
+  schedule: { timeoutMs: 5000, leaseMs: 10000, maxAgeMs: 86400000, backoffMs: [1000] },
 };
-
-describe('loadPayloadKeys', () => {
-  it('loads a valid multi-version 32-byte key ring', () => {
-    const { keys } = loadPayloadKeys(JSON.stringify({ 1: key1, 2: key2 }));
-    expect(keys.size).toBe(2);
-    expect(keys.get(1).equals(Buffer.from(key1, 'base64'))).toBe(true);
-    expect(keys.get(2).equals(Buffer.from(key2, 'base64'))).toBe(true);
-  });
-
-  it.each([
-    ['empty string', ''],
-    ['invalid JSON', '{not-json'],
-    ['empty object', '{}'],
-    ['version zero', JSON.stringify({ 0: key1 })],
-    ['negative version', JSON.stringify({ '-1': key1 })],
-    ['non-numeric version', JSON.stringify({ v1: key1 })],
-    ['wrong decoded length', JSON.stringify({ 1: randomBytes(16).toString('base64') })],
-    ['bad length string', JSON.stringify({ 1: 'not-base64' })],
-  ])('rejects %s without leaking key material', (_label, raw) => {
-    expect(() => loadPayloadKeys(raw)).toThrow('Invalid notification payload keys');
-  });
+const setup = (db, entries) =>
+  createSmtpWorker({ ...options, db, keys: { payload: { keys: new Map(entries) } } });
+it('rejects missing or unusable decryption keys before claiming jobs', async () => {
+  for (const entries of [[], [[0, randomBytes(32)]], [[1, randomBytes(31)]]])
+    await expect(setup(null, entries)).rejects.toThrow(/payload key/);
 });
-
-describe('createSmtpWorker config validation', () => {
-  const emptyDb = () => () => ({
-    where: () => ({
-      whereNotIn: () => ({
-        first: async () => undefined,
-      }),
-    }),
-  });
-
-  it.each([
-    ['missing SMTP_HOST', { SMTP_HOST: '' }],
-    ['invalid SMTP_PORT', { SMTP_PORT: '70000' }],
-    ['invalid SMTP_FROM', { SMTP_FROM: 'not-an-email' }],
-    ['missing NOTIFICATION_PAYLOAD_KEYS', { NOTIFICATION_PAYLOAD_KEYS: '' }],
-    ['SMTP_USER without SMTP_PASSWORD', { SMTP_USER: 'mailer', SMTP_PASSWORD: '' }],
-    ['SMTP_PASSWORD without SMTP_USER', { SMTP_USER: '', SMTP_PASSWORD: 'secret_smtp_password' }],
-  ])('rejects %s', async (_label, patch) => {
-    await expect(createSmtpWorker(emptyDb(), { ...baseEnv, ...patch })).rejects.toThrow(
-      'Invalid SMTP worker settings',
-    );
-  });
-
-  it('accepts valid local Mailpit settings and authenticated SMTP settings', async () => {
-    const local = await createSmtpWorker(emptyDb(), baseEnv);
-    expect(local.idleMs).toBe(1000);
-    expect(() => local.close()).not.toThrow();
-
-    const authed = await createSmtpWorker(emptyDb(), {
-      ...baseEnv,
-      NODE_ENV: 'production',
-      SMTP_HOST: 'smtp.example.test',
-      SMTP_PORT: '587',
-      SMTP_USER: 'mailer',
-      SMTP_PASSWORD: 'synthetic_password_value',
-      NOTIFICATION_POLL_MS: '2500',
-    });
-    expect(authed.idleMs).toBe(2500);
-    expect(() => authed.close()).not.toThrow();
-  });
-});
-
 const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const connection = process.env[ENV_NAME];
 const migrations = [templates, messages, attempts, retention];
@@ -140,14 +78,14 @@ describe.skipIf(!connection && !process.env.CI)(
         idempotency_key: randomUUID(),
         request_id: randomUUID(),
       });
-      await expect(createSmtpWorker(trx, baseEnv)).rejects.toThrow(
+      await expect(setup(trx, [[1, randomBytes(32)]])).rejects.toThrow(
         'Missing queued payload key version',
       );
-      const worker = await createSmtpWorker(trx, {
-        ...baseEnv,
-        NOTIFICATION_PAYLOAD_KEYS: JSON.stringify({ 1: key1, 9: key2 }),
-      });
-      expect(() => worker.close()).not.toThrow();
+      const run = await setup(trx, [
+        [1, randomBytes(32)],
+        [9, randomBytes(32)],
+      ]);
+      expect(typeof run).toBe('function');
     });
   },
 );
