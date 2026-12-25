@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, it, vi } from 'vitest';
-import { createDeliveryWorker } from '../src/modules/webhooks/worker.service.js';
+import { expect, it } from 'vitest';
+
 import { createWebhookWorker } from '../src/modules/webhooks/runtime.js';
 import { createPayment } from '../src/modules/payments/ledger.service.js';
 import { simulatePayment } from '../src/modules/payments/gateway.service.js';
@@ -17,12 +17,11 @@ const options = {
     timeoutMs: 5000,
   },
   schedule,
-  createHttpWebhookDispatcher: vi.fn(),
 };
-it('requires the shared client, dispatcher and bounded M06.5 timeout', () => {
+it('requires the shared client, S2S settings and bounded M06.5 timeout', () => {
   for (const patch of [
     { db: null },
-    { createHttpWebhookDispatcher: undefined },
+    { s2s: undefined },
     { schedule: { ...schedule, leaseMs: 5000 } },
   ])
     expect(() => createWebhookWorker({ ...options, ...patch })).toThrow();
@@ -74,11 +73,14 @@ describePaymentDatabase('Payment worker runtime', (getDb) => {
     server.listen(0, '127.0.0.1');
     try {
       await once(server, 'listening');
-      const run = createDeliveryWorker({
+      const run = createWebhookWorker({
         db,
-        coreOrigin: 'http://127.0.0.1:' + server.address().port,
-        secret,
-        schedule: { ...schedule, timeoutMs: 5000 },
+        schedule,
+        s2s: {
+          coreServiceUrl: 'http://127.0.0.1:' + server.address().port,
+          paymentWebhookSecret: secret,
+          timeoutMs: 5000,
+        },
       });
       expect(await run()).toBe('DELIVERED');
       expect(await run()).toBe('IDLE');
