@@ -1,12 +1,30 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cinemaQueryKeys, getAuthCacheScope } from './cinemas.api.js';
 import { CinemasAdminPage } from './CinemasAdminPage.jsx';
 
+let originalShowModal;
+let originalClose;
+
+beforeEach(() => {
+  originalShowModal = HTMLDialogElement.prototype.showModal;
+  originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+});
+
 afterEach(() => {
   cleanup();
+  if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+  else delete HTMLDialogElement.prototype.showModal;
+  if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+  else delete HTMLDialogElement.prototype.close;
   vi.restoreAllMocks();
 });
 
@@ -18,7 +36,7 @@ function renderWithQuery(ui) {
 }
 
 describe('CinemasAdminPage', () => {
-  it('renders cluster and cinema lists from API', async () => {
+  it('renders cluster and cinema tables from API', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (String(url).includes('/admin/cinema-clusters')) {
         return new Response(
@@ -59,6 +77,8 @@ describe('CinemasAdminPage', () => {
 
     expect(await screen.findByText('Cinebook Nguyễn Trãi')).toBeTruthy();
     expect(screen.getByText('(HCM-CENTRAL)')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Danh sách cụm rạp' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Danh sách rạp chiếu' })).toBeTruthy();
   });
 
   it('isolates query cache keys by auth scope without exposing raw tokens', () => {
@@ -72,7 +92,7 @@ describe('CinemasAdminPage', () => {
     expect(JSON.stringify(adminAKey)).not.toContain('secret-admin-token-a');
   });
 
-  it('supports filtering INACTIVE cinemas and reactivating them with admin token', async () => {
+  it('supports filtering INACTIVE cinemas and reactivating them via ConfirmDialog', async () => {
     const requests = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
       requests.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers });
@@ -127,6 +147,10 @@ describe('CinemasAdminPage', () => {
     });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Kích hoạt' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Xác nhận kích hoạt lại')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kích hoạt' }));
+
     await waitFor(() => {
       expect(
         requests.some(
@@ -197,5 +221,96 @@ describe('CinemasAdminPage', () => {
         true,
       );
     });
+  });
+
+  it('supports multi-page pagination and resets to page 1 when filters change', async () => {
+    const requestedUrls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes('/admin/cinema-clusters')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'r1' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      const isPage2 = urlStr.includes('page=2');
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: isPage2
+                ? '30000000-0000-4000-8000-000000000099'
+                : '30000000-0000-4000-8000-000000000001',
+              clusterId: '20000000-0000-4000-8000-000000000001',
+              name: isPage2 ? 'Cinebook Trang 2' : 'Cinebook Trang 1',
+              address: '123 Nguyễn Trãi',
+              phone: null,
+              status: 'ACTIVE',
+            },
+          ],
+          meta: {
+            page: isPage2 ? 2 : 1,
+            pageSize: 50,
+            totalItems: 75,
+            totalPages: 2,
+            requestId: 'r2',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<CinemasAdminPage accessToken="admin-jwt" />);
+
+    expect(await screen.findByText('Cinebook Trang 1')).toBeTruthy();
+    expect(screen.getByText('Trang 1 / 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+    expect(await screen.findByText('Cinebook Trang 2')).toBeTruthy();
+    expect(screen.getByText('Trang 2 / 2')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Lọc rạp theo trạng thái'), {
+      target: { value: 'ACTIVE' },
+    });
+
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('page=1') && u.includes('status=ACTIVE'))).toBe(
+        true,
+      );
+    });
+  });
+
+  it('renders loading, empty, and error states cleanly', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/admin/cinema-clusters')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Không thể tải cụm rạp',
+              requestId: 'req-err-1',
+            },
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [],
+          meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'r2' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<CinemasAdminPage accessToken="admin-jwt" />);
+
+    expect(screen.getByText('Đang tải cụm rạp…')).toBeTruthy();
+    expect(await screen.findByText('Không thể tải cụm rạp')).toBeTruthy();
+    expect(await screen.findByText('Chưa có rạp chiếu')).toBeTruthy();
   });
 });

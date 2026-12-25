@@ -1,12 +1,30 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CombosAdminPage } from '../combos/CombosAdminPage.jsx';
 import { PricingAdminPage } from './PricingAdminPage.jsx';
 
+let originalShowModal;
+let originalClose;
+
+beforeEach(() => {
+  originalShowModal = HTMLDialogElement.prototype.showModal;
+  originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+});
+
 afterEach(() => {
   cleanup();
+  if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+  else delete HTMLDialogElement.prototype.showModal;
+  if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+  else delete HTMLDialogElement.prototype.close;
   vi.restoreAllMocks();
 });
 
@@ -18,8 +36,8 @@ function renderWithQuery(ui) {
 }
 
 describe('PricingAdminPage & CombosAdminPage', () => {
-  it('renders pricing rules and resolves live server quote', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
+  it('renders pricing rules table, resolves live server quote, and confirms deactivation', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
       if (String(url).includes('/pricing/quote') && opts?.method === 'POST') {
         return new Response(
           JSON.stringify({
@@ -41,6 +59,15 @@ describe('PricingAdminPage & CombosAdminPage', () => {
               },
             },
             meta: { requestId: 'q1' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (opts?.method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            data: { id: '60000000-0000-4000-8000-000000000001', status: 'INACTIVE' },
+            meta: { requestId: 'p1' },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
@@ -68,6 +95,7 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     renderWithQuery(<PricingAdminPage accessToken="tok" />);
 
     expect(await screen.findByText('Nguyễn Trãi 2D - Ghế thường')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Danh sách quy tắc giá' })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Cinema ID để tra giá'), {
       target: { value: '30000000-0000-4000-8000-000000000001' },
@@ -77,9 +105,20 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/220\.000.*cặp/i)).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Vô hiệu hóa' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Vô hiệu hóa' }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/admin/pricing-rules/60000000-0000-4000-8000-000000000001'),
+        expect.objectContaining({ method: 'PATCH' }),
+      );
+    });
   });
 
-  it('renders combos list and blocks duplicate combo item names client-side', async () => {
+  it('renders combos table, blocks duplicate item names, and handles error state', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -102,6 +141,7 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     renderWithQuery(<CombosAdminPage accessToken="tok" />);
 
     expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Danh sách combo' })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tên combo'), { target: { value: 'Combo Trùng' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Thêm món' }));
@@ -110,7 +150,38 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu combo' }));
 
-    expect(await screen.findByText('Tên món bị trùng trong cùng combo')).toBeTruthy();
+    expect(await screen.findByText(/Tên món bị trùng trong cùng combo/i)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders empty and error states on PricingAdminPage and CombosAdminPage', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/admin/pricing-rules')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Lỗi tải bảng giá',
+              requestId: 'req-price-err',
+            },
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [],
+          meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'c-empty' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const pricingView = renderWithQuery(<PricingAdminPage accessToken="tok" />);
+    expect(await screen.findByText('Lỗi tải bảng giá')).toBeTruthy();
+    pricingView.unmount();
+
+    renderWithQuery(<CombosAdminPage accessToken="tok" />);
+    expect(await screen.findByText('Chưa có combo')).toBeTruthy();
   });
 });
