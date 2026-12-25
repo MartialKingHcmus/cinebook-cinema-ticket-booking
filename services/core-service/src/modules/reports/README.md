@@ -1,6 +1,6 @@
 # Core Reports · phạm vi T5-04
 
-Module tính báo cáo nội bộ, chưa có HTTP route. Chưa công bố DTO hay thay đổi hợp đồng Payment. Các điều kiện tích hợp nằm ở [M08](../../../../../docs/implementation-backlog.md).
+Router báo cáo đang được thử độc lập, chưa gắn vào Core. Chưa công bố DTO hay thay đổi hợp đồng Payment. Các điều kiện tích hợp nằm ở [M08](../../../../../docs/implementation-backlog.md).
 
 ## Nguồn quyền
 
@@ -41,8 +41,8 @@ Xác nhận một test thực sự chạy. Khi thiếu URL ở local, Vitest b�
 
 Hai cụm có mỗi cụm một giao dịch 95.000 đồng. Báo cáo admin phải dừng khi một mã chưa có giao dịch, còn manager chỉ gửi mã thuộc cụm mình. Token sai scope nhận 401. Sau hai lần thu, tổng là 190.000 đồng. Hoàn giao dịch đầu và gửi lại cùng idempotency key phải cho cùng kết quả, tổng còn 95.000 đồng.
 
-## ?? xu?t HTTP M08 ch? duy?t
+## HTTP M08 chờ duyệt
 
-C?c ???ng d?n GET d??i /api/v1/reports theo registry g?m revenue, tickets, occupancy, by-movie v? by-cinema. Gi? ??nh ba ???ng ??u tr? metadata, t?ng v? chu?i theo ng?y cho t?ng ch? s?, hai ???ng cu?i tr? metadata v? rows theo phim ho?c r?p. C?n TV1 duy?t DTO, middleware auth, gi?i h?n v? chi ph? truy v?n tr??c khi g?n v?o Core. Ch?a ch?t ?i?u ki?n ch?y M06.5. Kh?ng nh?n quy?n ho?c c?u h?nh t? query.
+Router nhận middleware xác thực từ Core, repository, limits và hàm tạo reader theo requestId. Năm đường dẫn GET dưới /api/v1/reports theo registry gồm revenue, tickets, occupancy, by-movie và by-cinema. Đề xuất ba đường đầu trả metadata, tổng và chuỗi theo ngày cho từng chỉ số. Hai đường cuối trả metadata và rows theo phim hoặc rạp. Cần TV1 duyệt DTO, middleware, giới hạn và chi phí truy vấn trước khi gắn vào Core. Xem reports.openapi.js và tests/reports-http.test.js.
 
-Router nh?n authenticate t? Core, repository, limits v? h?m t?o reader theo requestId. L?i filter tr? 400, thi?u x?c th?c 401, sai vai tr? 403, c?m ngo?i quy?n 404. Kh?ng tr? b?o c?o m?t ph?n khi v??t ng?n s?ch ho?c m?t ??i so?t. Ph?n h?i 503 cho ph?p th? l?i. C?c v? d? th?nh c?ng v? l?i n?m trong tests/reports-http.test.js.
+Filter lỗi trả 400, thiếu xác thực 401, sai vai trò 403, cụm ngoài quyền 404. Khi vượt ngân sách hoặc thiếu dữ liệu đối soát, API trả 503 và không công bố số liệu một phần.
