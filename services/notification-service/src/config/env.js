@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { webOriginSchema } from './web-origin.js';
 import {
   formatSafeEnvValidationError,
   loadGovernedMigrationConfig,
@@ -15,7 +16,7 @@ const schema = z.object({
       (url) => url.startsWith('postgres://') || url.startsWith('postgresql://'),
       'Must be a PostgreSQL URL',
     ),
-  WEB_ORIGIN: z.url().default('http://localhost:5173'),
+  WEB_ORIGIN: webOriginSchema.default('http://localhost:5173'),
 });
 
 export function loadConfig(env = process.env) {

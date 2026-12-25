@@ -19,16 +19,16 @@ const TOOLS = [
 
 function seatStyle(seat, isAnchor) {
   if (isAnchor) {
-    return 'border-2 border-dashed border-primary bg-seat-selected text-foreground ring-2 ring-focus';
+    return 'border-2 border-dashed border-seat-selected-foreground bg-seat-selected text-seat-selected-foreground ring-2 ring-focus';
   }
   if (seat.status === 'INACTIVE') {
-    return 'border-2 border-dashed border-destructive bg-seat-blocked text-foreground opacity-80';
+    return 'border-2 border-dashed border-seat-blocked bg-surface text-seat-blocked';
   }
   if (seat.seatTypeCode === 'COUPLE') return 'border-2 border-primary bg-surface text-foreground';
   if (seat.seatTypeCode === 'VIP') {
     return 'border-4 border-double border-primary bg-surface text-foreground';
   }
-  return 'border border-border bg-seat-available text-foreground';
+  return 'border border-seat-available bg-surface text-seat-available';
 }
 
 export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
@@ -260,7 +260,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
       {feedback && (
         <p
           aria-live="polite"
-          className="rounded-lg border border-border bg-seat-available p-3 text-sm"
+          className="rounded-lg border border-success-foreground bg-surface p-3 text-sm text-success-foreground"
         >
           {feedback}
         </p>
@@ -294,14 +294,14 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
                   disabled={isSavingCurrentRoom}
                   aria-pressed={isAnchor}
                   aria-label={`Ghế ${seat.seatCode} - ${seat.seatTypeCode} - ${seat.status}${isAnchor ? ' - Đang chọn' : ''}`}
-                  className={`rounded-md px-2 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${seatStyle(seat, isAnchor)}`}
+                  className={`rounded-md px-2 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:border-border-interactive disabled:bg-disabled-background disabled:text-disabled-foreground ${seatStyle(seat, isAnchor)}`}
                   style={{ gridColumn: seat.positionX + 1, gridRow: seat.positionY + 1 }}
                   onClick={() => handleSeatClick(seat)}
                 >
                   <div className={seat.status === 'INACTIVE' ? 'line-through' : ''}>
                     {seat.seatCode}
                   </div>
-                  <div className="text-[10px] font-normal opacity-80">
+                  <div className="text-[10px] font-normal">
                     {isAnchor
                       ? 'Đang chọn'
                       : seat.status === 'INACTIVE'

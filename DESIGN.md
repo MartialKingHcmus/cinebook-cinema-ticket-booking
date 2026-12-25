@@ -136,6 +136,12 @@ Set resolved color-scheme and data-theme together. UI.1 uses a separate prototyp
 | Motion               | 120–200ms for meaningful state transitions; prefers-reduced-motion removes nonessential transforms, animated pan and smooth scrolling |
 | Layer order          | Base 0, sticky 10, dropdown 20, drawer 30, dialog 40, toast 50; modal top-layer behavior takes priority over numeric z-index          |
 
+**UI2-D03 addendum approved by TV1 (B11.2)**
+
+Use unitless line-height 1.35 for Playfair Display film titles and major headings that can wrap. A compact display may retain 1.1 where rendering has been verified for its content and sizing. Preserve the approved font weights and fluid hero scale.
+
+Chrome testing at 100% and 200% root text scaling found collisions at 1.30. At 1.35, 224/224 Playfair cases and 224/224 fallback cases passed the chosen ink threshold (alpha above 100). Four edge-only overlaps were recorded. The original DOM reproduction had zero intersection. Firefox and browser UI zoom were not run. Evidence covers the sampled strings and sizes.
+
 Typography uses rem and respects text zoom. Do not request Be weights 650/750 from 400/700-only files. Additional interface weights require licensed font evidence and owner review. Playfair ranges must be verified against the supplied font before declaring them. Cormorant is research-only.
 
 Seat silhouettes, cinema screen curves, minimap geometry, ticket perforations and typography artwork are named geometry exceptions to radius/spacing. Their dimensions belong to the component contract, not new global tokens. SeatView glow is illustration lighting, not general UI elevation.

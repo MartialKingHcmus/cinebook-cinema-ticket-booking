@@ -71,6 +71,20 @@ const bookingTicketsPayloadSchema = z
   })
   .strict();
 
+export const qrTokenSchema = z.string().regex(/^CBK\.[A-Za-z0-9_-]+$/);
+
+// Structural checks must not depend on the current template state or the clock.
+export function isValidEmailStructure({ templateCode, recipientName, payload }) {
+  const schema =
+    templateCode === 'BOOKING_TICKETS_QR' ? bookingTicketsPayloadSchema : authPayloadSchema;
+  if (!recipientNameSchema.safeParse(recipientName).success || !schema.safeParse(payload).success)
+    return false;
+  if (templateCode === 'BOOKING_TICKETS_QR')
+    return payload.tickets.every((ticket) => qrTokenSchema.safeParse(ticket.qrToken).success);
+  const link = new URL(payload.actionUrl);
+  return !link.username && !link.password && !payload.actionUrl.includes('\\');
+}
+
 const templateDefinitionSchema = z.object({
   code: z.enum(['VERIFY_EMAIL', 'PASSWORD_RESET', 'BOOKING_TICKETS_QR']),
   subject_template: nonEmptyTextSchema,
