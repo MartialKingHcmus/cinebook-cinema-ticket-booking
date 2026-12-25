@@ -34,16 +34,23 @@ const today = () =>
   );
 function Breakdown({ title, items }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-surface p-4">
+    <div
+      aria-label={title}
+      role="region"
+      tabIndex={0}
+      className="overflow-x-auto rounded-xl border border-border bg-surface p-4 md:p-6"
+    >
       <table className="w-full text-right text-sm">
         <caption className="mb-4 text-left text-lg font-semibold">{title}</caption>
         <thead>
           <tr>
-            {['Tên', 'Vé bán', 'Lấp đầy', 'Doanh thu thuần'].map((name) => (
-              <th key={name} scope="col" className="px-3 py-2 first:text-left">
-                {name}
-              </th>
-            ))}
+            {['Tên', 'Vé bán theo ngày chiếu', 'Lấp đầy theo ngày chiếu', 'Doanh thu thuần'].map(
+              (name) => (
+                <th key={name} scope="col" className="px-3 py-2 first:text-left">
+                  {name}
+                </th>
+              ),
+            )}
           </tr>
         </thead>
         <tbody>
@@ -52,9 +59,11 @@ function Breakdown({ title, items }) {
               <th className="px-3 py-3 text-left" scope="row">
                 {row.label}
               </th>
-              <td>{row.sold}</td>
-              <td>{percent(row.occupancyPercent)}</td>
-              <td className="whitespace-nowrap px-3">{formatVnd(row.revenueVnd)}</td>
+              <td className="px-3 py-3 tabular-nums">{row.sold}</td>
+              <td className="px-3 py-3 tabular-nums">{percent(row.occupancyPercent)}</td>
+              <td className="whitespace-nowrap px-3 py-3 tabular-nums">
+                {formatVnd(row.revenueVnd)}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -68,34 +77,45 @@ function Results({ report }) {
     return <EmptyState title="Chưa có dữ liệu trong khoảng ngày này" />;
   return (
     <>
-      <dl className="grid gap-3 md:grid-cols-3">
+      <dl className="grid gap-4 md:grid-cols-3">
         {[
           ['Doanh thu thuần', formatVnd(totals.revenueVnd)],
-          ['Vé bán', totals.sold],
-          ['Tỷ lệ lấp đầy', percent(totals.occupancyPercent)],
+          ['Vé bán theo ngày chiếu', totals.sold],
+          ['Tỷ lệ lấp đầy theo ngày chiếu', percent(totals.occupancyPercent)],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl border border-border bg-surface p-5">
-            <dt className="text-sm text-muted">{label}</dt>
+            <dt className="text-sm text-muted-foreground">{label}</dt>
             <dd className="mt-2 break-words text-2xl font-bold tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>
       {!!daily.length && (
-        <section className="rounded-xl border border-border bg-surface p-5">
+        <section className="min-w-0 rounded-xl border border-border bg-surface p-4 md:p-6">
           <h2 className="mb-4 text-lg font-semibold">Thu trừ hoàn theo ngày giao dịch</h2>
           <div className="h-64" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={daily}>
                 <CartesianGrid vertical={false} stroke="var(--border)" />
-                <XAxis dataKey="day" />
+                <XAxis dataKey="day" tick={{ fill: 'var(--muted-foreground)' }} />
                 <YAxis
                   width={90}
+                  domain={['auto', 'auto']}
+                  tick={{ fill: 'var(--muted-foreground)' }}
                   tickFormatter={(value) =>
                     new Intl.NumberFormat('vi-VN', { notation: 'compact' }).format(value)
                   }
                 />
-                <Tooltip formatter={formatVnd} />
-                <ReferenceLine y={0} stroke="var(--muted)" />
+                <Tooltip
+                  formatter={formatVnd}
+                  contentStyle={{
+                    background: 'var(--surface-elevated)',
+                    color: 'var(--foreground)',
+                    borderColor: 'var(--border)',
+                  }}
+                  labelStyle={{ color: 'var(--foreground)' }}
+                  itemStyle={{ color: 'var(--foreground)' }}
+                />
+                <ReferenceLine y={0} stroke="var(--muted-foreground)" ifOverflow="extendDomain" />
                 <Bar
                   dataKey="revenueVnd"
                   name="Doanh thu thuần"
@@ -105,21 +125,51 @@ function Results({ report }) {
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <details>
-            <summary className="cursor-pointer text-primary">Xem số liệu từng ngày</summary>
-            <dl>
-              {daily.map((row) => (
-                <div key={row.day} className="flex justify-between py-1">
-                  <dt>{row.day}</dt>
-                  <dd>{formatVnd(row.revenueVnd)}</dd>
-                </div>
-              ))}
-            </dl>
+          <details className="border-t border-border pt-2">
+            <summary className="min-h-11 cursor-pointer rounded-lg py-2 font-semibold text-primary">
+              Xem số liệu từng ngày
+            </summary>
+            <div
+              className="overflow-x-auto"
+              role="region"
+              aria-label="Số liệu từng ngày"
+              tabIndex={0}
+            >
+              <table className="w-full text-right text-sm tabular-nums">
+                <caption className="sr-only">Số liệu theo ngày, giờ Việt Nam</caption>
+                <thead>
+                  <tr>
+                    {[
+                      'Ngày',
+                      'Doanh thu theo ngày giao dịch',
+                      'Vé bán theo ngày chiếu',
+                      'Lấp đầy theo ngày chiếu',
+                    ].map((label) => (
+                      <th key={label} scope="col" className="px-3 py-2 first:text-left">
+                        {label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {daily.map((row) => (
+                    <tr key={row.day} className="border-t border-border">
+                      <th scope="row" className="whitespace-nowrap px-3 py-2 text-left">
+                        {row.day}
+                      </th>
+                      <td className="whitespace-nowrap px-3 py-2">{formatVnd(row.revenueVnd)}</td>
+                      <td className="px-3 py-2">{row.sold}</td>
+                      <td className="px-3 py-2">{percent(row.occupancyPercent)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </details>
         </section>
       )}
-      <Breakdown title="Theo phim" items={byMovie} />
-      <Breakdown title="Theo rạp" items={byCinema} />
+      {byMovie.length > 0 && <Breakdown title="Theo phim" items={byMovie} />}
+      {byCinema.length > 0 && <Breakdown title="Theo rạp" items={byCinema} />}
     </>
   );
 }
@@ -155,12 +205,13 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas = [], movies = 
     ['cinemaId', 'Rạp', cinemas],
     ['movieId', 'Phim', movies],
   ];
-  const style = 'mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-foreground';
+  const style =
+    'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-border-interactive bg-surface px-3 py-2 text-foreground';
   return (
     <section className="space-y-5">
       <header>
         <h1 className="text-2xl font-bold">Báo cáo kinh doanh</h1>
-        <p className="text-muted">
+        <p className="mt-2 text-muted-foreground">
           Doanh thu tính theo ngày thu và hoàn tiền. Vé bán và tỷ lệ lấp đầy tính theo ngày chiếu,
           giờ Việt Nam.
         </p>
@@ -191,7 +242,9 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas = [], movies = 
             )}
           </label>
         ))}
-        <Button type="submit">Xem báo cáo</Button>
+        <Button className="min-h-11" type="submit">
+          Xem báo cáo
+        </Button>
       </form>
       {!enabled ? (
         <ErrorState message="Kiểm tra bộ lọc và quyền truy cập báo cáo." />

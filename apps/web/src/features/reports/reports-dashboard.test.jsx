@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { it, expect, vi, afterEach } from 'vitest';
@@ -68,4 +68,25 @@ it('applies changed dates only on submission', async () => {
   expect(fn).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('Xem báo cáo'));
   await waitFor(() => expect(fn.mock.calls.at(-1)[0].to).toBe('2026-12-25'));
+});
+it('shows sparse transaction and attendance dates with independent metrics', async () => {
+  page(async () => ({
+    ...report,
+    daily: [
+      { day: '2026-12-01', sold: 0, occupancyPercent: null, revenueVnd: -95000 },
+      { day: '2026-12-03', sold: 4, occupancyPercent: 50, revenueVnd: 0 },
+    ],
+  }));
+  const summary = await screen.findByText('Xem số liệu từng ngày');
+  fireEvent.click(summary);
+  const daily = screen.getByRole('table', { name: 'Số liệu theo ngày, giờ Việt Nam' });
+  const { getByRole, queryByRole, getAllByRole } = within(daily);
+  expect(getByRole('columnheader', { name: 'Doanh thu theo ngày giao dịch' })).toBeTruthy();
+  expect(getByRole('columnheader', { name: 'Vé bán theo ngày chiếu' })).toBeTruthy();
+  const [, refund, attendance] = getAllByRole('row');
+  expect(within(refund).getByText(/-95\.000/)).toBeTruthy();
+  expect(within(refund).getByText('Chưa xác định')).toBeTruthy();
+  expect(within(attendance).getByText('4')).toBeTruthy();
+  expect(within(attendance).getByText('50%')).toBeTruthy();
+  expect(queryByRole('rowheader', { name: '2026-12-02' })).toBeNull();
 });
