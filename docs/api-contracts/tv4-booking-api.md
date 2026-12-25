@@ -536,7 +536,9 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Lỗi:** `404` (IDOR / sai email), `409` (đơn chưa `CONFIRMED`), `429` (rate limit).
+- **Lỗi:** `404` (IDOR / sai email), `409` (đơn chưa `CONFIRMED`, hoặc `409 BOOKING_PII_REDACTED` nếu chủ sở hữu đã xác minh gọi sau khi PII đơn đặt chỗ đã được ẩn danh theo chính sách `GOV-D06`), `429` (rate limit).
+
+> **Chính sách Retention PII Booking (`GOV-D06` — TV1 Final Approved):** PII liên hệ khách (`guest_*` và recipient trong `BOOKING_TICKETS_EMAIL_SNAPSHOT`) chỉ đủ điều kiện ẩn danh hóa sang `NULL` + đánh dấu `pii_anonymized_at` sau **lifecycle completion + 90 ngày** (`CONFIRMED`: `max(showtime_end_at, confirmed_at)`; `CANCELLED`: `cancelled_at`; `EXPIRED`: `expires_at` hoặc sự kiện hết hạn có thẩm quyền muộn hơn; `PAYMENT_FAILED`: sự kiện lỗi kết thúc có thẩm quyền; late refund thành công: `max(mốc hoàn tất gốc, mốc hoàn tất refund)`; **không dùng `updated_at` làm fallback tự động**). Chặn redaction nếu còn payment/refund/notification/reconciliation/dispute chưa kết thúc, bản ghi chưa rõ ràng hoặc có retention exception đã duyệt còn hiệu lực (thời hạn hữu hạn). Luôn giữ nguyên định danh tài chính, `user_id`, vé và audit events không chứa PII; `cb_core_app` không có `UPDATE`/`DELETE` trên `booking_events`. **Core redact job tiếp tục bị vô hiệu hóa cho đến khi cơ chế retention exception được triển khai và kiểm chứng.** Hậu-redaction: Guest không chứng minh được ownership trả **`404`**; **`409 BOOKING_PII_REDACTED`** chỉ trả sau khi ownership đã được xác minh (ví dụ Customer JWT).
 
 ---
 
