@@ -1,21 +1,204 @@
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useMatches } from 'react-router';
 import { ThemeControl } from './theme-provider.jsx';
-import { Link, Outlet } from 'react-router';
+import { Button } from '../components/ui/button.jsx';
+import { Drawer } from '../components/ui/overlay.jsx';
+import { customerNavigation, backofficeNavigation } from './navigation.js';
+import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
+import { AUTH_PROTECTED_ROUTES_VERIFIED } from '../features/auth/protected-route.jsx';
 
-export function AppShell() {
+function Navigation({ items, onNavigate, label, vertical = false }) {
+  return (
+    <nav aria-label={label}>
+      <ul className={vertical ? 'flex flex-col gap-2' : 'flex flex-wrap gap-2'}>
+        {items.map((item) => (
+          <li key={item.to}>
+            <NavLink
+              to={item.to}
+              end={item.to === '/'}
+              className={({ isActive }) =>
+                'inline-flex min-h-11 items-center rounded-control px-3 py-2 font-bold ' +
+                (isActive
+                  ? 'bg-secondary-background text-secondary-foreground underline decoration-2 underline-offset-4'
+                  : 'text-foreground hover:bg-surface-hover')
+              }
+              onClick={onNavigate}
+            >
+              {item.label}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+export function Shell({ backoffice = false, role }) {
+  const [menu, setMenu] = useState(false);
+  const location = useLocation();
+  const matches = useMatches();
+  const auth = useAuthRuntime();
+  const [authNotice, setAuthNotice] = useState(null);
+  useEffect(() => {
+    setMenu(false);
+  }, [location.pathname]);
+  const items = backoffice
+    ? AUTH_PROTECTED_ROUTES_VERIFIED && auth.user?.roles?.includes(role)
+      ? backofficeNavigation[role] || []
+      : []
+    : customerNavigation;
+  const title = backoffice ? 'Điều hành Cinebook' : 'Cinebook';
   return (
     <div className="min-h-screen bg-background text-foreground">
+      <a
+        className="sr-only focus:not-sr-only focus:block focus:bg-surface focus:p-4"
+        href="#main-content"
+      >
+        Đến nội dung chính
+      </a>
       <header className="border-b border-border bg-surface">
-        <div className="content-container flex flex-wrap items-center justify-between gap-3 py-5">
-          <Link className="text-xl font-bold tracking-tight text-primary" to="/">
-            Cinebook
+        <div className="content-container flex flex-wrap items-center justify-between gap-4 py-4">
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center text-xl font-bold text-primary"
+            aria-label="Cinebook — Trang chủ"
+          >
+            cinebook.
           </Link>
-          <span className="text-sm text-muted">Nền tảng đặt vé xem phim</span>
+          {!backoffice && (
+            <div className="hidden md:block">
+              <Navigation items={items} label="Điều hướng chính" />
+            </div>
+          )}
           <ThemeControl />
+          {auth.isAuthenticated ? (
+            <>
+              {AUTH_PROTECTED_ROUTES_VERIFIED ? (
+                <Link className="min-h-11 self-center underline" to="/profile">
+                  Hồ sơ
+                </Link>
+              ) : null}
+              <Button
+                variant="outline"
+                type="button"
+                onClick={async () => {
+                  const result = await auth.logout();
+                  setAuthNotice(
+                    result.localOnly
+                      ? 'Đã xóa phiên trong thẻ này; máy chủ chưa xác nhận đăng xuất.'
+                      : 'Đã đăng xuất.',
+                  );
+                }}
+              >
+                Đăng xuất
+              </Button>
+            </>
+          ) : (
+            <div className="flex items-center gap-3 text-sm">
+              <Link className="min-h-11 self-center underline" to="/login">
+                Đăng nhập
+              </Link>
+              <Link className="hidden min-h-11 self-center underline sm:block" to="/register">
+                Đăng ký
+              </Link>
+            </div>
+          )}
+          <Button
+            variant="outline"
+            className="md:hidden"
+            aria-expanded={menu}
+            aria-haspopup="dialog"
+            onClick={() => setMenu(true)}
+          >
+            Menu
+          </Button>
         </div>
       </header>
-      <main id="main-content" className="content-container py-12">
-        <Outlet />
-      </main>
+      <div
+        className={
+          backoffice
+            ? 'content-container grid min-w-0 gap-6 py-6 md:grid-cols-[14rem_minmax(0,1fr)]'
+            : ''
+        }
+      >
+        {backoffice && (
+          <aside className="hidden md:block">
+            <h2 className="mb-4 font-bold">{title}</h2>
+            <Navigation items={items} label="Điều hướng điều hành" vertical />
+          </aside>
+        )}
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={backoffice ? 'min-w-0' : 'content-container py-12'}
+        >
+          {auth.status === 'expired' ? (
+            <p
+              className="mb-4 rounded-control border border-border bg-surface p-3 text-sm"
+              role="status"
+            >
+              Phiên đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại để tiếp tục.
+            </p>
+          ) : null}
+          {authNotice ? (
+            <p
+              className="mb-4 rounded-control border border-border bg-surface p-3 text-sm"
+              role="status"
+              aria-live="polite"
+            >
+              {authNotice}
+            </p>
+          ) : null}
+          {backoffice && (
+            <nav aria-label="Đường dẫn" className="mb-6">
+              <ol className="flex flex-wrap gap-2">
+                <li>
+                  <Link to="/">Cinebook</Link>
+                </li>
+                {matches
+                  .filter((m) => m.handle?.breadcrumb)
+                  .map((m, i, all) => (
+                    <li key={m.id}>
+                      <span aria-hidden="true"> / </span>
+                      <span aria-current={i === all.length - 1 ? 'page' : undefined}>
+                        {m.handle.breadcrumb}
+                      </span>
+                    </li>
+                  ))}
+              </ol>
+            </nav>
+          )}
+          {backoffice ? (
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Nội dung điều hành"
+              className="max-w-full overflow-x-auto"
+            >
+              <Outlet />
+            </div>
+          ) : (
+            <Outlet />
+          )}
+        </main>
+      </div>
+      <footer className="mt-12 border-t border-border">
+        <div className="content-container flex flex-wrap justify-between gap-4 py-6 text-small text-muted-foreground">
+          <span>cinebook.</span>
+          <a className="underline" href="/docs/index.html">
+            Tài liệu dự án
+          </a>
+        </div>
+      </footer>
+      <Drawer open={menu} title={title} onClose={() => setMenu(false)}>
+        <Navigation items={items} onNavigate={() => setMenu(false)} label="Điều hướng di động" />
+      </Drawer>
     </div>
   );
+}
+export function AppShell() {
+  return <Shell />;
+}
+export function BackofficeShell({ role }) {
+  return <Shell backoffice role={role} />;
 }

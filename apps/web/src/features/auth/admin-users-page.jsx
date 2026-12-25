@@ -1,0 +1,453 @@
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { Button } from '../../components/ui/button.jsx';
+import { Checkbox, Input, Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
+import { useAuthRuntime } from './auth-runtime-context.jsx';
+import { authApi } from './auth.api.js';
+import { authErrorMessage } from './auth-errors.js';
+import { authQueryKeys } from './auth-query-keys.js';
+import { adminUserRolesSchema, clusterAssignmentsSchema } from './auth.schemas.js';
+
+const ROLE_OPTIONS = ['customer', 'staff', 'manager', 'admin'];
+const STATUS_OPTIONS = ['PENDING_VERIFICATION', 'ACTIVE', 'LOCKED'];
+
+function InlineMessage({ message, error = false }) {
+  if (!message) return null;
+  return (
+    <p
+      className={error ? 'text-sm text-destructive-foreground' : 'text-sm text-foreground'}
+      role={error ? 'alert' : 'status'}
+      aria-live="polite"
+    >
+      {message}
+    </p>
+  );
+}
+
+export function AdminUsersPage() {
+  const auth = useAuthRuntime();
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = (searchParams.get('q') ?? '').slice(0, 100);
+  const rawPage = Number(searchParams.get('page') ?? '1');
+  const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const rawStatus = searchParams.get('status') ?? '';
+  const statusFilter = STATUS_OPTIONS.includes(rawStatus) ? rawStatus : '';
+  const [selectedId, setSelectedId] = useState(null);
+  const [roles, setRoles] = useState([]);
+  const [clusterAssignments, setClusterAssignments] = useState([]);
+  const [message, setMessage] = useState(null);
+  const [isError, setIsError] = useState(false);
+  const filters = {
+    page,
+    pageSize: 20,
+    q: search.trim() || undefined,
+    status: statusFilter || undefined,
+    sort: 'createdAt',
+    order: 'desc',
+  };
+
+  function updateFilters(patch) {
+    const next = { q: search, status: statusFilter, page, ...patch };
+    const params = new URLSearchParams();
+    if (next.q.trim()) params.set('q', next.q.trim().slice(0, 100));
+    if (next.status) params.set('status', next.status);
+    if (next.page > 1) params.set('page', String(next.page));
+    setSearchParams(params);
+  }
+
+  const usersQuery = useQuery({
+    queryKey: authQueryKeys.adminUsers(auth.sessionScope, filters),
+    enabled: Boolean(auth.accessToken && auth.sessionScope),
+    queryFn: ({ signal }) => authApi.listAdminUsers(filters, auth.accessToken, { signal }),
+    placeholderData: (previous) => previous,
+  });
+  const detailQuery = useQuery({
+    queryKey: authQueryKeys.adminUser(auth.sessionScope, selectedId),
+    enabled: Boolean(selectedId && auth.accessToken && auth.sessionScope),
+    queryFn: ({ signal }) => authApi.getAdminUser(selectedId, auth.accessToken, { signal }),
+  });
+  const clustersQuery = useQuery({
+    queryKey: authQueryKeys.adminUserClusters(auth.sessionScope, selectedId),
+    enabled: Boolean(selectedId && auth.accessToken && auth.sessionScope),
+    queryFn: ({ signal }) => authApi.getAdminUserClusters(selectedId, auth.accessToken, { signal }),
+  });
+
+  useEffect(() => {
+    if (!detailQuery.data) return;
+    setRoles(detailQuery.data.roles);
+  }, [detailQuery.data]);
+  useEffect(() => {
+    if (clustersQuery.data) setClusterAssignments(clustersQuery.data.items ?? []);
+  }, [clustersQuery.data]);
+
+  function clearMessage() {
+    setMessage(null);
+    setIsError(false);
+  }
+  function fail(error) {
+    setMessage(authErrorMessage(error));
+    setIsError(true);
+  }
+  function invalidateUsers() {
+    void queryClient.invalidateQueries({ queryKey: ['auth', auth.sessionScope, 'admin-users'] });
+    if (selectedId) {
+      void queryClient.invalidateQueries({
+        queryKey: authQueryKeys.adminUser(auth.sessionScope, selectedId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: authQueryKeys.adminUserClusters(auth.sessionScope, selectedId),
+      });
+    }
+  }
+
+  const statusMutation = useMutation({
+    mutationFn: (status) => authApi.updateAdminUserStatus(selectedId, { status }, auth.accessToken),
+    onSuccess: () => {
+      clearMessage();
+      setMessage('Đã cập nhật trạng thái. Phiên của người dùng có thể đã bị thu hồi.');
+      invalidateUsers();
+    },
+    onError: fail,
+  });
+  const rolesMutation = useMutation({
+    mutationFn: (body) => authApi.updateAdminUserRoles(selectedId, body, auth.accessToken),
+    onSuccess: () => {
+      clearMessage();
+      setMessage('Đã cập nhật vai trò. Phiên của người dùng đã được thu hồi theo contract.');
+      invalidateUsers();
+    },
+    onError: fail,
+  });
+  const clustersMutation = useMutation({
+    mutationFn: (body) => authApi.updateAdminUserClusters(selectedId, body, auth.accessToken),
+    onSuccess: () => {
+      clearMessage();
+      setMessage(
+        'Đã thay tập phân công cụm rạp. Phiên của người dùng đã được thu hồi theo contract.',
+      );
+      invalidateUsers();
+    },
+    onError: fail,
+  });
+
+  const users = usersQuery.data?.data ?? [];
+  const meta = usersQuery.data?.meta ?? {};
+  const totalPages = Number.isInteger(meta.totalPages) && meta.totalPages > 0 ? meta.totalPages : 1;
+
+  function submitRoles(event) {
+    event.preventDefault();
+    clearMessage();
+    const parsed = adminUserRolesSchema.safeParse({ roles });
+    if (!parsed.success) return fail({ message: 'Chọn ít nhất một vai trò hợp lệ.' });
+    rolesMutation.mutate(parsed.data);
+  }
+
+  function submitClusters(event) {
+    event.preventDefault();
+    clearMessage();
+    const parsed = clusterAssignmentsSchema.safeParse(clusterAssignments);
+    if (!parsed.success)
+      return fail({ message: parsed.error.issues[0]?.message ?? 'Phân công không hợp lệ.' });
+    clustersMutation.mutate({ assignments: parsed.data });
+  }
+
+  return (
+    <section className="grid gap-6">
+      <header>
+        <h1 className="text-2xl font-bold">Quản lý người dùng</h1>
+        <p className="mt-2 text-muted-foreground">
+          Quyền được kiểm tra lại ở Core API. Thao tác vai trò và phân công có thể thu hồi phiên
+          hiện tại của người dùng.
+        </p>
+      </header>
+      <div className="grid gap-4 rounded-card border border-border bg-surface p-4 sm:grid-cols-[minmax(12rem,1fr)_14rem_auto] sm:items-end">
+        <Input
+          id="admin-user-search"
+          label="Tìm email hoặc tên"
+          value={search}
+          onChange={(event) => updateFilters({ q: event.target.value, page: 1 })}
+          maxLength={100}
+        />
+        <Select
+          id="admin-user-status"
+          label="Trạng thái"
+          value={statusFilter}
+          onChange={(event) => updateFilters({ status: event.target.value, page: 1 })}
+        >
+          <option value="">Tất cả</option>
+          {STATUS_OPTIONS.map((status) => (
+            <option key={status}>{status}</option>
+          ))}
+        </Select>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => usersQuery.refetch()}
+          disabled={usersQuery.isFetching}
+        >
+          Làm mới
+        </Button>
+      </div>
+      <InlineMessage message={message} error={isError} />
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">
+        <section
+          className="min-w-0 rounded-card border border-border bg-surface p-4"
+          aria-label="Danh sách người dùng"
+        >
+          <h2 className="mb-4 text-lg font-bold">Tài khoản</h2>
+          {usersQuery.isLoading ? <LoadingState label="Đang tải người dùng…" /> : null}
+          {usersQuery.isError ? (
+            <ErrorState
+              message={authErrorMessage(usersQuery.error)}
+              onRetry={() => usersQuery.refetch()}
+            />
+          ) : null}
+          {!usersQuery.isLoading && !usersQuery.isError && users.length === 0 ? (
+            <EmptyState title="Không có người dùng" description="Thử đổi từ khóa hoặc bộ lọc." />
+          ) : null}
+          {users.length > 0 ? (
+            <Table label="Danh sách người dùng" className="min-w-[42rem]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Người dùng</TableHead>
+                  <TableHead>Trạng thái</TableHead>
+                  <TableHead>Vai trò</TableHead>
+                  <TableHead>Chi tiết</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {users.map((user) => (
+                  <TableRow key={user.id}>
+                    <TableCell>
+                      <span className="block font-semibold">{user.fullName}</span>
+                      <span>{user.email}</span>
+                    </TableCell>
+                    <TableCell>{user.status}</TableCell>
+                    <TableCell>{user.roles.join(', ')}</TableCell>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          setSelectedId(user.id);
+                          clearMessage();
+                        }}
+                      >
+                        Mở
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : null}
+          <div className="mt-4">
+            <Pagination
+              page={meta.page ?? page}
+              totalPages={totalPages}
+              disabled={usersQuery.isFetching}
+              onPageChange={(nextPage) => updateFilters({ page: nextPage })}
+            />
+          </div>
+        </section>
+        <section
+          className="min-w-0 rounded-card border border-border bg-surface p-4"
+          aria-label="Chi tiết người dùng"
+        >
+          <h2 className="mb-4 text-lg font-bold">Chi tiết và quyền</h2>
+          {!selectedId ? (
+            <p className="text-muted-foreground">Chọn một người dùng để xem hoặc cập nhật quyền.</p>
+          ) : null}
+          {selectedId && detailQuery.isLoading ? <LoadingState label="Đang tải chi tiết…" /> : null}
+          {selectedId && detailQuery.isError ? (
+            <ErrorState
+              message={authErrorMessage(detailQuery.error)}
+              onRetry={() => detailQuery.refetch()}
+            />
+          ) : null}
+          {detailQuery.data ? (
+            <div className="grid gap-5">
+              <dl className="grid gap-2 text-sm">
+                <div>
+                  <dt className="font-semibold">Email</dt>
+                  <dd>{detailQuery.data.email}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Tên</dt>
+                  <dd>{detailQuery.data.fullName}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Điện thoại</dt>
+                  <dd>{detailQuery.data.phone || 'Chưa có'}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Trạng thái</dt>
+                  <dd>{detailQuery.data.status}</dd>
+                </div>
+              </dl>
+              {detailQuery.data.status !== 'PENDING_VERIFICATION' ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={statusMutation.isPending || detailQuery.data.status === 'ACTIVE'}
+                    onClick={() => statusMutation.mutate('ACTIVE')}
+                  >
+                    Kích hoạt
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={statusMutation.isPending || detailQuery.data.status === 'LOCKED'}
+                    onClick={() => statusMutation.mutate('LOCKED')}
+                  >
+                    Khóa tài khoản
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Tài khoản đang chờ xác thực email; API không cho phép kích hoạt từ màn hình này.
+                </p>
+              )}
+              <form className="grid gap-3 border-t border-border pt-4" onSubmit={submitRoles}>
+                <fieldset className="grid gap-2">
+                  <legend className="font-semibold">Vai trò</legend>
+                  {ROLE_OPTIONS.map((role) => (
+                    <Checkbox
+                      key={role}
+                      id={`admin-role-${role}`}
+                      label={role}
+                      checked={roles.includes(role)}
+                      onChange={(event) =>
+                        setRoles((current) =>
+                          event.target.checked
+                            ? [...current, role]
+                            : current.filter((item) => item !== role),
+                        )
+                      }
+                    />
+                  ))}
+                </fieldset>
+                <Button type="submit" disabled={rolesMutation.isPending}>
+                  {rolesMutation.isPending ? 'Đang lưu…' : 'Lưu vai trò'}
+                </Button>
+              </form>
+              <form className="grid gap-3 border-t border-border pt-4" onSubmit={submitClusters}>
+                <h3 className="font-semibold">Phân công cụm rạp</h3>
+                <div className="grid gap-3">
+                  {clusterAssignments.map((assignment, index) => (
+                    <fieldset
+                      key={`${assignment.clusterId || 'new'}-${index}`}
+                      className="grid gap-3 rounded-control border border-border p-3 sm:grid-cols-[minmax(12rem,1fr)_10rem_auto_auto] sm:items-end"
+                    >
+                      <legend className="px-1 text-sm font-semibold">Phân công {index + 1}</legend>
+                      <div className="grid gap-1">
+                        <Input
+                          id={`cluster-id-${index}`}
+                          label="Mã cụm rạp (UUID)"
+                          value={assignment.clusterId}
+                          aria-describedby="cluster-assignment-help"
+                          onChange={(event) =>
+                            setClusterAssignments((current) =>
+                              current.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? { ...item, clusterId: event.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                          autoComplete="off"
+                          spellCheck="false"
+                        />
+                      </div>
+                      <div className="grid gap-1">
+                        <Select
+                          id={`cluster-role-${index}`}
+                          label="Vai trò tại cụm"
+                          value={assignment.assignmentRole}
+                          onChange={(event) =>
+                            setClusterAssignments((current) =>
+                              current.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? { ...item, assignmentRole: event.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="staff">Nhân viên</option>
+                          <option value="manager">Quản lý</option>
+                        </Select>
+                      </div>
+                      <Checkbox
+                        label="Đang hoạt động"
+                        checked={assignment.active}
+                        onChange={(event) =>
+                          setClusterAssignments((current) =>
+                            current.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? { ...item, active: event.target.checked }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() =>
+                          setClusterAssignments((current) =>
+                            current.filter((_, itemIndex) => itemIndex !== index),
+                          )
+                        }
+                      >
+                        Gỡ
+                      </Button>
+                    </fieldset>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setClusterAssignments((current) => [
+                        ...current,
+                        { clusterId: '', assignmentRole: 'staff', active: true },
+                      ])
+                    }
+                  >
+                    Thêm cụm rạp
+                  </Button>
+                </div>
+                <p id="cluster-assignment-help" className="text-sm text-muted-foreground">
+                  Nhập UUID từ danh mục cụm rạp đã được cung cấp. Auth contract chưa có API tra cứu
+                  danh sách cụm rạp; form này không tạo hoặc xác minh cụm rạp ở phía trình duyệt.
+                </p>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={clustersMutation.isPending || clustersQuery.isLoading}
+                >
+                  {clustersMutation.isPending ? 'Đang lưu…' : 'Thay tập phân công'}
+                </Button>
+              </form>
+            </div>
+          ) : null}
+        </section>
+      </div>
+    </section>
+  );
+}

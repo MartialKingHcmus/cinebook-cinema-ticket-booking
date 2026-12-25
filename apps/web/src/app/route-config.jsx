@@ -1,0 +1,112 @@
+import { RouteFrame } from './route-frame.jsx';
+import { AppShell } from './shell.jsx';
+import { RouteError } from '../components/route-error.jsx';
+import { LoadingState } from '../components/async-state.jsx';
+import { routes as paymentResultRoutes } from '../features/payment-result/index.js';
+import { authCustomerRoutes, RequireAuth } from '../features/auth/index.js';
+import { BackofficeShell } from './shell.jsx';
+
+const developerShowcaseRoutes = import.meta.env.DEV
+  ? [
+      {
+        path: '__dev/shared-ui',
+        lazy: async () => ({
+          Component: (await import('../components/ui/showcase-page.jsx')).UIShowcasePage,
+        }),
+      },
+    ]
+  : [];
+
+function InitialRouteFallback() {
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="content-container min-h-screen bg-background py-12 text-foreground"
+    >
+      <LoadingState label="Đang mở trang…" />
+    </main>
+  );
+}
+
+// Public feature routes are registered below; protected modules stay unmounted until Auth/RBAC and owner contracts are accepted.
+export const customerRoutes = [
+  { index: true, lazy: async () => ({ Component: (await import('../routes/home.jsx')).HomePage }) },
+  {
+    path: 'movies',
+    lazy: async () => ({
+      Component: (await import('../features/movies/MoviesCatalogPage.jsx')).MoviesCatalogPage,
+    }),
+  },
+  {
+    path: 'movies/:movieId',
+    lazy: async () => ({
+      Component: (await import('../features/movies/MovieDetailPage.jsx')).MovieDetailPage,
+    }),
+  },
+  {
+    path: 'showtimes',
+    lazy: async () => ({
+      Component: (await import('../features/showtimes/ShowtimesPage.jsx')).ShowtimesPage,
+    }),
+  },
+  ...paymentResultRoutes,
+  ...authCustomerRoutes,
+  ...developerShowcaseRoutes,
+  {
+    path: '*',
+    lazy: async () => ({ Component: (await import('../routes/not-found.jsx')).NotFoundPage }),
+  },
+];
+
+const backofficeBoundary = (area) => ({
+  path: area + '/*',
+  lazy: async () => ({ Component: (await import('../routes/access-boundary.jsx')).AccessBoundary }),
+  handle: { breadcrumb: 'Khu vực điều hành' },
+});
+
+function AdminUserShell() {
+  return <BackofficeShell role="admin" />;
+}
+
+function RequireAdmin() {
+  return <RequireAuth roles={['admin']} />;
+}
+
+const adminUserRoute = {
+  path: 'admin',
+  Component: RequireAdmin,
+  children: [
+    {
+      Component: AdminUserShell,
+      children: [
+        {
+          path: 'users',
+          handle: { breadcrumb: 'Người dùng' },
+          lazy: async () => ({
+            Component: (await import('../features/auth/admin-users-page.jsx')).AdminUsersPage,
+          }),
+        },
+        {
+          path: '*',
+          lazy: async () => ({
+            Component: (await import('../routes/access-boundary.jsx')).AccessBoundary,
+          }),
+        },
+      ],
+    },
+  ],
+};
+
+export const appRoutes = [
+  {
+    Component: RouteFrame,
+    ErrorBoundary: RouteError,
+    HydrateFallback: InitialRouteFallback,
+    children: [
+      { path: '/', Component: AppShell, children: customerRoutes },
+      adminUserRoute,
+      ...['manager', 'staff'].map(backofficeBoundary),
+    ],
+  },
+];
