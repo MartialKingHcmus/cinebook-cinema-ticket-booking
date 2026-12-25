@@ -1,0 +1,300 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthContext } from '../../app/auth-context.js';
+import { bookingRoutes } from './index.js';
+import {
+  computeSeatSubtotal,
+  formatCountdown,
+  resolveSafePaymentPath,
+  toggleSeatSelection,
+} from './booking.helpers.js';
+
+const SHOWTIME_ID = '01937650-1111-7000-8000-000000000001';
+const SEAT_A1 = '01937650-2222-7000-8000-000000000001';
+const SEAT_C1 = '01937650-2222-7000-8000-000000000002';
+const SEAT_C2 = '01937650-2222-7000-8000-000000000003';
+const SEAT_B1 = '01937650-2222-7000-8000-000000000004';
+const GROUP_C = '01937650-3333-7000-8000-000000000001';
+const HOLD_ID = '01937650-4444-7000-8000-000000000001';
+const COMBO_ID = '01937650-5555-7000-8000-000000000001';
+
+const seatMapPayload = {
+  data: {
+    showtime: {
+      id: SHOWTIME_ID,
+      movieTitle: 'Chuyến Tàu Cuối Cùng',
+      cinemaId: '01937640-1111-7000-8000-000000000001',
+      cinemaName: 'Cinebook Nguyễn Trãi',
+      roomId: '01937640-2222-7000-8000-000000000001',
+      roomName: 'Phòng 01',
+      format: 'IMAX',
+      startAt: '2026-12-30T12:00:00.000Z',
+      endAt: '2026-12-30T14:00:00.000Z',
+      status: 'on_sale',
+    },
+    seatMap: {
+      serverTime: '2026-12-25T10:00:00.000Z',
+      seats: [
+        {
+          seatId: SEAT_A1,
+          seatCode: 'A01',
+          rowLabel: 'A',
+          seatNumber: 1,
+          positionX: 0,
+          positionY: 0,
+          seatType: 'VIP',
+          seatGroupId: null,
+          physicalStatus: 'ACTIVE',
+          priceVnd: 115000,
+          status: 'AVAILABLE',
+          holdExpiresAt: null,
+        },
+        {
+          seatId: SEAT_B1,
+          seatCode: 'B01',
+          rowLabel: 'B',
+          seatNumber: 1,
+          positionX: 0,
+          positionY: 1,
+          seatType: 'NORMAL',
+          seatGroupId: null,
+          physicalStatus: 'ACTIVE',
+          priceVnd: 85000,
+          status: 'BOOKED',
+          holdExpiresAt: null,
+        },
+        {
+          seatId: SEAT_C1,
+          seatCode: 'C01',
+          rowLabel: 'C',
+          seatNumber: 1,
+          positionX: 0,
+          positionY: 2,
+          seatType: 'COUPLE',
+          seatGroupId: GROUP_C,
+          physicalStatus: 'ACTIVE',
+          priceVnd: 100000,
+          groupPriceVnd: 200001,
+          status: 'AVAILABLE',
+          holdExpiresAt: null,
+        },
+        {
+          seatId: SEAT_C2,
+          seatCode: 'C02',
+          rowLabel: 'C',
+          seatNumber: 2,
+          positionX: 1,
+          positionY: 2,
+          seatType: 'COUPLE',
+          seatGroupId: GROUP_C,
+          physicalStatus: 'ACTIVE',
+          priceVnd: 100001,
+          groupPriceVnd: 200001,
+          status: 'AVAILABLE',
+          holdExpiresAt: null,
+        },
+      ],
+    },
+  },
+  meta: { requestId: '01937650-9999-7000-8000-000000000001' },
+};
+
+function renderBookingApp(initialEntry, { accessToken = null } = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const BookingLayout = bookingRoutes[0].Component;
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <AuthContext.Provider value={{ accessToken, setAccessToken: vi.fn() }}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            <Route element={<BookingLayout />}>
+              {bookingRoutes[0].children.map((child) => {
+                const ChildComponent = child.Component;
+                return <Route key={child.path} path={child.path} element={<ChildComponent />} />;
+              })}
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('booking.helpers', () => {
+  it('selects and deselects couple seats as an atomic pair and computes groupPriceVnd', () => {
+    const seats = seatMapPayload.data.seatMap.seats;
+    const coupleSeat = seats[2];
+    const added = toggleSeatSelection([], coupleSeat, seats, new Set());
+    expect(added.error).toBeNull();
+    expect(added.nextIds).toEqual([SEAT_C1, SEAT_C2]);
+    expect(computeSeatSubtotal(added.nextIds, seats)).toBe(200001);
+
+    const removed = toggleSeatSelection(added.nextIds, coupleSeat, seats, new Set());
+    expect(removed.nextIds).toEqual([]);
+  });
+
+  it('formats countdowns and allows only canonical same-origin payment continuation paths', () => {
+    expect(
+      formatCountdown('2026-12-25T10:07:00.000Z', Date.parse('2026-12-25T10:00:00.000Z')),
+    ).toEqual({
+      remainingMs: 420000,
+      label: '07:00',
+      expired: false,
+    });
+    expect(
+      resolveSafePaymentPath('https://evil.example/payment/mock?paymentId=123', 'CBK12345'),
+    ).toBe('/payment/result?bookingCode=CBK12345');
+  });
+});
+
+describe('TV4 Booking UI flow', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders seat map, toggles couple pair, creates hold with UUIDv4 Idempotency-Key, and submits checkout without persisting tokens', async () => {
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+        return new Response(JSON.stringify(seatMapPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: 'W/"seat-v1"' },
+        });
+      }
+      if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+        expect(init.headers['Idempotency-Key']).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        );
+        return new Response(
+          JSON.stringify({
+            data: {
+              holdId: HOLD_ID,
+              holdToken: 'hld_v1.secret-token-value-123456',
+              showtimeId: SHOWTIME_ID,
+              seatIds: [SEAT_C1, SEAT_C2],
+              expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/combos?status=ACTIVE')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: COMBO_ID,
+                name: 'Combo Bắp Nước',
+                description: '1 bắp + 1 nước',
+                priceVnd: 65000,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/bookings') && init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        expect(body.holdId).toBe(HOLD_ID);
+        expect(body.acceptedTotalVnd).toBe(265001);
+        expect(body.comboItems).toEqual([{ comboId: COMBO_ID, quantity: 1 }]);
+        expect(body.contact).toEqual({
+          guestName: 'Nguyễn Văn A',
+          guestEmail: 'guest@example.com',
+          guestPhone: '0901234567',
+        });
+        expect(init.headers['X-Hold-Token']).toBe('hld_v1.secret-token-value-123456');
+        return new Response(
+          JSON.stringify({
+            data: {
+              bookingId: '01937650-6666-7000-8000-000000000001',
+              bookingCode: 'CBK9F4K2M8',
+              payment: {
+                paymentId: '01937650-7777-7000-8000-000000000001',
+                paymentUrl: 'https://external.invalid/pay',
+              },
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+
+    expect(await screen.findByText('Chuyến Tàu Cuối Cùng')).toBeTruthy();
+    const bookedButton = screen.getByRole('button', { name: /Ghế B01/i });
+    expect(bookedButton.hasAttribute('disabled')).toBe(true);
+
+    // Clicking one couple seat selects both seats atomically.
+    fireEvent.click(screen.getByRole('button', { name: /Ghế C01/i }));
+    expect(screen.getByRole('button', { name: /Ghế C02/i }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    const proceedBtn = await screen.findByRole('button', { name: /Tiếp tục thanh toán/i });
+
+    // Hold token must never touch persistent storage.
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    fireEvent.click(proceedBtn);
+    expect(await screen.findByText('Hoàn tất đơn đặt vé')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /Tăng Combo Bắp Nước/i }));
+
+    fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Nguyễn Văn A' } });
+    fireEvent.change(screen.getByLabelText('Email nhận vé QR'), {
+      target: { value: 'guest@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/bookings$/),
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+  });
+
+  it('shows conflict error clearly when hold creation fails with SEAT_CONFLICT', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(JSON.stringify(seatMapPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              error: { code: 'SEAT_CONFLICT', message: 'Seat already held' },
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/vừa có người giữ hoặc đặt/i);
+  });
+});

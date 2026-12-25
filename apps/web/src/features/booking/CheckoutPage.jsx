@@ -1,0 +1,380 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm } from 'react-hook-form';
+import { Clock3, Minus, Plus, ShoppingBag, Ticket } from 'lucide-react';
+import { z } from 'zod';
+import { useAuth } from '../../app/auth-context.js';
+import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { Button } from '../../components/ui/button.jsx';
+import { formatVietnamTime, formatVnd } from '../../lib/format.js';
+import {
+  bookingQueryKeys,
+  createBooking,
+  createIdempotencyKey,
+  fetchActiveCombos,
+} from './booking.api.js';
+import {
+  MAX_COMBO_QUANTITY,
+  computeComboSubtotal,
+  formatCountdown,
+  getBookingErrorMessage,
+  resolveSafePaymentPath,
+} from './booking.helpers.js';
+import { useBooking } from './booking-context.jsx';
+
+const guestContactFormSchema = z.object({
+  guestName: z.string().trim().min(2, 'Nhập họ tên tối thiểu 2 ký tự.').max(120),
+  guestEmail: z.string().trim().email('Email không hợp lệ.').max(255),
+  guestPhone: z.string().trim().min(9, 'Số điện thoại tối thiểu 9 ký tự.').max(20),
+});
+
+export function CheckoutPage() {
+  const navigate = useNavigate();
+  const { accessToken } = useAuth();
+  const { state, dispatch } = useBooking();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [submitError, setSubmitError] = useState(null);
+
+  const activeHold = state.activeHold;
+  const countdown = formatCountdown(activeHold?.expiresAt, nowMs);
+
+  useEffect(() => {
+    if (!activeHold?.expiresAt) return undefined;
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [activeHold?.expiresAt]);
+
+  const combosQuery = useQuery({
+    queryKey: bookingQueryKeys.activeCombos(),
+    enabled: Boolean(activeHold),
+    retry: 1,
+    queryFn: ({ signal }) => fetchActiveCombos({ signal }),
+  });
+
+  const combos = useMemo(() => combosQuery.data?.data ?? [], [combosQuery.data?.data]);
+  const comboSubtotalVnd = useMemo(
+    () => computeComboSubtotal(state.comboQuantities, combos),
+    [combos, state.comboQuantities],
+  );
+  const seatTotalVnd = activeHold?.seatTotalVnd ?? 0;
+  const totalVnd = seatTotalVnd + comboSubtotalVnd;
+
+  const form = useForm({
+    resolver: zodResolver(guestContactFormSchema),
+    defaultValues: {
+      guestName: '',
+      guestEmail: '',
+      guestPhone: '',
+    },
+  });
+
+  const bookingMutation = useMutation({
+    mutationFn: async (contactValues) => {
+      if (!activeHold) throw new Error('Không có lượt giữ ghế hợp lệ.');
+      const key = state.checkoutIdempotencyKey || createIdempotencyKey();
+      dispatch({ type: 'ENSURE_CHECKOUT_KEY' });
+
+      const comboItems = Object.entries(state.comboQuantities)
+        .filter(([, qty]) => qty > 0)
+        .map(([comboId, quantity]) => ({ comboId, quantity }));
+
+      return createBooking(
+        {
+          holdId: activeHold.holdId,
+          acceptedTotalVnd: totalVnd,
+          comboItems,
+          contact: accessToken ? undefined : contactValues,
+        },
+        {
+          accessToken,
+          holdToken: activeHold.holdToken,
+          idempotencyKey: key,
+        },
+      );
+    },
+    onSuccess: (response) => {
+      const booking = response?.data;
+      dispatch({ type: 'RESET' });
+      if (!booking?.bookingCode) {
+        navigate('/');
+        return;
+      }
+      const nextUrl = resolveSafePaymentPath(booking.payment?.paymentUrl, booking.bookingCode);
+      if (nextUrl.startsWith('/payment/mock')) {
+        window.location.assign(nextUrl);
+      } else {
+        navigate(nextUrl);
+      }
+    },
+    onError: (error) => {
+      if (error?.code === 'IDEMPOTENCY_CONFLICT') {
+        dispatch({ type: 'ROTATE_CHECKOUT_KEY' });
+      }
+      if (error?.code === 'HOLD_EXPIRED') {
+        const showtimeId = activeHold?.showtimeId;
+        dispatch({
+          type: 'HOLD_CLEARED',
+          keepSelection: false,
+          notice: getBookingErrorMessage(error),
+        });
+        if (showtimeId) navigate(`/showtimes/${showtimeId}/seats`);
+        return;
+      }
+      setSubmitError(getBookingErrorMessage(error));
+    },
+  });
+
+  if (!activeHold) {
+    return (
+      <section className="mx-auto max-w-2xl space-y-4">
+        <h1 className="font-display text-2xl font-bold leading-[1.35]">Thanh toán vé</h1>
+        <EmptyState
+          title="Chưa có ghế đang giữ"
+          description="Vui lòng chọn suất chiếu và giữ ghế trước khi thanh toán."
+        />
+        <Button asChild variant="outline">
+          <Link to="/">Về trang chủ</Link>
+        </Button>
+      </section>
+    );
+  }
+
+  const handleSubmit = accessToken
+    ? (event) => {
+        event.preventDefault();
+        setSubmitError(null);
+        bookingMutation.mutate(undefined);
+      }
+    : form.handleSubmit((values) => {
+        setSubmitError(null);
+        bookingMutation.mutate(values);
+      });
+
+  const holdSeats = activeHold.seatsSnapshot ?? [];
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <header className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            Hoàn tất đơn đặt vé
+          </p>
+          <h1 className="font-display text-2xl font-bold leading-[1.35]">
+            {activeHold.showtime?.movieTitle || 'Thanh toán vé'}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {[
+              activeHold.showtime?.cinemaName,
+              activeHold.showtime?.roomName,
+              activeHold.showtime?.startAt ? formatVietnamTime(activeHold.showtime.startAt) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+
+        <div
+          aria-live="polite"
+          className="inline-flex items-center gap-2 rounded-lg border border-seat-current-hold bg-surface-elevated px-3 py-2 text-sm font-bold text-seat-current-hold"
+        >
+          <Clock3 aria-hidden="true" size={16} />
+          <span>{countdown.expired ? 'Hết thời gian giữ ghế' : `Còn ${countdown.label}`}</span>
+        </div>
+      </header>
+
+      {submitError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive bg-surface p-4 text-sm text-foreground"
+        >
+          {submitError}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="space-y-6">
+          <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
+            <h2 className="inline-flex items-center gap-2 text-base font-bold">
+              <ShoppingBag aria-hidden="true" size={18} />
+              Combo bắp nước (tùy chọn)
+            </h2>
+
+            {combosQuery.isPending ? (
+              <LoadingState label="Đang tải danh sách combo…" />
+            ) : combosQuery.isError ? (
+              <ErrorState
+                message="Không thể tải danh sách combo. Bạn vẫn có thể đặt vé không kèm combo."
+                onRetry={() => combosQuery.refetch()}
+              />
+            ) : combos.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Hiện chưa có combo đang mở bán.</p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {combos.map((combo) => {
+                  const qty = state.comboQuantities[combo.id] ?? 0;
+                  return (
+                    <li
+                      key={combo.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-foreground">{combo.name}</p>
+                        {combo.description && (
+                          <p className="text-xs text-muted-foreground">{combo.description}</p>
+                        )}
+                        <p className="mt-0.5 text-sm font-bold text-primary">
+                          {formatVnd(combo.priceVnd ?? 0)}
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-label={`Giảm ${combo.name}`}
+                          disabled={qty <= 0}
+                          onClick={() =>
+                            dispatch({
+                              type: 'SET_COMBO_QUANTITY',
+                              comboId: combo.id,
+                              quantity: Math.max(0, qty - 1),
+                            })
+                          }
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground hover:bg-surface-hover disabled:opacity-40"
+                        >
+                          <Minus aria-hidden="true" size={14} />
+                        </button>
+                        <span
+                          aria-live="polite"
+                          className="w-6 text-center text-sm font-bold tabular-nums"
+                        >
+                          {qty}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Tăng ${combo.name}`}
+                          disabled={qty >= MAX_COMBO_QUANTITY}
+                          onClick={() =>
+                            dispatch({
+                              type: 'SET_COMBO_QUANTITY',
+                              comboId: combo.id,
+                              quantity: Math.min(MAX_COMBO_QUANTITY, qty + 1),
+                            })
+                          }
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground hover:bg-surface-hover disabled:opacity-40"
+                        >
+                          <Plus aria-hidden="true" size={14} />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {!accessToken && (
+            <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
+              <h2 className="text-base font-bold">Thông tin nhận vé (Khách)</h2>
+
+              <div className="space-y-1">
+                <label htmlFor="guestName" className="text-sm font-semibold text-foreground">
+                  Họ và tên
+                </label>
+                <input
+                  id="guestName"
+                  type="text"
+                  autoComplete="name"
+                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
+                  {...form.register('guestName')}
+                />
+                {form.formState.errors.guestName && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {form.formState.errors.guestName.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="guestEmail" className="text-sm font-semibold text-foreground">
+                  Email nhận vé QR
+                </label>
+                <input
+                  id="guestEmail"
+                  type="email"
+                  autoComplete="email"
+                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
+                  {...form.register('guestEmail')}
+                />
+                {form.formState.errors.guestEmail && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {form.formState.errors.guestEmail.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="guestPhone" className="text-sm font-semibold text-foreground">
+                  Số điện thoại
+                </label>
+                <input
+                  id="guestPhone"
+                  type="tel"
+                  autoComplete="tel"
+                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
+                  {...form.register('guestPhone')}
+                />
+                {form.formState.errors.guestPhone && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {form.formState.errors.guestPhone.message}
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <aside className="space-y-4 rounded-xl border border-border bg-surface p-5">
+          <h2 className="inline-flex items-center gap-2 border-b border-border pb-3 text-base font-bold">
+            <Ticket aria-hidden="true" size={18} />
+            Tóm tắt đơn vé
+          </h2>
+
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">Ghế</dt>
+              <dd className="text-right font-bold">
+                {holdSeats.length > 0
+                  ? holdSeats.map((s) => s.seatCode).join(', ')
+                  : `${activeHold.seatIds.length} ghế`}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">Tiền vé</dt>
+              <dd className="font-semibold">{formatVnd(seatTotalVnd)}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">Tiền combo</dt>
+              <dd className="font-semibold">{formatVnd(comboSubtotalVnd)}</dd>
+            </div>
+            <div className="flex justify-between gap-2 border-t border-border pt-3 text-base">
+              <dt className="font-bold">Tổng thanh toán</dt>
+              <dd className="font-bold text-primary">{formatVnd(totalVnd)}</dd>
+            </div>
+          </dl>
+
+          <Button
+            type="submit"
+            className="min-h-11 w-full"
+            disabled={countdown.expired || bookingMutation.isPending}
+          >
+            {bookingMutation.isPending ? 'Đang tạo đơn…' : 'Tạo đơn & Thanh toán'}
+          </Button>
+          <Button asChild variant="outline" className="min-h-11 w-full">
+            <Link to={`/showtimes/${activeHold.showtimeId}/seats`}>Quay lại chọn ghế</Link>
+          </Button>
+        </aside>
+      </form>
+    </div>
+  );
+}
