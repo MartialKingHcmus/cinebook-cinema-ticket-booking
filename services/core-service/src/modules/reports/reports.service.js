@@ -1,21 +1,21 @@
 import { withCancellation } from './with-cancellation.js';
 import { z } from 'zod';
 import { netRevenueVnd, showtimeKpis } from './kpi.js';
-const filters = z.strictObject({
+export const filters = z.strictObject({
   from: z.iso.date(),
   to: z.iso.date(),
   movieId: z.uuid().optional(),
   cinemaId: z.uuid().optional(),
   clusterId: z.uuid().toLowerCase().optional(),
 });
-const principal = z.object({
+export const principal = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
   roles: z.array(z.string()),
   clusterIds: z.array(z.uuid().toLowerCase()),
 });
 // Supplied by the composition root, never by request filters. No implicit production defaults.
-const budget = z.strictObject({
+export const budget = z.strictObject({
   maxDays: z.int().positive(),
   maxBookings: z.int().positive().max(2147483646),
   maxBatches: z.int().positive().max(21474836),

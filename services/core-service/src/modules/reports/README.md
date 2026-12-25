@@ -40,3 +40,9 @@ npm run test -w @cinebook/core-service -- tests/reports-payment-http.test.js
 Xác nhận một test thực sự chạy. Khi thiếu URL ở local, Vitest bỏ qua ca này. Trong CI, thiếu URL sẽ làm test thất bại. Test dùng schema tạm của từng database, Payment Express trên cổng loopback tự cấp, API key và cặp khóa Ed25519 sinh trong bộ nhớ. Core đọc booking theo quyền từ database Core và gọi Payment bằng HTTP với token 45 giây. Gateway giả lập được gọi nội bộ. Test không kích hoạt webhook, không mở API Reports và không xác thực người dùng thật.
 
 Hai cụm có mỗi cụm một giao dịch 95.000 đồng. Báo cáo admin phải dừng khi một mã chưa có giao dịch, còn manager chỉ gửi mã thuộc cụm mình. Token sai scope nhận 401. Sau hai lần thu, tổng là 190.000 đồng. Hoàn giao dịch đầu và gửi lại cùng idempotency key phải cho cùng kết quả, tổng còn 95.000 đồng.
+
+## ?? xu?t HTTP M08 ch? duy?t
+
+C?c ???ng d?n GET d??i /api/v1/reports theo registry g?m revenue, tickets, occupancy, by-movie v? by-cinema. Gi? ??nh ba ???ng ??u tr? metadata, t?ng v? chu?i theo ng?y cho t?ng ch? s?, hai ???ng cu?i tr? metadata v? rows theo phim ho?c r?p. C?n TV1 duy?t DTO, middleware auth, gi?i h?n v? chi ph? truy v?n tr??c khi g?n v?o Core. Ch?a ch?t ?i?u ki?n ch?y M06.5. Kh?ng nh?n quy?n ho?c c?u h?nh t? query.
+
+Router nh?n authenticate t? Core, repository, limits v? h?m t?o reader theo requestId. L?i filter tr? 400, thi?u x?c th?c 401, sai vai tr? 403, c?m ngo?i quy?n 404. Kh?ng tr? b?o c?o m?t ph?n khi v??t ng?n s?ch ho?c m?t ??i so?t. Ph?n h?i 503 cho ph?p th? l?i. C?c v? d? th?nh c?ng v? l?i n?m trong tests/reports-http.test.js.

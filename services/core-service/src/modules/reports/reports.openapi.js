@@ -1,0 +1,30 @@
+import { createSuccessResponseSchema, errorResponseSchema } from '@cinebook/contracts';
+import { filters } from './reports.service.js';
+import { views } from './reports.views.js';
+
+export function registerReportsDraft(registry) {
+  const json = (schema) => ({ 'application/json': { schema } });
+  const error = registry.register('ReportError', errorResponseSchema);
+  const failure = (description) => ({ description, content: json(error) });
+  for (const [name, view] of Object.entries(views)) {
+    registry.registerPath({
+      method: 'get',
+      path: '/api/v1/reports/' + name,
+      operationId: 'report_' + name.replaceAll('-', '_'),
+      summary: 'Draft scoped report ' + name,
+      security: [{ bearerAuth: [] }],
+      request: { query: filters },
+      responses: {
+        200: {
+          description: 'Scoped report',
+          content: json(createSuccessResponseSchema(view.schema)),
+        },
+        400: failure('Invalid filters'),
+        401: failure('Sign in required'),
+        403: failure('Forbidden'),
+        404: failure('Cluster not found'),
+        503: failure('Reconciliation unavailable'),
+      },
+    });
+  }
+}
