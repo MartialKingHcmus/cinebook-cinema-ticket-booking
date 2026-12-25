@@ -69,6 +69,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelFeedback, setCancelFeedback] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const mountedRef = useRef(true);
   const activeCodeRef = useRef(normalizedCode);
 
@@ -129,8 +130,8 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       }
     },
     onError: (error, variables) => {
-      // Always refresh authoritative state on REFUND_STATE_CONFLICT for the original booking without replaying cancel.
-      if (error?.code === 'REFUND_STATE_CONFLICT') {
+      // Always refresh authoritative state on any 409 conflict for the original booking without replaying cancel.
+      if (error?.status === 409) {
         queryClient.invalidateQueries({
           queryKey: bookingLookupQueryKeys.detail(variables.targetCode),
         });
@@ -146,9 +147,16 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
   });
 
   const booking = lookupQuery.data?.data ?? null;
+
+  useEffect(() => {
+    if (booking?.status !== 'PENDING_PAYMENT') return undefined;
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [booking?.status]);
+
   const statusMeta = booking ? (STATUS_META[booking.status] ?? { label: booking.status }) : null;
   const safeContinueUrl =
-    booking?.status === 'PENDING_PAYMENT' && Date.parse(booking.expiresAt) > Date.now()
+    booking?.status === 'PENDING_PAYMENT' && Date.parse(booking.expiresAt) > nowMs
       ? getSafePaymentContinuation(booking.paymentUrl)
       : null;
 
@@ -219,11 +227,11 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       <dl className="grid gap-3 rounded-lg bg-background p-4 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs text-muted-foreground">Người đặt (đã che)</dt>
-          <dd className="font-semibold">{booking.contactMasked.name}</dd>
+          <dd className="font-bold">{booking.contactMasked.name}</dd>
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Email (đã che)</dt>
-          <dd className="font-semibold">{booking.contactMasked.email}</dd>
+          <dd className="font-bold">{booking.contactMasked.email}</dd>
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Ghế</dt>

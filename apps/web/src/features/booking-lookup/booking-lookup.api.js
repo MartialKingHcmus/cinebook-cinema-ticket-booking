@@ -21,7 +21,13 @@ export function fetchPublicBooking(bookingCode, { signal } = {}) {
 }
 
 export function cancelBookingRequest(bookingCode, { accessToken, email } = {}) {
-  const body = accessToken ? {} : { email: String(email ?? '').trim() };
+  const body = accessToken
+    ? {}
+    : {
+        email: String(email ?? '')
+          .trim()
+          .toLowerCase(),
+      };
   return apiRequest(`/bookings/${encodeURIComponent(bookingCode)}/cancel`, {
     method: 'POST',
     accessToken,
@@ -35,7 +41,10 @@ export function getSafePaymentContinuation(paymentUrl) {
   const paymentId = parsed.searchParams.get('paymentId');
   if (
     ['http:', 'https:'].includes(parsed.protocol) &&
+    !parsed.username &&
+    !parsed.password &&
     parsed.pathname === '/payment/mock' &&
+    parsed.searchParams.getAll('paymentId').length === 1 &&
     typeof paymentId === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paymentId) &&
     parsed.origin === window.location.origin
