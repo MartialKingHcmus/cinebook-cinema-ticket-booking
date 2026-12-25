@@ -1,3 +1,4 @@
+import { withCancellation } from './with-cancellation.js';
 import { z } from 'zod';
 import { netRevenueVnd, showtimeKpis } from './kpi.js';
 const filters = z.strictObject({
@@ -55,16 +56,7 @@ function complete(row) {
 async function readBatch(readFacts, bookingReferences, signal, deadline) {
   signal.throwIfAborted();
   if (performance.now() >= deadline) throw new Error('Report deadline exceeded');
-  let abort;
-  const expired = new Promise((_, reject) => {
-    abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-  });
-  try {
-    return await Promise.race([readFacts({ bookingReferences }, { signal }), expired]);
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
+  return withCancellation(signal, () => readFacts({ bookingReferences }, { signal }));
 }
 
 // Scope comes from authenticated Core middleware, never from the filter query.
