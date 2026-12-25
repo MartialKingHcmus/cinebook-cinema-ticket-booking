@@ -1,6 +1,7 @@
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
+import { creation, refund } from '../src/modules/payments/ledger.schema.js';
 import {
   createSuccessResponseSchema,
   errorResponseSchema,
@@ -76,6 +77,82 @@ registry.registerPath({
     503: failure('Service unavailable'),
   },
 });
+registry.registerComponent('securitySchemes', 'coreApiKey', {
+  type: 'apiKey',
+  in: 'header',
+  name: 'X-Api-Key',
+});
+const id = z.object({ paymentId: z.uuid() });
+const view = z.strictObject({
+  paymentId: z.uuid(),
+  bookingReference: reference,
+  amountVnd: z.int().positive().max(2147483647),
+  currency: z.literal('VND'),
+  status: z.enum(['PENDING', 'SUCCEEDED', 'FAILED', 'REFUNDED']),
+  createdAt: z.iso.datetime(),
+});
+const paid = view.extend({ paymentUrl: z.url() });
+const refunded = view
+  .pick({ paymentId: true, bookingReference: true, amountVnd: true })
+  .extend({ refundId: z.uuid(), status: z.literal('REFUNDED'), refundedAt: z.iso.datetime() });
+const entry = '/internal/payments';
+const byId = entry + '/{paymentId}';
+const inputs = [
+  {
+    operationId: 'createPayment',
+    path: entry,
+    body: creation,
+    key: '^payment:booking:[a-f0-9-]{36}$',
+    output: paid,
+  },
+  {
+    operationId: 'findByBooking',
+    path: entry,
+    query: z.object({ bookingReference: reference }),
+    output: view,
+  },
+  { operationId: 'findById', path: byId, params: id, output: view },
+  {
+    operationId: 'refundPayment',
+    path: byId + '/refund',
+    params: id,
+    body: refund.omit({ paymentId: true }),
+    key: '^refund:booking:[a-f0-9-]{36}:attempt-[1-9][0-9]{0,9}$',
+    output: refunded,
+  },
+];
+for (const { operationId, path, query, params, body, key, output } of inputs) {
+  const ok = json(
+    createSuccessResponseSchema(output).extend({ meta: z.strictObject({ requestId: traceId }) }),
+  );
+  registry.registerPath({
+    operationId,
+    path,
+    method: body ? 'post' : 'get',
+    summary: 'Draft ' + operationId,
+    security: [{ coreApiKey: [] }],
+    request: {
+      params,
+      query,
+      headers: z.object({
+        'X-Request-Id': traceId,
+        ...(key ? { 'Idempotency-Key': z.string().regex(new RegExp(key)) } : {}),
+      }),
+      ...(body ? { body: { required: true, content: json(body) } } : {}),
+    },
+    responses: {
+      200: { description: 'Result or replay', content: ok },
+      ...(output === paid ? { 201: { description: 'Created', content: ok } } : {}),
+      400: { description: 'Malformed request', content: json(validationErrorResponseSchema) },
+      401: failure('Missing or invalid API key'),
+      ...(output !== paid ? { 404: failure('Payment not found') } : {}),
+      ...(body ? { 409: failure('Idempotency conflict or durable rejection') } : {}),
+      422: { description: 'Validation failure', content: json(validationErrorResponseSchema) },
+      429: failure('Rate limited'),
+      503: failure('Unavailable'),
+    },
+  });
+}
 export const draft = new OpenApiGeneratorV31(registry.definitions).generateDocument({
   openapi: '3.1.0',
   info: { title: 'Cinebook payment review only', version: '0.1.0-draft' },
