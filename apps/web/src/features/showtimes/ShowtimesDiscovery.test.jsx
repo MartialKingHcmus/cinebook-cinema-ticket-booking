@@ -157,7 +157,11 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
       if (shouldFail) {
         return new Response(
           JSON.stringify({
-            error: { code: 'INTERNAL_ERROR', message: 'Không tải được lịch chiếu' },
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Không tải được lịch chiếu',
+              requestId: 'r-st-err',
+            },
           }),
           { status: 500, headers: { 'Content-Type': 'application/json' } },
         );

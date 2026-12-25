@@ -240,7 +240,11 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
         if (failCreateOverlap) {
           return new Response(
             JSON.stringify({
-              error: { code: 'SHOWTIME_OVERLAP', message: 'Overlap' },
+              error: {
+                code: 'SHOWTIME_OVERLAP',
+                message: 'Overlap',
+                requestId: 'r-st-overlap',
+              },
             }),
             { status: 409, headers: { 'Content-Type': 'application/json' } },
           );
@@ -468,7 +472,13 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     await act(async () => {
       pendingPublishes[1].resolveRequest(
         new Response(
-          JSON.stringify({ error: { code: 'SHOWTIME_NOT_SELLABLE', message: 'Not sellable' } }),
+          JSON.stringify({
+            error: {
+              code: 'SHOWTIME_NOT_SELLABLE',
+              message: 'Not sellable',
+              requestId: 'r-st-not-sellable',
+            },
+          }),
           { status: 409, headers: { 'Content-Type': 'application/json' } },
         ),
       );

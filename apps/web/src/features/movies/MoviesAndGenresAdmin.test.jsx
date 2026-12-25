@@ -128,7 +128,11 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
       if (init.method === 'DELETE') {
         return new Response(
           JSON.stringify({
-            error: { code: 'GENRE_IN_USE', message: 'Genre is linked to movies' },
+            error: {
+              code: 'GENRE_IN_USE',
+              message: 'Genre is linked to movies',
+              requestId: 'r-genre-in-use',
+            },
           }),
           { status: 409, headers: { 'Content-Type': 'application/json' } },
         );
@@ -169,14 +173,25 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     let genreErrorCode = 'SLUG_CONFLICT';
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
       if (init.method === 'POST' && String(url).includes('/admin/genres')) {
-        return new Response(JSON.stringify({ error: { code: genreErrorCode, message: 'err' } }), {
-          status: 409,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return new Response(
+          JSON.stringify({
+            error: { code: genreErrorCode, message: 'err', requestId: 'r-genre-conflict' },
+          }),
+          {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
       }
       if (init.method === 'DELETE' && String(url).includes('/admin/movies/')) {
         return new Response(
-          JSON.stringify({ error: { code: 'MOVIE_DELETE_NOT_ALLOWED', message: 'not allowed' } }),
+          JSON.stringify({
+            error: {
+              code: 'MOVIE_DELETE_NOT_ALLOWED',
+              message: 'not allowed',
+              requestId: 'r-movie-del',
+            },
+          }),
           { status: 409, headers: { 'Content-Type': 'application/json' } },
         );
       }
@@ -245,6 +260,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
             error: {
               code: 'MOVIE_IN_USE',
               message: 'Cannot mutate duration while showtimes exist',
+              requestId: 'r-movie-in-use',
             },
           }),
           { status: 409, headers: { 'Content-Type': 'application/json' } },
@@ -394,10 +410,15 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     rerenderWithQuery(<GenresAdminPage accessToken="jwt-e" cacheScope="admin-e" />);
     await act(async () => {
       pendingPatches[1].resolveRequest(
-        new Response(JSON.stringify({ error: { code: 'SLUG_CONFLICT', message: 'Conflict' } }), {
-          status: 409,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+        new Response(
+          JSON.stringify({
+            error: { code: 'SLUG_CONFLICT', message: 'Conflict', requestId: 'r-slug-conflict' },
+          }),
+          {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
       );
       await pendingPatches[1].settled;
       await new Promise((r) => setTimeout(r, 0));
@@ -521,10 +542,15 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     rerenderWithQuery(<MoviesAdminPage accessToken="jwt-d" cacheScope="admin-d" />);
     await act(async () => {
       pendingPatches[1].resolveRequest(
-        new Response(JSON.stringify({ error: { code: 'MOVIE_IN_USE', message: 'In use' } }), {
-          status: 409,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+        new Response(
+          JSON.stringify({
+            error: { code: 'MOVIE_IN_USE', message: 'In use', requestId: 'r-movie-in-use-2' },
+          }),
+          {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
       );
       await pendingPatches[1].settled;
       await new Promise((r) => setTimeout(r, 0));

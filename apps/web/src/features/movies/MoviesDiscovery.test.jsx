@@ -181,7 +181,13 @@ describe('Customer Movie Discovery & Search UI', () => {
       }
       if (shouldFail) {
         return new Response(
-          JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ tạm thời' } }),
+          JSON.stringify({
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Lỗi máy chủ tạm thời',
+              requestId: 'r-movies-err',
+            },
+          }),
           { status: 500, headers: { 'Content-Type': 'application/json' } },
         );
       }
