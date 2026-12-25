@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { queueCases } from './queue-cases.js';
+import { mailpitCases } from './mailpit-integration.js';
 import knex from 'knex';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as templates from '../src/db/migrations/202612140001_create_notification_templates_table.js';
@@ -7,6 +8,7 @@ import * as messages from '../src/db/migrations/202612140002_create_notification
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
 import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
+import { httpCases } from './notification-http.js';
 
 const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_notification_test';
@@ -82,6 +84,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
   let trx;
   const ticketTemplate = template('BOOKING_TICKETS_QR');
   queueCases(() => trx);
+  if (process.env.TV5_ISOLATED_MAILPIT === '1') mailpitCases(() => trx);
 
   beforeAll(async () => {
     const connectionString = validateConnectionUrl(connection);
@@ -138,6 +141,8 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
   afterEach(async () => {
     await trx?.rollback();
   });
+
+  httpCases(() => trx);
 
   afterAll(async () => {
     try {
