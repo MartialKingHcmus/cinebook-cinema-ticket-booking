@@ -59,3 +59,7 @@ Xem [hướng dẫn Prototype ZIP portable](UI_CONTEXT_V2_PROPOSED.md#prototype-
 ## Design system UI.2
 
 TV1 đã duyệt UI2-D01–UI2-D06. Nguồn chuẩn là DESIGN.md tại root; hướng dẫn agent frontend ở apps/web/AGENTS.md. UI Context v2 giữ nghiên cứu và evidence UI.1, bảng palette cũ chỉ là lịch sử. TV1 đã xác nhận review đặc tả UI.2 và độc lập kiểm 98 tổ hợp contrast; gate kỹ thuật tài liệu được báo riêng; approval thiết kế không chứng minh UI.3+, API hay sản phẩm production đã chạy.
+
+## UI.7B shared UI
+
+[UI.7B — Shared UI handoff](ui7b-shared-ui-handoff.md) documents the shared component APIs, accessibility expectations, ownership, and member adoption guidance. The development showcase is not a production route, and component publication remains subject to its own review and CI.
