@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.js",
-    "./request-context": "./src/request-context.js"
+    "./request-context": "./src/request-context.js",
+    "./http-errors": "./src/http-errors.js"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^8.0.0",

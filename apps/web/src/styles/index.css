@@ -1,41 +1,59 @@
 @import 'tailwindcss';
+@import './tokens.css';
 
-:root {
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  color-scheme: light;
-  --background: #f7f8fb;
-  --foreground: #18223a;
-  --surface: #ffffff;
-  --muted: #5c667c;
-  --primary: #3154c9;
-  --destructive: #b52837;
-  --border: #dce1eb;
-  --focus: #3154c9;
-  --available: #e6f4ed;
-  --selected: #3154c9;
-  --held: #f6dc91;
-  --booked: #8891a5;
-  --blocked: #cf5861;
-}
+@import './fonts.css';
+@import './foundations.css';
 
 @theme inline {
   --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --color-surface: var(--surface);
-  --color-muted: var(--muted);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
-  --color-destructive: var(--destructive);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-signature: var(--signature);
+  --color-signature-foreground: var(--signature-foreground);
+  --color-secondary-background: var(--secondary-background);
+  --color-secondary-foreground: var(--secondary-foreground);
   --color-border: var(--border);
+  --color-border-interactive: var(--border-interactive);
   --color-focus: var(--focus);
-  --color-seat-available: var(--available);
-  --color-seat-selected: var(--selected);
-  --color-seat-held: var(--held);
-  --color-seat-booked: var(--booked);
-  --color-seat-blocked: var(--blocked);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+  --color-disabled-background: var(--disabled-background);
+  --color-disabled-foreground: var(--disabled-foreground);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info-foreground: var(--info-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-seat-available: var(--seat-available);
+  --color-seat-selected: var(--seat-selected);
+  --color-seat-selected-foreground: var(--seat-selected-foreground);
+  --color-seat-current-hold: var(--seat-current-hold);
+  --color-seat-held: var(--seat-held);
+  --color-seat-booked: var(--seat-booked);
+  --color-seat-blocked: var(--seat-blocked);
+  --color-cinematic-background: var(--cinematic-background);
+  --color-cinematic-foreground: var(--cinematic-foreground);
+  --color-cinematic-action: var(--cinematic-action);
+  --color-cinematic-action-foreground: var(--cinematic-action-foreground);
+  --color-ticket-background: var(--ticket-background);
+  --color-ticket-foreground: var(--ticket-foreground);
+  --color-ticket-footer-background: var(--ticket-footer-background);
+  --color-ticket-footer-foreground: var(--ticket-footer-foreground);
+  --color-qr-background: var(--qr-background);
+  --color-qr-foreground: var(--qr-foreground);
+
+  /* Compatibility alias for existing text-muted consumers during UI.3 migration. */
+  --color-muted: var(--muted);
 }
 
-html {
-  scroll-behavior: smooth;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 *:focus-visible {
   outline: 2px solid var(--focus);

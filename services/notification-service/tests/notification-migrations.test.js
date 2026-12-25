@@ -1,16 +1,18 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { queueCases } from './queue-cases.js';
 import knex from 'knex';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as templates from '../src/db/migrations/202612140001_create_notification_templates_table.js';
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
+import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 
 const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_notification_test';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const connection = process.env[ENV_NAME];
-const migrations = [templates, messages, attempts];
+const migrations = [templates, messages, attempts, retention];
 
 function validateConnectionUrl(value) {
   if (!value) {
@@ -66,6 +68,8 @@ function message(templateId) {
     recipient_name: 'Test',
     payload_ciphertext: randomBytes(32),
     payload_key_version: 1,
+    fingerprint_key_version: 1,
+    fingerprint_format_version: 1,
     payload_fingerprint: randomBytes(32).toString('hex'),
     idempotency_key: randomUUID(),
     request_id: randomUUID(),
@@ -77,6 +81,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
   let schemaTrx;
   let trx;
   const ticketTemplate = template('BOOKING_TICKETS_QR');
+  queueCases(() => trx);
 
   beforeAll(async () => {
     const connectionString = validateConnectionUrl(connection);
@@ -264,6 +269,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
       await trx('notification_templates').insert(ticketTemplate);
       const row = message(ticketTemplate.id);
       const outcome = {
+        terminal_at: new Date(),
         status,
         next_retry_at: null,
         payload_ciphertext: null,
@@ -271,6 +277,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
         sent_at: status === 'SENT' ? new Date() : null,
       };
       for (const invalid of [
+        { terminal_at: null },
         { payload_ciphertext: row.payload_ciphertext },
         { payload_key_version: 1 },
         { next_retry_at: new Date() },
@@ -282,6 +289,101 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
       const [saved] = await trx(table).where({ id: row.id }).update(outcome).returning('*');
       expect(saved).toMatchObject({ ...outcome, payload_fingerprint: row.payload_fingerprint });
       await rejects(table, { ...row, id: randomUUID() }, '23505');
+    },
+  );
+
+  it.each(['QUEUED', 'SENT', 'FAILED'])(
+    'stops before DDL on unverified legacy %s rows',
+    async (status) => {
+      await retention.down(trx);
+      await trx('notification_templates').insert(ticketTemplate);
+      const row = message(ticketTemplate.id);
+      delete row.fingerprint_key_version;
+      delete row.fingerprint_format_version;
+      if (status !== 'QUEUED')
+        Object.assign(row, {
+          status,
+          sent_at: status === 'SENT' ? new Date() : null,
+          payload_ciphertext: null,
+          payload_key_version: null,
+          next_retry_at: null,
+        });
+      await trx('notification_messages').insert(row);
+      await expect(retention.up(trx)).rejects.toThrow('N04 requires verified');
+      const saved = await trx('notification_messages').first();
+      expect(saved).toMatchObject(row);
+      for (const key of [
+        'terminal_at',
+        'pii_anonymized_at',
+        'fingerprint_key_version',
+        'fingerprint_format_version',
+      ]) {
+        expect(saved).not.toHaveProperty(key);
+      }
+    },
+  );
+
+  it('requires explicit positive fingerprint versions and preserves metadata on unsafe rollback', async () => {
+    const table = 'notification_messages';
+    await trx('notification_templates').insert(ticketTemplate);
+    const row = message(ticketTemplate.id);
+    for (const key of ['fingerprint_key_version', 'fingerprint_format_version']) {
+      await rejects(table, { ...row, [key]: null }, '23502');
+      await rejects(table, { ...row, [key]: 0 });
+    }
+    await rejects(table, { ...row, terminal_at: new Date() });
+    await rejects(table, { ...row, pii_anonymized_at: new Date() });
+    await trx(table).insert(row);
+    await expect(retention.down(trx)).rejects.toThrow('N04 rollback');
+    expect(await trx(table).first()).toMatchObject(row);
+  });
+
+  it.each(['SENT', 'FAILED'])(
+    'protects %s metadata and accepts redaction at seven days',
+    async (status) => {
+      const table = 'notification_messages';
+      await trx('notification_templates').insert(ticketTemplate);
+      const terminal = new Date('2026-10-01T00:00:00Z');
+      const row = {
+        ...message(ticketTemplate.id),
+        status,
+        terminal_at: terminal,
+        payload_ciphertext: null,
+        payload_key_version: null,
+        next_retry_at: null,
+        sent_at: status === 'SENT' ? terminal : null,
+      };
+      await trx(table).insert(row);
+      const update = (tx, patch) => tx(table).where({ id: row.id }).update(patch);
+      for (const patch of [
+        { terminal_at: new Date('2026-10-02T00:00:00Z') },
+        {
+          status: 'QUEUED',
+          terminal_at: null,
+          sent_at: null,
+          next_retry_at: terminal,
+          payload_ciphertext: randomBytes(32),
+          payload_key_version: 1,
+        },
+        { fingerprint_key_version: 2 },
+        { fingerprint_format_version: 2 },
+        { payload_fingerprint: '0'.repeat(64) },
+        { pii_anonymized_at: new Date('2026-10-07T23:59:59.999Z') },
+      ]) {
+        await expect(trx.transaction((tx) => update(tx, patch))).rejects.toMatchObject({
+          code: '23514',
+        });
+      }
+      const redaction = {
+        recipient_email: 'redacted+' + row.id + '@invalid.local',
+        recipient_name: 'Redacted',
+        pii_anonymized_at: new Date('2026-10-08T00:00:00Z'),
+      };
+      await update(trx, redaction);
+      await expect(
+        trx.transaction((tx) => update(tx, { pii_anonymized_at: null })),
+      ).rejects.toMatchObject({ code: '23514' });
+      expect(await trx(table).first()).toMatchObject({ ...row, ...redaction });
     },
   );
 

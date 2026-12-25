@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
-import { race, describeRaces } from '../../../scripts/tv5-isolated-races.mjs';
+import { race, describeRaces, whileLocked } from '../../../scripts/tv5-isolated-races.mjs';
 import {
   createPayment,
   refundPayment,
@@ -48,7 +48,7 @@ async function capture(db) {
       { ...input, ...patch },
       'refund:booking:' + body.bookingId + ':attempt-' + attempt,
     );
-  return { input, refund, event };
+  return { input, refund, event, key: 'refund:booking:' + body.bookingId + ':attempt-1' };
 }
 describeRaces(
   'payment',
@@ -58,10 +58,18 @@ describeRaces(
   (getDb) => {
     it('creates only one charge and returns its ID to both sessions', async () => {
       const db = getDb();
-      const results = await race(db, booking().create);
-      expect(results.map((r) => r.status).sort()).toEqual([200, 201]);
-      expect(results[0].data).toEqual(results[1].data);
-      expect(await db('payment_transactions').pluck('id')).toEqual([results[0].data.paymentId]);
+      const { create } = booking();
+      let original;
+      const replay = await whileLocked(
+        db,
+        async (tx) => {
+          original = await create(tx);
+        },
+        create,
+      );
+      expect(original.status).toBe(201);
+      expect(replay).toEqual({ status: 200, data: original.data });
+      expect(await db('payment_transactions').pluck('id')).toEqual([original.data.paymentId]);
     });
     it('preserves the winning payload on conflicting creates', async () => {
       const db = getDb();
@@ -87,12 +95,74 @@ describeRaces(
     it('replays one refund with one ledger movement under contention', async () => {
       const db = getDb();
       const { refund, input } = await capture(db);
-      const [a, b] = await race(db, refund);
-      expect(a.status).toBe(200);
-      expect(a).toEqual(b);
-      expect(await db('payment_refunds').pluck('id')).toEqual([a.data.refundId]);
+      let original;
+      const replay = await whileLocked(
+        db,
+        async (tx) => {
+          original = await refund(tx);
+        },
+        refund,
+      );
+      expect(original.status).toBe(200);
+      expect(replay).toEqual(original);
+      expect(await db('payment_refunds').pluck('id')).toEqual([original.data.refundId]);
       const [{ facts }] = await paymentFacts(db, { bookingReferences: [input.bookingReference] });
       expect(facts.map((f) => f.kind)).toEqual(['CAPTURE', 'REFUND']);
+    });
+    it('serializes a shared refund key across different payment IDs without leaking a replay', async () => {
+      const db = getDb();
+      const a = await capture(db);
+      const b = await capture(db);
+      const wrong = (tx) => refundPayment(tx, b.input, a.key);
+      // Two distinct parents: hold B to prove the contender actually locks its
+      // target. A commits the shared key before B resumes and reads history.
+      let original;
+      const conflict = await whileLocked(
+        db,
+        async (tx) => {
+          await tx('payment_transactions').where({ id: b.input.paymentId }).forUpdate().first();
+          original = await a.refund(tx);
+        },
+        wrong,
+      );
+      expect(original.status).toBe(200);
+      expect(conflict).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+      expect(await a.refund(db)).toEqual(original);
+      expect(await db('payment_refunds').pluck('payment_id')).toEqual([a.input.paymentId]);
+      expect(
+        (await db('payment_transactions').where({ id: b.input.paymentId }).first()).status,
+      ).toBe('SUCCEEDED');
+      expect((await b.refund(db)).status).toBe(200);
+    });
+    it('rejects a mismatched payment before the winning key becomes visible', async () => {
+      const db = getDb();
+      const a = await capture(db);
+      const b = await capture(db);
+      await db.transaction(async (owner) => {
+        expect((await a.refund(owner)).status).toBe(200);
+        const result = await db.transaction(async (peer) => {
+          await peer.raw("set local lock_timeout = '2s'");
+          return refundPayment(peer, b.input, a.key);
+        });
+        expect(result).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+      });
+      expect(await db('payment_refunds').pluck('payment_id')).toEqual([a.input.paymentId]);
+    });
+    it('rolls back both sides of a refund before retrying the same attempt', async () => {
+      const db = getDb();
+      const { refund, input } = await capture(db);
+      await expect(
+        db.transaction(async (tx) => {
+          expect((await refund(tx)).status).toBe(200);
+          throw new Error('rollback before commit');
+        }),
+      ).rejects.toThrow('rollback before commit');
+      expect(await db('payment_refunds').pluck('id')).toEqual([]);
+      expect(
+        await db('payment_transactions').where({ id: input.paymentId }).pluck('status'),
+      ).toEqual(['SUCCEEDED']);
+      expect((await refund(db)).status).toBe(200);
+      expect(await db('payment_refunds').pluck('status')).toEqual(['REFUNDED']);
     });
     it.each(['attempt', 'body'])('blocks the losing refund with different %s', async (variant) => {
       const db = getDb();

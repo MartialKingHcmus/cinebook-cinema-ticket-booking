@@ -63,6 +63,6 @@ export function planDelivery({
   if (!retryable || !Number.isSafeInteger(delay) || delay < 1000 || !Number.isFinite(deadlineMs))
     return { status: 'FAILED' };
   const next = Math.max(now + delay, status === 429 ? retryAfterTime(retryAfter, now) : now);
-  if (!Number.isFinite(new Date(next).getTime()) || next > deadlineMs) return { status: 'FAILED' };
+  if (!Number.isFinite(new Date(next).getTime()) || next >= deadlineMs) return { status: 'FAILED' };
   return { status: 'PENDING', nextRetryAt: new Date(next) };
 }

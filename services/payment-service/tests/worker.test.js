@@ -1,11 +1,35 @@
-import { randomUUID } from 'node:crypto';
-import { it, expect, vi } from 'vitest';
+import { createHmac, randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { describePaymentDatabase } from './payment-database.js';
 import { simulatePayment } from '../src/modules/payments/gateway.service.js';
-import { createPayment } from '../src/modules/payments/ledger.service.js';
+import { createPayment, refundPayment } from '../src/modules/payments/ledger.service.js';
 import { createDeliveryWorker } from '../src/modules/webhooks/worker.service.js';
 import { claimDelivery, finishDelivery } from '../src/modules/webhooks/worker.repository.js';
 const schedule = { timeoutMs: 500, leaseMs: 2000, windowMs: 60000, backoffMs: [1000] };
+it('bounds the schedule by the HTTP contract and available retry time', () => {
+  const worker = (patch) =>
+    createDeliveryWorker({
+      coreOrigin: 'https://core.example.test',
+      secret: randomUUID(),
+      schedule: { ...schedule, ...patch },
+    });
+  expect(worker({ timeoutMs: 5000, leaseMs: 5001, backoffMs: [] })).toBeTypeOf('function');
+  expect(worker({ windowMs: 2001, backoffMs: [1000, 1000] })).toBeTypeOf('function');
+  for (const patch of [
+    { timeoutMs: 5001, leaseMs: 6000 },
+    { timeoutMs: 0 },
+    { leaseMs: 500 },
+    { windowMs: 0 },
+    { windowMs: 2147483648 },
+    { windowMs: Infinity },
+    { backoffMs: [999] },
+    { backoffMs: [1000.5] },
+    { backoffMs: [60000] },
+    { backoffMs: Array(61).fill(1000) },
+    { maxAttempts: Infinity },
+  ])
+    expect(() => worker(patch)).toThrow();
+});
 async function prepare(db, fetchImpl) {
   const bookingId = randomUUID();
   const { data } = await createPayment(
@@ -21,17 +45,130 @@ async function prepare(db, fetchImpl) {
     'https://web.example.test',
   );
   const { event } = await simulatePayment(db, { paymentId: data.paymentId, status: 'SUCCEEDED' });
-  const run = createDeliveryWorker({
+  const config = {
     db,
     coreOrigin: 'https://core.example.test',
     secret: randomUUID(),
     schedule,
     fetchImpl,
-  });
+  };
+  const run = createDeliveryWorker(config);
   const row = () => db('webhook_deliveries').where({ event_id: event.eventId });
-  return { run, row };
+  return { run, row, config, event, bookingId };
 }
-describePaymentDatabase('Webhook delivery', (getDb) => {
+describePaymentDatabase('Webhook delivery', (suiteDb) => {
+  // A crashed/expired claim intentionally stays pending. Isolate each case so
+  // another worker test cannot pick it up when the real database clock advances.
+  let transaction;
+  const getDb = () => transaction;
+  beforeEach(async () => {
+    transaction = await suiteDb().transaction();
+  });
+  afterEach(async () => {
+    await transaction?.rollback();
+    transaction = undefined;
+  });
+  it('does not dispatch after the lease lapses within a longer retry window', async () => {
+    const send = vi.fn();
+    const { config } = await prepare(getDb(), send);
+    const run = createDeliveryWorker({
+      ...config,
+      clock: (job) => job.leaseUntil.getTime(),
+    });
+    expect(await run()).toBe('SUPERSEDED');
+    expect(send).not.toHaveBeenCalled();
+  });
+  it.each([0, 1])('does not send when signing finishes %i ms past the deadline', async (late) => {
+    const send = vi.fn();
+    const { config, row } = await prepare(getDb(), send);
+    const deadline = (await row().first()).created_at.getTime() + schedule.windowMs;
+    const clock = vi
+      .fn()
+      .mockReturnValueOnce(deadline - 10)
+      .mockReturnValue(deadline + late);
+    const run = createDeliveryWorker({
+      ...config,
+      clock,
+      schedule: { ...schedule, leaseMs: 90000 },
+    });
+    expect(await run()).toBe('FAILED');
+    expect(send).not.toHaveBeenCalled();
+    expect(await row().first()).toMatchObject({
+      status: 'FAILED',
+      next_retry_at: null,
+      last_error_code: 'RETRY_EXHAUSTED',
+    });
+  });
+  it('clips HTTP timeout to the remaining window and rejects Retry-After beyond it', async () => {
+    const send = vi.fn(
+      async () => new Response(null, { status: 429, headers: { 'Retry-After': '10' } }),
+    );
+    const { config, row } = await prepare(getDb(), send);
+    const deadline = (await row().first()).created_at.getTime() + schedule.windowMs;
+    const clock = () => deadline - 125;
+    const run = createDeliveryWorker({
+      ...config,
+      clock,
+      schedule: { ...schedule, leaseMs: 90000 },
+    });
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      expect(await run()).toBe('FAILED');
+      expect(timeout).toHaveBeenCalledWith(125);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(await row().first()).toMatchObject({ status: 'FAILED', next_retry_at: null });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+  it('keeps signed bytes across restart and refund after a lost mock Core ACK', async () => {
+    const db = getDb();
+    const seen = new Set();
+    const effects = vi.fn();
+    const send = vi.fn(async (_url, { headers }) => {
+      const id = headers['X-Webhook-Event-Id'];
+      if (!seen.has(id)) {
+        seen.add(id);
+        effects();
+        throw new Error('ACK lost');
+      }
+      return new Response(null, { status: 200 });
+    });
+    const { config, row, event, bookingId, run } = await prepare(db, send);
+    const persisted = async () =>
+      (await db('payment_events').where({ event_id: event.eventId }).first()).payload;
+    const bytes = JSON.stringify(await persisted());
+    expect(await run()).toBe('PENDING');
+    const { paymentId, bookingReference, amountVnd } = event;
+    const refund = await refundPayment(
+      db,
+      { paymentId, bookingReference, amountVnd, reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' },
+      'refund:booking:' + bookingId + ':attempt-1',
+    );
+    expect(refund.status).toBe(200);
+    const next = (await row().first()).next_retry_at.getTime();
+    await row().update({ next_retry_at: new Date(0) });
+    const restarted = createDeliveryWorker({ ...config, clock: () => next });
+    expect(await restarted()).toBe('DELIVERED');
+    expect(await restarted()).toBe('IDLE');
+    expect(effects).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(await persisted())).toBe(bytes);
+    const requests = send.mock.calls.map(([, request]) => request);
+    for (const { body, headers } of requests) {
+      expect(body).toBe(bytes);
+      expect(headers['X-Webhook-Event-Id']).toBe(event.eventId);
+      const prefix = headers['X-Webhook-Timestamp'] + '.' + event.eventId + '.';
+      const mac = createHmac('sha256', config.secret)
+        .update(prefix)
+        .update(Buffer.from(body, 'utf8'))
+        .digest('hex');
+      expect(headers['X-Webhook-Signature'] === 'v1=' + mac).toBe(true);
+    }
+    const [a, b] = requests.map((r) => r.headers);
+    expect(Number(b['X-Webhook-Timestamp'])).toBeGreaterThan(Number(a['X-Webhook-Timestamp']));
+    expect(a['X-Webhook-Signature'] !== b['X-Webhook-Signature']).toBe(true);
+  });
   it('honors Retry-After then delivers the same signed event once', async () => {
     const send = vi
       .fn()
@@ -49,6 +186,9 @@ describePaymentDatabase('Webhook delivery', (getDb) => {
     const [first, second] = send.mock.calls.map((call) => call[1]);
     expect(first.body).toBe(second.body);
     expect(first.headers['X-Webhook-Event-Id']).toBe(second.headers['X-Webhook-Event-Id']);
+    expect(Number(second.headers['X-Webhook-Timestamp'])).toBeGreaterThan(
+      Number(first.headers['X-Webhook-Timestamp']),
+    );
     expect(first.headers['X-Webhook-Signature'] !== second.headers['X-Webhook-Signature']).toBe(
       true,
     );
@@ -79,6 +219,23 @@ describePaymentDatabase('Webhook delivery', (getDb) => {
     expect(await run()).toBe('DELIVERED');
     expect(await finishDelivery(db, stale, { status: 'FAILED' }, 'TIMEOUT')).toBe(0);
     expect((await row().first()).status).toBe('DELIVERED');
+  });
+  it('stops after the final claim crashes without sending another request', async () => {
+    const db = getDb();
+    const send = vi.fn();
+    const { run, row } = await prepare(db, send);
+    for (let attempt = 1; attempt <= schedule.backoffMs.length + 1; attempt++) {
+      expect((await claimDelivery(db, schedule)).attemptCount).toBe(attempt);
+      await row().update({ next_retry_at: new Date(0) });
+    }
+    expect(await run()).toBe('FAILED');
+    expect(await row().first()).toMatchObject({
+      status: 'FAILED',
+      last_error_code: 'RETRY_EXHAUSTED',
+      next_retry_at: null,
+    });
+    expect(await run()).toBe('IDLE');
+    expect(send).not.toHaveBeenCalled();
   });
   it('retries stale timestamps but not invalid credentials', async () => {
     const { run, row } = await prepare(getDb(), async () =>
