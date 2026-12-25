@@ -1,10 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import {
   ADMIN_CANCEL_REASON_OPTIONS,
@@ -107,9 +120,10 @@ function BookingDetailDrawer({
   const selectedDetail = detailQuery.data;
 
   return (
-    <aside
+    <Card
+      role="region"
       aria-label="Chi tiết đơn đặt vé"
-      className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5"
+      className="flex flex-col gap-4 p-5 lg:col-span-5"
     >
       <div className="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-3">
         <div>
@@ -246,8 +260,15 @@ function BookingDetailDrawer({
           )}
 
           {canAttemptAdminCancel && selectedDetail.status === 'CONFIRMED' && (
-            <div className="border-t border-[var(--border)] pt-4">
-              {!confirmingCancel ? (
+            <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
+              <Select
+                label="Lý do hủy đơn"
+                aria-label="Lý do hủy đơn"
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+                options={ADMIN_CANCEL_REASON_OPTIONS}
+              />
+              <div>
                 <Button
                   type="button"
                   variant="destructive"
@@ -258,51 +279,30 @@ function BookingDetailDrawer({
                 >
                   Hủy đơn vận hành (Admin)
                 </Button>
-              ) : (
-                <div className="flex flex-col gap-3 border border-[var(--destructive)] bg-[var(--background)] p-4">
-                  <p className="text-xs font-bold text-[var(--destructive)]">
-                    Xác nhận hủy đơn và khởi tạo hoàn tiền toàn phần
-                  </p>
-                  <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-                    Lý do hủy
-                    <select
-                      aria-label="Lý do hủy đơn"
-                      value={cancelReason}
-                      onChange={(event) => setCancelReason(event.target.value)}
-                      className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-                    >
-                      {ADMIN_CANCEL_REASON_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      disabled={cancelMutation.isPending}
-                      onClick={handleConfirmCancel}
-                    >
-                      {cancelMutation.isPending ? 'Đang xử lý…' : 'Xác nhận hủy đơn'}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={cancelMutation.isPending}
-                      onClick={() => setConfirmingCancel(false)}
-                    >
-                      Quay lại
-                    </Button>
-                  </div>
-                </div>
-              )}
+              </div>
+              <ConfirmDialog
+                open={confirmingCancel}
+                loading={cancelMutation.isPending}
+                variant="destructive"
+                title={`Xác nhận hủy đơn ${selectedDetail.bookingCode}`}
+                description={`Đơn sẽ được gửi hủy vận hành và khởi tạo hoàn tiền toàn phần với lý do: ${
+                  ADMIN_CANCEL_REASON_OPTIONS.find((opt) => opt.value === cancelReason)?.label ??
+                  cancelReason
+                }.`}
+                confirmLabel="Xác nhận hủy đơn"
+                cancelLabel="Quay lại"
+                onClose={() => {
+                  if (!cancelMutation.isPending) {
+                    setConfirmingCancel(false);
+                  }
+                }}
+                onConfirm={handleConfirmCancel}
+              />
             </div>
           )}
         </div>
       ) : null}
-    </aside>
+    </Card>
   );
 }
 
@@ -459,7 +459,7 @@ export function ManagerBookingsPage() {
       </header>
 
       {!accessToken ? (
-        <div className="flex flex-col gap-4 border border-[var(--border)] bg-[var(--surface)] p-6">
+        <Card className="flex flex-col gap-4 p-6">
           <p className="text-sm text-[var(--foreground)]">
             Vui lòng đăng nhập bằng tài khoản Quản lý cụm rạp hoặc Quản trị viên để xem danh sách
             đơn đặt vé vận hành.
@@ -469,17 +469,17 @@ export function ManagerBookingsPage() {
               <Link to="/login">Đăng nhập</Link>
             </Button>
           </div>
-        </div>
+        </Card>
       ) : (
         <>
-          <form
-            onSubmit={handleFilterSubmit}
-            aria-label="Bộ lọc đơn đặt vé vận hành"
-            className="grid gap-3 border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-2 lg:grid-cols-3"
-          >
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Mã đơn
-              <input
+          <Card>
+            <form
+              onSubmit={handleFilterSubmit}
+              aria-label="Bộ lọc đơn đặt vé vận hành"
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              <Input
+                label="Mã đơn"
                 type="text"
                 maxLength={16}
                 placeholder="CBK9F4K2M8"
@@ -487,106 +487,90 @@ export function ManagerBookingsPage() {
                 onChange={(event) =>
                   setFilterDraft((prev) => ({ ...prev, bookingCode: event.target.value }))
                 }
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-sm font-normal uppercase tracking-normal text-[var(--foreground)]"
+                className="font-mono uppercase"
               />
-            </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Trạng thái
-              <select
+              <Select
+                label="Trạng thái"
                 aria-label="Lọc theo trạng thái đơn"
                 value={status}
                 onChange={(event) => updateSearchParams({ status: event.target.value, page: 1 })}
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-normal normal-case tracking-normal text-[var(--foreground)]"
-              >
-                {OPS_BOOKING_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value || 'all'} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={OPS_BOOKING_STATUS_OPTIONS}
+              />
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              ID rạp (cinemaId)
-              <input
+              <Input
+                label="ID rạp (cinemaId)"
                 type="text"
                 placeholder="UUID rạp"
                 value={filterDraft.cinemaId}
                 onChange={(event) =>
                   setFilterDraft((prev) => ({ ...prev, cinemaId: event.target.value }))
                 }
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-xs font-normal tracking-normal text-[var(--foreground)]"
+                className="font-mono text-xs"
               />
-            </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              ID suất chiếu (showtimeId)
-              <input
+              <Input
+                label="ID suất chiếu (showtimeId)"
                 type="text"
                 placeholder="UUID suất chiếu"
                 value={filterDraft.showtimeId}
                 onChange={(event) =>
                   setFilterDraft((prev) => ({ ...prev, showtimeId: event.target.value }))
                 }
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-xs font-normal tracking-normal text-[var(--foreground)]"
+                className="font-mono text-xs"
               />
-            </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Từ thời điểm tạo (UTC ISO)
-              <input
+              <Input
+                label="Từ thời điểm tạo (UTC ISO)"
                 type="text"
                 placeholder="2026-12-01T00:00:00Z"
                 value={filterDraft.createdFrom}
                 onChange={(event) =>
                   setFilterDraft((prev) => ({ ...prev, createdFrom: event.target.value }))
                 }
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-xs font-normal tracking-normal text-[var(--foreground)]"
+                className="font-mono text-xs"
               />
-            </label>
 
-            <label className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-              Đến thời điểm tạo (UTC ISO)
-              <input
+              <Input
+                label="Đến thời điểm tạo (UTC ISO)"
                 type="text"
                 placeholder="2026-12-31T23:59:59Z"
                 value={filterDraft.createdTo}
                 onChange={(event) =>
                   setFilterDraft((prev) => ({ ...prev, createdTo: event.target.value }))
                 }
-                className="border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-xs font-normal tracking-normal text-[var(--foreground)]"
+                className="font-mono text-xs"
               />
-            </label>
 
-            <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-3">
-              <Button type="submit" variant="primary">
-                Áp dụng bộ lọc
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setFilterDraft({
-                    bookingCode: '',
-                    cinemaId: '',
-                    showtimeId: '',
-                    createdFrom: '',
-                    createdTo: '',
-                  });
-                  setFilterValidationError(null);
-                  setSearchParams(new URLSearchParams(), { replace: true });
-                }}
-              >
-                Xóa lọc
-              </Button>
-              {filterValidationError && (
-                <span role="alert" className="text-xs text-[var(--destructive)]">
-                  {filterValidationError}
-                </span>
-              )}
-            </div>
-          </form>
+              <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-3">
+                <Button type="submit" variant="primary">
+                  Áp dụng bộ lọc
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setFilterDraft({
+                      bookingCode: '',
+                      cinemaId: '',
+                      showtimeId: '',
+                      createdFrom: '',
+                      createdTo: '',
+                    });
+                    setFilterValidationError(null);
+                    setSearchParams(new URLSearchParams(), { replace: true });
+                  }}
+                >
+                  Xóa lọc
+                </Button>
+                {filterValidationError && (
+                  <span role="alert" className="text-xs text-[var(--destructive)]">
+                    {filterValidationError}
+                  </span>
+                )}
+              </div>
+            </form>
+          </Card>
 
           <div className="grid gap-6 lg:grid-cols-12">
             <div className={selectedBookingId ? 'lg:col-span-7' : 'lg:col-span-12'}>
@@ -604,26 +588,31 @@ export function ManagerBookingsPage() {
                 />
               ) : (
                 <div className="flex flex-col gap-4">
-                  <div className="overflow-x-auto border border-[var(--border)] bg-[var(--surface)]">
-                    <table className="w-full border-collapse text-left text-sm">
-                      <thead className="border-b border-[var(--border)] text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">
-                        <tr>
-                          <th className="px-4 py-3">Mã đơn</th>
-                          <th className="px-4 py-3">Trạng thái</th>
-                          <th className="px-4 py-3">Hoàn tiền</th>
-                          <th className="px-4 py-3">Tổng tiền</th>
-                          <th className="px-4 py-3">Giờ chiếu</th>
-                          <th className="px-4 py-3 text-right">Thao tác</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border)]">
+                  <Card className="p-4">
+                    <Table label="Danh sách đơn đặt vé vận hành" className="min-w-[44rem]">
+                      <TableCaption>
+                        Hiển thị {listQuery.data.data.length} /{' '}
+                        {listQuery.data.meta.totalItems ?? listQuery.data.data.length} đơn đặt vé
+                        vận hành (đã ẩn PII & mã QR).
+                      </TableCaption>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Mã đơn</TableHead>
+                          <TableHead>Trạng thái</TableHead>
+                          <TableHead>Hoàn tiền</TableHead>
+                          <TableHead>Tổng tiền</TableHead>
+                          <TableHead>Giờ chiếu</TableHead>
+                          <TableHead className="text-right">Thao tác</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
                         {listQuery.data.data.map((row) => {
                           const statusMeta = getBookingStatusMeta(row.status);
                           const refundMeta = getRefundStatusMeta(row.refundStatus);
                           const isSelected = selectedBookingId === row.id;
 
                           return (
-                            <tr
+                            <TableRow
                               key={row.id}
                               style={
                                 isSelected
@@ -631,32 +620,26 @@ export function ManagerBookingsPage() {
                                   : undefined
                               }
                             >
-                              <td className="px-4 py-3 font-mono text-xs font-bold text-[var(--foreground)]">
+                              <TableCell className="font-mono text-xs font-bold text-[var(--foreground)]">
                                 {row.bookingCode}
-                              </td>
-                              <td className="px-4 py-3">
-                                <span
-                                  className="inline-block border px-2 py-0.5 text-xs font-bold"
-                                  style={statusMeta.style}
-                                >
+                              </TableCell>
+                              <TableCell>
+                                <Badge className="border bg-transparent" style={statusMeta.style}>
                                   {statusMeta.label}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3">
-                                <span
-                                  className="inline-block border px-2 py-0.5 text-xs"
-                                  style={refundMeta.style}
-                                >
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <Badge className="border bg-transparent" style={refundMeta.style}>
                                   {refundMeta.label}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3 font-bold text-[var(--foreground)]">
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="font-bold text-[var(--foreground)]">
                                 {formatVnd(row.totalVnd)}
-                              </td>
-                              <td className="px-4 py-3 text-xs text-[var(--muted-foreground)]">
+                              </TableCell>
+                              <TableCell className="text-xs text-[var(--muted-foreground)]">
                                 {formatVietnamTime(row.startAt)}
-                              </td>
-                              <td className="px-4 py-3 text-right">
+                              </TableCell>
+                              <TableCell className="text-right">
                                 <Button
                                   type="button"
                                   variant="outline"
@@ -664,46 +647,23 @@ export function ManagerBookingsPage() {
                                 >
                                   Chi tiết
                                 </Button>
-                              </td>
-                            </tr>
+                              </TableCell>
+                            </TableRow>
                           );
                         })}
-                      </tbody>
-                    </table>
-                  </div>
+                      </TableBody>
+                    </Table>
+                  </Card>
 
-                  <nav
-                    aria-label="Phân trang đơn đặt vé"
-                    className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4 text-sm"
-                  >
-                    <p className="text-[var(--muted-foreground)]">
-                      Trang <strong className="font-bold text-[var(--foreground)]">{page}</strong> /{' '}
-                      <strong className="font-bold text-[var(--foreground)]">
-                        {Math.max(listQuery.data.meta.totalPages ?? 1, 1)}
-                      </strong>{' '}
-                      ({listQuery.data.meta.totalItems ?? listQuery.data.data.length} đơn)
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={page <= 1}
-                        onClick={() => updateSearchParams({ page: Math.max(page - 1, 1) })}
-                      >
-                        <ChevronLeft className="mr-1 h-4 w-4" aria-hidden="true" />
-                        Trước
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={page >= (listQuery.data.meta.totalPages ?? 1)}
-                        onClick={() => updateSearchParams({ page: page + 1 })}
-                      >
-                        Sau
-                        <ChevronRight className="ml-1 h-4 w-4" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </nav>
+                  <div className="border-t border-[var(--border)] pt-4">
+                    <Pagination
+                      page={page}
+                      totalPages={Math.max(listQuery.data.meta.totalPages ?? 1, 1)}
+                      onPageChange={(nextPage) => updateSearchParams({ page: nextPage })}
+                      disabled={listQuery.isFetching}
+                      label="Phân trang đơn đặt vé"
+                    />
+                  </div>
                 </div>
               )}
             </div>

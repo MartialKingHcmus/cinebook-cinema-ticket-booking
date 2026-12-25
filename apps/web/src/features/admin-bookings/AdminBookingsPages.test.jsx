@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
 import { ManagerBookingsPage } from './ManagerBookingsPage.jsx';
 
@@ -39,8 +39,26 @@ function renderPage(options = {}) {
 }
 
 describe('TV4 manager/admin bookings UI', () => {
+  let originalShowModal;
+  let originalClose;
+
+  beforeEach(() => {
+    originalShowModal = HTMLDialogElement.prototype.showModal;
+    originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute('open');
+    };
+  });
+
   afterEach(() => {
     cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
     vi.restoreAllMocks();
   });
 
@@ -114,11 +132,11 @@ describe('TV4 manager/admin bookings UI', () => {
     });
     expect(screen.getByText(/Combo Đôi/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
       target: { value: 'CUSTOMER_REQUEST' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/đối soát thủ công \(202\)/i)).toBeTruthy();
@@ -204,7 +222,7 @@ describe('TV4 manager/admin bookings UI', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy đơn/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/không tự gửi lại yêu cầu hủy/i)).toBeTruthy();
@@ -448,16 +466,15 @@ describe('TV4 manager/admin bookings UI', () => {
     fireEvent.click(detailButtons[0]);
     await waitFor(() => expect(screen.getByText('A1')).toBeTruthy());
 
-    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
       target: { value: 'CUSTOMER_REQUEST' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận hủy đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     // Switch drawer to booking B before booking A cancel response arrives.
     fireEvent.click(detailButtons[1]);
     await waitFor(() => expect(screen.getByText('B2')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
     expect(screen.getByLabelText(/Lý do hủy đơn/i).value).toBe('OPERATIONAL_ISSUE');
 
     resolveCancelA({
