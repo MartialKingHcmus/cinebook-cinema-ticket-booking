@@ -20,6 +20,13 @@ function createTestQueryClient() {
   });
 }
 
+async function waitForTerminalMutation(client, index, expectedStatus) {
+  await waitFor(() => {
+    const mutation = client.getMutationCache().getAll()[index];
+    expect(mutation?.state.status).toBe(expectedStatus);
+  });
+}
+
 function renderWithQuery(ui, client = createTestQueryClient()) {
   const result = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   return {
@@ -394,8 +401,8 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
         ),
       );
       await pendingPatches[0].settled;
-      await new Promise((r) => setTimeout(r, 0));
     });
+    await waitForTerminalMutation(client, 0, 'success');
     expect(screen.queryByText('Đã cập nhật thể loại.')).toBeNull();
 
     // Session D triggers pending error PATCH, switches to session E before it settles
@@ -421,8 +428,8 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
         ),
       );
       await pendingPatches[1].settled;
-      await new Promise((r) => setTimeout(r, 0));
     });
+    await waitForTerminalMutation(client, 1, 'error');
     expect(screen.queryByText('Slug thể loại đã tồn tại.')).toBeNull();
     expect(mutationCalls).toHaveLength(2);
   });
@@ -526,8 +533,8 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
         ),
       );
       await pendingPatches[0].settled;
-      await new Promise((r) => setTimeout(r, 0));
     });
+    await waitForTerminalMutation(client, 0, 'success');
     expect(screen.queryByText('Đã cập nhật thông tin phim.')).toBeNull();
 
     // Pending error PATCH in session C must not leak error feedback to session D
@@ -553,8 +560,8 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
         ),
       );
       await pendingPatches[1].settled;
-      await new Promise((r) => setTimeout(r, 0));
     });
+    await waitForTerminalMutation(client, 1, 'error');
     expect(
       screen.queryByText(
         'Phim đang có suất chiếu tham chiếu — không thể đổi thời lượng/slug, ẩn phim còn suất tương lai hoặc xóa phim còn suất chiếu.',

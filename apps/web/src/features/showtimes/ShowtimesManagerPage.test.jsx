@@ -21,6 +21,13 @@ function createTestQueryClient() {
   });
 }
 
+async function waitForTerminalMutation(client, index, expectedStatus) {
+  await waitFor(() => {
+    const mutation = client.getMutationCache().getAll()[index];
+    expect(mutation?.state.status).toBe(expectedStatus);
+  });
+}
+
 function renderWithQuery(ui, client = createTestQueryClient()) {
   const result = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   return {
@@ -448,8 +455,8 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
         ),
       );
       await pendingPublishes[0].settled;
-      await new Promise((r) => setTimeout(r, 0));
     });
+    await waitForTerminalMutation(client, 0, 'success');
     expect(screen.queryByText('Đã mở bán suất chiếu thành công.')).toBeNull();
 
     // Session C starts pending error publish, switches to session D before it settles
@@ -483,8 +490,8 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
         ),
       );
       await pendingPublishes[1].settled;
-      await new Promise((r) => setTimeout(r, 0));
     });
+    await waitForTerminalMutation(client, 1, 'error');
     expect(
       screen.queryByText(
         'Suất chiếu chưa đủ điều kiện mở bán (kiểm tra giờ bắt đầu, layout ghế ACTIVE/COUPLE và bảng giá hiệu lực).',
