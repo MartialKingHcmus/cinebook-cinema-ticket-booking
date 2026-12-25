@@ -94,7 +94,7 @@ function Results({ report }) {
           <h2 className="mb-4 text-lg font-semibold">Thu trừ hoàn theo ngày giao dịch</h2>
           <div className="h-64" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={daily}>
+              <BarChart accessibilityLayer={false} data={daily}>
                 <CartesianGrid vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="day" tick={{ fill: 'var(--muted-foreground)' }} />
                 <YAxis
