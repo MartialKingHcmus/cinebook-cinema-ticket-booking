@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,20 +11,55 @@ import {
   CartesianGrid,
   ReferenceLine,
 } from 'recharts';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { formatVnd } from '../../lib/format.js';
+import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import { Button } from '../../components/ui/button.jsx';
 import { LoadingState, ErrorState, EmptyState } from '../../components/async-state.jsx';
 
-const optionalId = z.union([z.literal(''), z.uuid()]);
-const filter = z
-  .strictObject({ from: z.iso.date(), to: z.iso.date(), movieId: optionalId, cinemaId: optionalId })
-  .refine((v) => v.from <= v.to, {
-    path: ['to'],
-    message: 'Ngày kết thúc phải từ ngày bắt đầu trở đi.',
+const optionalId = z.union([z.literal(''), z.uuid()], {
+  error: 'Chọn một giá trị trong danh sách hiện tại.',
+});
+const reportDate = z.iso.date({ error: 'Chọn một ngày hợp lệ.' });
+const reportFilters = z.strictObject({
+  from: reportDate,
+  to: reportDate,
+  movieId: optionalId,
+  cinemaId: optionalId,
+});
+const filterFields = [
+  { name: 'from', label: 'Từ ngày' },
+  { name: 'to', label: 'Đến ngày' },
+  {
+    name: 'cinemaId',
+    label: 'Rạp',
+    unavailable: 'Rạp đã chọn không có trong danh sách hiện tại. Chọn lại rạp hoặc chọn Tất cả.',
+  },
+  {
+    name: 'movieId',
+    label: 'Phim',
+    unavailable: 'Phim đã chọn không có trong danh sách hiện tại. Chọn lại phim hoặc chọn Tất cả.',
+  },
+];
+const coreReadTime = z.iso.datetime();
+
+function createFilterSchema(options) {
+  return reportFilters.superRefine((values, ctx) => {
+    if (values.from > values.to) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'Ngày kết thúc phải từ ngày bắt đầu trở đi.',
+      });
+    }
+    for (const { name, unavailable } of filterFields) {
+      if (unavailable && values[name] && !options[name].some((item) => item.id === values[name])) {
+        ctx.addIssue({ code: 'custom', path: [name], message: unavailable });
+      }
+    }
   });
+}
 const percent = (value) =>
   value === null
     ? 'Chưa xác định'
@@ -174,8 +210,111 @@ function Results({ report }) {
   );
 }
 
+function ReportFilters({ schema, options, values, appliedErrors, apply }) {
+  const formId = useId();
+  const { control, handleSubmit } = useForm({ resolver: zodResolver(schema), values });
+  const controlStyle =
+    'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-border-interactive bg-surface px-3 py-2 text-foreground';
+  return (
+    <form
+      noValidate
+      className="grid items-start gap-3 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]"
+      onSubmit={handleSubmit(apply)}
+    >
+      {filterFields.map(({ name, label }) => {
+        const fieldId = formId + '-' + name;
+        const errorId = fieldId + '-error';
+        const choices = options[name];
+        return (
+          <Controller
+            key={name}
+            name={name}
+            control={control}
+            render={({ field, fieldState }) => {
+              const issue = fieldState.error?.message ?? appliedErrors[name]?.[0];
+              const controlProps = {
+                ...field,
+                id: fieldId,
+                className: controlStyle,
+                'aria-invalid': issue ? true : undefined,
+                'aria-describedby': issue ? errorId : undefined,
+              };
+              const unmatched =
+                choices && field.value && !choices.some((item) => item.id === field.value);
+              return (
+                <div className="min-w-0 text-sm">
+                  <label htmlFor={fieldId} className="font-medium">
+                    {label}
+                  </label>
+                  {choices ? (
+                    <select {...controlProps}>
+                      {unmatched && (
+                        <option value={field.value} disabled>
+                          Lựa chọn hiện không khả dụng
+                        </option>
+                      )}
+                      <option value="">Tất cả</option>
+                      {choices.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input {...controlProps} type="date" required />
+                  )}
+                  {issue && (
+                    <p id={errorId} role="alert" className="mt-1 text-destructive">
+                      {issue}
+                    </p>
+                  )}
+                </div>
+              );
+            }}
+          />
+        );
+      })}
+      <Button className="min-h-11 lg:mt-6" type="submit">
+        Xem báo cáo
+      </Button>
+    </form>
+  );
+}
+
+function ScopedReport({ scopeKey, loadReport, filters }) {
+  const report = useQuery({
+    queryKey: ['reports', scopeKey, filters],
+    retry: false,
+    gcTime: 0,
+    placeholderData: undefined,
+    queryFn: ({ signal }) => loadReport(filters, signal),
+  });
+
+  if (report.isPending) return <LoadingState />;
+  if (report.isError) {
+    return (
+      <ErrorState message="Chưa thể đối soát dữ liệu báo cáo." onRetry={() => report.refetch()} />
+    );
+  }
+
+  const coreReadAt = coreReadTime.safeParse(report.data.metadata?.coreReadAt);
+  const readTime =
+    coreReadAt.success && Number.isFinite(Date.parse(coreReadAt.data)) ? coreReadAt.data : null;
+  return (
+    <>
+      {readTime && (
+        <p className="text-sm text-muted-foreground">
+          Core đọc dữ liệu lúc <time dateTime={readTime}>{formatVietnamTime(readTime)}</time> (giờ
+          Việt Nam).
+        </p>
+      )}
+      <Results report={report.data} />
+    </>
+  );
+}
+
 // TV1 supplies a non-secret session/scope identifier and the approved Core client.
-export function ReportsDashboard({ scopeKey, loadReport, cinemas = [], movies = [] }) {
+export function ReportsDashboard({ scopeKey, loadReport, cinemas, movies }) {
   const [params, setParams] = useSearchParams();
   const date = today();
   const values = {
@@ -184,29 +323,12 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas = [], movies = 
     cinemaId: params.get('cinemaId') ?? '',
     movieId: params.get('movieId') ?? '',
   };
-  const parsed = filter.safeParse(values);
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm({ resolver: zodResolver(filter), values });
-  const enabled = Boolean(scopeKey && loadReport && parsed.success);
-  const report = useQuery({
-    queryKey: ['reports', scopeKey, values],
-    enabled,
-    retry: false,
-    gcTime: 0,
-    queryFn: ({ signal }) =>
-      loadReport(Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v)), signal),
-  });
-  const fields = [
-    ['from', 'Từ ngày'],
-    ['to', 'Đến ngày'],
-    ['cinemaId', 'Rạp', cinemas],
-    ['movieId', 'Phim', movies],
-  ];
-  const style =
-    'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-border-interactive bg-surface px-3 py-2 text-foreground';
+  const options = { cinemaId: cinemas ?? [], movieId: movies ?? [] };
+  const schema = createFilterSchema(options);
+  const parsed = schema.safeParse(values);
+  const appliedErrors = parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
+  const available = Boolean(scopeKey && loadReport);
+
   return (
     <section className="space-y-5">
       <header>
@@ -215,45 +337,34 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas = [], movies = 
           Doanh thu tính theo ngày thu và hoàn tiền. Vé bán và tỷ lệ lấp đầy tính theo ngày chiếu,
           giờ Việt Nam.
         </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Báo cáo phục vụ vận hành. Core và Payment có thể cập nhật ở các thời điểm khác nhau. Dùng
+          sổ tài chính đã chốt để đối soát cuối kỳ.
+        </p>
       </header>
-      <form
-        className="grid items-end gap-3 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]"
-        onSubmit={handleSubmit((v) => setParams(new URLSearchParams(v)))}
-      >
-        {fields.map(([name, label, options]) => (
-          <label key={name} className="min-w-0 text-sm font-medium">
-            {label}
-            {options ? (
-              <select className={style} {...register(name)}>
-                <option value="">Tất cả</option>
-                {options.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input type="date" className={style} {...register(name)} required />
-            )}
-            {errors[name] && (
-              <span role="alert" className="text-destructive">
-                {name === 'to' ? errors[name].message : 'Giá trị không hợp lệ'}
-              </span>
-            )}
-          </label>
-        ))}
-        <Button className="min-h-11" type="submit">
-          Xem báo cáo
-        </Button>
-      </form>
-      {!enabled ? (
-        <ErrorState message="Kiểm tra bộ lọc và quyền truy cập báo cáo." />
-      ) : report.isError ? (
-        <ErrorState message="Chưa thể đối soát dữ liệu báo cáo." onRetry={() => report.refetch()} />
-      ) : report.isPending ? (
-        <LoadingState />
+      <ReportFilters
+        key={scopeKey ?? 'unavailable'}
+        schema={schema}
+        options={options}
+        values={values}
+        appliedErrors={appliedErrors}
+        apply={(filters) => setParams(new URLSearchParams(filters))}
+      />
+      {!available ? (
+        <ErrorState message="Báo cáo chưa khả dụng trong phiên làm việc này." />
+      ) : !parsed.success ? (
+        <p className="text-sm text-muted-foreground">
+          Điều chỉnh bộ lọc rồi bấm Xem báo cáo để tải dữ liệu.
+        </p>
       ) : (
-        <Results report={report.data} />
+        <ScopedReport
+          key={scopeKey}
+          scopeKey={scopeKey}
+          loadReport={loadReport}
+          filters={Object.fromEntries(
+            Object.entries(parsed.data).filter(([, value]) => value !== ''),
+          )}
+        />
       )}
     </section>
   );
