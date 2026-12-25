@@ -265,6 +265,66 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       expect(all.daily).toEqual([
         { day: '2026-12-20', sold: 1, occupancyPercent: 25, revenueVnd: 95000 },
       ]);
+
+      // The repository resets the statement budget after fetching references.
+      // Commit changes on a second connection at that boundary, before the
+      // real attendance query starts. No scheduling or sleep assumptions.
+      const updatedReference = 'CBKUPDATEDA';
+      let committed = false;
+      const reader = {
+        transaction(callback, options) {
+          return db.transaction(async (trx) => {
+            const raw = trx.raw.bind(trx);
+            let budgets = 0;
+            const spy = vi.spyOn(trx, 'raw').mockImplementation((sql, bindings) => {
+              if (!sql.startsWith("select set_config('statement_timeout'") || ++budgets !== 2) {
+                return raw(sql, bindings);
+              }
+              return db
+                .transaction(async (writer) => {
+                  expect(
+                    await writer('bookings').where({ id: a.booking }).update({
+                      booking_code: updatedReference,
+                    }),
+                  ).toBe(1);
+                  expect(
+                    await writer('tickets').where({ booking_id: a.booking }).update({
+                      status: 'CANCELLED',
+                      checked_in_at: null,
+                      checked_in_by: null,
+                    }),
+                  ).toBe(1);
+                })
+                .then(() => {
+                  committed = true;
+                  return raw(sql, bindings);
+                });
+            });
+            try {
+              return await callback(trx);
+            } finally {
+              spy.mockRestore();
+            }
+          }, options);
+        },
+      };
+      const snapshotArgs = {
+        scope: { role: 'manager', clusterIds: [a.cluster] },
+        filters: {},
+        from: new Date('2026-12-19T17:00:00Z'),
+        to: new Date('2026-12-20T17:00:00Z'),
+      };
+      const before = await reportRepository(reader).snapshot(
+        snapshotArgs,
+        100,
+        performance.now() + 5000,
+      );
+      expect(committed).toBe(true);
+      expect(before.bookings.map((item) => item.reference)).toEqual([a.reference]);
+      expect(before.showtimes.map((show) => show.tickets)).toEqual([['CHECKED_IN']]);
+      const after = await deps.repository.snapshot(snapshotArgs, 100, performance.now() + 5000);
+      expect(after.bookings.map((item) => item.reference)).toEqual([updatedReference]);
+      expect(after.showtimes.map((show) => show.tickets)).toEqual([['CANCELLED']]);
     } finally {
       await context.close();
     }
