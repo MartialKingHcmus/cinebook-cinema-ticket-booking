@@ -29,10 +29,10 @@ npm test -w @cinebook/payment-service
 
 Lệnh test:db:validate cần đủ cả ba URL test khi dùng để kiểm tra môi trường CI.
 
-### Ti?n tr?nh webhook
+### Tiến trình webhook
 
-T? root, ch?y `node services/payment-service/src/webhook-worker.js` sau khi migrate Payment DB v? x?c nh?n Core ?? nh?n POST /internal/payment-events. Th?m `--once` ?? ch? x? l? t?i ?a m?t b?n ghi. Kh?ng kh?i ch?y v?i queue d?ng chung khi receiver ch?a s?n s?ng v? 404 l? l?i cu?i. Ti?n tr?nh nh?n SIGINT/SIGTERM s? ??i l??t hi?n t?i v? ??ng pool.
+Chạy `node services/payment-service/src/webhook-worker.js` từ root sau khi migrate Payment DB và xác nhận Core đã nhận POST /internal/payment-events. Thêm `--once` để chỉ xử lý tối đa một bản ghi. Không chạy với queue dùng chung khi receiver chưa sẵn sàng vì 404 là lỗi cuối. SIGINT/SIGTERM dừng sau lượt hiện tại và đóng pool.
 
-C?n c?u h?nh DB theo service, CORE_SERVICE_URL ch? ch?a origin, PAYMENT_WEBHOOK_SECRET ri?ng ?t nh?t 32 k? t?. C?c gi? tr? t?m cho m?i tr??ng t?ch h?p l? PAYMENT_WEBHOOK_POLL_MS=1000, S2S_HTTP_TIMEOUT_MS=5000, lease 15 gi?y, c?a s? m?t gi? v? c?c m?c ch? 1, 5, 30, 120, 600 gi?y. Ch? TV1/TV4 duy?t tr??c khi b?t m?c ??nh. Kh?ng ghi kh?a v?o repo ho?c g?i cho browser.
+Cần cấu hình DB của Payment, CORE_SERVICE_URL chỉ chứa origin, PAYMENT_WEBHOOK_SECRET riêng ít nhất 32 ký tự. Tham số đề xuất cho tích hợp gồm PAYMENT_WEBHOOK_POLL_MS=1000, S2S_HTTP_TIMEOUT_MS=5000, lease 15 giây, cửa sổ một giờ và các mốc chờ 1, 5, 30, 120, 600 giây. Chờ TV1/TV4 duyệt trước khi bật mặc định. Không ghi khóa vào repo hoặc gửi cho browser.
 
-Worker nh?n dispatcherFactory ?? ki?m th? t??ng th?ch M06.5. Tr??c khi publication ???c merge, entry point d?ng sender hi?n t?i. Khi t?ch h?p c?n truy?n createHttpWebhookDispatcher v? d?ng c?u h?nh S2S ?? duy?t. T?n tr?ng Retry-After cho 429/503, d?ng khi kho?ng ch? kh?ng bi?u di?n ???c ho?c v??t ng?n s?ch.
+Worker nhận dispatcherFactory để kiểm thử tương thích M06.5. Trước khi publication được merge, tiến trình dùng sender hiện tại. Khi tích hợp cần truyền createHttpWebhookDispatcher và dùng cấu hình S2S đã duyệt. Tôn trọng Retry-After cho 429/503, dừng khi khoảng chờ không biểu diễn được hoặc vượt ngân sách.
