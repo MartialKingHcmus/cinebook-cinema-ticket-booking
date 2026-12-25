@@ -206,10 +206,15 @@ export function SeatPovPreview({
   }, [targetCol, targetRow]);
 
   useEffect(() => {
+    setLookOffset({ x: 0, y: 0 });
+  }, [seat?.seatId]);
+
+  useEffect(() => {
     if (!modalOpen) return undefined;
     closeButtonRef.current?.focus();
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        setLookOffset({ x: 0, y: 0 });
         setModalOpen(false);
         triggerRef.current?.focus();
       }
@@ -219,6 +224,7 @@ export function SeatPovPreview({
   }, [modalOpen]);
 
   const closeModal = () => {
+    setLookOffset({ x: 0, y: 0 });
     setModalOpen(false);
     triggerRef.current?.focus();
   };
@@ -266,7 +272,6 @@ export function SeatPovPreview({
         <div
           className="relative aspect-[16/9] w-full overflow-hidden bg-cinematic-background"
           onMouseMove={handleMouseMove}
-          onMouseLeave={() => setLookOffset({ x: 0, y: 0 })}
         >
           <PovAuditoriumSvg
             seat={seat}
@@ -298,7 +303,7 @@ export function SeatPovPreview({
               if (e.target === e.currentTarget) closeModal();
             }}
           >
-            <Card className="w-full max-w-4xl overflow-hidden border-primary/50 p-0 shadow-2xl">
+            <Card className="w-[min(72rem,calc(100vw-2rem))] max-w-6xl overflow-hidden border-primary/50 p-0 shadow-2xl">
               <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
                 <div className="flex flex-wrap items-baseline gap-3">
                   <span className="text-2xl font-extrabold text-primary tabular-nums">
@@ -319,9 +324,8 @@ export function SeatPovPreview({
                 </Button>
               </div>
               <div
-                className="aspect-[16/9] w-full overflow-hidden rounded-b-control bg-cinematic-background"
+                className="aspect-[16/9] max-h-[78dvh] w-full overflow-hidden rounded-b-control bg-cinematic-background"
                 onMouseMove={handleMouseMove}
-                onMouseLeave={() => setLookOffset({ x: 0, y: 0 })}
               >
                 <PovAuditoriumSvg
                   seat={seat}
