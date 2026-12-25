@@ -86,6 +86,15 @@ export function httpCases(getDb) {
     await post(token)
       .send({ ...body, recipientName: 'Changed' })
       .expect(409);
+    const ids = await getDb()('notification_messages')
+      .where({ idempotency_key: headers['Idempotency-Key'] })
+      .pluck('id');
+    expect(ids).toEqual([res.body.data.notificationId]);
+    const replayRequestId = randomUUID();
+    const replay = await post(token).set('X-Request-Id', replayRequestId).send(body).expect(202);
+    expect(replay.body.data).toEqual(res.body.data);
+    expect(replay.body.meta.requestId).toBe(replayRequestId);
+    expect(replay.headers['x-request-id']).toBe(replayRequestId);
     const result = await client()
       .get(base + '/' + res.body.data.notificationId)
       .auth(await sign(read), { type: 'bearer' })
