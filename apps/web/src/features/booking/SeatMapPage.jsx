@@ -172,10 +172,25 @@ export function SeatMapPage() {
   }, [focusedSeatId, seats, state.selectedSeatIds]);
   const povPreview = useMemo(() => computeSeatPovPreview(focusedSeat, seats), [focusedSeat, seats]);
 
+  const holdKeyRef = useRef(null);
+
   const holdMutation = useMutation({
     mutationFn: async () => {
-      const key = state.holdIdempotencyKey || createIdempotencyKey();
-      dispatch({ type: 'ENSURE_HOLD_KEY' });
+      const fingerprint = JSON.stringify({
+        showtimeId,
+        seatIds: [...state.selectedSeatIds].sort(),
+        replaceHoldId: activeHold?.holdId ?? null,
+      });
+      let key;
+      if (state.holdIdempotencyKey && state.holdRequestFingerprint === fingerprint) {
+        key = state.holdIdempotencyKey;
+      } else if (holdKeyRef.current?.fingerprint === fingerprint) {
+        key = holdKeyRef.current.key;
+      } else {
+        key = createIdempotencyKey();
+      }
+      holdKeyRef.current = { fingerprint, key };
+      dispatch({ type: 'ENSURE_HOLD_KEY', key, fingerprint });
       const res = await createSeatHold(
         showtimeId,
         {
@@ -188,6 +203,7 @@ export function SeatMapPage() {
       return res?.data ?? null;
     },
     onSuccess: (holdData) => {
+      holdKeyRef.current = null;
       if (holdData) {
         const computedTotal = computeSeatSubtotal(holdData.seatIds ?? state.selectedSeatIds, seats);
         dispatch({
@@ -211,9 +227,11 @@ export function SeatMapPage() {
     },
     onError: (error) => {
       if (error?.code === 'IDEMPOTENCY_CONFLICT') {
+        holdKeyRef.current = null;
         dispatch({ type: 'ROTATE_HOLD_KEY' });
       }
       if (error?.code === 'HOLD_EXPIRED' || error?.code === 'HOLD_ALREADY_CONVERTED') {
+        holdKeyRef.current = null;
         dispatch({
           type: 'HOLD_CLEARED',
           keepSelection: false,

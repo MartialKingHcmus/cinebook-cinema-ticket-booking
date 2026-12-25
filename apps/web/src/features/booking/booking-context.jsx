@@ -10,7 +10,9 @@ const initialState = {
   activeHold: null,
   comboQuantities: {},
   holdIdempotencyKey: null,
+  holdRequestFingerprint: null,
   checkoutIdempotencyKey: null,
+  checkoutRequestFingerprint: null,
   notice: null,
 };
 
@@ -28,6 +30,7 @@ function bookingReducer(state, action) {
         ...state,
         selectedSeatIds: action.seatIds,
         holdIdempotencyKey: null,
+        holdRequestFingerprint: null,
         notice: action.notice ?? null,
       };
     case 'HOLD_CREATED':
@@ -37,7 +40,9 @@ function bookingReducer(state, action) {
         selectedSeatIds: action.hold.seatIds,
         activeHold: action.hold,
         holdIdempotencyKey: null,
+        holdRequestFingerprint: null,
         checkoutIdempotencyKey: null,
+        checkoutRequestFingerprint: null,
         notice: null,
       };
     case 'HOLD_CLEARED':
@@ -47,7 +52,9 @@ function bookingReducer(state, action) {
         activeHold: null,
         comboQuantities: {},
         holdIdempotencyKey: null,
+        holdRequestFingerprint: null,
         checkoutIdempotencyKey: null,
+        checkoutRequestFingerprint: null,
         notice: action.notice ?? null,
       };
     case 'SET_COMBO_QUANTITY': {
@@ -61,20 +68,43 @@ function bookingReducer(state, action) {
         ...state,
         comboQuantities: next,
         checkoutIdempotencyKey: null,
+        checkoutRequestFingerprint: null,
       };
     }
-    case 'ENSURE_HOLD_KEY':
-      return state.holdIdempotencyKey
-        ? state
-        : { ...state, holdIdempotencyKey: createIdempotencyKey() };
+    case 'ENSURE_HOLD_KEY': {
+      const fingerprint = action.fingerprint ?? null;
+      if (state.holdIdempotencyKey && state.holdRequestFingerprint === fingerprint) {
+        return state;
+      }
+      return {
+        ...state,
+        holdIdempotencyKey: action.key || createIdempotencyKey(),
+        holdRequestFingerprint: fingerprint,
+      };
+    }
     case 'ROTATE_HOLD_KEY':
-      return { ...state, holdIdempotencyKey: createIdempotencyKey() };
-    case 'ENSURE_CHECKOUT_KEY':
-      return state.checkoutIdempotencyKey
-        ? state
-        : { ...state, checkoutIdempotencyKey: createIdempotencyKey() };
+      return {
+        ...state,
+        holdIdempotencyKey: null,
+        holdRequestFingerprint: null,
+      };
+    case 'ENSURE_CHECKOUT_KEY': {
+      const fingerprint = action.fingerprint ?? null;
+      if (state.checkoutIdempotencyKey && state.checkoutRequestFingerprint === fingerprint) {
+        return state;
+      }
+      return {
+        ...state,
+        checkoutIdempotencyKey: action.key || createIdempotencyKey(),
+        checkoutRequestFingerprint: fingerprint,
+      };
+    }
     case 'ROTATE_CHECKOUT_KEY':
-      return { ...state, checkoutIdempotencyKey: createIdempotencyKey() };
+      return {
+        ...state,
+        checkoutIdempotencyKey: null,
+        checkoutRequestFingerprint: null,
+      };
     case 'SET_NOTICE':
       return { ...state, notice: action.notice };
     case 'RESET':

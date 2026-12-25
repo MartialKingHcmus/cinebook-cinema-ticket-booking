@@ -297,4 +297,126 @@ describe('TV4 Booking UI flow', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/vừa có người giữ hoặc đặt/i);
   });
+
+  it('reuses the exact Idempotency-Key when retrying hold after a lost response and rotates when seats change', async () => {
+    const holdKeys = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(JSON.stringify(seatMapPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          holdKeys.push(init.headers['Idempotency-Key']);
+          throw new TypeError('Network response lost');
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    await waitFor(() => expect(holdKeys).toHaveLength(1));
+
+    // Retry with identical seats must reuse the exact same key.
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    await waitFor(() => expect(holdKeys).toHaveLength(2));
+    expect(holdKeys[1]).toBe(holdKeys[0]);
+
+    // Changing selected seats must rotate to a new Idempotency-Key.
+    fireEvent.click(screen.getByRole('button', { name: /Ghế C01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    await waitFor(() => expect(holdKeys).toHaveLength(3));
+    expect(holdKeys[2]).not.toBe(holdKeys[0]);
+  });
+
+  it('reuses the exact Idempotency-Key when retrying checkout after a lost response and rotates when business data changes', async () => {
+    const checkoutKeys = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(JSON.stringify(seatMapPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              data: {
+                holdId: HOLD_ID,
+                holdToken: 'hld_v1.secret-token-value-123456',
+                showtimeId: SHOWTIME_ID,
+                seatIds: [SEAT_A1],
+                expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+              },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('/combos?status=ACTIVE')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: COMBO_ID,
+                  name: 'Combo Bắp Nước',
+                  description: '1 bắp + 1 nước',
+                  priceVnd: 65000,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/bookings') && init.method === 'POST') {
+          checkoutKeys.push(init.headers['Idempotency-Key']);
+          throw new TypeError('Network response lost');
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục thanh toán/i }));
+
+    expect(await screen.findByText('Hoàn tất đơn đặt vé')).toBeTruthy();
+    await screen.findByRole('button', { name: /Tăng Combo Bắp Nước/i });
+
+    fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Nguyễn Văn A' } });
+    fireEvent.change(screen.getByLabelText('Email nhận vé QR'), {
+      target: { value: 'guest@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
+    await waitFor(() => expect(checkoutKeys).toHaveLength(1));
+
+    // Retry with identical data must reuse the exact same key.
+    fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
+    await waitFor(() => expect(checkoutKeys).toHaveLength(2));
+    expect(checkoutKeys[1]).toBe(checkoutKeys[0]);
+
+    // Changing combo quantity must rotate to a new Idempotency-Key.
+    fireEvent.click(screen.getByRole('button', { name: /Tăng Combo Bắp Nước/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
+    await waitFor(() => expect(checkoutKeys).toHaveLength(3));
+    expect(checkoutKeys[2]).not.toBe(checkoutKeys[0]);
+
+    // Changing contact email must also rotate to a new Idempotency-Key.
+    fireEvent.change(screen.getByLabelText('Email nhận vé QR'), {
+      target: { value: 'other@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
+    await waitFor(() => expect(checkoutKeys).toHaveLength(4));
+    expect(checkoutKeys[3]).not.toBe(checkoutKeys[2]);
+  });
 });

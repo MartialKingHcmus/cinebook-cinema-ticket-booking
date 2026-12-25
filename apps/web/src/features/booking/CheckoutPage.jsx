@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -70,22 +70,46 @@ export function CheckoutPage() {
     },
   });
 
+  const checkoutKeyRef = useRef(null);
+
   const bookingMutation = useMutation({
     mutationFn: async (contactValues) => {
       if (!activeHold) throw new Error('Không có lượt giữ ghế hợp lệ.');
-      const key = state.checkoutIdempotencyKey || createIdempotencyKey();
-      dispatch({ type: 'ENSURE_CHECKOUT_KEY' });
-
       const comboItems = Object.entries(state.comboQuantities)
         .filter(([, qty]) => qty > 0)
-        .map(([comboId, quantity]) => ({ comboId, quantity }));
+        .map(([comboId, quantity]) => ({ comboId, quantity }))
+        .sort((a, b) => a.comboId.localeCompare(b.comboId));
+      const normalizedContact = accessToken
+        ? undefined
+        : {
+            guestName: contactValues.guestName.trim(),
+            guestEmail: contactValues.guestEmail.trim().toLowerCase(),
+            guestPhone: contactValues.guestPhone.trim(),
+          };
+      const fingerprint = JSON.stringify({
+        holdId: activeHold.holdId,
+        acceptedTotalVnd: totalVnd,
+        comboItems,
+        contact: normalizedContact ?? null,
+      });
+
+      let key;
+      if (state.checkoutIdempotencyKey && state.checkoutRequestFingerprint === fingerprint) {
+        key = state.checkoutIdempotencyKey;
+      } else if (checkoutKeyRef.current?.fingerprint === fingerprint) {
+        key = checkoutKeyRef.current.key;
+      } else {
+        key = createIdempotencyKey();
+      }
+      checkoutKeyRef.current = { fingerprint, key };
+      dispatch({ type: 'ENSURE_CHECKOUT_KEY', key, fingerprint });
 
       return createBooking(
         {
           holdId: activeHold.holdId,
           acceptedTotalVnd: totalVnd,
           comboItems,
-          contact: accessToken ? undefined : contactValues,
+          contact: normalizedContact,
         },
         {
           accessToken,
@@ -95,6 +119,7 @@ export function CheckoutPage() {
       );
     },
     onSuccess: (response) => {
+      checkoutKeyRef.current = null;
       const booking = response?.data;
       dispatch({ type: 'RESET' });
       if (!booking?.bookingCode) {
@@ -110,9 +135,11 @@ export function CheckoutPage() {
     },
     onError: (error) => {
       if (error?.code === 'IDEMPOTENCY_CONFLICT') {
+        checkoutKeyRef.current = null;
         dispatch({ type: 'ROTATE_CHECKOUT_KEY' });
       }
       if (error?.code === 'HOLD_EXPIRED') {
+        checkoutKeyRef.current = null;
         const showtimeId = activeHold?.showtimeId;
         dispatch({
           type: 'HOLD_CLEARED',
