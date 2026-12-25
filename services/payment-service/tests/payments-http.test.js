@@ -59,6 +59,13 @@ describePaymentDatabase('Payment HTTP contract candidate', (getDb) => {
     expect(created.body.meta.requestId).toBe(requestId);
     expect(created.headers['x-request-id']).toBe(requestId);
     expect((await make().expect(200)).body).toEqual(created.body);
+    const conflict = await client()
+      .post(base)
+      .set(headers)
+      .set('Idempotency-Key', key)
+      .send({ ...body, amountVnd: body.amountVnd + 1 })
+      .expect(409);
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     const path = base + '/' + paymentId;
     const found = await client().get(path).set(headers).expect(200);
     const lookup = await client()
@@ -90,6 +97,14 @@ describePaymentDatabase('Payment HTTP contract candidate', (getDb) => {
       .expect(401);
   });
   it('accepts the scoped Ed25519 credential for facts', async () => {
+    const pendingId = randomUUID();
+    const pendingRef = 'CBKEMPTY01';
+    await client()
+      .post(base)
+      .set(headers)
+      .set('Idempotency-Key', 'payment:booking:' + pendingId)
+      .send({ ...body, bookingId: pendingId, bookingReference: pendingRef })
+      .expect(201);
     const token = await new SignJWT({ scope: 'payments:facts:read' })
       .setIssuer('core-service')
       .setAudience('payment-service')
@@ -101,9 +116,13 @@ describePaymentDatabase('Payment HTTP contract candidate', (getDb) => {
       .post(base + '/facts/batch')
       .set('X-Request-Id', requestId)
       .auth(token, { type: 'bearer' })
-      .send({ bookingReferences: ['unknown'] })
+      .send({ bookingReferences: ['unknown', pendingRef] })
       .expect(200);
     success.parse(res.body);
+    expect(res.body.data).toEqual([
+      { bookingReference: 'unknown', facts: null },
+      { bookingReference: pendingRef, facts: [] },
+    ]);
   });
   it('does not expose the simulator', async () => {
     await client()
