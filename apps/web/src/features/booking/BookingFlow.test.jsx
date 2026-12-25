@@ -544,4 +544,47 @@ describe('TV4 Booking UI flow', () => {
     expect(screen.queryByText(/vừa có người giữ hoặc đặt/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /Tiếp tục thanh toán/i })).toBeNull();
   });
+
+  it('renders server-reported CURRENT_HOLD seats with CURRENT_HOLD indicator state', async () => {
+    const serverHeldPayload = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        seatMap: {
+          ...seatMapPayload.data.seatMap,
+          seats: [
+            ...seatMapPayload.data.seatMap.seats,
+            {
+              seatId: '01937650-2222-7000-8000-000000000099',
+              seatCode: 'D01',
+              rowLabel: 'D',
+              seatNumber: 1,
+              positionX: 0,
+              positionY: 3,
+              seatType: 'VIP',
+              seatGroupId: null,
+              physicalStatus: 'ACTIVE',
+              priceVnd: 115000,
+              status: 'CURRENT_HOLD',
+              holdExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+            },
+          ],
+        },
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(JSON.stringify(serverHeldPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    const seatBtn = await screen.findByRole('button', { name: /Ghế D01/i });
+    expect(seatBtn.textContent).toContain('Bạn đang giữ');
+  });
 });

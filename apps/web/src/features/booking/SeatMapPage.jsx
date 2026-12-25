@@ -34,7 +34,7 @@ import { useBooking } from './booking-context.js';
 
 function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
   if (isSelected) return 'SELECTED';
-  if (isCurrentHold) return 'CURRENT_HOLD';
+  if (isCurrentHold || seat.status === 'CURRENT_HOLD') return 'CURRENT_HOLD';
   if (seat.physicalStatus !== 'ACTIVE') return 'BLOCKED';
   if (seat.status === 'BOOKED') return 'BOOKED';
   if (seat.status === 'HELD') return 'HELD';
@@ -486,7 +486,7 @@ export function SeatMapPage() {
                               'rounded-small p-0.5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
                               selectable ? 'hover:opacity-90' : 'opacity-80',
                               seat.seatType === 'COUPLE'
-                                ? 'ring-1 ring-dashed ring-border-interactive'
+                                ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
                                 : '',
                             )}
                           >
@@ -509,7 +509,7 @@ export function SeatMapPage() {
 
           <ul
             aria-label="Chú giải trạng thái ghế"
-            className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3 border-t border-border pt-4"
+            className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border pt-4 sm:grid-cols-3"
           >
             {SEAT_LEGEND_STATES.map(([seatState, label]) => (
               <li
@@ -517,7 +517,7 @@ export function SeatMapPage() {
                 className="inline-flex items-center gap-2 text-xs text-muted-foreground"
               >
                 <span aria-hidden="true">
-                  <SeatIndicator state={seatState} code="•" />
+                  <SeatIndicator state={seatState} code="" />
                 </span>
                 <span>{label}</span>
               </li>
