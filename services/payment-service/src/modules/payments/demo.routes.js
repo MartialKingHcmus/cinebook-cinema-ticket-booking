@@ -33,6 +33,7 @@ export function createDemoRouter({
   enabled = false,
   nodeEnv = process.env.NODE_ENV,
   verifyGrant,
+  requireCore,
 }) {
   const router = Router();
   if (
@@ -42,7 +43,19 @@ export function createDemoRouter({
   )
     return router;
   if (typeof verifyGrant !== 'function') throw new TypeError('Missing demo verifier');
-  router.post('/:paymentId/mock-result', async (req, res) => {
+  if (typeof requireCore !== 'function')
+    throw new TypeError('Missing Core authentication middleware');
+  router.post('/:paymentId/mock-result', requireCore, async (req, res) => {
+    const auth = req.internalAuth;
+    if (!auth?.authenticated || auth.service !== 'core-service' || auth.mechanism !== 'api-key') {
+      return sendErrorResponse(
+        res,
+        req,
+        401,
+        'UNAUTHORIZED',
+        'Authenticated Core service required',
+      );
+    }
     const token = extractSingleBearerToken(req);
     let candidate = null;
     if (token) {

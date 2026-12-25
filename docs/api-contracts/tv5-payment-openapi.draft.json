@@ -1769,9 +1769,10 @@
     "/internal/payments/{paymentId}/mock-result": {
       "post": {
         "operationId": "demoPaymentResult",
-        "summary": "Proposed demo only. Disabled pending review.",
+        "summary": "Core proxy only. Requires Core API key and a payment-bound demo grant.",
         "security": [
           {
+            "coreApiKey": [],
             "demoGrant": []
           }
         ],
@@ -1849,7 +1850,7 @@
             }
           },
           "401": {
-            "description": "Missing or expired grant",
+            "description": "Invalid Core credentials or missing or expired grant",
             "content": {
               "application/json": {
                 "schema": {

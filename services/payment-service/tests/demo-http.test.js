@@ -1,3 +1,4 @@
+import { matchesApiKey } from '../src/shared/service-auth.js';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { once } from 'node:events';
@@ -19,14 +20,24 @@ const origin = 'https://web.example.test';
 const demoSecret = 'demo_grant_secret_must_be_32_chars_min!';
 const otherSecret = 'other_demo_secret_must_be_32_chars_min!';
 
+const apiKey = randomUUID();
+// Stand-in for TV1's allowlisted M06.5 API-key middleware until runtime assembly.
+function requireCore(req, res, next) {
+  if (matchesApiKey(req.get('X-Api-Key'), apiKey))
+    req.internalAuth = { authenticated: true, service: 'core-service', mechanism: 'api-key' };
+  next();
+}
 function buildApp(options) {
   const internalRouter = Router();
-  internalRouter.use('/payments', createDemoRouter(options));
+  internalRouter.use('/payments', createDemoRouter({ requireCore, ...options }));
   return createApp({ database: options.db, settings: { webOrigin: origin }, internalRouter });
 }
 
 function client(options) {
-  return request(buildApp(options));
+  return request
+    .agent(buildApp(options))
+    .set('X-Api-Key', apiKey)
+    .set('X-Request-Id', randomUUID());
 }
 
 const path = (id) => '/internal/payments/' + id + '/mock-result';
@@ -116,6 +127,9 @@ it('does not expose the simulator by default or in production', async () => {
   for (const options of [{}, { enabled: true, nodeEnv: 'production' }]) {
     await client(options).post(path(randomUUID())).send({}).expect(404);
   }
+  expect(() =>
+    createDemoRouter({ enabled: true, nodeEnv: 'test', verifyGrant: () => null }),
+  ).toThrow('Core authentication');
   expect(() => createDemoRouter({ enabled: true, nodeEnv: 'test' })).toThrow('verifier');
 });
 
@@ -138,6 +152,15 @@ describePaymentDatabase('demo grant HTTP endpoint', (getDb) => {
     const submit = (body, id = paymentId, auth = token) =>
       api.post(path(id)).auth(auth, { type: 'bearer' }).send(body);
     const result = { status: 'SUCCEEDED' };
+
+    for (const value of [null, 'wrong']) {
+      const direct = request(buildApp({ db, enabled: true, nodeEnv: 'test', verifyGrant })).post(
+        path(paymentId),
+      );
+      if (value) direct.set('X-Api-Key', value);
+      await direct.auth(token, { type: 'bearer' }).send(result).expect(401);
+    }
+    expect(await db('payment_events').where({ transaction_id: paymentId })).toHaveLength(0);
 
     // Missing / malformed Authorization -> 401 no-store
     const noAuth = await api.post(path(paymentId)).send(result).expect(401);
@@ -195,6 +218,8 @@ describePaymentDatabase('demo grant HTTP endpoint', (getDb) => {
             [
               `POST ${path(paymentId)} HTTP/1.1`,
               'Host: 127.0.0.1',
+              'X-Api-Key: ' + apiKey,
+              'X-Request-Id: ' + randomUUID(),
               'Content-Type: application/json',
               `Content-Length: ${Buffer.byteLength(payload)}`,
               `Authorization: Bearer ${token}`,

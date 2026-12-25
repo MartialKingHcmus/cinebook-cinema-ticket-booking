@@ -10,9 +10,11 @@ Mỗi lần gọi worker chỉ claim một delivery bằng khóa dòng, tăng at
 
 Các module chạy độc lập trong test. Chưa mount route, chưa bật lịch gửi hoặc kết nối Core. TV1 và TV4 cần duyệt contract và cấu hình trước khi tích hợp.
 
-### Đề xuất demo chờ TV1 phê duyệt
+### Mock Payment qua Core proxy
 
-POST /internal/payments/{paymentId}/mock-result chỉ dùng trong development hoặc test với cờ bật rõ ràng. Router chưa gắn vào server. Giả định để review là credential Bearer demo riêng có hạn sử dụng tối đa 15 phút (`demo-grant.js` dùng `PAYMENT_DEMO_GRANT_SECRET` tách biệt hoàn toàn với API key, webhook secret và JWT), ràng buộc với đúng paymentId. Không truyền API key Core hay bí mật cho SPA. Việc phát credential và xác thực chính thức chờ TV1 và M06.5.
+POST /internal/payments/{paymentId}/mock-result chỉ dùng trong development hoặc test với cờ bật rõ ràng. Router chưa gắn vào server. Giả định để review là credential Bearer demo riêng có hạn sử dụng tối đa 15 phút (`demo-grant.js` dùng `PAYMENT_DEMO_GRANT_SECRET` tách biệt hoàn toàn với API key, webhook secret và JWT), ràng buộc với đúng paymentId. Không truyền API key Core hay bí mật cho SPA. Browser chỉ gọi Core. TV1 cung cấp middleware requireCore của M06.5 cho đúng POST mock-result, xác thực X-Api-Key và X-Request-Id. Payment yêu cầu đồng thời danh tính core-service qua API key và Authorization Bearer chứa grant. Grant đơn lẻ trả 401 trước khi chuyển trạng thái.
+
+TV4 và TV1 xác minh chủ booking hoặc phiên guest, đối chiếu paymentId với booking trước khi cấp grant và khi chuyển tiếp kết quả. Đề xuất Payment cấp grant qua API nội bộ chỉ cho Core, chờ thống nhất contract trước khi đăng ký. Không đưa grant vào URL. Chưa gắn endpoint hoặc UI.
 
 Body chỉ nhận status SUCCEEDED hoặc FAILED. Thành công trả data.outcome RECORDED hoặc REPLAY. Không trả raw event. Thiếu quyền hoặc hết hạn trả 401, sai giao dịch 403, không tồn tại 404, giao dịch hết hạn hoặc đổi kết quả 409. Xem tests/demo-http.test.js. Booking chỉ được xác nhận qua webhook.
 

@@ -166,8 +166,8 @@ registry.registerPath({
   method: 'post',
   path: '/internal/payments/{paymentId}/mock-result',
   operationId: 'demoPaymentResult',
-  summary: 'Proposed demo only. Disabled pending review.',
-  security: [{ demoGrant: [] }],
+  summary: 'Core proxy only. Requires Core API key and a payment-bound demo grant.',
+  security: [{ coreApiKey: [], demoGrant: [] }],
   request: { params: demoParams, body: { required: true, content: json(demoBody) } },
   responses: {
     200: {
@@ -177,7 +177,7 @@ registry.registerPath({
       ),
     },
     400: demoFailure('Invalid parameters'),
-    401: demoFailure('Missing or expired grant'),
+    401: demoFailure('Invalid Core credentials or missing or expired grant'),
     403: demoFailure('Wrong payment'),
     404: demoFailure('Missing payment or demo disabled'),
     409: demoFailure('Expired or conflicting payment'),
