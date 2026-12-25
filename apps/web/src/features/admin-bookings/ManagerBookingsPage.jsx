@@ -451,7 +451,12 @@ export function ManagerBookingsPage() {
           </p>
         </div>
         {accessToken && (
-          <Button type="button" variant="outline" onClick={refreshAuthoritativeState}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={refreshAuthoritativeState}
+            className="shrink-0 whitespace-nowrap"
+          >
             <RefreshCw className="mr-1.5 h-4 w-4" aria-hidden="true" />
             Làm mới trạng thái
           </Button>
