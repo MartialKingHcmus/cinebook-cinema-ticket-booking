@@ -2,7 +2,8 @@ import { BookingLayout } from './booking-context.jsx';
 import { CheckoutPage } from './CheckoutPage.jsx';
 import { SeatMapPage } from './SeatMapPage.jsx';
 
-export { BookingLayout, BookingProvider, useBooking } from './booking-context.jsx';
+export { BookingLayout, BookingProvider } from './booking-context.jsx';
+export { useBooking } from './booking-context.js';
 export { CheckoutPage } from './CheckoutPage.jsx';
 export { SeatMapPage } from './SeatMapPage.jsx';
 export {

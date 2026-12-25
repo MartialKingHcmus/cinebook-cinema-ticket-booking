@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
 import { bookingRoutes } from './index.js';
@@ -116,6 +116,7 @@ function renderBookingApp(initialEntry, { accessToken = null } = {}) {
                 return <Route key={child.path} path={child.path} element={<ChildComponent />} />;
               })}
             </Route>
+            <Route path="/payment/result" element={<div>Payment Result</div>} />
           </Routes>
         </MemoryRouter>
       </AuthContext.Provider>
@@ -147,6 +148,38 @@ describe('booking.helpers', () => {
     expect(
       resolveSafePaymentPath('https://evil.example/payment/mock?paymentId=123', 'CBK12345'),
     ).toBe('/payment/result?bookingCode=CBK12345');
+
+    const validId = '01937651-9100-7b3a-9d22-112233445566';
+    const origin = window.location.origin;
+    expect(resolveSafePaymentPath(`${origin}/payment/mock?paymentId=${validId}`, 'CBK12345')).toBe(
+      `/payment/mock?paymentId=${validId}`,
+    );
+    expect(
+      resolveSafePaymentPath(
+        `${origin.replace('://', '://user:pass@')}/payment/mock?paymentId=${validId}`,
+        'CBK12345',
+      ),
+    ).toBe('/payment/result?bookingCode=CBK12345');
+    expect(
+      resolveSafePaymentPath(
+        `${origin}/payment/mock?paymentId=${validId}&paymentId=${validId}`,
+        'CBK12345',
+      ),
+    ).toBe('/payment/result?bookingCode=CBK12345');
+    expect(resolveSafePaymentPath(`${origin}/wrong/path?paymentId=${validId}`, 'CBK12345')).toBe(
+      '/payment/result?bookingCode=CBK12345',
+    );
+    expect(resolveSafePaymentPath(`${origin}/payment/mock?paymentId=bad-uuid`, 'CBK12345')).toBe(
+      '/payment/result?bookingCode=CBK12345',
+    );
+  });
+
+  it('sums both couple seat priceVnd values when groupPriceVnd is absent', () => {
+    const seats = [
+      { seatId: SEAT_C1, seatType: 'COUPLE', seatGroupId: GROUP_C, priceVnd: 100001 },
+      { seatId: SEAT_C2, seatType: 'COUPLE', seatGroupId: GROUP_C, priceVnd: 100000 },
+    ];
+    expect(computeSeatSubtotal([SEAT_C1, SEAT_C2], seats)).toBe(200001);
   });
 });
 
@@ -261,10 +294,7 @@ describe('TV4 Booking UI flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringMatching(/\/bookings$/),
-        expect.objectContaining({ method: 'POST' }),
-      );
+      expect(screen.getByText('Payment Result')).toBeTruthy();
     });
   });
 
@@ -418,5 +448,88 @@ describe('TV4 Booking UI flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
     await waitFor(() => expect(checkoutKeys).toHaveLength(4));
     expect(checkoutKeys[3]).not.toBe(checkoutKeys[2]);
+  });
+
+  it('ignores stale hold response from showtime A after navigating to showtime B', async () => {
+    const SHOWTIME_B = '01937650-1111-7000-8000-000000000002';
+    let resolveHoldA;
+    const holdPromiseA = new Promise((resolve) => {
+      resolveHoldA = resolve;
+    });
+    const payloadB = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        showtime: {
+          ...seatMapPayload.data.showtime,
+          id: SHOWTIME_B,
+          movieTitle: 'Suất Chiếu B',
+        },
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(JSON.stringify(seatMapPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_B}/seats`)) {
+          return new Response(JSON.stringify(payloadB), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          return holdPromiseA;
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const BookingLayout = bookingRoutes[0].Component;
+    const router = createMemoryRouter(
+      [
+        {
+          element: <BookingLayout />,
+          children: bookingRoutes[0].children.map((child) => ({
+            path: child.path,
+            Component: child.Component,
+          })),
+        },
+      ],
+      { initialEntries: [`/showtimes/${SHOWTIME_ID}/seats`] },
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={{ accessToken: null, setAccessToken: vi.fn() }}>
+          <RouterProvider router={router} />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+
+    await router.navigate(`/showtimes/${SHOWTIME_B}/seats`);
+    expect(await screen.findByText('Suất Chiếu B')).toBeTruthy();
+
+    resolveHoldA(
+      new Response(
+        JSON.stringify({
+          error: { code: 'SEAT_CONFLICT', message: 'Stale conflict from A' },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByText('Suất Chiếu B')).toBeTruthy());
+    expect(screen.queryByText(/vừa có người giữ hoặc đặt/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Tiếp tục thanh toán/i })).toBeNull();
   });
 });

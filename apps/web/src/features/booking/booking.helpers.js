@@ -112,8 +112,8 @@ export function computeSeatSubtotal(selectedIds = [], seats = []) {
     if (!seat) continue;
     if (seat.seatType === 'COUPLE' && seat.seatGroupId) {
       if (countedGroups.has(seat.seatGroupId)) continue;
-      countedGroups.add(seat.seatGroupId);
       if (Number.isInteger(seat.groupPriceVnd)) {
+        countedGroups.add(seat.seatGroupId);
         total += seat.groupPriceVnd;
         continue;
       }
@@ -190,7 +190,10 @@ export function resolveSafePaymentPath(paymentUrl, bookingCode) {
     const paymentId = parsed.searchParams.get('paymentId');
     if (
       ['http:', 'https:'].includes(parsed.protocol) &&
+      !parsed.username &&
+      !parsed.password &&
       parsed.pathname === '/payment/mock' &&
+      parsed.searchParams.getAll('paymentId').length === 1 &&
       isValidUuid(paymentId) &&
       parsed.origin === window.location.origin
     ) {
@@ -226,6 +229,7 @@ export function getBookingErrorMessage(error) {
     case 'PRICING_UNAVAILABLE':
       return 'Tạm thời chưa thể lấy giá vé. Vui lòng thử lại sau ít phút.';
     case 'PAYMENT_UNAVAILABLE':
+    case 'PAYMENT_INITIATION_UNAVAILABLE':
       return 'Cổng thanh toán đang tạm gián đoạn. Bạn có thể bấm thử lại mà không bị tạo đơn trùng.';
     default:
       if (error?.status === 404) return 'Không tìm thấy dữ liệu đặt vé yêu cầu.';

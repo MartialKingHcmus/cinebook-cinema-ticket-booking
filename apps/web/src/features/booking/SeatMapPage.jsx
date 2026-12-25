@@ -28,7 +28,7 @@ import {
   isValidUuid,
   toggleSeatSelection,
 } from './booking.helpers.js';
-import { useBooking } from './booking-context.jsx';
+import { useBooking } from './booking-context.js';
 
 function SeatLegendItem({ swatchClass, label, symbol }) {
   return (
@@ -76,6 +76,9 @@ export function SeatMapPage() {
   const validShowtimeId = isValidUuid(showtimeId);
   const etagRef = useRef(null);
   const cachedPayloadRef = useRef(null);
+  const holdKeyRef = useRef(null);
+  const mountedRef = useRef(true);
+  const activeShowtimeIdRef = useRef(showtimeId);
   const [focusedSeatId, setFocusedSeatId] = useState(null);
   const [showPov, setShowPov] = useState(true);
   const [isTabVisible, setIsTabVisible] = useState(() =>
@@ -84,6 +87,16 @@ export function SeatMapPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeShowtimeIdRef.current = showtimeId;
+    holdKeyRef.current = null;
+    setFocusedSeatId(null);
     if (validShowtimeId) {
       dispatch({ type: 'INIT_SHOWTIME', showtimeId });
       etagRef.current = null;
@@ -172,14 +185,12 @@ export function SeatMapPage() {
   }, [focusedSeatId, seats, state.selectedSeatIds]);
   const povPreview = useMemo(() => computeSeatPovPreview(focusedSeat, seats), [focusedSeat, seats]);
 
-  const holdKeyRef = useRef(null);
-
   const holdMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ targetShowtimeId, targetSeatIds, replaceHoldId, replaceHoldToken }) => {
       const fingerprint = JSON.stringify({
-        showtimeId,
-        seatIds: [...state.selectedSeatIds].sort(),
-        replaceHoldId: activeHold?.holdId ?? null,
+        showtimeId: targetShowtimeId,
+        seatIds: [...targetSeatIds].sort(),
+        replaceHoldId: replaceHoldId ?? null,
       });
       let key;
       if (state.holdIdempotencyKey && state.holdRequestFingerprint === fingerprint) {
@@ -192,40 +203,59 @@ export function SeatMapPage() {
       holdKeyRef.current = { fingerprint, key };
       dispatch({ type: 'ENSURE_HOLD_KEY', key, fingerprint });
       const res = await createSeatHold(
-        showtimeId,
+        targetShowtimeId,
         {
-          seatIds: state.selectedSeatIds,
-          replaceHoldId: activeHold?.holdId,
-          replaceHoldToken: activeHold?.holdToken,
+          seatIds: targetSeatIds,
+          replaceHoldId,
+          replaceHoldToken,
         },
         { accessToken, idempotencyKey: key },
       );
       return res?.data ?? null;
     },
-    onSuccess: (holdData) => {
+    onSuccess: (holdData, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: bookingQueryKeys.showtimeSeats(variables.targetShowtimeId),
+      });
+      if (!mountedRef.current || activeShowtimeIdRef.current !== variables.targetShowtimeId) {
+        return;
+      }
       holdKeyRef.current = null;
       if (holdData) {
-        const computedTotal = computeSeatSubtotal(holdData.seatIds ?? state.selectedSeatIds, seats);
+        const finalSeatIds = holdData.seatIds ?? variables.targetSeatIds;
+        const computedTotal = computeSeatSubtotal(finalSeatIds, seats);
         dispatch({
           type: 'HOLD_CREATED',
           hold: {
             holdId: holdData.holdId,
             holdToken: holdData.holdToken ?? null,
-            showtimeId: holdData.showtimeId ?? showtimeId,
-            seatIds: holdData.seatIds ?? state.selectedSeatIds,
+            showtimeId: holdData.showtimeId ?? variables.targetShowtimeId,
+            seatIds: finalSeatIds,
             expiresAt: holdData.expiresAt,
             seatTotalVnd: computedTotal,
             showtime,
-            seatsSnapshot: seats.filter((s) =>
-              (holdData.seatIds ?? state.selectedSeatIds).includes(s.seatId),
-            ),
+            seatsSnapshot: seats.filter((s) => finalSeatIds.includes(s.seatId)),
           },
         });
       }
       etagRef.current = null;
-      queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      const isCurrent =
+        mountedRef.current && activeShowtimeIdRef.current === variables.targetShowtimeId;
+      if (
+        error?.code === 'SEAT_CONFLICT' ||
+        error?.code === 'HOLD_EXPIRED' ||
+        error?.code === 'GUEST_SESSION_REQUIRED'
+      ) {
+        queryClient.invalidateQueries({
+          queryKey: bookingQueryKeys.showtimeSeats(variables.targetShowtimeId),
+        });
+        if (isCurrent) {
+          etagRef.current = null;
+        }
+      }
+      if (!isCurrent) return;
       if (error?.code === 'IDEMPOTENCY_CONFLICT') {
         holdKeyRef.current = null;
         dispatch({ type: 'ROTATE_HOLD_KEY' });
@@ -240,35 +270,38 @@ export function SeatMapPage() {
       } else {
         dispatch({ type: 'SET_NOTICE', notice: getBookingErrorMessage(error) });
       }
-      if (
-        error?.code === 'SEAT_CONFLICT' ||
-        error?.code === 'HOLD_EXPIRED' ||
-        error?.code === 'GUEST_SESSION_REQUIRED'
-      ) {
-        etagRef.current = null;
-        queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
-      }
     },
   });
 
   const releaseMutation = useMutation({
-    mutationFn: async () => {
-      if (!activeHold) return null;
-      return releaseSeatHold(activeHold.holdId, {
+    mutationFn: async ({ targetHoldId, targetHoldToken }) => {
+      if (!targetHoldId) return null;
+      return releaseSeatHold(targetHoldId, {
         accessToken,
-        holdToken: activeHold.holdToken,
+        holdToken: targetHoldToken,
       });
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: bookingQueryKeys.showtimeSeats(variables.targetShowtimeId),
+      });
+      if (!mountedRef.current || activeShowtimeIdRef.current !== variables.targetShowtimeId) {
+        return;
+      }
       dispatch({
         type: 'HOLD_CLEARED',
         keepSelection: false,
         notice: 'Đã hủy giữ ghế thành công.',
       });
       etagRef.current = null;
-      queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: bookingQueryKeys.showtimeSeats(variables.targetShowtimeId),
+      });
+      if (!mountedRef.current || activeShowtimeIdRef.current !== variables.targetShowtimeId) {
+        return;
+      }
       if (error?.code === 'HOLD_NOT_FOUND' || error?.status === 404) {
         dispatch({
           type: 'HOLD_CLEARED',
@@ -279,7 +312,6 @@ export function SeatMapPage() {
         dispatch({ type: 'SET_NOTICE', notice: getBookingErrorMessage(error) });
       }
       etagRef.current = null;
-      queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
     },
   });
 
@@ -527,7 +559,7 @@ export function SeatMapPage() {
               <button
                 type="button"
                 onClick={() => setShowPov((prev) => !prev)}
-                className="text-xs font-semibold text-primary underline"
+                className="text-xs font-bold text-primary underline"
               >
                 {showPov ? 'Ẩn' : 'Hiện'}
               </button>
@@ -615,7 +647,14 @@ export function SeatMapPage() {
                   type="button"
                   className="min-h-11 w-full"
                   disabled={state.selectedSeatIds.length === 0 || holdMutation.isPending}
-                  onClick={() => holdMutation.mutate()}
+                  onClick={() =>
+                    holdMutation.mutate({
+                      targetShowtimeId: showtimeId,
+                      targetSeatIds: state.selectedSeatIds,
+                      replaceHoldId: activeHold?.holdId,
+                      replaceHoldToken: activeHold?.holdToken,
+                    })
+                  }
                 >
                   <Lock aria-hidden="true" size={15} className="mr-1.5" />
                   {holdMutation.isPending
@@ -632,7 +671,13 @@ export function SeatMapPage() {
                   variant="outline"
                   className="min-h-11 w-full"
                   disabled={releaseMutation.isPending}
-                  onClick={() => releaseMutation.mutate()}
+                  onClick={() =>
+                    releaseMutation.mutate({
+                      targetShowtimeId: showtimeId,
+                      targetHoldId: activeHold.holdId,
+                      targetHoldToken: activeHold.holdToken,
+                    })
+                  }
                 >
                   {releaseMutation.isPending ? 'Đang hủy giữ…' : 'Hủy giữ ghế'}
                 </Button>

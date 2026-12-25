@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Clock3, Minus, Plus, ShoppingBag, Ticket } from 'lucide-react';
@@ -22,7 +22,7 @@ import {
   getBookingErrorMessage,
   resolveSafePaymentPath,
 } from './booking.helpers.js';
-import { useBooking } from './booking-context.jsx';
+import { useBooking } from './booking-context.js';
 
 const guestContactFormSchema = z.object({
   guestName: z.string().trim().min(2, 'Nhập họ tên tối thiểu 2 ký tự.').max(120),
@@ -32,6 +32,7 @@ const guestContactFormSchema = z.object({
 
 export function CheckoutPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { accessToken } = useAuth();
   const { state, dispatch } = useBooking();
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -39,6 +40,19 @@ export function CheckoutPage() {
 
   const activeHold = state.activeHold;
   const countdown = formatCountdown(activeHold?.expiresAt, nowMs);
+  const mountedRef = useRef(true);
+  const activeHoldIdRef = useRef(activeHold?.holdId ?? null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeHoldIdRef.current = activeHold?.holdId ?? null;
+  }, [activeHold?.holdId]);
 
   useEffect(() => {
     if (!activeHold?.expiresAt) return undefined;
@@ -73,8 +87,10 @@ export function CheckoutPage() {
   const checkoutKeyRef = useRef(null);
 
   const bookingMutation = useMutation({
-    mutationFn: async (contactValues) => {
-      if (!activeHold) throw new Error('Không có lượt giữ ghế hợp lệ.');
+    mutationFn: async ({ targetHoldId, contactValues }) => {
+      if (!activeHold || activeHold.holdId !== targetHoldId) {
+        throw new Error('Không có lượt giữ ghế hợp lệ.');
+      }
       const comboItems = Object.entries(state.comboQuantities)
         .filter(([, qty]) => qty > 0)
         .map(([comboId, quantity]) => ({ comboId, quantity }))
@@ -87,7 +103,7 @@ export function CheckoutPage() {
             guestPhone: contactValues.guestPhone.trim(),
           };
       const fingerprint = JSON.stringify({
-        holdId: activeHold.holdId,
+        holdId: targetHoldId,
         acceptedTotalVnd: totalVnd,
         comboItems,
         contact: normalizedContact ?? null,
@@ -106,7 +122,7 @@ export function CheckoutPage() {
 
       return createBooking(
         {
-          holdId: activeHold.holdId,
+          holdId: targetHoldId,
           acceptedTotalVnd: totalVnd,
           comboItems,
           contact: normalizedContact,
@@ -118,7 +134,8 @@ export function CheckoutPage() {
         },
       );
     },
-    onSuccess: (response) => {
+    onSuccess: (response, variables) => {
+      if (!mountedRef.current || activeHoldIdRef.current !== variables.targetHoldId) return;
       checkoutKeyRef.current = null;
       const booking = response?.data;
       dispatch({ type: 'RESET' });
@@ -133,14 +150,18 @@ export function CheckoutPage() {
         navigate(nextUrl);
       }
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      if (error?.code === 'PRICE_CHANGED') {
+        queryClient.invalidateQueries({ queryKey: bookingQueryKeys.activeCombos() });
+      }
+      if (!mountedRef.current || activeHoldIdRef.current !== variables.targetHoldId) return;
       if (error?.code === 'IDEMPOTENCY_CONFLICT') {
         checkoutKeyRef.current = null;
         dispatch({ type: 'ROTATE_CHECKOUT_KEY' });
       }
       if (error?.code === 'HOLD_EXPIRED') {
         checkoutKeyRef.current = null;
-        const showtimeId = activeHold?.showtimeId;
+        const showtimeId = variables.targetShowtimeId;
         dispatch({
           type: 'HOLD_CLEARED',
           keepSelection: false,
@@ -171,12 +192,22 @@ export function CheckoutPage() {
   const handleSubmit = accessToken
     ? (event) => {
         event.preventDefault();
+        if (countdown.expired || bookingMutation.isPending) return;
         setSubmitError(null);
-        bookingMutation.mutate(undefined);
+        bookingMutation.mutate({
+          targetHoldId: activeHold.holdId,
+          targetShowtimeId: activeHold.showtimeId,
+          contactValues: undefined,
+        });
       }
     : form.handleSubmit((values) => {
+        if (countdown.expired || bookingMutation.isPending) return;
         setSubmitError(null);
-        bookingMutation.mutate(values);
+        bookingMutation.mutate({
+          targetHoldId: activeHold.holdId,
+          targetShowtimeId: activeHold.showtimeId,
+          contactValues: values,
+        });
       });
 
   const holdSeats = activeHold.seatsSnapshot ?? [];
@@ -247,7 +278,7 @@ export function CheckoutPage() {
                       className="flex flex-wrap items-center justify-between gap-3 py-3"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-foreground">{combo.name}</p>
+                        <p className="font-bold text-foreground">{combo.name}</p>
                         {combo.description && (
                           <p className="text-xs text-muted-foreground">{combo.description}</p>
                         )}
@@ -305,7 +336,7 @@ export function CheckoutPage() {
               <h2 className="text-base font-bold">Thông tin nhận vé (Khách)</h2>
 
               <div className="space-y-1">
-                <label htmlFor="guestName" className="text-sm font-semibold text-foreground">
+                <label htmlFor="guestName" className="text-sm font-bold text-foreground">
                   Họ và tên
                 </label>
                 <input
@@ -323,7 +354,7 @@ export function CheckoutPage() {
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="guestEmail" className="text-sm font-semibold text-foreground">
+                <label htmlFor="guestEmail" className="text-sm font-bold text-foreground">
                   Email nhận vé QR
                 </label>
                 <input
@@ -341,7 +372,7 @@ export function CheckoutPage() {
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="guestPhone" className="text-sm font-semibold text-foreground">
+                <label htmlFor="guestPhone" className="text-sm font-bold text-foreground">
                   Số điện thoại
                 </label>
                 <input
@@ -378,11 +409,11 @@ export function CheckoutPage() {
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-muted-foreground">Tiền vé</dt>
-              <dd className="font-semibold">{formatVnd(seatTotalVnd)}</dd>
+              <dd className="font-bold">{formatVnd(seatTotalVnd)}</dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-muted-foreground">Tiền combo</dt>
-              <dd className="font-semibold">{formatVnd(comboSubtotalVnd)}</dd>
+              <dd className="font-bold">{formatVnd(comboSubtotalVnd)}</dd>
             </div>
             <div className="flex justify-between gap-2 border-t border-border pt-3 text-base">
               <dt className="font-bold">Tổng thanh toán</dt>
