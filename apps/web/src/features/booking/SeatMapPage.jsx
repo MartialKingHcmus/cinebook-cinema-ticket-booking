@@ -5,6 +5,8 @@ import { Armchair, Clock3, Eye, Lock, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { SeatIndicator } from '../../components/ui/seat-indicator.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import { cn } from '../../lib/utils.js';
 import {
@@ -30,41 +32,23 @@ import {
 } from './booking.helpers.js';
 import { useBooking } from './booking-context.js';
 
-function SeatLegendItem({ swatchClass, label, symbol }) {
-  return (
-    <li className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-      <span
-        aria-hidden="true"
-        className={cn(
-          'inline-flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold',
-          swatchClass,
-        )}
-      >
-        {symbol}
-      </span>
-      <span>{label}</span>
-    </li>
-  );
+function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
+  if (isSelected) return 'SELECTED';
+  if (isCurrentHold) return 'CURRENT_HOLD';
+  if (seat.physicalStatus !== 'ACTIVE') return 'BLOCKED';
+  if (seat.status === 'BOOKED') return 'BOOKED';
+  if (seat.status === 'HELD') return 'HELD';
+  return 'AVAILABLE';
 }
 
-function getSeatVisualClasses(seat, { isSelected, isCurrentHold }) {
-  if (isSelected) {
-    return 'border-seat-selected bg-seat-selected text-seat-selected-foreground shadow-sm';
-  }
-  if (isCurrentHold) {
-    return 'border-seat-current-hold bg-surface text-seat-current-hold ring-1 ring-seat-current-hold';
-  }
-  if (seat.physicalStatus !== 'ACTIVE') {
-    return 'border-seat-blocked bg-disabled-background text-seat-blocked opacity-80';
-  }
-  if (seat.status === 'BOOKED') {
-    return 'border-seat-booked bg-disabled-background text-seat-booked opacity-85';
-  }
-  if (seat.status === 'HELD') {
-    return 'border-seat-held bg-surface-elevated text-seat-held';
-  }
-  return 'border-seat-available bg-surface text-seat-available hover:bg-surface-hover';
-}
+const SEAT_LEGEND_STATES = [
+  ['AVAILABLE', 'Còn trống'],
+  ['SELECTED', 'Đã chọn'],
+  ['CURRENT_HOLD', 'Bạn đang giữ'],
+  ['HELD', 'Người khác đang giữ'],
+  ['BOOKED', 'Đã đặt'],
+  ['BLOCKED', 'Không khả dụng'],
+];
 
 export function SeatMapPage() {
   const { showtimeId } = useParams();
@@ -451,7 +435,12 @@ export function SeatMapPage() {
               description="Suất chiếu này chưa có ghế mở bán."
             />
           ) : (
-            <div className="overflow-x-auto pb-2">
+            <div
+              role="region"
+              aria-label="Bản đồ ghế có thể cuộn ngang"
+              tabIndex={0}
+              className="max-w-full overflow-x-auto pb-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
               <div className="mx-auto flex w-max min-w-full flex-col items-center gap-2">
                 {rows.map((row) => (
                   <div key={row.rowLabel} className="flex items-center gap-2">
@@ -466,6 +455,10 @@ export function SeatMapPage() {
                         const isCurrentHold = heldSeatIdSet.has(seat.seatId);
                         const isSelected = selectedSeatIdSet.has(seat.seatId);
                         const selectable = isSeatSelectable(seat, heldSeatIdSet);
+                        const seatState = resolveSeatIndicatorState(seat, {
+                          isSelected,
+                          isCurrentHold,
+                        });
                         const statusLabel = isSelected
                           ? SEAT_STATUS_LABELS.SELECTED
                           : isCurrentHold
@@ -490,12 +483,14 @@ export function SeatMapPage() {
                             onMouseEnter={() => setFocusedSeatId(seat.seatId)}
                             onClick={() => handleSeatClick(seat)}
                             className={cn(
-                              'flex h-10 min-w-10 flex-col items-center justify-center rounded border px-1 text-[11px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
-                              seat.seatType === 'COUPLE' ? 'min-w-12 border-dashed' : '',
-                              getSeatVisualClasses(seat, { isSelected, isCurrentHold }),
+                              'rounded-small p-0.5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
+                              selectable ? 'hover:opacity-90' : 'opacity-80',
+                              seat.seatType === 'COUPLE'
+                                ? 'ring-1 ring-dashed ring-border-interactive'
+                                : '',
                             )}
                           >
-                            <span>{seat.seatCode}</span>
+                            <SeatIndicator state={seatState} code={seat.seatCode} />
                           </button>
                         );
                       })}
@@ -514,43 +509,24 @@ export function SeatMapPage() {
 
           <ul
             aria-label="Chú giải trạng thái ghế"
-            className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border pt-4"
+            className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3 border-t border-border pt-4"
           >
-            <SeatLegendItem
-              swatchClass="border-seat-available bg-surface text-seat-available"
-              label={SEAT_STATUS_LABELS.AVAILABLE}
-              symbol="A"
-            />
-            <SeatLegendItem
-              swatchClass="border-seat-selected bg-seat-selected text-seat-selected-foreground"
-              label={SEAT_STATUS_LABELS.SELECTED}
-              symbol="✓"
-            />
-            <SeatLegendItem
-              swatchClass="border-seat-current-hold bg-surface text-seat-current-hold"
-              label={SEAT_STATUS_LABELS.CURRENT_HOLD}
-              symbol="★"
-            />
-            <SeatLegendItem
-              swatchClass="border-seat-held bg-surface-elevated text-seat-held"
-              label={SEAT_STATUS_LABELS.HELD}
-              symbol="H"
-            />
-            <SeatLegendItem
-              swatchClass="border-seat-booked bg-disabled-background text-seat-booked"
-              label={SEAT_STATUS_LABELS.BOOKED}
-              symbol="×"
-            />
-            <SeatLegendItem
-              swatchClass="border-seat-blocked bg-disabled-background text-seat-blocked"
-              label={SEAT_STATUS_LABELS.BLOCKED}
-              symbol="!"
-            />
+            {SEAT_LEGEND_STATES.map(([seatState, label]) => (
+              <li
+                key={seatState}
+                className="inline-flex items-center gap-2 text-xs text-muted-foreground"
+              >
+                <span aria-hidden="true">
+                  <SeatIndicator state={seatState} code="•" />
+                </span>
+                <span>{label}</span>
+              </li>
+            ))}
           </ul>
         </section>
 
         <aside className="space-y-4">
-          <section className="rounded-xl border border-border bg-surface p-4">
+          <Card>
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="inline-flex items-center gap-2 text-sm font-bold text-foreground">
                 <Eye aria-hidden="true" size={16} />
@@ -593,20 +569,17 @@ export function SeatMapPage() {
                 )}
               </div>
             )}
-          </section>
+          </Card>
 
-          <section
-            aria-label="Tóm tắt chọn ghế"
-            className="space-y-4 rounded-xl border border-border bg-surface p-5"
-          >
+          <Card aria-label="Tóm tắt chọn ghế" className="space-y-4 p-5">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h2 className="inline-flex items-center gap-2 text-base font-bold">
                 <Armchair aria-hidden="true" size={18} />
                 Ghế đã chọn
               </h2>
-              <span className="text-xs font-bold text-muted-foreground">
+              <Badge>
                 {state.selectedSeatIds.length} / {MAX_SELECTED_SEATS}
-              </span>
+              </Badge>
             </div>
 
             {selectedSeats.length === 0 ? (
@@ -616,11 +589,8 @@ export function SeatMapPage() {
             ) : (
               <ul className="flex flex-wrap gap-2">
                 {selectedSeats.map((seat) => (
-                  <li
-                    key={seat.seatId}
-                    className="rounded border border-seat-selected bg-surface-elevated px-2.5 py-1 text-xs font-bold text-foreground"
-                  >
-                    {seat.seatCode}
+                  <li key={seat.seatId}>
+                    <Badge>{seat.seatCode}</Badge>
                   </li>
                 ))}
               </ul>
@@ -683,7 +653,7 @@ export function SeatMapPage() {
                 </Button>
               )}
             </div>
-          </section>
+          </Card>
         </aside>
       </div>
     </div>

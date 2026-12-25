@@ -266,6 +266,18 @@ describe('TV4 Booking UI flow', () => {
     renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
 
     expect(await screen.findByText('Chuyến Tàu Cuối Cùng')).toBeTruthy();
+    expect(screen.getByRole('region', { name: /Bản đồ ghế có thể cuộn ngang/i })).toBeTruthy();
+    const legend = screen.getByRole('list', { name: /Chú giải trạng thái ghế/i });
+    for (const label of [
+      'Còn trống',
+      'Đã chọn',
+      'Bạn đang giữ',
+      'Người khác đang giữ',
+      'Đã đặt',
+      'Không khả dụng',
+    ]) {
+      expect(legend.textContent).toContain(label);
+    }
     const bookedButton = screen.getByRole('button', { name: /Ghế B01/i });
     expect(bookedButton.hasAttribute('disabled')).toBe(true);
 

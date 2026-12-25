@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
+import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import {
   bookingQueryKeys,
@@ -332,67 +334,40 @@ export function CheckoutPage() {
           </section>
 
           {!accessToken && (
-            <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
+            <Card className="space-y-4 p-5">
               <h2 className="text-base font-bold">Thông tin nhận vé (Khách)</h2>
 
-              <div className="space-y-1">
-                <label htmlFor="guestName" className="text-sm font-bold text-foreground">
-                  Họ và tên
-                </label>
-                <input
-                  id="guestName"
-                  type="text"
-                  autoComplete="name"
-                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
-                  {...form.register('guestName')}
-                />
-                {form.formState.errors.guestName && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {form.formState.errors.guestName.message}
-                  </p>
-                )}
-              </div>
+              <Input
+                id="guestName"
+                label="Họ và tên"
+                type="text"
+                autoComplete="name"
+                error={form.formState.errors.guestName?.message}
+                {...form.register('guestName')}
+              />
 
-              <div className="space-y-1">
-                <label htmlFor="guestEmail" className="text-sm font-bold text-foreground">
-                  Email nhận vé QR
-                </label>
-                <input
-                  id="guestEmail"
-                  type="email"
-                  autoComplete="email"
-                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
-                  {...form.register('guestEmail')}
-                />
-                {form.formState.errors.guestEmail && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {form.formState.errors.guestEmail.message}
-                  </p>
-                )}
-              </div>
+              <Input
+                id="guestEmail"
+                label="Email nhận vé QR"
+                type="email"
+                autoComplete="email"
+                error={form.formState.errors.guestEmail?.message}
+                {...form.register('guestEmail')}
+              />
 
-              <div className="space-y-1">
-                <label htmlFor="guestPhone" className="text-sm font-bold text-foreground">
-                  Số điện thoại
-                </label>
-                <input
-                  id="guestPhone"
-                  type="tel"
-                  autoComplete="tel"
-                  className="w-full rounded-lg border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
-                  {...form.register('guestPhone')}
-                />
-                {form.formState.errors.guestPhone && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {form.formState.errors.guestPhone.message}
-                  </p>
-                )}
-              </div>
-            </section>
+              <Input
+                id="guestPhone"
+                label="Số điện thoại"
+                type="tel"
+                autoComplete="tel"
+                error={form.formState.errors.guestPhone?.message}
+                {...form.register('guestPhone')}
+              />
+            </Card>
           )}
         </div>
 
-        <aside className="space-y-4 rounded-xl border border-border bg-surface p-5">
+        <Card className="space-y-4 p-5">
           <h2 className="inline-flex items-center gap-2 border-b border-border pb-3 text-base font-bold">
             <Ticket aria-hidden="true" size={18} />
             Tóm tắt đơn vé
@@ -431,7 +406,7 @@ export function CheckoutPage() {
           <Button asChild variant="outline" className="min-h-11 w-full">
             <Link to={`/showtimes/${activeHold.showtimeId}/seats`}>Quay lại chọn ghế</Link>
           </Button>
-        </aside>
+        </Card>
       </form>
     </div>
   );
