@@ -5,6 +5,17 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
 import {
   ALL_MOVIE_STATUSES,
   MOVIE_STATUS_LABELS,
@@ -160,6 +171,7 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
 
   const queryClient = useQueryClient();
   const mountedRef = useRef(true);
+  const headingRef = useRef(null);
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -293,6 +305,9 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
 
   const genres = hasAuthContext ? (genresQuery.data?.data ?? []) : [];
   const movies = hasAuthContext ? (moviesQuery.data?.data ?? []) : [];
+  const confirmDeleteMovie = confirmDeleteId
+    ? (movies.find((m) => m.id === confirmDeleteId) ?? null)
+    : null;
   const meta = hasAuthContext
     ? (moviesQuery.data?.meta ?? { page, pageSize: 20, totalItems: 0, totalPages: 0 })
     : { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 };
@@ -300,10 +315,15 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
   return (
     <section aria-labelledby="movies-admin-heading" className="space-y-6">
       <header className="space-y-1">
-        <h1 id="movies-admin-heading" className="text-2xl font-bold text-foreground">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          id="movies-admin-heading"
+          className="text-heading-md font-bold text-foreground"
+        >
           Quản lý phim (Admin)
         </h1>
-        <p className="text-sm text-muted">
+        <p className="text-small text-muted-foreground">
           Tạo, cập nhật trạng thái hiển thị/ẩn và gán thể loại cho phim. Phim đã có suất chiếu sẽ
           được bảo vệ thời lượng và lịch sử theo chính sách hệ thống.
         </p>
@@ -312,10 +332,10 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
       {!hasAuthContext ? (
         <div
           role="alert"
-          className="rounded-lg border border-border bg-surface p-4 text-sm text-foreground"
+          className="rounded-control border border-border bg-surface p-4 text-sm text-foreground"
         >
           <p className="font-semibold">Phiên quản trị chưa sẵn sàng</p>
-          <p className="mt-1 text-muted">
+          <p className="mt-1 text-muted-foreground">
             Cần ngữ cảnh xác thực hợp lệ (access token và session scope từ hệ thống Auth UI.5) để
             tải danh sách và thực hiện thao tác quản lý phim.
           </p>
@@ -325,10 +345,10 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
           {feedback && (
             <div
               role={feedback.type === 'error' ? 'alert' : 'status'}
-              className={`rounded-lg border p-3 text-sm font-medium ${
+              className={`rounded-control border p-3 text-sm font-medium ${
                 feedback.type === 'error'
                   ? 'border-destructive bg-surface text-destructive'
-                  : 'border-border bg-surface text-primary'
+                  : 'border-success-foreground bg-surface text-success-foreground'
               }`}
             >
               {feedback.message}
@@ -641,49 +661,36 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
           )}
           {!moviesQuery.isPending && !moviesQuery.isError && movies.length > 0 && (
             <>
-              <div
-                role="region"
-                aria-label="Bảng danh sách phim quản trị"
-                tabIndex={0}
-                className="overflow-x-auto rounded-lg border border-border bg-surface"
-              >
-                <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-border bg-background text-xs uppercase text-muted">
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Phim
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Thời lượng
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Trạng thái
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Thể loại
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Thao tác
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <div className="rounded-control border border-border bg-surface">
+                <Table label="Bảng danh sách phim quản trị" className="min-w-[720px]">
+                  <TableHeader>
+                    <TableRow className="bg-background text-metadata uppercase text-muted-foreground">
+                      <TableHead>Phim</TableHead>
+                      <TableHead>Thời lượng</TableHead>
+                      <TableHead>Trạng thái</TableHead>
+                      <TableHead>Thể loại</TableHead>
+                      <TableHead>Thao tác</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {movies.map((movie) => (
-                      <tr key={movie.id} className="border-b border-border last:border-b-0">
-                        <td className="px-4 py-3">
+                      <TableRow key={movie.id}>
+                        <TableCell>
                           <p className="font-medium text-foreground">{movie.title}</p>
-                          <p className="font-mono text-xs text-muted">{movie.slug}</p>
-                        </td>
-                        <td className="px-4 py-3 text-foreground">{movie.durationMinutes} phút</td>
-                        <td className="px-4 py-3">
-                          <span className="rounded border border-border bg-background px-2 py-0.5 text-xs font-semibold text-foreground">
-                            {MOVIE_STATUS_LABELS[movie.status] ?? movie.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-muted">
+                          <p className="font-mono text-metadata text-muted-foreground">
+                            {movie.slug}
+                          </p>
+                        </TableCell>
+                        <TableCell className="text-foreground">
+                          {movie.durationMinutes} phút
+                        </TableCell>
+                        <TableCell>
+                          <Badge>{MOVIE_STATUS_LABELS[movie.status] ?? movie.status}</Badge>
+                        </TableCell>
+                        <TableCell className="text-metadata text-muted-foreground">
                           {(movie.genres ?? []).map((g) => g.name).join(', ') || '—'}
-                        </td>
-                        <td className="px-4 py-3">
+                        </TableCell>
+                        <TableCell>
                           <div className="flex flex-wrap items-center gap-2">
                             <Button
                               type="button"
@@ -692,79 +699,59 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                             >
                               Sửa
                             </Button>
-                            {confirmDeleteId === movie.id ? (
-                              <>
-                                <Button
-                                  type="button"
-                                  disabled={deleteMutation.isPending || !hasAuthContext}
-                                  onClick={() => {
-                                    if (!hasAuthContext) return;
-                                    deleteMutation.mutate({
-                                      movieId: movie.id,
-                                      token: accessToken,
-                                      scope: cacheScope,
-                                    });
-                                  }}
-                                >
-                                  Xác nhận xóa
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                >
-                                  Hủy
-                                </Button>
-                              </>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                onClick={() => {
-                                  if (!hasAuthContext) return;
-                                  setConfirmDeleteId(movie.id);
-                                }}
-                              >
-                                Xóa
-                              </Button>
-                            )}
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              onClick={() => {
+                                if (!hasAuthContext) return;
+                                setConfirmDeleteId(movie.id);
+                              }}
+                            >
+                              Xóa
+                            </Button>
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
 
               {meta.totalPages > 1 && (
-                <nav
-                  aria-label="Phân trang phim quản trị"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-                >
-                  <p className="text-muted">
-                    Trang {meta.page} / {meta.totalPages} · {meta.totalItems} phim
+                <Card className="space-y-3">
+                  <p className="text-small text-muted-foreground">
+                    Tổng cộng {meta.totalItems} phim
                   </p>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={meta.page <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    >
-                      Trang trước
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={meta.page >= meta.totalPages}
-                      onClick={() => setPage((p) => p + 1)}
-                    >
-                      Trang sau
-                    </Button>
-                  </div>
-                </nav>
+                  <Pagination
+                    label="Phân trang phim quản trị"
+                    page={meta.page}
+                    totalPages={meta.totalPages}
+                    onPageChange={(nextPage) => setPage(nextPage)}
+                  />
+                </Card>
               )}
             </>
+          )}
+
+          {confirmDeleteMovie && (
+            <ConfirmDialog
+              open
+              title="Xác nhận xóa phim"
+              description={`Bạn có chắc muốn xóa phim "${confirmDeleteMovie.title}"? Chỉ phim đang ẩn (hidden) và chưa có suất chiếu mới xóa được.`}
+              confirmLabel="Xác nhận xóa"
+              loading={deleteMutation.isPending}
+              disabled={!hasAuthContext}
+              returnFocusRef={headingRef}
+              onClose={() => setConfirmDeleteId(null)}
+              onConfirm={() => {
+                if (!hasAuthContext) return;
+                deleteMutation.mutate({
+                  movieId: confirmDeleteMovie.id,
+                  token: accessToken,
+                  scope: cacheScope,
+                });
+              }}
+            />
           )}
         </>
       )}

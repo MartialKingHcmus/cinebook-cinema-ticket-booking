@@ -113,7 +113,7 @@ export function MovieSearchBox({
           <div className="relative flex items-center">
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 h-4 w-4 text-muted"
+              className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground"
             />
             <input
               id={inputId}
@@ -146,14 +146,14 @@ export function MovieSearchBox({
               }}
               onKeyDown={handleKeyDown}
               placeholder="Nhập tên phim (tối thiểu 2 ký tự để gợi ý)…"
-              className="min-h-11 w-full rounded-lg border border-border bg-surface py-2 pl-9 pr-12 text-sm text-foreground placeholder:text-muted"
+              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface py-2 pl-9 pr-12 text-sm text-foreground placeholder:text-muted-foreground"
             />
             {inputValue && (
               <button
                 type="button"
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={handleClear}
-                className="absolute right-0 inline-flex h-11 w-11 min-h-11 min-w-11 items-center justify-center rounded-md text-muted hover:text-foreground"
+                className="absolute right-0 inline-flex h-11 w-11 min-h-11 min-w-11 items-center justify-center rounded-control text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
@@ -172,10 +172,10 @@ export function MovieSearchBox({
           id={listboxId}
           role="listbox"
           aria-label="Gợi ý phim"
-          className="absolute z-20 mt-1 w-full overflow-hidden rounded-lg border border-border bg-surface shadow-md"
+          className="absolute z-20 mt-1 w-full overflow-hidden rounded-control border border-border bg-surface shadow-[var(--elevation-overlay)]"
         >
           {suggestionsQuery.isPending && (
-            <p aria-live="polite" className="px-4 py-3 text-sm text-muted">
+            <p aria-live="polite" className="px-4 py-3 text-sm text-muted-foreground">
               Đang tìm gợi ý phim…
             </p>
           )}
@@ -185,7 +185,7 @@ export function MovieSearchBox({
             </p>
           )}
           {!suggestionsQuery.isPending && !suggestionsQuery.isError && suggestions.length === 0 && (
-            <p className="px-4 py-3 text-sm text-muted">Không tìm thấy gợi ý phù hợp.</p>
+            <p className="px-4 py-3 text-sm text-muted-foreground">Không tìm thấy gợi ý phù hợp.</p>
           )}
           {!suggestionsQuery.isPending &&
             !suggestionsQuery.isError &&
@@ -205,8 +205,8 @@ export function MovieSearchBox({
                   onClick={() => handleSelect(movie)}
                   className={`flex min-h-11 w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-sm transition-colors ${
                     isSelected
-                      ? 'bg-background font-semibold text-primary'
-                      : 'text-foreground hover:bg-background'
+                      ? 'bg-surface-active font-semibold text-foreground'
+                      : 'text-foreground hover:bg-surface-hover'
                   }`}
                 >
                   {movie.posterUrl ? (
@@ -216,12 +216,12 @@ export function MovieSearchBox({
                       width={28}
                       height={42}
                       loading="lazy"
-                      className="h-10 w-7 shrink-0 rounded object-cover"
+                      className="h-10 w-7 shrink-0 rounded-small object-cover"
                     />
                   ) : (
                     <span
                       aria-hidden="true"
-                      className="inline-flex h-10 w-7 shrink-0 items-center justify-center rounded border border-border bg-background text-xs font-semibold text-muted"
+                      className="inline-flex h-10 w-7 shrink-0 items-center justify-center rounded-small border border-border bg-background text-xs font-semibold text-muted-foreground"
                     >
                       {movie.title.slice(0, 1).toUpperCase()}
                     </span>

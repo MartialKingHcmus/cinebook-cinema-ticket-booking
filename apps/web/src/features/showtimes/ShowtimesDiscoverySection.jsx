@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router';
 import { Calendar, MapPin } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
   DEFAULT_SHOWTIME_PAGE_SIZE,
@@ -162,11 +164,13 @@ export function ShowtimesDiscoverySection({
   return (
     <section aria-label={heading} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-bold text-foreground">{heading}</h2>
-        <p className="text-xs text-muted">Múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7)</p>
+        <h2 className="text-heading-sm font-bold text-foreground">{heading}</h2>
+        <p className="text-metadata text-muted-foreground">
+          Múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7)
+        </p>
       </div>
 
-      <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+      <Card className="space-y-4">
         <div role="group" aria-label="Chọn nhanh ngày chiếu" className="flex flex-wrap gap-2">
           <Button
             type="button"
@@ -204,7 +208,7 @@ export function ShowtimesDiscoverySection({
                 id={cinemaSelectId}
                 value={filters.cinemaId}
                 onChange={(event) => updateFilters({ cinemaId: event.target.value })}
-                className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+                className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
               >
                 <option value="">Tất cả rạp</option>
                 {cinemas.map((cinema) => (
@@ -225,7 +229,7 @@ export function ShowtimesDiscoverySection({
               type="date"
               value={filters.date}
               onChange={(event) => updateFilters({ date: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
             />
           </div>
 
@@ -237,7 +241,7 @@ export function ShowtimesDiscoverySection({
               id={formatSelectId}
               value={filters.format}
               onChange={(event) => updateFilters({ format: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
             >
               <option value="">Tất cả định dạng</option>
               {SHOWTIME_FORMATS.map((fmt) => (
@@ -259,7 +263,7 @@ export function ShowtimesDiscoverySection({
               aria-invalid={Boolean(timeWindowError)}
               aria-describedby={timeWindowError ? timeErrorId : undefined}
               onChange={(event) => updateFilters({ timeFrom: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
             />
           </div>
 
@@ -274,7 +278,7 @@ export function ShowtimesDiscoverySection({
               aria-invalid={Boolean(timeWindowError)}
               aria-describedby={timeWindowError ? timeErrorId : undefined}
               onChange={(event) => updateFilters({ timeTo: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              className="min-h-11 w-full rounded-control border border-border-interactive bg-surface px-3 py-2 text-sm text-foreground"
             />
           </div>
         </div>
@@ -306,7 +310,7 @@ export function ShowtimesDiscoverySection({
             </Button>
           </div>
         )}
-      </div>
+      </Card>
 
       {!timeWindowError && showtimesQuery.isPending && (
         <LoadingState label="Đang tải danh sách suất chiếu…" />
@@ -335,16 +339,13 @@ export function ShowtimesDiscoverySection({
         groupedByCinema.length > 0 && (
           <div className="space-y-4">
             {groupedByCinema.map((group) => (
-              <article
-                key={group.key}
-                className="space-y-3 rounded-lg border border-border bg-surface p-4"
-              >
+              <Card key={group.key} className="space-y-3">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
                   <h3 className="inline-flex items-center gap-2 text-base font-semibold text-foreground">
                     <MapPin aria-hidden="true" className="h-4 w-4 text-primary" />
                     {group.cinemaName}
                   </h3>
-                  <span className="inline-flex items-center gap-1 text-xs text-muted">
+                  <span className="inline-flex items-center gap-1 text-metadata text-muted-foreground">
                     <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
                     {formatVietnamTime(group.items[0].startAt, {
                       dateStyle: 'medium',
@@ -362,38 +363,21 @@ export function ShowtimesDiscoverySection({
                     />
                   ))}
                 </div>
-              </article>
+              </Card>
             ))}
 
             {meta.totalPages > 1 && (
-              <nav
-                aria-label="Phân trang lịch chiếu"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-              >
-                <p className="text-muted">
-                  Trang {meta.page} / {meta.totalPages} · {meta.totalItems} suất chiếu
+              <Card className="space-y-3">
+                <p className="text-small text-muted-foreground">
+                  Tổng cộng {meta.totalItems} suất chiếu
                 </p>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={meta.page <= 1}
-                    onClick={() => updateFilters({ page: meta.page - 1 })}
-                    className="min-h-11"
-                  >
-                    Trang trước
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={meta.page >= meta.totalPages}
-                    onClick={() => updateFilters({ page: meta.page + 1 })}
-                    className="min-h-11"
-                  >
-                    Trang sau
-                  </Button>
-                </div>
-              </nav>
+                <Pagination
+                  label="Phân trang lịch chiếu"
+                  page={meta.page}
+                  totalPages={meta.totalPages}
+                  onPageChange={(nextPage) => updateFilters({ page: nextPage })}
+                />
+              </Card>
             )}
           </div>
         )}

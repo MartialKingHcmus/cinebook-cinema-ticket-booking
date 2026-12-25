@@ -5,6 +5,17 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
 import {
@@ -137,6 +148,7 @@ function ShowtimesManagerPageContent({
 
   const queryClient = useQueryClient();
   const mountedRef = useRef(true);
+  const headingRef = useRef(null);
   const [filterStatus, setFilterStatus] = useState('');
   const [filterCinema, setFilterCinema] = useState('');
   const [filterDate, setFilterDate] = useState('');
@@ -324,6 +336,9 @@ function ShowtimesManagerPageContent({
     [hasAuthContext, hasScopedRoomsProvider, roomsQuery.data],
   );
   const showtimes = hasAuthContext ? (showtimesQuery.data?.data ?? []) : [];
+  const confirmPublishShowtime = confirmPublishId
+    ? (showtimes.find((s) => s.id === confirmPublishId) ?? null)
+    : null;
   const meta = hasAuthContext
     ? (showtimesQuery.data?.meta ?? { page, pageSize: 20, totalItems: 0, totalPages: 0 })
     : { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 };
@@ -334,10 +349,15 @@ function ShowtimesManagerPageContent({
   return (
     <section aria-labelledby="showtimes-manager-heading" className="space-y-6">
       <header className="space-y-1">
-        <h1 id="showtimes-manager-heading" className="text-2xl font-bold text-foreground">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          id="showtimes-manager-heading"
+          className="text-heading-md font-bold text-foreground"
+        >
           Quản lý suất chiếu (Manager / Admin)
         </h1>
-        <p className="text-sm text-muted">
+        <p className="text-small text-muted-foreground">
           Tạo suất nháp (draft), chỉnh sửa lịch chiếu có kiểm tra buffer 15 phút và mở bán (publish)
           trong phạm vi cụm rạp được phân quyền.
         </p>
@@ -346,10 +366,10 @@ function ShowtimesManagerPageContent({
       {!hasAuthContext ? (
         <div
           role="alert"
-          className="rounded-lg border border-border bg-surface p-4 text-sm text-foreground"
+          className="rounded-control border border-border bg-surface p-4 text-sm text-foreground"
         >
           <p className="font-semibold">Phiên quản lý chưa sẵn sàng</p>
-          <p className="mt-1 text-muted">
+          <p className="mt-1 text-muted-foreground">
             Cần ngữ cảnh xác thực hợp lệ (access token và session scope từ hệ thống Auth UI.5) để
             tải danh sách và thực hiện thao tác quản lý suất chiếu.
           </p>
@@ -359,7 +379,7 @@ function ShowtimesManagerPageContent({
           {!hasScopedProviders && (
             <div
               role="status"
-              className="rounded-lg border border-border bg-surface p-3 text-sm text-muted"
+              className="rounded-control border border-border bg-surface p-3 text-sm text-muted-foreground"
             >
               Tích hợp phạm vi rạp/phòng theo cụm quản lý (UI.5 / TV2) chưa sẵn sàng — bộ chọn rạp
               và phòng chiếu đang tạm khóa, không dùng danh sách public thay thế.
@@ -369,10 +389,10 @@ function ShowtimesManagerPageContent({
           {feedback && (
             <div
               role={feedback.type === 'error' ? 'alert' : 'status'}
-              className={`rounded-lg border p-3 text-sm font-medium ${
+              className={`rounded-control border p-3 text-sm font-medium ${
                 feedback.type === 'error'
                   ? 'border-destructive bg-surface text-destructive'
-                  : 'border-border bg-surface text-primary'
+                  : 'border-success-foreground bg-surface text-success-foreground'
               }`}
             >
               {feedback.message}
@@ -624,59 +644,44 @@ function ShowtimesManagerPageContent({
           )}
           {!showtimesQuery.isPending && !showtimesQuery.isError && showtimes.length > 0 && (
             <>
-              <div
-                role="region"
-                aria-label="Bảng danh sách suất chiếu quản trị"
-                tabIndex={0}
-                className="overflow-x-auto rounded-lg border border-border bg-surface"
-              >
-                <table className="w-full min-w-[780px] border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-border bg-background text-xs uppercase text-muted">
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Phim & Rạp
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Khung giờ (UTC+7)
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Định dạng
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Trạng thái
-                      </th>
-                      <th scope="col" className="px-4 py-3 font-semibold">
-                        Thao tác
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+              <div className="rounded-control border border-border bg-surface">
+                <Table label="Bảng danh sách suất chiếu quản trị" className="min-w-[780px]">
+                  <TableHeader>
+                    <TableRow className="bg-background text-metadata uppercase text-muted-foreground">
+                      <TableHead>Phim & Rạp</TableHead>
+                      <TableHead>Khung giờ (UTC+7)</TableHead>
+                      <TableHead>Định dạng</TableHead>
+                      <TableHead>Trạng thái</TableHead>
+                      <TableHead>Thao tác</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {showtimes.map((showtime) => (
-                      <tr key={showtime.id} className="border-b border-border last:border-b-0">
-                        <td className="px-4 py-3">
+                      <TableRow key={showtime.id}>
+                        <TableCell>
                           <p className="font-medium text-foreground">
                             {movieTitleById.get(showtime.movieId) || showtime.movieId.slice(0, 8)}
                           </p>
-                          <p className="text-xs text-muted">
+                          <p className="text-metadata text-muted-foreground">
                             {cinemaNameById.get(showtime.cinemaId) || showtime.cinemaId.slice(0, 8)}
                           </p>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-foreground">
+                        </TableCell>
+                        <TableCell className="text-metadata text-foreground">
                           <p>{formatVietnamTime(showtime.startAt)}</p>
-                          <p className="text-muted">
+                          <p className="text-muted-foreground">
                             Hết dọn phòng (+{showtime.bufferMinutes ?? 15}p):{' '}
                             {formatVietnamTime(showtime.occupiedUntilAt || showtime.endAt)}
                           </p>
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-foreground">
-                          {showtime.format}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded border border-border bg-background px-2 py-0.5 text-xs font-semibold text-foreground">
+                        </TableCell>
+                        <TableCell className="font-semibold text-foreground">
+                          <Badge>{showtime.format}</Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge>
                             {SHOWTIME_STATUS_LABELS[showtime.status] ?? showtime.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
                           {showtime.status === 'draft' ? (
                             <div className="flex flex-wrap items-center gap-2">
                               <Button
@@ -687,82 +692,65 @@ function ShowtimesManagerPageContent({
                               >
                                 Sửa
                               </Button>
-                              {confirmPublishId === showtime.id ? (
-                                <>
-                                  <Button
-                                    type="button"
-                                    disabled={publishMutation.isPending || !hasAuthContext}
-                                    onClick={() => {
-                                      if (!hasAuthContext) return;
-                                      publishMutation.mutate({
-                                        showtimeId: showtime.id,
-                                        token: accessToken,
-                                        scope: cacheScope,
-                                      });
-                                    }}
-                                  >
-                                    Xác nhận mở bán
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setConfirmPublishId(null)}
-                                  >
-                                    Hủy
-                                  </Button>
-                                </>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  disabled={!hasAuthContext}
-                                  onClick={() => {
-                                    if (!hasAuthContext) return;
-                                    setConfirmPublishId(showtime.id);
-                                  }}
-                                >
-                                  Mở bán
-                                </Button>
-                              )}
+                              <Button
+                                type="button"
+                                disabled={!hasAuthContext}
+                                onClick={() => {
+                                  if (!hasAuthContext) return;
+                                  setConfirmPublishId(showtime.id);
+                                }}
+                              >
+                                Mở bán
+                              </Button>
                             </div>
                           ) : (
-                            <span className="text-xs text-muted">Đã khóa chỉnh sửa</span>
+                            <span className="text-metadata text-muted-foreground">
+                              Đã khóa chỉnh sửa
+                            </span>
                           )}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
 
               {meta.totalPages > 1 && (
-                <nav
-                  aria-label="Phân trang suất chiếu quản trị"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-                >
-                  <p className="text-muted">
-                    Trang {meta.page} / {meta.totalPages} · {meta.totalItems} suất chiếu
+                <Card className="space-y-3">
+                  <p className="text-small text-muted-foreground">
+                    Tổng cộng {meta.totalItems} suất chiếu
                   </p>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={meta.page <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    >
-                      Trang trước
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={meta.page >= meta.totalPages}
-                      onClick={() => setPage((p) => p + 1)}
-                    >
-                      Trang sau
-                    </Button>
-                  </div>
-                </nav>
+                  <Pagination
+                    label="Phân trang suất chiếu quản trị"
+                    page={meta.page}
+                    totalPages={meta.totalPages}
+                    onPageChange={(nextPage) => setPage(nextPage)}
+                  />
+                </Card>
               )}
             </>
+          )}
+
+          {confirmPublishShowtime && (
+            <ConfirmDialog
+              open
+              variant="primary"
+              title="Xác nhận mở bán suất chiếu"
+              description="Sau khi mở bán (on_sale), hệ thống sẽ chốt sức chứa ghế bán được và khóa chỉnh sửa lịch chiếu. Bạn muốn tiếp tục?"
+              confirmLabel="Xác nhận mở bán"
+              loading={publishMutation.isPending}
+              disabled={!hasAuthContext}
+              returnFocusRef={headingRef}
+              onClose={() => setConfirmPublishId(null)}
+              onConfirm={() => {
+                if (!hasAuthContext) return;
+                publishMutation.mutate({
+                  showtimeId: confirmPublishShowtime.id,
+                  token: accessToken,
+                  scope: cacheScope,
+                });
+              }}
+            />
           )}
         </>
       )}
