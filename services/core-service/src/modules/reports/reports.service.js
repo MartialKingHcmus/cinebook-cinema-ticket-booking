@@ -52,8 +52,9 @@ function complete(row) {
 
 // Fail even if a future transport ignores cancellation. The adapter must also
 // forward the signal to cancel I/O rather than only discarding its result.
-async function readBatch(readFacts, bookingReferences, signal) {
+async function readBatch(readFacts, bookingReferences, signal, deadline) {
   signal.throwIfAborted();
+  if (performance.now() >= deadline) throw new Error('Report deadline exceeded');
   let abort;
   const expired = new Promise((_, reject) => {
     abort = () => reject(signal.reason);
@@ -115,7 +116,7 @@ export async function buildReport({ repository, readFacts, limits }, user, input
     signal.throwIfAborted();
     const rows = bookings.slice(offset, offset + 100);
     const refs = rows.map((r) => r.reference);
-    const batch = factsBatch.safeParse(await readBatch(readFacts, refs, signal));
+    const batch = factsBatch.safeParse(await readBatch(readFacts, refs, signal, deadline));
     signal.throwIfAborted();
     if (!batch.success || batch.data.length !== refs.length)
       throw new Error('Incomplete reconciliation');

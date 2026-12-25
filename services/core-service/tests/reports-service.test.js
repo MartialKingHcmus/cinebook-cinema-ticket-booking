@@ -182,3 +182,23 @@ it('stops after deadline instead of requesting another page', async () => {
   ).rejects.toMatchObject({ name: 'TimeoutError' });
   expect(readFacts).toHaveBeenCalledTimes(1);
 });
+
+it('blocks the next Payment dispatch when the monotonic deadline passes before the abort timer fires', async () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const rows = Array.from({ length: 101 }, (_, i) => ({ ...row, reference: 'B' + i }));
+  let signal;
+  const readFacts = vi.fn(async ({ bookingReferences }, options) => {
+    signal = options.signal;
+    clock.mockReturnValue(limits.timeoutMs);
+    return bookingReferences.map((bookingReference) => ({ bookingReference, facts: [] }));
+  });
+  try {
+    await expect(
+      buildReport({ repository: snapshot(rows), readFacts }, manager, dates),
+    ).rejects.toThrow('Report deadline exceeded');
+    expect(signal.aborted).toBe(false);
+    expect(readFacts).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
