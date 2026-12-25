@@ -13,6 +13,7 @@ export {
   getTicketErrorMessage,
   getTicketStatusMeta,
   guestTicketAccessSchema,
+  resolveTicketsSessionId,
   ticketCodeSchema,
   ticketsQueryKeys,
 } from './tickets.api.js';

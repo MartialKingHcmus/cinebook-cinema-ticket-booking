@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, ExternalLink, Ticket } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
@@ -13,6 +14,7 @@ import {
   getRefundStatusLabel,
   getSafePaymentContinuation,
   getTicketErrorMessage,
+  resolveTicketsSessionId,
   ticketsQueryKeys,
 } from './tickets.api.js';
 
@@ -26,8 +28,22 @@ function parsePositiveInt(raw, fallback, max = 100) {
 }
 
 export function MyBookingsPage() {
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const sessionId = resolveTicketsSessionId(accessToken, user);
+
+  useEffect(() => {
+    if (sessionId === 0) {
+      queryClient.cancelQueries({ queryKey: ticketsQueryKeys.all });
+      queryClient.removeQueries({ queryKey: ticketsQueryKeys.all });
+      return;
+    }
+    const predicate = (query) =>
+      query.queryKey[0] === ticketsQueryKeys.all[0] && query.queryKey[2] !== sessionId;
+    queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+  }, [queryClient, sessionId]);
 
   const page = parsePositiveInt(searchParams.get('page'), 1, 10000);
   const pageSize = parsePositiveInt(searchParams.get('pageSize'), 10, 100);
@@ -40,9 +56,9 @@ export function MyBookingsPage() {
   const queryParams = { page, pageSize, status: status || undefined, sort, order };
 
   const bookingsQuery = useQuery({
-    queryKey: ticketsQueryKeys.myBookings(queryParams),
+    queryKey: ticketsQueryKeys.myBookings(queryParams, sessionId),
     queryFn: ({ signal }) => fetchCustomerBookings(queryParams, { accessToken, signal }),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken) && sessionId > 0,
     staleTime: 15_000,
   });
 

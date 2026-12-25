@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Copy, EyeOff, QrCode, ShieldAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -14,6 +14,7 @@ import {
   getTicketErrorMessage,
   getTicketStatusMeta,
   guestTicketAccessSchema,
+  resolveTicketsSessionId,
   ticketCodeSchema,
   ticketsQueryKeys,
 } from './tickets.api.js';
@@ -169,7 +170,7 @@ function TicketCard({ ticket, onHide }) {
   );
 }
 
-function TicketDetailContent({ normalizedTicketCode, accessToken }) {
+function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
   const [guestTicket, setGuestTicket] = useState(null);
   const [guestError, setGuestError] = useState(null);
   const [forceGuestMode, setForceGuestMode] = useState(false);
@@ -195,9 +196,9 @@ function TicketDetailContent({ normalizedTicketCode, accessToken }) {
   const useCustomerLookup = Boolean(accessToken) && !forceGuestMode;
 
   const customerTicketQuery = useQuery({
-    queryKey: ticketsQueryKeys.ticket(normalizedTicketCode),
+    queryKey: ticketsQueryKeys.ticket(normalizedTicketCode, sessionId),
     queryFn: ({ signal }) => fetchCustomerTicket(normalizedTicketCode, { accessToken, signal }),
-    enabled: useCustomerLookup,
+    enabled: useCustomerLookup && sessionId > 0,
     gcTime: 0,
     staleTime: 0,
     retry: false,
@@ -351,7 +352,21 @@ function TicketDetailContent({ normalizedTicketCode, accessToken }) {
 
 export function TicketDetailPage() {
   const { ticketCode: rawTicketCode = '' } = useParams();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+  const queryClient = useQueryClient();
+  const sessionId = resolveTicketsSessionId(accessToken, user);
+
+  useEffect(() => {
+    if (sessionId === 0) {
+      queryClient.cancelQueries({ queryKey: ticketsQueryKeys.all });
+      queryClient.removeQueries({ queryKey: ticketsQueryKeys.all });
+      return;
+    }
+    const predicate = (query) =>
+      query.queryKey[0] === ticketsQueryKeys.all[0] && query.queryKey[2] !== sessionId;
+    queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+  }, [queryClient, sessionId]);
 
   const parsedCode = ticketCodeSchema.safeParse(rawTicketCode);
   const normalizedTicketCode = parsedCode.success ? parsedCode.data : null;
@@ -379,9 +394,10 @@ export function TicketDetailPage() {
         <ErrorState message={parsedCode.error.issues[0]?.message || 'Mã vé không hợp lệ.'} />
       ) : (
         <TicketDetailContent
-          key={normalizedTicketCode}
+          key={`${normalizedTicketCode}:${sessionId}`}
           normalizedTicketCode={normalizedTicketCode}
           accessToken={accessToken}
+          sessionId={sessionId}
         />
       )}
     </section>

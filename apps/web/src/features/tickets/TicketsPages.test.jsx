@@ -371,4 +371,222 @@ describe('TV4 tickets & customer history UI', () => {
     expect(continueLinks[0].getAttribute('href')).toBe(`/payment/mock?paymentId=${validId}`);
     expect(continueLinks[0].getAttribute('referrerpolicy')).toBe('no-referrer');
   });
+
+  it('isolates MyBookingsPage cache across user A -> logout -> user B without putting tokens in queryKey', async () => {
+    let resolveUserB;
+    const promiseUserB = new Promise((resolve) => {
+      resolveUserB = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
+      if (options?.headers?.Authorization === 'Bearer jwt-user-a') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                bookingId: 'aaaa1111-1111-4111-8111-111111111111',
+                bookingCode: 'CBKUSERA01',
+                status: 'CONFIRMED',
+                refundStatus: 'NONE',
+                paymentUrl: null,
+                movieTitle: 'Phim Riêng Của A',
+                cinemaName: 'Cinebook Q1',
+                roomName: 'Phòng 01',
+                showtimeStartAt: '2026-12-26T12:30:00.000Z',
+                seatCodes: ['A1'],
+                totalVnd: 100000,
+                createdAt: '2026-12-25T10:00:00.000Z',
+              },
+            ],
+            meta: { page: 1, pageSize: 10, totalItems: 1, totalPages: 1 },
+          }),
+        });
+      }
+      return promiseUserB;
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const router = createMemoryRouter([{ path: '/account/bookings', Component: MyBookingsPage }], {
+      initialEntries: ['/account/bookings?status=CONFIRMED'],
+    });
+
+    const { rerender } = render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-user-a',
+          user: { id: 'user-a', roles: ['customer'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('CBKUSERA01')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Logout
+    rerender(
+      <AuthContext.Provider value={{ accessToken: null, user: null, setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByText('CBKUSERA01')).toBeNull();
+    expect(screen.getByText(/Đăng nhập để xem lịch sử đơn đặt vé/i)).toBeTruthy();
+
+    // Login as User B within 15s using identical filters (deferred response).
+    rerender(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-user-b',
+          user: { id: 'user-b', roles: ['customer'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    // While B is loading, A's booking MUST NOT be visible.
+    expect(screen.queryByText('CBKUSERA01')).toBeNull();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+
+    resolveUserB({
+      ok: true,
+      json: async () => ({
+        data: [],
+        meta: { page: 1, pageSize: 10, totalItems: 0, totalPages: 1 },
+      }),
+    });
+
+    expect(await screen.findByText(/Chưa có đơn đặt vé phù hợp/i)).toBeTruthy();
+    expect(screen.queryByText('CBKUSERA01')).toBeNull();
+
+    const serializedKeys = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    );
+    expect(serializedKeys).not.toContain('jwt-user-a');
+    expect(serializedKeys).not.toContain('jwt-user-b');
+  });
+
+  it('isolates TicketDetailPage QR cache across user A -> logout -> user B without putting tokens in queryKey', async () => {
+    let resolveUserB;
+    const promiseUserB = new Promise((resolve) => {
+      resolveUserB = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
+      if (options?.headers?.Authorization === 'Bearer jwt-ticket-a') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: {
+              ticketCode: 'TKSHARED01',
+              bookingCode: 'CBKUSERA01',
+              status: 'VALID',
+              seatCode: 'A1',
+              seatType: 'VIP',
+              qrToken: 'qr_secret_user_a',
+              showtime: {
+                movieTitle: 'Phim Của A',
+                cinemaName: 'Cinebook Q1',
+                roomName: 'Phòng 01',
+                startAt: '2026-12-27T13:00:00.000Z',
+              },
+              checkedInAt: null,
+            },
+          }),
+        });
+      }
+      return promiseUserB;
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const router = createMemoryRouter(
+      [{ path: '/tickets/:ticketCode', Component: TicketDetailPage }],
+      { initialEntries: ['/tickets/TKSHARED01'] },
+    );
+
+    const { rerender } = render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-ticket-a',
+          user: { id: 'user-a', roles: ['customer'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ticket-qr-token').textContent).toBe('qr_secret_user_a');
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Logout clears QR immediately.
+    rerender(
+      <AuthContext.Provider value={{ accessToken: null, user: null, setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByTestId('ticket-qr-token')).toBeNull();
+    expect(screen.queryByText(/qr_secret_user_a/i)).toBeNull();
+
+    // Login as User B on the same ticketCode.
+    rerender(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-ticket-b',
+          user: { id: 'user-b', roles: ['customer'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByText(/qr_secret_user_a/i)).toBeNull();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+
+    resolveUserB({
+      ok: false,
+      status: 404,
+      json: async () => ({ error: { code: 'TICKET_NOT_FOUND', message: 'Not found' } }),
+    });
+
+    expect(await screen.findByText(/Không tìm thấy vé/i)).toBeTruthy();
+    expect(screen.queryByText(/qr_secret_user_a/i)).toBeNull();
+
+    const serializedKeys = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    );
+    expect(serializedKeys).not.toContain('jwt-ticket-a');
+    expect(serializedKeys).not.toContain('jwt-ticket-b');
+  });
 });
