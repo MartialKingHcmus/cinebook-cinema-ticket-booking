@@ -300,4 +300,106 @@ describe('TV4 staff check-in & attendees UI', () => {
     await router.navigate(-1);
     expect(await screen.findByDisplayValue('A1')).toBeTruthy();
   });
+
+  it('isolates attendees cache across staff A -> logout -> staff B without putting tokens in queryKey', async () => {
+    let resolveStaffB;
+    const promiseStaffB = new Promise((resolve) => {
+      resolveStaffB = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
+      if (options?.headers?.Authorization === 'Bearer jwt-staff-a') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                ticketCode: 'TKCLUSTERA1',
+                bookingCode: 'CBKCLUSTERA',
+                bookingStatus: 'CONFIRMED',
+                ticketStatus: 'VALID',
+                seatCode: 'D4',
+                seatType: 'VIP',
+                customerName: 'Trần Thị B',
+                checkedInAt: null,
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+          }),
+        });
+      }
+      return promiseStaffB;
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntries: [`/staff/showtimes/${SHOWTIME_ID}/attendees`] },
+    );
+
+    const { rerender } = render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-staff-a',
+          user: { id: 'staff-a', roles: ['staff'], clusterIds: ['cluster-a'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('Trần Thị B')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Logout
+    rerender(
+      <AuthContext.Provider value={{ accessToken: null, user: null, setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+    expect(screen.queryByText('Trần Thị B')).toBeNull();
+
+    // Staff B (different cluster) logs in within 10s on the same URL.
+    rerender(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-staff-b',
+          user: { id: 'staff-b', roles: ['staff'], clusterIds: ['cluster-b'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByText('Trần Thị B')).toBeNull();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+
+    resolveStaffB({
+      ok: false,
+      status: 403,
+      json: async () => ({
+        error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+      }),
+    });
+
+    expect(await screen.findByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
+    expect(screen.queryByText('Trần Thị B')).toBeNull();
+
+    const serializedKeys = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    );
+    expect(serializedKeys).not.toContain('jwt-staff-a');
+    expect(serializedKeys).not.toContain('jwt-staff-b');
+  });
 });

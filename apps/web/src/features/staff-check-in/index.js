@@ -5,6 +5,7 @@ export {
   fetchShowtimeAttendees,
   getStaffCheckInErrorInfo,
   getTicketStatusMeta,
+  resolveStaffSessionId,
   showtimeIdSchema,
   staffCheckInQueryKeys,
   staffCheckInSchema,

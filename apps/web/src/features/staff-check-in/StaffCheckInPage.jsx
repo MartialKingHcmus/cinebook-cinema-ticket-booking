@@ -9,6 +9,7 @@ import { Button } from '../../components/ui/button.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
   getStaffCheckInErrorInfo,
+  resolveStaffSessionId,
   showtimeIdSchema,
   staffCheckInQueryKeys,
   staffCheckInSchema,
@@ -256,13 +257,27 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
 }
 
 export function StaffCheckInPage() {
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const initialShowtimeId = searchParams.get('showtimeId') || '';
+  const sessionId = resolveStaffSessionId(accessToken, user);
+
+  useEffect(() => {
+    if (sessionId === 0) {
+      queryClient.cancelQueries({ queryKey: staffCheckInQueryKeys.all });
+      queryClient.removeQueries({ queryKey: staffCheckInQueryKeys.all });
+      return;
+    }
+    const predicate = (query) =>
+      query.queryKey[0] === staffCheckInQueryKeys.all[0] && query.queryKey[3] !== sessionId;
+    queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+  }, [queryClient, sessionId]);
 
   return (
     <StaffCheckInForm
-      key={initialShowtimeId}
+      key={`${initialShowtimeId}:${sessionId}`}
       initialShowtimeId={initialShowtimeId}
       accessToken={accessToken}
     />

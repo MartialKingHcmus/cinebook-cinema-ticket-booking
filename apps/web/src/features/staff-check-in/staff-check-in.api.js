@@ -19,9 +19,70 @@ export const staffCheckInSchema = z.object({
     .max(200, 'Mã QR không được vượt quá 200 ký tự.'),
 });
 
+let lastTokenFp = null;
+let lastScopeFp = '';
+let staffSessionCounter = 0;
+
+function fingerprintToken(token) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < token.length; i += 1) {
+    const code = token.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
+function fingerprintUserScope(user) {
+  const id = typeof user?.id === 'string' || typeof user?.id === 'number' ? String(user.id) : '';
+  const roles = Array.isArray(user?.roles)
+    ? [...user.roles]
+        .filter((role) => typeof role === 'string')
+        .map((role) => role.trim().toLowerCase())
+        .sort()
+        .join(',')
+    : '';
+  const clusterIds = Array.isArray(user?.clusterIds)
+    ? [...user.clusterIds]
+        .filter((clusterId) => typeof clusterId === 'string' || typeof clusterId === 'number')
+        .map((clusterId) => String(clusterId).trim())
+        .sort()
+        .join(',')
+    : '';
+  return `${id}|${roles}|${clusterIds}`;
+}
+
+export function resolveStaffSessionId(accessToken, user) {
+  if (!accessToken || typeof accessToken !== 'string') {
+    if (lastTokenFp !== null) {
+      lastTokenFp = null;
+      lastScopeFp = '';
+      staffSessionCounter += 1;
+    }
+    return 0;
+  }
+  const tokenFp = fingerprintToken(accessToken);
+  const scopeFp = fingerprintUserScope(user);
+  if (tokenFp !== lastTokenFp || scopeFp !== lastScopeFp) {
+    lastTokenFp = tokenFp;
+    lastScopeFp = scopeFp;
+    staffSessionCounter += 1;
+  }
+  return staffSessionCounter;
+}
+
 export const staffCheckInQueryKeys = {
   all: ['tv4-staff-check-in'],
-  attendees: (showtimeId, params) => ['tv4-staff-check-in', 'attendees', showtimeId, params],
+  attendees: (showtimeId, params, sessionId = 0) => [
+    'tv4-staff-check-in',
+    'attendees',
+    showtimeId,
+    sessionId,
+    params,
+  ],
 };
 
 export function getTicketStatusMeta(status) {

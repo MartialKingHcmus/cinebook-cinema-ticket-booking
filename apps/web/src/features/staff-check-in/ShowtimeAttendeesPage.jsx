@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, ScanLine } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -11,6 +11,7 @@ import {
   fetchShowtimeAttendees,
   getStaffCheckInErrorInfo,
   getTicketStatusMeta,
+  resolveStaffSessionId,
   showtimeIdSchema,
   staffCheckInQueryKeys,
 } from './staff-check-in.api.js';
@@ -25,8 +26,22 @@ function parsePositiveInt(raw, fallback, max = 100) {
 
 export function ShowtimeAttendeesPage() {
   const { showtimeId: rawShowtimeId = '' } = useParams();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const sessionId = resolveStaffSessionId(accessToken, user);
+
+  useEffect(() => {
+    if (sessionId === 0) {
+      queryClient.cancelQueries({ queryKey: staffCheckInQueryKeys.all });
+      queryClient.removeQueries({ queryKey: staffCheckInQueryKeys.all });
+      return;
+    }
+    const predicate = (query) =>
+      query.queryKey[0] === staffCheckInQueryKeys.all[0] && query.queryKey[3] !== sessionId;
+    queryClient.cancelQueries({ predicate });
+    queryClient.removeQueries({ predicate });
+  }, [queryClient, sessionId]);
 
   const parsedShowtimeId = showtimeIdSchema.safeParse(rawShowtimeId);
   const showtimeId = parsedShowtimeId.success ? parsedShowtimeId.data : null;
@@ -45,10 +60,10 @@ export function ShowtimeAttendeesPage() {
   const queryParams = { page, pageSize, q: q || undefined, status: status || undefined };
 
   const attendeesQuery = useQuery({
-    queryKey: staffCheckInQueryKeys.attendees(showtimeId ?? '', queryParams),
+    queryKey: staffCheckInQueryKeys.attendees(showtimeId ?? '', queryParams, sessionId),
     queryFn: ({ signal }) =>
       fetchShowtimeAttendees(showtimeId, queryParams, { accessToken, signal }),
-    enabled: Boolean(accessToken) && Boolean(showtimeId),
+    enabled: Boolean(accessToken) && Boolean(showtimeId) && sessionId > 0,
     staleTime: 10_000,
   });
 
