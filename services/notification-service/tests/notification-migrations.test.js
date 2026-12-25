@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { queueCases } from './queue-cases.js';
+import { mailpitCases } from './mailpit-integration.js';
 import knex from 'knex';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import * as templates from '../src/db/migrations/202612140001_create_notification_templates_table.js';
@@ -83,6 +84,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
   let trx;
   const ticketTemplate = template('BOOKING_TICKETS_QR');
   queueCases(() => trx);
+  if (process.env.TV5_ISOLATED_MAILPIT === '1') mailpitCases(() => trx);
 
   beforeAll(async () => {
     const connectionString = validateConnectionUrl(connection);
