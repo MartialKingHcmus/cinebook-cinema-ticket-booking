@@ -264,4 +264,134 @@ describePaymentDatabase('Webhook delivery', (suiteDb) => {
     await row().update({ next_retry_at: new Date(0) });
     expect(await run()).toBe('FAILED');
   });
+  it('handles M06.5 dispatcher Retry-After classifications accurately for 429 and 503', async () => {
+    const baseReply = { retryAfter: null, retryAfterMs: null };
+    // valid delay honored (not shortened below Retry-After)
+    {
+      const { config, row } = await prepare(getDb(), vi.fn());
+      const dispatchPaymentEvent = vi.fn(async () => ({
+        ...baseReply,
+        status: 429,
+        code: 'RATE_LIMITED',
+        retryAfter: '25',
+        retryAfterInfo: { kind: 'valid', delayMs: 25_000 },
+      }));
+      const worker = createDeliveryWorker({
+        ...config,
+        dispatcherFactory: () => ({ dispatchPaymentEvent }),
+      });
+      const before = Date.now();
+      expect(await worker()).toBe('PENDING');
+      const saved = await row().first();
+      expect(saved.last_error_code).toBe('HTTP_429');
+      expect(saved.next_retry_at.getTime()).toBeGreaterThanOrEqual(before + 25_000);
+    }
+    // valid delay beyond deadline -> FAILED
+    {
+      const { config, row } = await prepare(getDb(), vi.fn());
+      const dispatchPaymentEvent = vi.fn(async () => ({
+        ...baseReply,
+        status: 503,
+        code: 'DEPENDENCY_UNAVAILABLE',
+        retryAfter: '120',
+        retryAfterInfo: { kind: 'valid', delayMs: 120_000 },
+      }));
+      const worker = createDeliveryWorker({
+        ...config,
+        dispatcherFactory: () => ({ dispatchPaymentEvent }),
+      });
+      expect(await worker()).toBe('FAILED');
+      expect((await row().first()).next_retry_at).toBeNull();
+    }
+    // unrepresentable Retry-After -> FAILED without premature retry
+    {
+      const { config, row } = await prepare(getDb(), vi.fn());
+      const dispatchPaymentEvent = vi.fn(async () => ({
+        ...baseReply,
+        status: 429,
+        code: 'RATE_LIMITED',
+        retryAfter: '999999999999999',
+        retryAfterInfo: { kind: 'unrepresentable', delayMs: null },
+      }));
+      const worker = createDeliveryWorker({
+        ...config,
+        dispatcherFactory: () => ({ dispatchPaymentEvent }),
+      });
+      expect(await worker()).toBe('FAILED');
+      expect((await row().first()).status).toBe('FAILED');
+    }
+    // missing and invalid Retry-After -> fall back to configured backoff
+    for (const kind of ['missing', 'invalid']) {
+      const { config, row } = await prepare(getDb(), vi.fn());
+      const dispatchPaymentEvent = vi.fn(async () => ({
+        ...baseReply,
+        status: 429,
+        code: 'RATE_LIMITED',
+        retryAfterInfo: { kind, delayMs: null },
+      }));
+      const worker = createDeliveryWorker({
+        ...config,
+        dispatcherFactory: () => ({ dispatchPaymentEvent }),
+      });
+      const before = Date.now();
+      expect(await worker()).toBe('PENDING');
+      const saved = await row().first();
+      expect(saved.next_retry_at.getTime()).toBeGreaterThanOrEqual(before + 1000);
+      expect(saved.next_retry_at.getTime()).toBeLessThan(before + 10_000);
+    }
+  });
+  it('retries STALE_TIMESTAMP from M06.5 dispatcher with a fresh timestamp and succeeds', async () => {
+    const { config, row } = await prepare(getDb(), vi.fn());
+    const dispatchPaymentEvent = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 401, code: 'STALE_TIMESTAMP', retryAfter: null })
+      .mockResolvedValueOnce({ status: 200, code: null, retryAfter: null });
+    const worker = createDeliveryWorker({
+      ...config,
+      dispatcherFactory: () => ({ dispatchPaymentEvent }),
+    });
+    expect(await worker()).toBe('PENDING');
+    expect((await row().first()).last_error_code).toBe('STALE_TIMESTAMP');
+    await row().update({ next_retry_at: new Date(0) });
+    expect(await worker()).toBe('DELIVERED');
+    expect(dispatchPaymentEvent).toHaveBeenCalledTimes(2);
+    expect(dispatchPaymentEvent.mock.calls[1][0].now).toBeGreaterThanOrEqual(
+      dispatchPaymentEvent.mock.calls[0][0].now,
+    );
+    expect(dispatchPaymentEvent.mock.calls[1][0].requestId).not.toBe(
+      dispatchPaymentEvent.mock.calls[0][0].requestId,
+    );
+  });
+  it('catches dispatcher exceptions without crashing or leaking secrets', async () => {
+    const { config, row } = await prepare(getDb(), vi.fn());
+    const dispatcherFactory = vi.fn(() => ({
+      dispatchPaymentEvent: async () => {
+        throw new Error('secret_webhook_token_leak');
+      },
+    }));
+    const worker = createDeliveryWorker({ ...config, dispatcherFactory });
+    expect(await worker()).toBe('PENDING');
+    const saved = await row().first();
+    expect(saved.last_error_code).toBe('TIMEOUT');
+    expect(JSON.stringify(saved)).not.toContain('secret_webhook_token_leak');
+  });
+  it('skips invoking M06.5 dispatcherFactory when remaining budget is below 500 ms', async () => {
+    const { config, row } = await prepare(getDb(), vi.fn());
+    const dispatcherFactory = vi.fn();
+    const deadline = (await row().first()).created_at.getTime() + schedule.windowMs;
+    const worker = createDeliveryWorker({
+      ...config,
+      dispatcherFactory,
+      clock: () => deadline - 250,
+      schedule: { ...schedule, leaseMs: 90000 },
+    });
+    // Backoff (1000 ms) exceeds remaining 250 ms window, so delivery fails cleanly without calling dispatcher.
+    expect(await worker()).toBe('FAILED');
+    expect(dispatcherFactory).not.toHaveBeenCalled();
+    expect(await row().first()).toMatchObject({
+      status: 'FAILED',
+      last_error_code: 'TIMEOUT',
+      next_retry_at: null,
+    });
+  });
 });

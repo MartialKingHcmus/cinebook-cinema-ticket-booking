@@ -90,28 +90,32 @@ export function createDeliveryWorker({
     if (!dispatcherFactory) result = await send(url, signed, timeoutMs, fetchImpl);
     else if (timeoutMs < 500) result = { code: 'TIMEOUT' };
     else {
-      const dispatcher = dispatcherFactory({
-        coreBaseUrl: coreOrigin,
-        webhookSecret: secret,
-        timeoutMs,
-        fetchImpl,
-      });
-      const reply = await dispatcher.dispatchPaymentEvent(event);
-      const { status, code } = reply;
-      // Never persist arbitrary upstream messages or codes.
-      result = {
-        status,
-        code:
-          status === 200
-            ? null
-            : status === 401 && code === 'STALE_TIMESTAMP'
-              ? 'STALE_TIMESTAMP'
-              : status == null
-                ? 'TIMEOUT'
-                : 'HTTP_' + status,
-        retryAfter: reply.retryAfter,
-        retryAfterInfo: reply.retryAfterInfo,
-      };
+      try {
+        const dispatcher = dispatcherFactory({
+          coreBaseUrl: coreOrigin,
+          webhookSecret: secret,
+          timeoutMs,
+          fetchImpl,
+        });
+        const reply = await dispatcher.dispatchPaymentEvent(event);
+        const { status, code } = reply;
+        // Never persist arbitrary upstream messages or codes.
+        result = {
+          status,
+          code:
+            status === 200
+              ? null
+              : status === 401 && code === 'STALE_TIMESTAMP'
+                ? 'STALE_TIMESTAMP'
+                : status == null
+                  ? 'TIMEOUT'
+                  : 'HTTP_' + status,
+          retryAfter: reply.retryAfter,
+          retryAfterInfo: reply.retryAfterInfo,
+        };
+      } catch {
+        result = { status: null, code: 'TIMEOUT' };
+      }
     }
     const plan = planDelivery({
       ...result,

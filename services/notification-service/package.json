@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "build": "node --check src/app.js && node --check src/server.js",
+    "worker": "node src/smtp-worker.js",
+    "build": "node --check src/app.js && node --check src/server.js && node --check src/smtp-worker.js",
     "mailpit:smoke": "node scripts/mailpit-smoke.js",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

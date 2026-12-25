@@ -20,15 +20,36 @@ it('drains one active tick and interrupts idle sleep on shutdown', async () => {
     expect(run).toHaveBeenCalledTimes(1);
   }
 });
-it('rejects missing credentials or a configured origin with a path', () => {
+it('rejects missing credentials, invalid origins, and enforces NODE_ENV-aware secret length', () => {
   const env = { CORE_SERVICE_URL: 'http://localhost:3001', PAYMENT_WEBHOOK_SECRET: randomUUID() };
   for (const patch of [
     { PAYMENT_WEBHOOK_SECRET: '' },
+    { PAYMENT_WEBHOOK_SECRET: 'short_secret_15' },
+    { PAYMENT_WEBHOOK_SECRET: ' ' + 'a'.repeat(32) },
     { CORE_SERVICE_URL: 'https://example.test/other' },
+    { CORE_SERVICE_URL: 'https://example.test?foo=bar' },
+    { CORE_SERVICE_URL: 'https://example.test#frag' },
+    { CORE_SERVICE_URL: 'https://user:pass@example.test' },
     { S2S_HTTP_TIMEOUT_MS: '5001' },
+    { NODE_ENV: 'production', PAYMENT_WEBHOOK_SECRET: 'a'.repeat(31) },
   ]) {
     expect(() => createWebhookWorker(null, { ...env, ...patch })).toThrow();
   }
+  expect(
+    createWebhookWorker(null, {
+      ...env,
+      NODE_ENV: 'test',
+      PAYMENT_WEBHOOK_SECRET: 'a'.repeat(16),
+    }).idleMs,
+  ).toBe(1000);
+  expect(
+    createWebhookWorker(null, {
+      ...env,
+      NODE_ENV: 'production',
+      CORE_SERVICE_URL: 'https://core.example.test/',
+      PAYMENT_WEBHOOK_SECRET: 'a'.repeat(32),
+    }).idleMs,
+  ).toBe(1000);
 });
 
 describePaymentDatabase('Payment worker runtime', (getDb) => {
