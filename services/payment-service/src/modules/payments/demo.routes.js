@@ -9,6 +9,24 @@ export const demoParams = z.strictObject({ paymentId: z.uuid() });
 export const demoBody = z.strictObject({ status: z.enum(['SUCCEEDED', 'FAILED']) });
 const grant = z.object({ paymentId: z.uuid(), expiresAt: z.iso.datetime() });
 
+function extractSingleBearerToken(req) {
+  const values = [];
+  if (Array.isArray(req.rawHeaders)) {
+    for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+      if (String(req.rawHeaders[i]).toLowerCase() === 'authorization') {
+        values.push(req.rawHeaders[i + 1]);
+      }
+    }
+  } else if (typeof req.headers?.authorization === 'string') {
+    values.push(req.headers.authorization);
+  } else if (Array.isArray(req.headers?.authorization)) {
+    values.push(...req.headers.authorization);
+  }
+  if (values.length !== 1 || typeof values[0] !== 'string') return null;
+  const match = /^Bearer ([^\s,]+)$/.exec(values[0].trim());
+  return match ? match[1] : null;
+}
+
 // verifyGrant must validate a demo-only credential and return a trusted payment binding.
 export function createDemoRouter({
   db,
@@ -25,8 +43,16 @@ export function createDemoRouter({
     return router;
   if (typeof verifyGrant !== 'function') throw new TypeError('Missing demo verifier');
   router.post('/:paymentId/mock-result', async (req, res) => {
-    const match = /^Bearer ([^\s,]+)$/.exec(req.get('Authorization') ?? '');
-    const checked = grant.safeParse(match ? await verifyGrant(match[1]) : null);
+    const token = extractSingleBearerToken(req);
+    let candidate = null;
+    if (token) {
+      try {
+        candidate = await verifyGrant(token);
+      } catch {
+        candidate = null;
+      }
+    }
+    const checked = grant.safeParse(candidate);
     if (!checked.success || Date.parse(checked.data.expiresAt) <= Date.now())
       return sendErrorResponse(res, req, 401, 'UNAUTHORIZED', 'Valid demo credential required');
     const { paymentId } = parseParams(demoParams, req.params);

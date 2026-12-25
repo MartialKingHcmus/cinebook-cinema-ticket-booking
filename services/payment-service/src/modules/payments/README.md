@@ -12,7 +12,7 @@ Các module chạy độc lập trong test. Chưa mount route, chưa bật lịc
 
 ### Đề xuất demo chờ TV1 phê duyệt
 
-POST /internal/payments/{paymentId}/mock-result chỉ dùng trong development hoặc test với cờ bật rõ ràng. Router chưa gắn vào server. Giả định để review là credential Bearer demo riêng có hạn sử dụng, ràng buộc với đúng paymentId. Không truyền API key Core hay bí mật cho SPA. Việc phát credential và xác thực chính thức chờ TV1 và M06.5.
+POST /internal/payments/{paymentId}/mock-result chỉ dùng trong development hoặc test với cờ bật rõ ràng. Router chưa gắn vào server. Giả định để review là credential Bearer demo riêng có hạn sử dụng tối đa 15 phút (`demo-grant.js` dùng `PAYMENT_DEMO_GRANT_SECRET` tách biệt hoàn toàn với API key, webhook secret và JWT), ràng buộc với đúng paymentId. Không truyền API key Core hay bí mật cho SPA. Việc phát credential và xác thực chính thức chờ TV1 và M06.5.
 
 Body chỉ nhận status SUCCEEDED hoặc FAILED. Thành công trả data.outcome RECORDED hoặc REPLAY. Không trả raw event. Thiếu quyền hoặc hết hạn trả 401, sai giao dịch 403, không tồn tại 404, giao dịch hết hạn hoặc đổi kết quả 409. Xem tests/demo-http.test.js. Booking chỉ được xác nhận qua webhook.
 
