@@ -317,16 +317,18 @@ describe('TV2 DB-PERF-01 unit invariants', () => {
 describe.skipIf(!databaseConfigured)(
   'TV2 DB-PERF-01 PostgreSQL 17 EXPLAIN (ANALYZE, BUFFERS) benchmark',
   () => {
-    let isolatedDb;
+    let context;
     let db;
     let dataset;
 
     beforeAll(async () => {
-      isolatedDb = await openIsolatedTestDatabase({
-        connectionString: process.env.CORE_TEST_DATABASE_URL,
-        prefix: 'tv2_perf',
+      context = await openIsolatedTestDatabase({
+        envName: 'CORE_TEST_DATABASE_URL',
+        expectedDatabase: 'cinebook_core_test',
+        schemaPrefix: 'tv2_perf_',
+        requiredExtension: 'btree_gist',
       });
-      db = isolatedDb.db;
+      ({ db } = await context.createSchema());
 
       await mC04.up(db);
       await mC06.up(db);
@@ -346,10 +348,8 @@ describe.skipIf(!databaseConfigured)(
     }, 60_000);
 
     afterAll(async () => {
-      if (isolatedDb) {
-        await isolatedDb.close();
-      }
-    });
+      await context?.close();
+    }, 30_000);
 
     it('proves zero N+1 SQL count across listCinemas, listRooms, listSeats, and listCombos', async () => {
       const cinemasRepo = createCinemasRepository(db);
