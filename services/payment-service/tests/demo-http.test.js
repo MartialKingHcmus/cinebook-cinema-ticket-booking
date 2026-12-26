@@ -306,3 +306,106 @@ describePaymentDatabase('demo grant HTTP endpoint', (getDb) => {
     expect(await db('payment_events').where({ transaction_id: paymentId })).toHaveLength(0);
   });
 });
+
+const grantPath = (id) => '/internal/payments/' + id + '/demo-grant';
+const grantOptions = { enabled: true, nodeEnv: 'test', apiKey, demoSecret };
+
+it('disables issuance unless explicitly configured in development or test', async () => {
+  for (const options of [
+    { ...grantOptions, enabled: false },
+    { ...grantOptions, nodeEnv: 'production' },
+    { ...grantOptions, nodeEnv: 'staging' },
+    { enabled: true, verifyGrant: () => null },
+  ]) {
+    await client(options).post(grantPath(randomUUID())).expect(404);
+  }
+  expect(() => buildApp({ ...grantOptions, demoSecret: 'short' })).toThrow();
+  expect(() => buildApp({ ...grantOptions, apiKey: undefined })).toThrow();
+  expect(() => buildApp({ ...grantOptions, demoSecret: apiKey })).toThrow();
+  expect(() => buildApp({ ...grantOptions, previousApiKey: demoSecret })).toThrow();
+});
+
+it('checks canonical Core identity, request ID and server-owned fields before reading payment', async () => {
+  const route = grantPath(randomUUID());
+  const raw = () => request(buildApp(grantOptions)).post(route);
+  await raw().set('X-Request-Id', randomUUID()).expect(401);
+  await raw().set('X-Api-Key', 'wrong').expect(401);
+  await raw().set('X-Api-Key', apiKey).expect(400);
+  await raw().set('X-Api-Key', apiKey).set('X-Request-Id', 'invalid').expect(400);
+  const api = client(grantOptions);
+  await api.post(grantPath('bad')).expect(400);
+  await api.post(route + '?ttl=900').expect(400);
+  await api.post(route).send({ expiresAt: new Date().toISOString() }).expect(422);
+});
+
+describePaymentDatabase('Core demo-grant issuance', (getDb) => {
+  async function pending(expiresAt) {
+    const bookingId = randomUUID();
+    const { data } = await createPayment(
+      getDb(),
+      {
+        bookingId,
+        bookingReference: 'CBK' + bookingId.slice(0, 8).toUpperCase(),
+        currency: 'VND',
+        amountVnd: 95000,
+        expiresAt,
+      },
+      'payment:booking:' + bookingId,
+      origin,
+    );
+    return data.paymentId;
+  }
+  it('issues a bound grant with no side effects, consumed by mock-result only for that payment', async () => {
+    const db = getDb();
+    const api = client({ ...grantOptions, db });
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const paymentId = await pending(expiresAt);
+    const requestId = randomUUID();
+    const response = await api
+      .post(grantPath(paymentId))
+      .set('X-Request-Id', requestId)
+      .send({})
+      .expect(200);
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(response.body.meta.requestId).toBe(requestId);
+    const { demoGrant } = response.body.data;
+    expect(response.body.data).toEqual({ paymentId, expiresAt, demoGrant: expect.any(String) });
+    expect(createDemoGrantVerifier({ secret: demoSecret })(demoGrant)).toEqual({
+      paymentId,
+      expiresAt,
+    });
+    expect(await db('payment_events').where({ transaction_id: paymentId })).toHaveLength(0);
+    const deliveriesBefore = await db('webhook_deliveries');
+    expect(deliveriesBefore).toHaveLength(0);
+    const submit = (id) =>
+      api.post(path(id)).auth(demoGrant, { type: 'bearer' }).send({ status: 'SUCCEEDED' });
+    await submit(randomUUID()).expect(403);
+    await submit(paymentId).expect(200);
+    await submit(paymentId).expect(200);
+    expect(await db('payment_events').where({ transaction_id: paymentId })).toHaveLength(1);
+    expect(await db('webhook_deliveries')).toHaveLength(1);
+    const terminal = await api.post(grantPath(paymentId)).expect(409);
+    expect(terminal.body.error.code).toBe('PAYMENT_CONFLICT');
+  });
+  it('caps grant lifetime and rejects absent or expired payments', async () => {
+    const db = getDb();
+    const api = client({ ...grantOptions, db });
+    await api.post(grantPath(randomUUID())).expect(404);
+    const paymentId = await pending(new Date(Date.now() + 60000).toISOString());
+    // Normal holds are shorter than the grant limit. Seed a longer window only to test the cap.
+    await db('payment_transactions')
+      .where({ id: paymentId })
+      .update({ expires_at: new Date(Date.now() + 3600000) });
+    const now = async () => (await db.raw('select clock_timestamp() as now')).rows[0].now.getTime();
+    const before = await now();
+    const { body } = await api.post(grantPath(paymentId)).expect(200);
+    const limit = Date.parse(body.data.expiresAt);
+    expect(limit).toBeGreaterThanOrEqual(before + MAX_DEMO_GRANT_TTL_MS);
+    expect(limit).toBeLessThanOrEqual((await now()) + MAX_DEMO_GRANT_TTL_MS);
+    await db('payment_transactions')
+      .where({ id: paymentId })
+      .update({ expires_at: new Date(0) });
+    const expired = await api.post(grantPath(paymentId)).expect(409);
+    expect(expired.body.error.code).toBe('PAYMENT_EXPIRED');
+  });
+});
