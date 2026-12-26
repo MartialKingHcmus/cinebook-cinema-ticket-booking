@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { exportPKCS8, exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createErrorMiddleware } from '@cinebook/contracts/http-errors';
 import { createRequestIdMiddleware } from '@cinebook/contracts/request-context';
 import { loadCoreAuthConfig } from '../src/config/auth-env.js';
-import { createAuthMiddlewares } from '../src/middlewares/auth.js';
+import { createAuthMiddlewares, resolveRoleScopedClusterIds } from '../src/middlewares/auth.js';
 import { createAuthRepository } from '../src/modules/auth/auth.repository.js';
 import { createAuthRouter } from '../src/modules/auth/auth.router.js';
 import {
@@ -16,6 +16,10 @@ import {
   updateUserClustersBodySchema,
   updateUserRolesBodySchema,
 } from '../src/modules/auth/auth.schemas.js';
+import { createCinemasService } from '../src/modules/cinemas/cinemas.service.js';
+import { resolveActor as resolveTv2Actor } from '../src/modules/cinemas/tv2-http.js';
+import { resolveActor as resolvePricingActor } from '../src/modules/pricing/pricing-http.js';
+import { createShowtimesService } from '../src/modules/showtimes/showtimes.service.js';
 import { createOpenApi } from '../src/shared/openapi.js';
 
 let keyPairA;
@@ -557,5 +561,268 @@ describe('M07 Auth configuration, JWT & RBAC middlewares', () => {
       .set('X-Forwarded-For', '10.0.0.99')
       .send({ email: 'target@example.test' });
     expect(forgotOk.status).toBe(202);
+  });
+
+  it('prevents cross-role cluster privilege escalation across authorize, scopeToCinema, and service consumers', async () => {
+    const CLUSTER_A = '33333333-3333-4333-8333-333333333333';
+    const CLUSTER_B = '44444444-4444-4444-8444-444444444444';
+    const CLUSTER_C = '55555555-5555-4555-8555-555555555555';
+    const CINEMA_A = '66666666-6666-4666-8666-666666666666';
+    const CINEMA_B = '77777777-7777-4777-8777-777777777777';
+    const CINEMA_C = '88888888-8888-4888-8888-888888888888';
+
+    let currentRoles = ['manager', 'staff'];
+    let currentAssignments = [
+      { cluster_id: CLUSTER_A, assignment_role: 'manager', active: true },
+      { cluster_id: CLUSTER_B, assignment_role: 'staff', active: true },
+      { cluster_id: CLUSTER_C, assignment_role: 'manager', active: false },
+    ];
+
+    const dynamicDb = (table) => {
+      const state = { where: {} };
+      const chain = {
+        where(cond) {
+          Object.assign(state.where, cond);
+          return chain;
+        },
+        join() {
+          return chain;
+        },
+        select() {
+          if (table === 'user_roles') {
+            return {
+              orderBy: async () => currentRoles.map((code) => ({ code })),
+            };
+          }
+          if (table === 'user_cluster_assignments') {
+            return Promise.resolve(currentAssignments.filter((row) => row.active !== false));
+          }
+          return Promise.resolve([]);
+        },
+        async first() {
+          if (table === 'users') {
+            return {
+              id: '11111111-1111-4111-8111-111111111111',
+              email: 'dual@example.test',
+              full_name: 'Dual Actor',
+              status: 'ACTIVE',
+              email_verified_at: new Date(),
+            };
+          }
+          if (table === 'refresh_token_families') {
+            return {
+              id: '22222222-2222-4222-8222-222222222222',
+              revoked_at: null,
+              reuse_detected_at: null,
+            };
+          }
+          if (table === 'cinemas') {
+            const map = {
+              [CINEMA_A]: CLUSTER_A,
+              [CINEMA_B]: CLUSTER_B,
+              [CINEMA_C]: CLUSTER_C,
+            };
+            const clusterId = map[state.where.id];
+            return clusterId ? { cluster_id: clusterId } : null;
+          }
+          return null;
+        },
+      };
+      return chain;
+    };
+
+    const mw = createAuthMiddlewares({ database: dynamicDb, publicKey: keyPairA.publicKey });
+    const jwt = await new SignJWT({
+      iss: 'cinebook-core',
+      aud: 'cinebook-web',
+      sub: '11111111-1111-4111-8111-111111111111',
+      sid: '22222222-2222-4222-8222-222222222222',
+      jti: randomUUID(),
+    })
+      .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
+      .setIssuedAt()
+      .setNotBefore(Math.floor(Date.now() / 1000) - 5)
+      .setExpirationTime('15m')
+      .sign(keyPairA.privateKey);
+
+    const listShowtimesRepo = {
+      getServerNow: async () => new Date('2026-12-26T00:00:00Z'),
+      listShowtimes: vi.fn(async () => ({ items: [], totalItems: 0 })),
+    };
+    const showtimesSvc = createShowtimesService({
+      database: {},
+      repository: listShowtimesRepo,
+    });
+    const listCinemasSpy = vi.fn(async () => ({ items: [], totalItems: 0 }));
+    const cinemasSvc = createCinemasService({ repository: { listCinemas: listCinemasSpy } });
+
+    const app = express();
+    app.use(createRequestIdMiddleware());
+    app.get(
+      '/manager/cinemas/:cinemaId',
+      mw.authenticate(),
+      mw.authorize('manager', 'admin'),
+      mw.scopeToCinema((req) => ({ cinemaId: req.params.cinemaId })),
+      (req, res) => res.json({ user: req.user, scope: req.scope }),
+    );
+    app.get(
+      '/manager/list',
+      mw.authenticate(),
+      mw.authorize('manager', 'admin'),
+      async (req, res) => {
+        await showtimesSvc.listManagerShowtimes(req.user, { page: 1, pageSize: 20 });
+        const tv2Actor = resolveTv2Actor(req);
+        const pricingActor = resolvePricingActor(req);
+        await cinemasSvc.listCinemas({ page: 1, pageSize: 20 }, tv2Actor);
+        res.json({
+          showtimesClusterArg: listShowtimesRepo.listShowtimes.mock.calls.at(-1)?.[1]?.clusterIds,
+          tv2ClusterIds: tv2Actor.clusterIds,
+          pricingClusterIds: pricingActor.clusterIds,
+          clusterIdsByRole: req.user.clusterIdsByRole,
+          unionClusterIds: req.user.clusterIds,
+        });
+      },
+    );
+    app.get(
+      '/staff-only/cinemas/:cinemaId',
+      mw.authenticate(),
+      mw.authorize('staff'),
+      mw.scopeToCinema((req) => ({ cinemaId: req.params.cinemaId }), { outsideScopeStatus: 403 }),
+      (req, res) => res.json({ scope: req.scope }),
+    );
+    app.get('/staff-only/list', mw.authenticate(), mw.authorize('staff'), (req, res) => {
+      const staffScope = resolveRoleScopedClusterIds(req.user, ['staff']);
+      res.json({ clusterIds: staffScope.clusterIds });
+    });
+    app.get(
+      '/missing-authorize/:cinemaId',
+      mw.authenticate(),
+      mw.scopeToCinema((req) => ({ cinemaId: req.params.cinemaId })),
+      (_req, res) => res.json({ ok: true }),
+    );
+
+    // 1. Manager@A + Staff@B matrix
+    const mgrA = await request(app)
+      .get(`/manager/cinemas/${CINEMA_A}`)
+      .set('Authorization', `Bearer ${jwt}`);
+    expect(mgrA.status).toBe(200);
+    expect(mgrA.body.user.clusterIdsByRole).toEqual({
+      manager: [CLUSTER_A],
+      staff: [CLUSTER_B],
+    });
+    // Flattened compatibility union still has both, but auth never falls back to it.
+    expect(mgrA.body.user.clusterIds).toEqual([CLUSTER_A, CLUSTER_B]);
+
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_B}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(404);
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_C}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(404);
+
+    // 2. Staff-only route: B allowed (200), A and C denied (403)
+    expect(
+      (
+        await request(app)
+          .get(`/staff-only/cinemas/${CINEMA_B}`)
+          .set('Authorization', `Bearer ${jwt}`)
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(app)
+          .get(`/staff-only/cinemas/${CINEMA_A}`)
+          .set('Authorization', `Bearer ${jwt}`)
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .get(`/staff-only/cinemas/${CINEMA_C}`)
+          .set('Authorization', `Bearer ${jwt}`)
+      ).status,
+    ).toBe(403);
+
+    // 3. Unfiltered list endpoints obey role-specific clusters strictly
+    const mgrList = await request(app).get('/manager/list').set('Authorization', `Bearer ${jwt}`);
+    expect(mgrList.status).toBe(200);
+    expect(mgrList.body.showtimesClusterArg).toEqual([CLUSTER_A]);
+    expect(mgrList.body.tv2ClusterIds).toEqual([CLUSTER_A]);
+    expect(mgrList.body.pricingClusterIds).toEqual([CLUSTER_A]);
+
+    const staffList = await request(app)
+      .get('/staff-only/list')
+      .set('Authorization', `Bearer ${jwt}`);
+    expect(staffList.status).toBe(200);
+    expect(staffList.body.clusterIds).toEqual([CLUSTER_B]);
+
+    // 4. scopeToCinema without prior authorize() or explicit roles fails closed 403
+    expect(
+      (
+        await request(app)
+          .get(`/missing-authorize/${CINEMA_A}`)
+          .set('Authorization', `Bearer ${jwt}`)
+      ).status,
+    ).toBe(403);
+
+    // 5. Missing role-specific clusterIdsByRole never falls back to union actor.clusterIds
+    const legacyFakeUnion = {
+      id: '1',
+      roles: ['manager'],
+      clusterIds: [CLUSTER_A, CLUSTER_B],
+    };
+    expect(resolveRoleScopedClusterIds(legacyFakeUnion, ['manager', 'admin']).clusterIds).toEqual(
+      [],
+    );
+    expect(resolveTv2Actor({ user: legacyFakeUnion }).clusterIds).toEqual([]);
+    expect(resolvePricingActor({ user: legacyFakeUnion }).clusterIds).toEqual([]);
+
+    // 6. Deactivating assignment takes effect on the very next request
+    currentAssignments = [
+      { cluster_id: CLUSTER_A, assignment_role: 'manager', active: false },
+      { cluster_id: CLUSTER_B, assignment_role: 'staff', active: true },
+    ];
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_A}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(404);
+
+    // 7. Reassigning manager to CLUSTER_C immediately grants C and revokes A
+    currentAssignments = [
+      { cluster_id: CLUSTER_C, assignment_role: 'manager', active: true },
+      { cluster_id: CLUSTER_B, assignment_role: 'staff', active: true },
+    ];
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_C}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(200);
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_A}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(404);
+
+    // 8. Revoking manager role excludes manager assignment even if active row still exists
+    currentRoles = ['staff'];
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_C}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .get(`/staff-only/cinemas/${CINEMA_B}`)
+          .set('Authorization', `Bearer ${jwt}`)
+      ).status,
+    ).toBe(200);
+
+    // 9. Global admin exception still grants cross-cluster access when permitted
+    currentRoles = ['admin'];
+    currentAssignments = [];
+    expect(
+      (await request(app).get(`/manager/cinemas/${CINEMA_C}`).set('Authorization', `Bearer ${jwt}`))
+        .status,
+    ).toBe(200);
   });
 });

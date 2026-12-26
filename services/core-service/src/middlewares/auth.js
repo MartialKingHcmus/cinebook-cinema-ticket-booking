@@ -5,6 +5,94 @@ import { extractSingleRawHeader } from '@cinebook/contracts/s2s-client';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY_ID_REGEX = /^[A-Za-z0-9_-]{1,32}$/;
 
+const authorizedRolesByRequest = new WeakMap();
+
+function normalizeRoleCollection(rolesInput) {
+  const list = Array.isArray(rolesInput)
+    ? rolesInput
+    : rolesInput instanceof Set
+      ? [...rolesInput]
+      : typeof rolesInput === 'string'
+        ? [rolesInput]
+        : [];
+  const normalized = new Set();
+  for (const role of list) {
+    if (typeof role === 'string') {
+      const clean = role.trim().toLowerCase();
+      if (clean.length > 0) {
+        normalized.add(clean);
+      }
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Evaluates role permission and role-bound cluster assignments together (fail-closed).
+ * Never falls back to flattened `actor.clusterIds` across roles.
+ */
+export function resolveRoleScopedClusterIds(actor, allowedRoles) {
+  const permitted = normalizeRoleCollection(allowedRoles);
+  if (permitted.size === 0 || !actor || typeof actor !== 'object') {
+    return Object.freeze({
+      authorized: false,
+      isAdmin: false,
+      effectiveRoles: Object.freeze([]),
+      clusterIds: Object.freeze([]),
+    });
+  }
+
+  const actorRoles = normalizeRoleCollection(actor.roles);
+  const effectiveRoles = [...actorRoles].filter((role) => permitted.has(role)).sort();
+  if (effectiveRoles.length === 0) {
+    return Object.freeze({
+      authorized: false,
+      isAdmin: false,
+      effectiveRoles: Object.freeze([]),
+      clusterIds: Object.freeze([]),
+    });
+  }
+
+  if (effectiveRoles.includes('admin')) {
+    return Object.freeze({
+      authorized: true,
+      isAdmin: true,
+      effectiveRoles: Object.freeze(effectiveRoles),
+      clusterIds: null,
+    });
+  }
+
+  const byRole = actor.clusterIdsByRole;
+  if (!byRole || typeof byRole !== 'object') {
+    return Object.freeze({
+      authorized: true,
+      isAdmin: false,
+      effectiveRoles: Object.freeze(effectiveRoles),
+      clusterIds: Object.freeze([]),
+    });
+  }
+
+  const clusterSet = new Set();
+  for (const role of effectiveRoles) {
+    const roleClusters = byRole[role];
+    if (!Array.isArray(roleClusters)) {
+      continue;
+    }
+    for (const id of roleClusters) {
+      if (typeof id === 'string' && id.trim().length > 0) {
+        clusterSet.add(id.trim());
+      }
+    }
+  }
+
+  return Object.freeze({
+    authorized: true,
+    isAdmin: false,
+    effectiveRoles: Object.freeze(effectiveRoles),
+    clusterIds: Object.freeze([...clusterSet].sort()),
+  });
+}
+
 function resolvePublicKeyForToken(token, { publicKey, publicKeys }) {
   let header;
   try {
@@ -109,24 +197,48 @@ async function resolveVerifiedPrincipal({
     return null;
   }
 
+  const roleClusterSets = new Map();
+  for (const role of roles) {
+    if (role === 'staff' || role === 'manager') {
+      roleClusterSets.set(role, new Set());
+    }
+  }
+
   const clusterRows = await database('user_cluster_assignments')
     .where({ user_id: userId, active: true })
-    .select('cluster_id', 'assignment_role');
+    .select('cluster_id', 'assignment_role', 'active');
 
-  const assignedClusters = Object.freeze(
-    [
-      ...new Set(
-        clusterRows
-          .filter((row) => roles.includes(String(row.assignment_role).toLowerCase()))
-          .map((row) => String(row.cluster_id)),
-      ),
-    ].sort(),
-  );
+  for (const row of clusterRows) {
+    if (row.active === false) {
+      continue;
+    }
+    const assignmentRole = String(row.assignment_role ?? '').toLowerCase();
+    if (!roleClusterSets.has(assignmentRole)) {
+      continue;
+    }
+    if (typeof row.cluster_id === 'string' && row.cluster_id.trim().length > 0) {
+      roleClusterSets.get(assignmentRole).add(row.cluster_id.trim());
+    }
+  }
+
+  const clusterIdsByRoleObj = {};
+  const unionClusters = new Set();
+  for (const [role, clusterSet] of roleClusterSets.entries()) {
+    const sorted = Object.freeze([...clusterSet].sort());
+    clusterIdsByRoleObj[role] = sorted;
+    for (const id of sorted) {
+      unionClusters.add(id);
+    }
+  }
+  const clusterIdsByRole = Object.freeze(clusterIdsByRoleObj);
+  // Display/legacy compatibility union only; authorization must evaluate `clusterIdsByRole`.
+  const assignedClusters = Object.freeze([...unionClusters].sort());
 
   return Object.freeze({
     id: userRow.id,
     email: userRow.email,
     roles,
+    clusterIdsByRole,
     clusterIds: assignedClusters,
     sessionId,
   });
@@ -232,31 +344,72 @@ export function createAuthMiddlewares({
       if (!req.user?.id) {
         return unauthorized(res, req);
       }
-      const userRoles = Array.isArray(req.user.roles) ? req.user.roles : [];
-      const permitted = userRoles.some((role) => normalizedAllowed.has(String(role).toLowerCase()));
-      if (!permitted) {
+      const priorAllowed = authorizedRolesByRequest.get(req);
+      const effectiveAllowed = priorAllowed
+        ? new Set([...normalizedAllowed].filter((role) => priorAllowed.has(role)))
+        : normalizedAllowed;
+
+      const scoped = resolveRoleScopedClusterIds(req.user, effectiveAllowed);
+      if (!scoped.authorized) {
         return sendErrorResponse(res, req, 403, 'FORBIDDEN', 'Insufficient permissions');
       }
+
+      authorizedRolesByRequest.set(req, effectiveAllowed);
+      req.authorizedRoles = Object.freeze([...effectiveAllowed].sort());
+      req.authScope = Object.freeze({
+        allowedRoles: req.authorizedRoles,
+        effectiveRoles: scoped.effectiveRoles,
+        isAdmin: scoped.isAdmin,
+        clusterIds: scoped.clusterIds,
+      });
       return next();
     };
   }
 
-  function scopeToCinema(resolveScope, { outsideScopeStatus = 404 } = {}) {
+  function scopeToCinema(resolveScope, { outsideScopeStatus = 404, roles: scopeRoles } = {}) {
     if (typeof resolveScope !== 'function') {
       throw new TypeError('scopeToCinema requires a resolver function');
     }
     const deniedStatus = outsideScopeStatus === 403 ? 403 : 404;
+    const explicitAllowed = scopeRoles !== undefined ? normalizeRoleCollection(scopeRoles) : null;
+    if (scopeRoles !== undefined && explicitAllowed.size === 0) {
+      throw new TypeError('scopeToCinema roles filter cannot be empty when specified');
+    }
 
     return async function scopeToCinemaMiddleware(req, res, next) {
       try {
         if (!req.user?.id) {
           return unauthorized(res, req);
         }
-        const roles = Array.isArray(req.user.roles)
-          ? req.user.roles.map((r) => String(r).toLowerCase())
-          : [];
-        if (roles.includes('admin')) {
+        const requiredRoles = explicitAllowed ?? authorizedRolesByRequest.get(req);
+        if (!requiredRoles || requiredRoles.size === 0) {
+          return sendErrorResponse(
+            res,
+            req,
+            403,
+            'FORBIDDEN',
+            'Role authorization is required before cluster scope evaluation',
+          );
+        }
+
+        const scoped = resolveRoleScopedClusterIds(req.user, requiredRoles);
+        if (!scoped.authorized) {
+          return sendErrorResponse(res, req, 403, 'FORBIDDEN', 'Insufficient permissions');
+        }
+        if (scoped.isAdmin) {
           return next();
+        }
+        if (scoped.clusterIds.length === 0) {
+          if (deniedStatus === 403) {
+            return sendErrorResponse(
+              res,
+              req,
+              403,
+              'FORBIDDEN',
+              'Access denied for this cinema cluster',
+            );
+          }
+          return sendErrorResponse(res, req, 404, 'RESOURCE_NOT_FOUND', 'Resource not found');
         }
 
         const resolved = await resolveScope(req);
@@ -275,10 +428,7 @@ export function createAuthMiddlewares({
           targetClusterId = String(cinema.cluster_id);
         }
 
-        const userClusterIds = Array.isArray(req.user.clusterIds)
-          ? req.user.clusterIds.map(String)
-          : [];
-        if (!userClusterIds.includes(targetClusterId)) {
+        if (!scoped.clusterIds.includes(targetClusterId)) {
           if (deniedStatus === 403) {
             return sendErrorResponse(
               res,
@@ -295,6 +445,7 @@ export function createAuthMiddlewares({
           clusterId: targetClusterId,
           cinemaId: resolved.cinemaId ? String(resolved.cinemaId) : null,
           resourceId: resolved.resourceId ? String(resolved.resourceId) : null,
+          scopedRoles: scoped.effectiveRoles,
         });
         return next();
       } catch (error) {

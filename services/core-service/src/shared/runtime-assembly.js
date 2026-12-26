@@ -1,4 +1,5 @@
 import { withRouteBase } from '@cinebook/contracts/request-context';
+import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
 import { loadCoreAuthConfig } from '../config/auth-env.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
 import { createBookingTicketsModule, resolveQrSecret } from '../modules/booking-tickets/index.js';
@@ -162,6 +163,7 @@ export function createReportsIntegrationContext({
 
   return Object.freeze({
     paymentFactsClient,
+    resolveManagerScope: (actor) => resolveRoleScopedClusterIds(actor, ['manager', 'admin']),
     createReportGuards: (resolveClusterFilter) => [
       authMiddlewares.authenticate(),
       authMiddlewares.authorize('manager', 'admin'),

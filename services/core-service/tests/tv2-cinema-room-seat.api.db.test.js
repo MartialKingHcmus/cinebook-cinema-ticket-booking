@@ -152,6 +152,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
       const managerApp = createDbTestApp(db, {
         roles: ['MANAGER'],
+        clusterIdsByRole: { manager: [CLUSTER_IDS.HCM_CENTRAL] },
         clusterIds: [CLUSTER_IDS.HCM_CENTRAL],
       });
       const mgrRes = await request(managerApp).get('/api/v1/cinemas');
