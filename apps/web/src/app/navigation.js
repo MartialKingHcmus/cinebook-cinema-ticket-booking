@@ -10,6 +10,7 @@ export const backofficeNavigation = {
   admin: [
     { to: '/admin/movies', label: 'Phim', owner: 'TV3' },
     { to: '/admin/genres', label: 'Thể loại', owner: 'TV3' },
+    { to: '/admin/showtimes', label: 'Suất chiếu', owner: 'TV3' },
     { to: '/admin/cinemas', label: 'Rạp chiếu', owner: 'TV2' },
     { to: '/admin/rooms', label: 'Phòng chiếu', owner: 'TV2' },
     { to: '/admin/pricing', label: 'Giá vé', owner: 'TV2' },

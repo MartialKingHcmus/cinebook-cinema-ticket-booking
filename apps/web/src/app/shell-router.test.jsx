@@ -150,6 +150,7 @@ it.each([
   '/admin/bookings',
   '/admin/movies',
   '/admin/genres',
+  '/admin/showtimes',
   '/manager/bookings',
   '/manager/showtimes',
 ])(

@@ -123,6 +123,12 @@ const adminBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'admin').ma
 const adminMovieAppRoutes = adminMovieRoutes.map((route) => ({
   ...route,
   handle: { breadcrumb: route.path === 'movies' ? 'Phim' : 'Thể loại' },
+  lazy: async () => {
+    const adapters = await import('./catalog-route-adapters.jsx');
+    return {
+      Component: route.path === 'movies' ? adapters.AdminMoviesRoute : adapters.AdminGenresRoute,
+    };
+  },
 }));
 
 const adminUserRoute = {
@@ -140,6 +146,7 @@ const adminUserRoute = {
           }),
         },
         ...adminMovieAppRoutes,
+        ...managerShowtimeAppRoutes,
         ...adminBookingAppRoutes,
         {
           path: '*',
