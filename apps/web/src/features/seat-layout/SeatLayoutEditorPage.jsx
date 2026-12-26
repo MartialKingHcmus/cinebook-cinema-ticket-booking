@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
 import { getRoomSeats, replaceRoomSeats, seatLayoutQueryKeys } from './seat-layout.api.js';
 import {
   buildDefaultSeatGrid,
@@ -182,16 +183,16 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   }
 
   return (
-    <section className="space-y-5 rounded-xl border border-border bg-surface p-5">
+    <Card className="min-w-0 space-y-5 p-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold text-foreground">
+          <h2 className="text-heading-sm font-bold text-foreground">
             Trình chỉnh sửa sơ đồ ghế{' '}
-            <span className="text-sm font-normal text-muted">
+            <span className="text-small font-normal tabular-nums text-muted-foreground">
               (Phiên bản v{serverLayout?.layoutVersion ?? 1})
             </span>
           </h2>
-          <p className="text-sm text-muted">
+          <p className="text-small tabular-nums text-muted-foreground">
             Lưới hiện tại: {totalRows} hàng × {totalCols} cột ({seats.length} ghế).
           </p>
         </div>
@@ -206,7 +207,8 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
           </Button>
           <Button
             type="button"
-            disabled={isSavingCurrentRoom || !activeLayout}
+            loading={isSavingCurrentRoom}
+            disabled={!activeLayout}
             onClick={() =>
               saveMutation.mutate({
                 targetRoomId: roomId,
@@ -272,9 +274,14 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
           description="Bấm 'Tạo lưới mẫu 4×6' để khởi tạo nhanh sơ đồ ghế."
         />
       ) : (
-        <div className="overflow-x-auto">
+        <div
+          role="region"
+          aria-label="Lưới sơ đồ ghế"
+          tabIndex={0}
+          className="max-w-full overflow-x-auto rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
           <div
-            className="mx-auto mb-3 max-w-md rounded bg-background py-1 text-center text-xs font-semibold uppercase tracking-wider text-muted"
+            className="mx-auto mb-3 max-w-md rounded-small bg-background py-1 text-center text-metadata font-semibold uppercase tracking-wider text-muted-foreground"
             aria-hidden="true"
           >
             Màn hình chiếu
@@ -294,7 +301,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
                   disabled={isSavingCurrentRoom}
                   aria-pressed={isAnchor}
                   aria-label={`Ghế ${seat.seatCode} - ${seat.seatTypeCode} - ${seat.status}${isAnchor ? ' - Đang chọn' : ''}`}
-                  className={`rounded-md px-2 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:border-border-interactive disabled:bg-disabled-background disabled:text-disabled-foreground ${seatStyle(seat, isAnchor)}`}
+                  className={`min-h-11 min-w-11 rounded-control px-2 py-2 text-metadata font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:border-border-interactive disabled:bg-disabled-background disabled:text-disabled-foreground ${seatStyle(seat, isAnchor)}`}
                   style={{ gridColumn: seat.positionX + 1, gridRow: seat.positionY + 1 }}
                   onClick={() => handleSeatClick(seat)}
                 >
@@ -314,6 +321,6 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
           </div>
         </div>
       )}
-    </section>
+    </Card>
   );
 }

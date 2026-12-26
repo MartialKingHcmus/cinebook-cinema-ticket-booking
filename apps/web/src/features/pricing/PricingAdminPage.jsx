@@ -5,6 +5,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
 import { formatVnd } from '../../lib/format.js';
 import {
   createPricingRule,
@@ -13,6 +26,31 @@ import {
   quoteSeatPrices,
   updatePricingRule,
 } from './pricing.api.js';
+
+const SCOPE_OPTIONS = [
+  { value: 'GLOBAL', label: 'GLOBAL' },
+  { value: 'CLUSTER', label: 'CLUSTER' },
+  { value: 'CINEMA', label: 'CINEMA' },
+];
+
+const SEAT_TYPE_OPTIONS = [
+  { value: 'NORMAL', label: 'NORMAL' },
+  { value: 'VIP', label: 'VIP' },
+  { value: 'COUPLE', label: 'COUPLE (giá cả cặp)' },
+];
+
+const RULE_FORMAT_OPTIONS = [
+  { value: '', label: 'Tất cả định dạng' },
+  { value: '2D', label: '2D' },
+  { value: '3D', label: '3D' },
+  { value: 'IMAX', label: 'IMAX' },
+];
+
+const QUOTE_FORMAT_OPTIONS = [
+  { value: '2D', label: '2D' },
+  { value: '3D', label: '3D' },
+  { value: 'IMAX', label: 'IMAX' },
+];
 
 const createRuleSchema = z
   .object({
@@ -34,12 +72,19 @@ const createRuleSchema = z
     }
   });
 
+function statusBadgeClass(status) {
+  return status === 'ACTIVE'
+    ? 'border border-success-foreground bg-surface text-success-foreground'
+    : 'border border-border bg-background text-muted-foreground';
+}
+
 export function PricingAdminPage({ accessToken } = {}) {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState('');
   const [quoteCinemaId, setQuoteCinemaId] = useState('');
   const [quoteFormat, setQuoteFormat] = useState('2D');
+  const [confirmTarget, setConfirmTarget] = useState(null);
 
   const rulesQuery = useQuery({
     queryKey: pricingQueryKeys.rules({ page, pageSize: 50 }, accessToken),
@@ -87,9 +132,13 @@ export function PricingAdminPage({ accessToken } = {}) {
     mutationFn: ({ id, status }) => updatePricingRule(id, { status }, accessToken),
     onSuccess: () => {
       setActionError('');
+      setConfirmTarget(null);
       queryClient.invalidateQueries({ queryKey: pricingQueryKeys.all });
     },
-    onError: (err) => setActionError(err.message),
+    onError: (err) => {
+      setActionError(err.message);
+      setConfirmTarget(null);
+    },
   });
 
   const quoteMutation = useMutation({
@@ -105,8 +154,8 @@ export function PricingAdminPage({ accessToken } = {}) {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-bold text-foreground">Quản lý Bảng giá vé</h1>
-        <p className="text-sm text-muted">
+        <h1 className="text-heading-md font-bold text-foreground">Quản lý Bảng giá vé</h1>
+        <p className="text-small text-muted-foreground">
           Quy tắc giá theo phạm vi (GLOBAL / CLUSTER / CINEMA), định dạng và loại ghế (VND).
         </p>
       </header>
@@ -114,158 +163,110 @@ export function PricingAdminPage({ accessToken } = {}) {
       {actionError && (
         <div
           role="alert"
-          className="rounded-lg border border-destructive bg-surface p-3 text-sm text-destructive"
+          className="rounded-control border border-destructive bg-surface p-3 text-small text-destructive"
         >
           {actionError}
         </div>
       )}
 
-      <section className="rounded-xl border border-border bg-surface p-5">
-        <h2 className="text-lg font-semibold">Tạo quy tắc giá mới</h2>
+      <Card className="min-w-0 space-y-4 p-5">
+        <h2 className="text-heading-sm font-bold text-foreground">Tạo quy tắc giá mới</h2>
         <form
-          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+          noValidate
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
           onSubmit={form.handleSubmit((vals) => createMutation.mutate(vals))}
         >
           <div className="sm:col-span-2">
-            <label htmlFor="rule-name" className="block text-xs font-medium text-muted">
-              Tên quy tắc
-            </label>
-            <input
+            <Input
               id="rule-name"
-              className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
+              label="Tên quy tắc"
               placeholder="VD: Giá 2D ghế thường toàn hệ thống"
+              error={form.formState.errors.name?.message}
               {...form.register('name')}
             />
-            {form.formState.errors.name && (
-              <p className="mt-1 text-xs text-destructive">{form.formState.errors.name.message}</p>
-            )}
           </div>
 
-          <div>
-            <label htmlFor="rule-scope" className="block text-xs font-medium text-muted">
-              Phạm vi
-            </label>
-            <select
-              id="rule-scope"
-              className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
-              {...form.register('scopeType')}
-            >
-              <option value="GLOBAL">GLOBAL</option>
-              <option value="CLUSTER">CLUSTER</option>
-              <option value="CINEMA">CINEMA</option>
-            </select>
-          </div>
+          <Select
+            id="rule-scope"
+            label="Phạm vi"
+            options={SCOPE_OPTIONS}
+            error={form.formState.errors.scopeType?.message}
+            {...form.register('scopeType')}
+          />
 
           {scopeType !== 'GLOBAL' && (
-            <div>
-              <label htmlFor="rule-scope-id" className="block text-xs font-medium text-muted">
-                Scope ID (UUID)
-              </label>
-              <input
-                id="rule-scope-id"
-                className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
-                {...form.register('scopeId')}
-              />
-              {form.formState.errors.scopeId && (
-                <p className="mt-1 text-xs text-destructive">
-                  {form.formState.errors.scopeId.message}
-                </p>
-              )}
-            </div>
+            <Input
+              id="rule-scope-id"
+              label="Scope ID (UUID)"
+              error={form.formState.errors.scopeId?.message}
+              {...form.register('scopeId')}
+            />
           )}
 
-          <div>
-            <label htmlFor="rule-seat-type" className="block text-xs font-medium text-muted">
-              Loại ghế
-            </label>
-            <select
-              id="rule-seat-type"
-              className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
-              {...form.register('seatTypeCode')}
-            >
-              <option value="NORMAL">NORMAL</option>
-              <option value="VIP">VIP</option>
-              <option value="COUPLE">COUPLE (giá cả cặp)</option>
-            </select>
-          </div>
+          <Select
+            id="rule-seat-type"
+            label="Loại ghế"
+            options={SEAT_TYPE_OPTIONS}
+            error={form.formState.errors.seatTypeCode?.message}
+            {...form.register('seatTypeCode')}
+          />
 
-          <div>
-            <label htmlFor="rule-format" className="block text-xs font-medium text-muted">
-              Định dạng
-            </label>
-            <select
-              id="rule-format"
-              className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
-              {...form.register('format')}
-            >
-              <option value="">Tất cả định dạng</option>
-              <option value="2D">2D</option>
-              <option value="3D">3D</option>
-              <option value="IMAX">IMAX</option>
-            </select>
-          </div>
+          <Select
+            id="rule-format"
+            label="Định dạng"
+            options={RULE_FORMAT_OPTIONS}
+            error={form.formState.errors.format?.message}
+            {...form.register('format')}
+          />
 
-          <div>
-            <label htmlFor="rule-price" className="block text-xs font-medium text-muted">
-              Giá (VND)
-            </label>
-            <input
-              id="rule-price"
-              type="number"
-              min={0}
-              className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
-              {...form.register('priceVnd')}
-            />
-            {form.formState.errors.priceVnd && (
-              <p className="mt-1 text-xs text-destructive">
-                {form.formState.errors.priceVnd.message}
-              </p>
-            )}
-          </div>
+          <Input
+            id="rule-price"
+            label="Giá (VND)"
+            type="number"
+            min={0}
+            error={form.formState.errors.priceVnd?.message}
+            {...form.register('priceVnd')}
+          />
 
-          <div>
-            <label htmlFor="rule-priority" className="block text-xs font-medium text-muted">
-              Độ ưu tiên
-            </label>
-            <input
-              id="rule-priority"
-              type="number"
-              className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm"
-              {...form.register('priority')}
-            />
-          </div>
+          <Input
+            id="rule-priority"
+            label="Độ ưu tiên"
+            type="number"
+            error={form.formState.errors.priority?.message}
+            {...form.register('priority')}
+          />
 
           <div className="sm:col-span-2 lg:col-span-4">
-            <Button type="submit" disabled={createMutation.isPending}>
+            <Button type="submit" loading={createMutation.isPending}>
               {createMutation.isPending ? 'Đang lưu…' : 'Tạo quy tắc giá'}
             </Button>
           </div>
         </form>
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
-        <h2 className="text-lg font-semibold">Tra cứu nhanh giá server (/pricing/quote)</h2>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <input
-            aria-label="Cinema ID để tra giá"
-            className="flex-1 rounded-lg border border-border px-3 py-2 text-sm"
+      <Card className="min-w-0 space-y-4 p-5">
+        <h2 className="text-heading-sm font-bold text-foreground">
+          Tra cứu nhanh giá server (/pricing/quote)
+        </h2>
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_180px_auto]">
+          <Input
+            id="quote-cinema-id"
+            label="Cinema ID để tra giá"
             placeholder="Nhập Cinema UUID…"
             value={quoteCinemaId}
             onChange={(e) => setQuoteCinemaId(e.target.value)}
           />
-          <select
-            aria-label="Định dạng chiếu để tra giá"
-            className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+          <Select
+            id="quote-format"
+            label="Định dạng chiếu để tra giá"
             value={quoteFormat}
+            options={QUOTE_FORMAT_OPTIONS}
             onChange={(e) => setQuoteFormat(e.target.value)}
-          >
-            <option value="2D">2D</option>
-            <option value="3D">3D</option>
-            <option value="IMAX">IMAX</option>
-          </select>
+          />
           <Button
             type="button"
-            disabled={!quoteCinemaId || quoteMutation.isPending}
+            loading={quoteMutation.isPending}
+            disabled={!quoteCinemaId}
             onClick={() => quoteMutation.mutate()}
           >
             Xem báo giá
@@ -275,9 +276,12 @@ export function PricingAdminPage({ accessToken } = {}) {
         {quoteMutation.data?.data && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {Object.entries(quoteMutation.data.data.pricesBySeatType).map(([type, entry]) => (
-              <div key={type} className="rounded-lg border border-border bg-background p-3 text-sm">
-                <p className="font-semibold">{type}</p>
-                <p className="text-primary font-bold">
+              <div
+                key={type}
+                className="rounded-control border border-border bg-background p-3 text-small"
+              >
+                <p className="font-semibold text-foreground">{type}</p>
+                <p className="font-bold tabular-nums text-primary">
                   {entry.groupPriceVnd !== null
                     ? `${formatVnd(entry.groupPriceVnd)} / cặp`
                     : formatVnd(entry.priceVnd)}
@@ -286,10 +290,12 @@ export function PricingAdminPage({ accessToken } = {}) {
             ))}
           </div>
         )}
-      </section>
+      </Card>
 
-      <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
-        <h2 className="text-lg font-semibold">Danh sách quy tắc giá ({rules.length})</h2>
+      <Card className="min-w-0 space-y-4 p-5">
+        <h2 className="text-heading-sm font-bold text-foreground">
+          Danh sách quy tắc giá (<span className="tabular-nums">{rules.length}</span>)
+        </h2>
         {rulesQuery.isLoading ? (
           <LoadingState label="Đang tải bảng giá…" />
         ) : rulesQuery.isError ? (
@@ -297,68 +303,95 @@ export function PricingAdminPage({ accessToken } = {}) {
         ) : rules.length === 0 ? (
           <EmptyState title="Chưa có quy tắc giá" description="Hãy tạo quy tắc giá ở trên." />
         ) : (
-          <ul className="divide-y divide-border">
-            {rules.map((rule) => (
-              <li
-                key={rule.id}
-                className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
-                  <p className="font-semibold text-foreground">{rule.name}</p>
-                  <p className="text-xs text-muted">
-                    {rule.scopeType} · {rule.seatTypeCode} · {rule.format ?? 'Mọi định dạng'} · Ưu
-                    tiên {rule.priority}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-bold text-primary">{formatVnd(rule.priceVnd)}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={toggleStatusMutation.isPending}
-                    onClick={() =>
-                      toggleStatusMutation.mutate({
-                        id: rule.id,
-                        status: rule.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
-                      })
-                    }
-                  >
-                    {rule.status === 'ACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <Table label="Danh sách quy tắc giá" className="min-w-[42rem]">
+            <TableCaption>Danh sách quy tắc giá vé có thể cuộn ngang theo vùng.</TableCaption>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Quy tắc</TableHead>
+                <TableHead>Phạm vi &amp; loại ghế</TableHead>
+                <TableHead>Ưu tiên</TableHead>
+                <TableHead>Giá (VND)</TableHead>
+                <TableHead>Trạng thái</TableHead>
+                <TableHead>Thao tác</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rules.map((rule) => {
+                const nextStatus = rule.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+                return (
+                  <TableRow key={rule.id}>
+                    <TableCell className="font-semibold text-foreground">{rule.name}</TableCell>
+                    <TableCell className="text-small text-muted-foreground">
+                      {rule.scopeType} · {rule.seatTypeCode} · {rule.format ?? 'Mọi định dạng'}
+                    </TableCell>
+                    <TableCell className="text-small tabular-nums text-foreground">
+                      {rule.priority}
+                    </TableCell>
+                    <TableCell className="font-bold tabular-nums text-primary">
+                      {formatVnd(rule.priceVnd)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={statusBadgeClass(rule.status)}>{rule.status}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        variant={rule.status === 'ACTIVE' ? 'outline' : 'secondary'}
+                        disabled={toggleStatusMutation.isPending}
+                        onClick={() =>
+                          setConfirmTarget({
+                            id: rule.id,
+                            name: rule.name,
+                            nextStatus,
+                          })
+                        }
+                      >
+                        {rule.status === 'ACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
         {totalPages > 1 && (
-          <nav
-            aria-label="Phân trang quy tắc giá"
-            className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted"
-          >
-            <span>
-              Trang {page} / {totalPages}
-            </span>
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                Trang trước
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                Trang sau
-              </Button>
-            </div>
-          </nav>
+          <Pagination
+            label="Phân trang quy tắc giá"
+            page={page}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            disabled={rulesQuery.isFetching}
+          />
         )}
-      </section>
+      </Card>
+
+      <ConfirmDialog
+        open={Boolean(confirmTarget)}
+        onClose={() => {
+          if (!toggleStatusMutation.isPending) setConfirmTarget(null);
+        }}
+        onConfirm={() => {
+          if (!confirmTarget || toggleStatusMutation.isPending) return;
+          toggleStatusMutation.mutate({
+            id: confirmTarget.id,
+            status: confirmTarget.nextStatus,
+          });
+        }}
+        loading={toggleStatusMutation.isPending}
+        variant={confirmTarget?.nextStatus === 'INACTIVE' ? 'destructive' : 'primary'}
+        title={
+          confirmTarget?.nextStatus === 'INACTIVE'
+            ? 'Xác nhận vô hiệu hóa quy tắc giá'
+            : 'Xác nhận kích hoạt quy tắc giá'
+        }
+        description={
+          confirmTarget
+            ? `Chuyển quy tắc "${confirmTarget.name}" sang trạng thái ${confirmTarget.nextStatus}?`
+            : ''
+        }
+        confirmLabel={confirmTarget?.nextStatus === 'INACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
+      />
     </div>
   );
 }
