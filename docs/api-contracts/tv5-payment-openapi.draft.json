@@ -1766,6 +1766,167 @@
         }
       }
     },
+    "/internal/payments/{paymentId}/demo-grant": {
+      "post": {
+        "operationId": "issuePaymentDemoGrant",
+        "summary": "Core only. Issue a demo grant for a pending payment until expiry or 15 minutes, whichever comes first.",
+        "security": [
+          {
+            "coreApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv4 or UUIDv7 (M06.2)."
+            },
+            "required": true,
+            "description": "UUIDv4 or UUIDv7 (M06.2).",
+            "name": "X-Request-Id",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment-bound grant for Core only. Cache-Control: no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "paymentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "demoGrant": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": ["paymentId", "demoGrant", "expiresAt"],
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv4 or UUIDv7 (M06.2)."
+                        }
+                      },
+                      "required": ["requestId"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["data", "meta"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request ID, query or payment ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid Core credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Endpoint not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Missing payment or demo disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired or non-pending payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unexpected request body fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/payments/{paymentId}/mock-result": {
       "post": {
         "operationId": "demoPaymentResult",
@@ -1785,6 +1946,17 @@
             "required": true,
             "name": "paymentId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv4 or UUIDv7 (M06.2)."
+            },
+            "required": true,
+            "description": "UUIDv4 or UUIDv7 (M06.2).",
+            "name": "X-Request-Id",
+            "in": "header"
           }
         ],
         "requestBody": {

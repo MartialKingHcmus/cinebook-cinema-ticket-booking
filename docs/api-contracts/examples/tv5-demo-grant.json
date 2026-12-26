@@ -1,0 +1,19 @@
+{
+  "success": {
+    "data": {
+      "paymentId": "01937651-8f2a-7c10-9a11-000000000010",
+      "demoGrant": "<opaque-demo-grant>",
+      "expiresAt": "2026-12-26T10:07:00.000Z"
+    },
+    "meta": {
+      "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+    }
+  },
+  "expired": {
+    "error": {
+      "code": "PAYMENT_EXPIRED",
+      "message": "Payment cannot accept this operation",
+      "requestId": "01937651-8f2a-7c10-9a11-000000000101"
+    }
+  }
+}
