@@ -140,6 +140,39 @@ it('submits FAILED and navigates to result page on REPLAY without passing status
   expect(destination.textContent).toBe('/payment/result?bookingCode=CBK9F4K2M8');
 });
 
+it('shows loading state only on the clicked FAILED button while disabling both actions', async () => {
+  let resolveSubmit;
+  const submitOutcome = vi.fn().mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSubmit = resolve;
+      }),
+  );
+  renderMock({ submitOutcome });
+
+  const succeedButton = await screen.findByRole('button', {
+    name: 'Giả lập thanh toán thành công',
+  });
+  const failButton = screen.getByRole('button', { name: 'Giả lập thanh toán thất bại' });
+
+  fireEvent.click(failButton);
+
+  await waitFor(() => {
+    expect(failButton.disabled).toBe(true);
+    expect(failButton.getAttribute('aria-busy')).toBe('true');
+    expect(failButton.textContent).toBe('Đang gửi kết quả…');
+    expect(succeedButton.disabled).toBe(true);
+    expect(succeedButton.getAttribute('aria-busy')).toBeNull();
+    expect(succeedButton.textContent).toBe('Giả lập thanh toán thành công');
+  });
+
+  await act(async () => {
+    resolveSubmit({ outcome: 'RECORDED' });
+  });
+  const destination = await screen.findByTestId('result-destination');
+  expect(destination.textContent).toBe('/payment/result?bookingCode=CBK9F4K2M8');
+});
+
 it.each([
   ['EXPIRED', /đã hết hạn thanh toán/i],
   ['CONFLICT', /đã có kết quả trước đó/i],

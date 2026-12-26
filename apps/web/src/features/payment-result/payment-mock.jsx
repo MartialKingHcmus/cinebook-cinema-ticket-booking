@@ -75,7 +75,7 @@ export function PaymentMock({ loadPayment, submitOutcome, scopeKey }) {
   if (!paymentId || !loadPayment || !submitOutcome) {
     return (
       <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
-        <h1 className="font-display text-2xl font-bold">Cổng thanh toán giả lập</h1>
+        <h1 className="font-display text-2xl font-bold leading-[1.35]">Cổng thanh toán giả lập</h1>
         {paymentId ? (
           <EmptyState
             title="Thanh toán giả lập chưa được bật"
@@ -195,7 +195,7 @@ function PaymentMockSession({ scopeKey, paymentId, loadPayment, submitOutcome })
   if (query.isError) {
     return (
       <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
-        <h1 className="font-display text-2xl font-bold">Cổng thanh toán giả lập</h1>
+        <h1 className="font-display text-2xl font-bold leading-[1.35]">Cổng thanh toán giả lập</h1>
         <ErrorState
           message={
             query.error?.status === 404
@@ -219,6 +219,7 @@ function PaymentMockSession({ scopeKey, paymentId, loadPayment, submitOutcome })
 
   const resultPath = buildResultPath(payment.bookingReference);
   const canSubmit = isPendingStatus && !isExpired && !mutation.isPending;
+  const pendingStatus = mutation.isPending ? mutation.variables : null;
   const terminalState = statusCopy[payment.status];
   const TerminalIcon = terminalState?.[0] ?? Clock3;
 
@@ -250,7 +251,7 @@ function PaymentMockSession({ scopeKey, paymentId, loadPayment, submitOutcome })
         </Badge>
         <h1
           id="mock-payment-title"
-          className="font-display text-2xl font-bold tracking-tight md:text-3xl"
+          className="font-display text-2xl font-bold leading-[1.35] tracking-tight md:text-3xl"
         >
           {terminalState
             ? terminalState[1]
@@ -329,21 +330,23 @@ function PaymentMockSession({ scopeKey, paymentId, loadPayment, submitOutcome })
             <Button
               type="button"
               className="min-h-11"
-              aria-busy={mutation.isPending}
+              loading={pendingStatus === 'SUCCEEDED'}
               disabled={!canSubmit}
               onClick={() => handleDecision('SUCCEEDED')}
             >
-              {mutation.isPending ? 'Đang gửi kết quả…' : 'Giả lập thanh toán thành công'}
+              {pendingStatus === 'SUCCEEDED'
+                ? 'Đang gửi kết quả…'
+                : 'Giả lập thanh toán thành công'}
             </Button>
             <Button
               type="button"
               variant="destructive"
               className="min-h-11"
-              aria-busy={mutation.isPending}
+              loading={pendingStatus === 'FAILED'}
               disabled={!canSubmit}
               onClick={() => handleDecision('FAILED')}
             >
-              Giả lập thanh toán thất bại
+              {pendingStatus === 'FAILED' ? 'Đang gửi kết quả…' : 'Giả lập thanh toán thất bại'}
             </Button>
             <Button asChild variant="outline" className="min-h-11 md:col-span-2">
               <Link to={resultPath}>Quay lại kiểm tra trạng thái đơn</Link>

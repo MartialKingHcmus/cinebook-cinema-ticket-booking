@@ -112,7 +112,7 @@ export function PaymentResult() {
   if (!code || query.isError)
     return (
       <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
-        <h1 className="font-display text-2xl font-bold">Kết quả thanh toán</h1>
+        <h1 className="font-display text-2xl font-bold leading-[1.35]">Kết quả thanh toán</h1>
         {!code ? (
           <EmptyState
             title="Thiếu mã đặt chỗ hợp lệ"
@@ -152,7 +152,7 @@ export function PaymentResult() {
         </Badge>
         <h1
           id="payment-title"
-          className="font-display text-2xl font-bold tracking-tight md:text-3xl"
+          className="font-display text-2xl font-bold leading-[1.35] tracking-tight md:text-3xl"
         >
           {title}
         </h1>
@@ -186,12 +186,7 @@ export function PaymentResult() {
         {status === 'PENDING_PAYMENT' && paymentUrl && expiresAt && (
           <ContinuePayment key={bookingCode + expiresAt} path={paymentUrl} expiresAt={expiresAt} />
         )}
-        <Button
-          className="min-h-11"
-          aria-busy={query.isFetching}
-          disabled={query.isFetching}
-          onClick={() => query.refetch()}
-        >
+        <Button className="min-h-11" loading={query.isFetching} onClick={() => query.refetch()}>
           <RefreshCw className="mr-2" size={16} aria-hidden="true" />
           {query.isFetching ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
         </Button>
