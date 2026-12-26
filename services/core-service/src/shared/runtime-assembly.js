@@ -1,5 +1,6 @@
 import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { withRouteBase } from '@cinebook/contracts/request-context';
+import { Router } from 'express';
 import { z } from 'zod';
 import { loadCoreAuthConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
@@ -11,14 +12,27 @@ import {
   createPostgresBookingStore,
   createRefundService,
 } from '../modules/bookings/index.js';
+import { createCinemasRepository } from '../modules/cinemas/cinemas.repository.js';
 import { createAdminCinemasRouter } from '../modules/cinemas/cinemas.routes.js';
+import { listCinemasQuerySchema } from '../modules/cinemas/cinemas.schema.js';
+import { createCinemasService } from '../modules/cinemas/cinemas.service.js';
+import {
+  AppError as Tv2AppError,
+  asyncHandler as tv2AsyncHandler,
+  parseQuery as tv2ParseQuery,
+  resolveActor as tv2ResolveActor,
+  sendPage as tv2SendPage,
+} from '../modules/cinemas/tv2-http.js';
 import { createAdminCombosRouter } from '../modules/combos/combos.routes.js';
 import { createAdminGenresRouter } from '../modules/genres/genres.routes.js';
 import { createAdminMoviesRouter } from '../modules/movies/movies.routes.js';
 import { createPricingRepository } from '../modules/pricing/pricing.repository.js';
 import { createAdminPricingRouter } from '../modules/pricing/pricing.routes.js';
 import { createPricingService } from '../modules/pricing/pricing.service.js';
+import { createRoomsController } from '../modules/rooms/rooms.controller.js';
+import { createRoomsRepository } from '../modules/rooms/rooms.repository.js';
 import { createAdminRoomsRouter } from '../modules/rooms/rooms.routes.js';
+import { createRoomsService } from '../modules/rooms/rooms.service.js';
 import {
   createSeatReservationsModule,
   createTv2PricingProvider,
@@ -349,6 +363,54 @@ export function attachCoreBookingSweeper({
 }
 
 /**
+ * Role-scoped cinema and room options for Manager/Admin dashboards.
+ * Reuses TV2 services/repositories without modifying TV2-owned modules.
+ * Includes cinemas with zero showtimes; rejects client-supplied clusterIds lists.
+ */
+export function createManagerCinemasRouter({ database, authenticate, authorize } = {}) {
+  const cinemasService = createCinemasService({ repository: createCinemasRepository(database) });
+  const roomsService = createRoomsService({ repository: createRoomsRepository(database) });
+  const roomsController = createRoomsController({ service: roomsService });
+  const router = Router();
+  const guards = [authenticate, authorize('manager', 'admin')];
+
+  router.get(
+    '/cinemas',
+    ...guards,
+    tv2AsyncHandler(async (req, res) => {
+      if (
+        Object.hasOwn(req.query ?? {}, 'clusterIds') ||
+        Object.hasOwn(req.query ?? {}, 'allowedClusterIds')
+      ) {
+        throw new Tv2AppError(
+          400,
+          'INVALID_REQUEST',
+          'Client-supplied clusterIds are not allowed',
+          [{ path: 'clusterIds', issue: 'Cluster scope is derived strictly from server auth' }],
+        );
+      }
+      const query = tv2ParseQuery(listCinemasQuerySchema, req.query);
+      const actor = tv2ResolveActor(req);
+      if (actor.isManager && query.clusterId && !actor.clusterIds.includes(query.clusterId)) {
+        throw new Tv2AppError(404, 'RESOURCE_NOT_FOUND', 'Cinema cluster not found');
+      }
+      const pageData = await cinemasService.listCinemas(query, {
+        ...actor,
+        clusterIdsByRole: actor.isManager ? { manager: actor.clusterIds } : {},
+      });
+      return tv2SendPage(res, req, pageData, { noStore: true });
+    }),
+  );
+
+  router.get(
+    '/cinemas/:cinemaId/rooms',
+    ...guards,
+    tv2AsyncHandler(roomsController.listCinemaRooms),
+  );
+  return router;
+}
+
+/**
  * Provides TV1 RBAC guards and typed Payment Facts client contract for TV5's M08 Reports module
  * without authoring TV5 business aggregations or UI.
  */
@@ -470,6 +532,17 @@ export function mountCoreProtectedFeatureRouters({
       ...withRouteBase(adminBase, createAdminCombosRouter({ database, authenticate, authorize })),
     );
     mounted.push('tv2-admin');
+  }
+
+  if (featureConfig.enableTv2Manager !== false) {
+    app.use(
+      '/api/v1/manager',
+      ...withRouteBase(
+        '/api/v1/manager',
+        createManagerCinemasRouter({ database, authenticate, authorize }),
+      ),
+    );
+    mounted.push('tv2-manager');
   }
 
   if (featureConfig.enableTv3Protected !== false) {

@@ -132,6 +132,7 @@ describe('Core runtime integration preparation (TASK 2)', () => {
       });
       expect(app.locals.coreFeatureAssembly.mounted).toEqual([
         'tv2-admin',
+        'tv2-manager',
         'tv3-protected',
         'tv4-bookings',
         'tv4-admin-bookings',
@@ -624,6 +625,134 @@ describe('Core runtime integration preparation (TASK 2)', () => {
           userId: customerId,
         }),
       ).rejects.toMatchObject({ status: 409, code: 'PAYMENT_CONFLICT' });
+
+      // Already CONFIRMED booking -> duplicate SUCCEEDED returns 200 alreadyRecorded: true; FAILED -> 409
+      bookingsByCode.CBKCONFIRMED = {
+        id: randomUUID(),
+        bookingCode: 'CBKCONFIRMED',
+        userId: customerId,
+        guestEmail: null,
+        status: 'CONFIRMED',
+        paymentId,
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      };
+      const confirmedReplay = await enabledSvc.submitMockPayment({
+        bookingCode: 'CBKCONFIRMED',
+        status: 'SUCCEEDED',
+        userId: customerId,
+      });
+      expect(confirmedReplay).toMatchObject({
+        bookingCode: 'CBKCONFIRMED',
+        bookingStatus: 'CONFIRMED',
+        outcome: 'SUCCEEDED',
+        alreadyRecorded: true,
+      });
+      await expect(
+        enabledSvc.submitMockPayment({
+          bookingCode: 'CBKCONFIRMED',
+          status: 'FAILED',
+          userId: customerId,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'PAYMENT_CONFLICT' });
+
+      // Duplicate-submit when Payment explicitly returns outcome: 'REPLAY'
+      const replayPaymentClient = {
+        getPaymentById: async () => ({ paymentId, status: 'PENDING' }),
+        requestDemoGrant: async () => ({ paymentId, demoGrant: secretGrant }),
+        submitDemoPaymentResult: async () => ({ outcome: 'REPLAY' }),
+      };
+      bookingsByCode.CBKREPLAY = {
+        id: randomUUID(),
+        bookingCode: 'CBKREPLAY',
+        userId: customerId,
+        guestEmail: null,
+        status: 'PENDING_PAYMENT',
+        paymentId,
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      };
+      const replaySvc = createMockPaymentService({
+        store,
+        paymentClient: replayPaymentClient,
+        enabled: true,
+        nodeEnv: 'test',
+      });
+      const explicitReplay = await replaySvc.submitMockPayment({
+        bookingCode: 'CBKREPLAY',
+        status: 'SUCCEEDED',
+        userId: customerId,
+      });
+      expect(explicitReplay).toMatchObject({
+        bookingCode: 'CBKREPLAY',
+        outcome: 'SUCCEEDED',
+        alreadyRecorded: true,
+      });
+
+      // Expiry cases: EXPIRED booking -> 409 BOOKING_EXPIRED; past expiresAt -> 409 PAYMENT_EXPIRED; Payment PAYMENT_EXPIRED -> 409
+      bookingsByCode.CBKEXPIRED = {
+        id: randomUUID(),
+        bookingCode: 'CBKEXPIRED',
+        userId: customerId,
+        guestEmail: null,
+        status: 'EXPIRED',
+        paymentId,
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      };
+      await expect(
+        enabledSvc.submitMockPayment({
+          bookingCode: 'CBKEXPIRED',
+          status: 'SUCCEEDED',
+          userId: customerId,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'BOOKING_EXPIRED' });
+
+      bookingsByCode.CBKWINDOWEXPIRED = {
+        id: randomUUID(),
+        bookingCode: 'CBKWINDOWEXPIRED',
+        userId: customerId,
+        guestEmail: null,
+        status: 'PENDING_PAYMENT',
+        paymentId,
+        expiresAt: new Date(Date.now() - 10_000).toISOString(),
+      };
+      const pendingPayClient = {
+        getPaymentById: async () => ({ paymentId, status: 'PENDING' }),
+        requestDemoGrant: async () => ({ paymentId, demoGrant: secretGrant }),
+        submitDemoPaymentResult: async () => {
+          const err = new Error('expired');
+          err.code = 'PAYMENT_EXPIRED';
+          throw err;
+        },
+      };
+      const expirySvc = createMockPaymentService({
+        store,
+        paymentClient: pendingPayClient,
+        enabled: true,
+        nodeEnv: 'test',
+      });
+      await expect(
+        expirySvc.submitMockPayment({
+          bookingCode: 'CBKWINDOWEXPIRED',
+          status: 'SUCCEEDED',
+          userId: customerId,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'PAYMENT_EXPIRED' });
+
+      bookingsByCode.CBKPAYEXP = {
+        id: randomUUID(),
+        bookingCode: 'CBKPAYEXP',
+        userId: customerId,
+        guestEmail: null,
+        status: 'PENDING_PAYMENT',
+        paymentId,
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      };
+      await expect(
+        expirySvc.submitMockPayment({
+          bookingCode: 'CBKPAYEXP',
+          status: 'SUCCEEDED',
+          userId: customerId,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'PAYMENT_EXPIRED' });
 
       // Router HTTP check when disabled vs enabled
       const disabledBookings = createBookingsModule({
