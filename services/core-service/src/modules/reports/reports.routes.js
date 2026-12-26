@@ -13,7 +13,7 @@ import {
   toSafeDiagnosticError,
 } from '@cinebook/contracts/http-errors';
 import { sendSuccess } from '@cinebook/contracts/http-responses';
-import { buildReport, filters, principal, budget } from './reports.service.js';
+import { buildReport, filters, principal, budget, reportScope } from './reports.service.js';
 import { views } from './reports.views.js';
 
 export const httpLimits = budget
@@ -28,10 +28,18 @@ export const httpLimits = budget
     'Batch capacity must cover the booking limit',
   );
 
-export function createReportsRouter({ authenticate, authorize, repository, limits, createReader }) {
+export function createReportsRouter({
+  authenticate,
+  authorize,
+  resolveManagerScope,
+  repository,
+  limits,
+  createReader,
+}) {
   if (
     typeof authenticate !== 'function' ||
     typeof authorize !== 'function' ||
+    typeof resolveManagerScope !== 'function' ||
     typeof createReader !== 'function' ||
     typeof repository?.snapshot !== 'function'
   )
@@ -44,11 +52,15 @@ export function createReportsRouter({ authenticate, authorize, repository, limit
       const parsed = principal.safeParse(req.user);
       if (!parsed.success) throw new AppError(401, 'UNAUTHENTICATED', 'Sign in required');
       const user = parsed.data;
-      const admin = user.roles.includes('admin');
-      if (!admin && !user.roles.includes('manager'))
+      const resolved = reportScope.safeParse(resolveManagerScope(user));
+      if (
+        !resolved.success ||
+        !resolved.data.effectiveRoles.every((role) => user.roles.includes(role))
+      )
         throw new AppError(403, 'FORBIDDEN', 'Reports access denied');
+      const scope = resolved.data;
       const query = parseQuery(filters, req.query);
-      if (!admin && query.clusterId && !user.clusterIds.includes(query.clusterId))
+      if (!scope.isAdmin && query.clusterId && !scope.clusterIds.includes(query.clusterId))
         throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Resource not found');
       const days = (Date.parse(query.to) - Date.parse(query.from)) / 86400000 + 1;
       if (days < 1 || days > policy.maxDays)
@@ -58,7 +70,7 @@ export function createReportsRouter({ authenticate, authorize, repository, limit
       let report;
       const readFacts = createReader({ requestId: req.id });
       try {
-        report = await buildReport({ repository, limits: policy, readFacts }, user, query);
+        report = await buildReport({ repository, limits: policy, readFacts }, scope, query);
       } catch (error) {
         if (error instanceof ReportResourceNotFound)
           throw new AppError(404, 'RESOURCE_NOT_FOUND', 'Resource not found');

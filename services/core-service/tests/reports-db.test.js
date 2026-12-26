@@ -11,10 +11,10 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
     withReportsDatabase(async (db) => {
       const readFacts = vi.fn();
       const user = (role, clusterIds = []) => ({
-        id: randomUUID(),
-        sessionId: randomUUID(),
-        roles: [role],
-        clusterIds,
+        authorized: true,
+        isAdmin: role === 'admin',
+        effectiveRoles: [role],
+        clusterIds: role === 'admin' ? null : clusterIds,
       });
       const deps = {
         repository: reportRepository(db),

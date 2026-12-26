@@ -1,3 +1,5 @@
+import { reportRepository } from '../src/modules/reports/reports.repository.js';
+import { seedReportBookings, withReportsDatabase } from './support/reports-fixture.js';
 import { AppError } from '@cinebook/contracts/http-errors';
 import { PaymentFactsUnavailable } from '../src/modules/reports/payment-facts.client.js';
 import { ReportLimitExceeded } from '../src/modules/reports/reports.errors.js';
@@ -19,13 +21,25 @@ const movieId = randomUUID().toLowerCase();
 const cinemaId = randomUUID().toLowerCase();
 const range = { from: day, to: day };
 
-function harness(role = 'manager', clusterIds = [clusterId]) {
+function harness(role = 'manager', clusterIds = [clusterId], overrides = {}) {
   const user = {
     id: randomUUID(),
     sessionId: randomUUID(),
     roles: role ? [role] : [],
     clusterIds,
+    clusterIdsByRole: { manager: clusterIds },
+    ...overrides,
   };
+  const resolveManagerScope = vi.fn((actor) =>
+    actor.roles.includes('admin')
+      ? { authorized: true, isAdmin: true, effectiveRoles: ['admin'], clusterIds: null }
+      : {
+          authorized: actor.roles.includes('manager'),
+          isAdmin: false,
+          effectiveRoles: ['manager'],
+          clusterIds: actor.clusterIdsByRole?.manager ?? [],
+        },
+  );
   const log = { warn: vi.fn(), error: vi.fn() };
   const app = express();
   app.use(createRequestIdMiddleware());
@@ -44,6 +58,7 @@ function harness(role = 'manager', clusterIds = [clusterId]) {
   app.use(
     '/api/v1/reports',
     createReportsRouter({
+      resolveManagerScope,
       authenticate: () => (req, _res, next) => {
         if (role) req.user = user;
         next();
@@ -63,6 +78,7 @@ function harness(role = 'manager', clusterIds = [clusterId]) {
   );
   app.use(createErrorMiddleware({ service: 'core', logger: log }));
   return {
+    resolveManagerScope,
     get: (path = 'revenue', query = range) =>
       request(app)
         .get('/api/v1/reports/' + path)
@@ -242,3 +258,74 @@ it.each([
     }).success,
   ).toBe(false);
 });
+
+it('uses only manager assignments with and without a filter for manager A + staff B', async () => {
+  const { get, repository, resolveManagerScope, createReader } = harness(
+    'manager',
+    [clusterId, otherClusterId],
+    {
+      roles: ['manager', 'staff'],
+      clusterIdsByRole: { manager: [clusterId], staff: [otherClusterId] },
+    },
+  );
+  await get('overview').expect(200);
+  await get('overview', { ...range, clusterId }).expect(200);
+  await get('overview', { ...range, clusterId: otherClusterId }).expect(404);
+  expect(repository.snapshot).toHaveBeenCalledTimes(2);
+  expect(createReader).toHaveBeenCalledTimes(2);
+  for (const [args] of repository.snapshot.mock.calls)
+    expect(args.scope).toEqual({ role: 'manager', clusterIds: [clusterId] });
+  expect(resolveManagerScope.mock.calls[0][0]).not.toHaveProperty('clusterIds');
+});
+it('never falls back to the union when role assignments are missing', async () => {
+  const { get, repository } = harness('manager', [clusterId], { clusterIdsByRole: undefined });
+  await get('overview').expect(200);
+  expect(repository.snapshot.mock.calls[0][0].scope.clusterIds).toEqual([]);
+  await get('overview', { ...range, clusterId }).expect(404);
+});
+it('rejects unauthorized or inconsistent scopes before reading bookings', async () => {
+  const { get, repository, resolveManagerScope } = harness();
+  resolveManagerScope.mockReturnValueOnce({
+    authorized: false,
+    isAdmin: false,
+    effectiveRoles: [],
+    clusterIds: [],
+  });
+  await get().expect(403);
+  resolveManagerScope.mockReturnValueOnce({
+    authorized: true,
+    isAdmin: true,
+    effectiveRoles: ['admin'],
+    clusterIds: null,
+  });
+  await get().expect(403);
+  expect(repository.snapshot).not.toHaveBeenCalled();
+});
+
+it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
+  'limits SQL results and Payment references to manager A even when the same user staffs B',
+  async () =>
+    withReportsDatabase(async (db) => {
+      const { a, b } = await seedReportBookings(db);
+      const { get, repository, createReader } = harness('manager', [a.cluster, b.cluster], {
+        roles: ['manager', 'staff'],
+        clusterIdsByRole: { manager: [a.cluster], staff: [b.cluster] },
+      });
+      repository.snapshot.mockImplementation(reportRepository(db).snapshot);
+      const readFacts = vi.fn(async ({ bookingReferences }) =>
+        bookingReferences.map((bookingReference) => ({ bookingReference, facts: [] })),
+      );
+      createReader.mockReturnValue(readFacts);
+      for (const query of [range, { ...range, clusterId: a.cluster }]) {
+        const res = await get('by-cinema', query).expect(200);
+        expect(res.body.data.rows.map((row) => row.id)).toEqual([a.cinema]);
+      }
+      await get('by-cinema', { ...range, clusterId: b.cluster }).expect(404);
+      await get('by-cinema', { ...range, cinemaId: b.cinema }).expect(404);
+      expect(readFacts.mock.calls.map(([body]) => body.bookingReferences)).toEqual([
+        [a.reference],
+        [a.reference],
+      ]);
+    }),
+  20000,
+);

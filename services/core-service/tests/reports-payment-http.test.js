@@ -105,10 +105,10 @@ it.skipIf(
               }),
             },
             {
-              id: randomUUID(),
-              sessionId: randomUUID(),
-              roles: [cluster ? 'manager' : 'admin'],
-              clusterIds: cluster ? [cluster] : [],
+              authorized: true,
+              isAdmin: !cluster,
+              effectiveRoles: [cluster ? 'manager' : 'admin'],
+              clusterIds: cluster ? [cluster] : null,
             },
             { from, to },
           );

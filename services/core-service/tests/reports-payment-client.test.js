@@ -174,7 +174,7 @@ it('reconciles a previous-period capture and a replayed refund through the repor
   const limits = { maxBookings: 2, maxDays: 1, maxBatches: 1, timeoutMs: 5000 };
   const report = await buildReport(
     { repository, readFacts, limits },
-    { id: randomUUID(), sessionId: randomUUID(), roles: ['admin'], clusterIds: [] },
+    { authorized: true, isAdmin: true, effectiveRoles: ['admin'], clusterIds: null },
     { from: '2027-01-01', to: '2027-01-01' },
   );
   expect(report.totals.revenueVnd).toBe(-295000);
