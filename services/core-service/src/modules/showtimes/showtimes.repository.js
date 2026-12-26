@@ -228,11 +228,24 @@ export async function findOverlappingShowtime(
   trx,
   { roomId, startAt, occupiedUntilAt, excludeShowtimeId },
 ) {
+  const startIso = startAt instanceof Date ? startAt.toISOString() : startAt;
+  const occupiedIso =
+    occupiedUntilAt instanceof Date ? occupiedUntilAt.toISOString() : occupiedUntilAt;
+  const startMs = Date.parse(startIso);
+  const occupiedMs = Date.parse(occupiedIso);
+  if (Number.isFinite(startMs) && Number.isFinite(occupiedMs) && occupiedMs <= startMs) {
+    return undefined;
+  }
+
+  // Matches the C11 GiST exclusion expression `ex_showtimes_room_occupied` verbatim so
+  // PostgreSQL uses Index Scan instead of Seq Scan on large showtime tables (DB-PERF-01 Q7e).
   const query = trx('showtimes')
     .select('id')
     .where('room_id', roomId)
-    .andWhere('start_at', '<', occupiedUntilAt)
-    .andWhere('occupied_until_at', '>', startAt);
+    .andWhereRaw(
+      "tstzrange(start_at, occupied_until_at, '[)') && tstzrange(?::timestamptz, ?::timestamptz, '[)')",
+      [startIso, occupiedIso],
+    );
   if (excludeShowtimeId) {
     query.whereNot('id', excludeShowtimeId);
   }
