@@ -8,6 +8,7 @@ import { bookingRoutes } from './index.js';
 import {
   computeSeatSubtotal,
   formatCountdown,
+  isSeatSelectable,
   resolveSafePaymentPath,
   toggleSeatSelection,
 } from './booking.helpers.js';
@@ -184,14 +185,29 @@ describe('booking.helpers', () => {
 });
 
 describe('TV4 Booking UI flow', () => {
+  let originalShowModal;
+  let originalClose;
+
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    originalShowModal = HTMLDialogElement.prototype.showModal;
+    originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute('open');
+    };
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
   });
 
   it('renders seat map, toggles couple pair, creates hold with UUIDv4 Idempotency-Key, and submits checkout without persisting tokens', async () => {
@@ -588,7 +604,65 @@ describe('TV4 Booking UI flow', () => {
     expect(seatBtn.textContent).toContain('Bạn đang giữ');
   });
 
-  it('updates 3D pinhole POV preview on seat focus and toggles the 3D zoom dialog with Escape', async () => {
+  it('renders ACTIVE seat with status=BLOCKED as unavailable and prevents selection', async () => {
+    const blockedSeat = {
+      seatId: '01937650-2222-7000-8000-000000000088',
+      seatCode: 'D02',
+      rowLabel: 'D',
+      seatNumber: 2,
+      positionX: 1,
+      positionY: 3,
+      seatType: 'NORMAL',
+      seatGroupId: null,
+      physicalStatus: 'ACTIVE',
+      priceVnd: 85000,
+      status: 'BLOCKED',
+      holdExpiresAt: null,
+    };
+
+    expect(isSeatSelectable(blockedSeat, new Set())).toBe(false);
+    expect(toggleSeatSelection([], blockedSeat, [blockedSeat], new Set())).toEqual({
+      nextIds: [],
+      error: null,
+    });
+
+    const blockedPayload = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        seatMap: {
+          ...seatMapPayload.data.seatMap,
+          seats: [...seatMapPayload.data.seatMap.seats, blockedSeat],
+        },
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(JSON.stringify(blockedPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    const seatBtn = await screen.findByRole('button', { name: /Ghế D02/i });
+    expect(seatBtn.textContent).toContain('Không khả dụng');
+    expect(seatBtn.textContent).not.toContain('Còn trống');
+    expect(seatBtn.getAttribute('aria-label')).toContain('Ngưng bán');
+    expect(seatBtn.hasAttribute('disabled')).toBe(true);
+    expect(seatBtn.getAttribute('aria-disabled')).toBe('true');
+
+    fireEvent.click(seatBtn);
+    expect(screen.getByText('0 / 8')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }).hasAttribute('disabled'),
+    ).toBe(true);
+  });
+
+  it('updates 3D pinhole POV preview on seat focus and toggles the shared 3D zoom Dialog', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -607,12 +681,15 @@ describe('TV4 Booking UI flow', () => {
     expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
 
     const zoomBtn = screen.getByRole('button', { name: /Phóng to 3D/i });
+    zoomBtn.focus();
     fireEvent.click(zoomBtn);
-    expect(screen.getByRole('dialog', { name: /Phóng to góc nhìn ghế A01/i })).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: /Ghế A01/i });
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog.hasAttribute('open')).toBe(true);
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
     await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: /Phóng to góc nhìn ghế A01/i })).toBeNull();
+      expect(screen.queryByRole('dialog', { name: /Ghế A01/i })).toBeNull();
     });
     expect(document.activeElement).toBe(zoomBtn);
   });

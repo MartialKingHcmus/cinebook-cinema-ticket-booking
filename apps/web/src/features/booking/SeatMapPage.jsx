@@ -35,10 +35,11 @@ import { useBooking } from './booking-context.js';
 function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
   if (isSelected) return 'SELECTED';
   if (isCurrentHold || seat.status === 'CURRENT_HOLD') return 'CURRENT_HOLD';
-  if (seat.physicalStatus !== 'ACTIVE') return 'BLOCKED';
+  if (seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED') return 'BLOCKED';
   if (seat.status === 'BOOKED') return 'BOOKED';
   if (seat.status === 'HELD') return 'HELD';
-  return 'AVAILABLE';
+  if (seat.status === 'AVAILABLE') return 'AVAILABLE';
+  return 'BLOCKED';
 }
 
 const SEAT_LEGEND_STATES = [
@@ -488,9 +489,9 @@ export function SeatMapPage() {
                         });
                         const statusLabel = isSelected
                           ? SEAT_STATUS_LABELS.SELECTED
-                          : isCurrentHold
+                          : isCurrentHold || seat.status === 'CURRENT_HOLD'
                             ? SEAT_STATUS_LABELS.CURRENT_HOLD
-                            : seat.physicalStatus !== 'ACTIVE'
+                            : seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
                               ? SEAT_STATUS_LABELS.BLOCKED
                               : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
                         const displayPrice =

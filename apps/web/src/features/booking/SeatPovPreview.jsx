@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Maximize2, X } from 'lucide-react';
+import { Maximize2 } from 'lucide-react';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
+import { Dialog } from '../../components/ui/overlay.jsx';
 import { formatVnd } from '../../lib/format.js';
 import {
   SEAT_TYPE_LABELS,
@@ -156,7 +156,6 @@ export function SeatPovPreview({
   const [modalOpen, setModalOpen] = useState(false);
   const [lookOffset, setLookOffset] = useState({ x: 0, y: 0 });
   const triggerRef = useRef(null);
-  const closeButtonRef = useRef(null);
   const metrics = computeSeatPovMetrics(seat, maxCol, maxRow);
 
   const safeRows = Math.max(1, maxRow);
@@ -209,24 +208,9 @@ export function SeatPovPreview({
     setLookOffset({ x: 0, y: 0 });
   }, [seat?.seatId]);
 
-  useEffect(() => {
-    if (!modalOpen) return undefined;
-    closeButtonRef.current?.focus();
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setLookOffset({ x: 0, y: 0 });
-        setModalOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalOpen]);
-
   const closeModal = () => {
     setLookOffset({ x: 0, y: 0 });
     setModalOpen(false);
-    triggerRef.current?.focus();
   };
 
   const handleMouseMove = (e) => {
@@ -291,57 +275,28 @@ export function SeatPovPreview({
         </div>
       </Card>
 
-      {modalOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Phóng to góc nhìn ghế ${metrics.seatCode}`}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-cinematic-background/85 p-4 backdrop-blur-xs"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeModal();
-            }}
-          >
-            <Card className="w-[min(72rem,calc(100vw-2rem))] max-w-6xl overflow-hidden border-primary/50 p-0 shadow-2xl">
-              <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span className="text-2xl font-extrabold text-primary tabular-nums">
-                    Ghế {metrics.seatCode}
-                  </span>
-                  <span className="text-sm text-muted-foreground">{metrics.zoneLabel}</span>
-                </div>
-                <Button
-                  ref={closeButtonRef}
-                  type="button"
-                  variant="outline"
-                  aria-label="Đóng xem trước 3D"
-                  onClick={closeModal}
-                  className="shrink-0 whitespace-nowrap"
-                >
-                  <X className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                  <span>Đóng</span>
-                </Button>
-              </div>
-              <div
-                className="aspect-[16/9] max-h-[78dvh] w-full overflow-hidden rounded-b-control bg-cinematic-background"
-                onMouseMove={handleMouseMove}
-              >
-                <PovAuditoriumSvg
-                  seat={seat}
-                  maxCol={maxCol}
-                  maxRow={maxRow}
-                  selectedSeats={selectedSeats}
-                  movieTitle={movieTitle}
-                  lookOffset={lookOffset}
-                  camCol={animatedCam.col}
-                  camRow={animatedCam.row}
-                />
-              </div>
-            </Card>
-          </div>,
-          document.body,
-        )}
+      <Dialog
+        open={modalOpen}
+        onClose={closeModal}
+        title={`Ghế ${metrics.seatCode} — ${metrics.zoneLabel}`}
+        returnFocusRef={triggerRef}
+      >
+        <div
+          className="aspect-[16/9] max-h-[78dvh] w-full overflow-hidden rounded-control bg-cinematic-background"
+          onMouseMove={handleMouseMove}
+        >
+          <PovAuditoriumSvg
+            seat={seat}
+            maxCol={maxCol}
+            maxRow={maxRow}
+            selectedSeats={selectedSeats}
+            movieTitle={movieTitle}
+            lookOffset={lookOffset}
+            camCol={animatedCam.col}
+            camRow={animatedCam.row}
+          />
+        </div>
+      </Dialog>
     </>
   );
 }
