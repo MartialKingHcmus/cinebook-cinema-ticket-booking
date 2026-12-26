@@ -88,3 +88,15 @@ it('rejects malformed metrics instead of displaying incorrect totals', async () 
   page();
   expect(await screen.findByText(/Chưa thể đối soát/)).toBeTruthy();
 });
+
+it('refreshes a submitted date range even when the filters are unchanged', async () => {
+  apiRequest
+    .mockResolvedValueOnce({ data })
+    .mockResolvedValueOnce({ data: { ...data, totals: { ...totals, revenueVnd: 230000 } } });
+  page();
+  await screen.findByRole('rowheader', { name: 'Cinebook A' });
+  fireEvent.click(screen.getByRole('button', { name: 'Xem báo cáo' }));
+  expect(await screen.findByText(/230\.000/)).toBeTruthy();
+  expect(apiRequest).toHaveBeenCalledTimes(2);
+  expect(apiRequest.mock.calls[1][0]).toBe(apiRequest.mock.calls[0][0]);
+});

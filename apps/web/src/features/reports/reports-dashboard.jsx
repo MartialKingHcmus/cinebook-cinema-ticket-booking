@@ -87,6 +87,9 @@ const today = () =>
 function Breakdown({ title, items }) {
   return (
     <Card className="min-w-0 md:p-6">
+      <p className="mb-2 text-small text-muted-foreground md:hidden">
+        Cuộn ngang để xem đủ các cột.
+      </p>
       <Table label={title} className="min-w-[34rem] text-right">
         <caption className="mb-4 text-left text-lg font-semibold">{title}</caption>
         <thead>
@@ -221,7 +224,7 @@ function Results({ report }) {
   );
 }
 
-function ReportFilters({ schema, options, values, appliedErrors, apply }) {
+function ReportFilters({ schema, options, values, appliedErrors, apply, refreshing }) {
   const formId = useId();
   const { control, handleSubmit } = useForm({ resolver: zodResolver(schema), values });
   return (
@@ -273,8 +276,12 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
           />
         );
       })}
-      <Button className="min-h-11 md:col-span-2 lg:col-span-1 lg:mt-6" type="submit">
-        Xem báo cáo
+      <Button
+        className="min-h-11 md:col-span-2 lg:col-span-1 lg:mt-6"
+        type="submit"
+        disabled={refreshing}
+      >
+        {refreshing ? 'Đang cập nhật…' : 'Xem báo cáo'}
       </Button>
     </form>
   );
@@ -364,6 +371,14 @@ export function ReportsDashboard({
     filters,
     available && !waiting && !unfiltered && parsed.success,
   );
+  const current = unfiltered ? overview : filtered;
+  function apply(next) {
+    const sameFilters = filterFields.every(({ name }) => next[name] === values[name]);
+    if (sameFilters && available && !waiting && parsed.success) {
+      return current.refetch({ cancelRefetch: false });
+    }
+    setParams(new URLSearchParams(next));
+  }
   const appliedErrors = waiting || parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
 
   return (
@@ -386,7 +401,8 @@ export function ReportsDashboard({
           options={options}
           values={values}
           appliedErrors={appliedErrors}
-          apply={(filters) => setParams(new URLSearchParams(filters))}
+          apply={apply}
+          refreshing={current.isRefetching}
         />
       </Card>
       {!available ? (
@@ -398,7 +414,7 @@ export function ReportsDashboard({
           Điều chỉnh bộ lọc rồi bấm Xem báo cáo để tải dữ liệu.
         </p>
       ) : (
-        <ReportContent report={unfiltered ? overview : filtered} />
+        <ReportContent report={current} />
       )}
     </section>
   );
