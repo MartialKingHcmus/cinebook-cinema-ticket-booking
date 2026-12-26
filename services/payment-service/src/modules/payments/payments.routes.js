@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { matchesApiKey, acceptsServiceToken } from '../../shared/service-auth.js';
+import { sendErrorResponse } from '@cinebook/contracts/http-errors';
+import { createTrustedInternalRequestIdMiddleware } from '@cinebook/contracts/request-context';
+import {
+  acceptsServiceToken,
+  createRequireApiKeyMiddleware,
+  createRequireServiceTokenMiddleware,
+} from '../../shared/service-auth.js';
 import {
   extractBearerToken,
   formatSafeValidationDetails,
@@ -33,16 +39,47 @@ function unprocessableBody(error) {
 }
 
 // Standalone contract candidate. Requires Core tracing and JSON middleware before mounting.
-export function paymentRoutes({ db, apiKey, publicKey, webOrigin }) {
+// Adopts M06.5 internal auth middlewares when configured (supporting key rotation + endpoint allowlist)
+// while preserving single-key fallback for unit harnesses.
+export function paymentRoutes({ db, apiKey, previousApiKey, publicKeys, publicKey, webOrigin }) {
   const router = Router();
-  const keyAuth = (req) =>
-    matchesApiKey(readSingleHeader(req, 'x-api-key'), apiKey) ? null : 'INVALID_API_KEY';
-  const factsAuth = async (req) => {
-    const token = extractBearerToken(req);
-    return (await acceptsServiceToken({ publicKey, token, scope: 'payments:facts:read' }))
-      ? null
-      : 'INVALID_SERVICE_TOKEN';
-  };
+  const keyAuth = createRequireApiKeyMiddleware({
+    apiKey,
+    previousApiKey,
+    unauthorizedCode: 'INVALID_API_KEY',
+  });
+
+  const factsAuth =
+    publicKeys && typeof publicKeys === 'object' && Object.keys(publicKeys).length > 0
+      ? createRequireServiceTokenMiddleware({ publicKeys })
+      : [
+          async function authenticateLegacyFacts(req, res, next) {
+            const token = extractBearerToken(req);
+            if (!(await acceptsServiceToken({ publicKey, token, scope: 'payments:facts:read' }))) {
+              res.set('Cache-Control', 'no-store');
+              return sendErrorResponse(
+                res,
+                req,
+                401,
+                'INVALID_SERVICE_TOKEN',
+                'Service token is missing, expired or has invalid scope',
+              );
+            }
+            req.serviceAuth = Object.freeze({
+              authenticated: true,
+              issuer: 'core-service',
+              audience: 'payment-service',
+              scope: 'payments:facts:read',
+            });
+            req.internalAuth = Object.freeze({
+              authenticated: true,
+              service: 'core-service',
+              mechanism: 'ed25519-jwt',
+            });
+            return next();
+          },
+          createTrustedInternalRequestIdMiddleware({ requireHeader: true }),
+        ];
 
   router.post(
     '/',

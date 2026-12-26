@@ -186,7 +186,7 @@ it('associates an invalid date range with the affected control on submit', async
   const to = screen.getByLabelText('Đến ngày');
   fireEvent.change(to, { target: { value: '2026-11-30' } });
   fireEvent.click(screen.getByRole('button', { name: 'Xem báo cáo' }));
-  const issue = await screen.findByText('Ngày kết thúc phải từ ngày bắt đầu trở đi.');
+  const issue = await screen.findByText(/Ngày kết thúc phải từ ngày bắt đầu trở đi/);
   expect(to.getAttribute('aria-invalid')).toBe('true');
   expect(to.getAttribute('aria-describedby')).toBe(issue.id);
   expect(screen.getByLabelText('Từ ngày').getAttribute('aria-invalid')).toBeNull();

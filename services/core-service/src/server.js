@@ -5,7 +5,10 @@ import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
 import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
-import { loadCoreRuntimeEntrypointOptions } from './shared/runtime-assembly.js';
+import {
+  attachCoreBookingSweeper,
+  loadCoreRuntimeEntrypointOptions,
+} from './shared/runtime-assembly.js';
 
 export async function startServer({
   loadConfigFn = loadConfig,
@@ -20,12 +23,14 @@ export async function startServer({
   afterInit,
 } = {}) {
   const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
-  return startServiceServer({
+  let sweeperLoop = null;
+
+  const started = await startServiceServer({
     service: 'core',
     loadConfig: loadConfigFn,
     createDbClient: createDbClientFn,
-    createApp: ({ database, settings, logger: appLog, lifecycle }) =>
-      createAppFn({
+    createApp: ({ database, settings, logger: appLog, lifecycle }) => {
+      const app = createAppFn({
         database,
         settings,
         logger: appLog,
@@ -35,13 +40,32 @@ export async function startServer({
           ? { notificationClient: runtimeOptions.notificationClient }
           : {}),
         ...(runtimeOptions.featureConfig ? { featureConfig: runtimeOptions.featureConfig } : {}),
-      }),
+      });
+      if (runtimeOptions.workerConfig?.enableBookingSweeper) {
+        const mountedBookings = app.locals?.coreFeatureAssembly?.bookingsModule;
+        if (!mountedBookings?.sweeper) {
+          throw new Error(
+            'Core startup blocked: ENABLE_CORE_BOOKING_SWEEPER requires mounted bookings module',
+          );
+        }
+        sweeperLoop = attachCoreBookingSweeper({
+          lifecycle,
+          sweeper: mountedBookings.sweeper,
+          pollIntervalMs: runtimeOptions.workerConfig.pollIntervalMs,
+          logger: appLog,
+        });
+      }
+      return app;
+    },
     logger: appLogger,
     timeouts,
     attachSignalHandlers,
     exit,
     afterInit,
   });
+
+  sweeperLoop?.start();
+  return started;
 }
 
 const isEntrypoint =

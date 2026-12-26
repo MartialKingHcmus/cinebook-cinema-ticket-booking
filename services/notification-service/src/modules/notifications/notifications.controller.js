@@ -1,10 +1,6 @@
 import { ZodError } from 'zod';
-import {
-  resolveCanonicalRequestId,
-  sendErrorResponse,
-  toSafeDiagnosticError,
-} from '@cinebook/contracts/http-errors';
-import { createTrustedInternalRequestIdMiddleware } from '@cinebook/contracts/request-context';
+import { sendErrorResponse, toSafeDiagnosticError } from '@cinebook/contracts/http-errors';
+import { sendSuccess } from '@cinebook/contracts/http-responses';
 
 const DEFAULT_ERROR_MESSAGES = Object.freeze({
   INVALID_REQUEST: 'Invalid request',
@@ -43,10 +39,7 @@ export function formatSafeValidationDetails(error, fallbackPath = 'body') {
 function reply(req, res, { status, data, code, message, details }) {
   res.set('Cache-Control', 'no-store');
   if (data !== undefined) {
-    return res.status(status).json({
-      data,
-      meta: { requestId: resolveCanonicalRequestId(req, res) },
-    });
+    return sendSuccess(res, req, data, { status, noStore: true });
   }
   const resolvedMessage =
     message ?? DEFAULT_ERROR_MESSAGES[code] ?? 'Request could not be completed';
@@ -59,15 +52,10 @@ function reply(req, res, { status, data, code, message, details }) {
   return sendErrorResponse(res, req, status, code, resolvedMessage, resolvedDetails);
 }
 
-export function handle(authorize, operation) {
+export function handle(authMiddleware, operation) {
+  const authChain = Array.isArray(authMiddleware) ? authMiddleware : [authMiddleware];
   return [
-    async function authenticate(req, res, next) {
-      const denied = await authorize(req);
-      if (denied) return reply(req, res, { status: 401, code: denied });
-      req.internalAuth = { authenticated: true };
-      next();
-    },
-    createTrustedInternalRequestIdMiddleware({ requireHeader: true }),
+    ...authChain,
     async function controller(req, res) {
       res.set('Cache-Control', 'no-store');
       try {
