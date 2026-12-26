@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AppProviders } from '../../app/providers.jsx';
-import { RegisterPage, VerifyEmailPage } from './auth-pages.jsx';
+import { AuthRuntimeContext } from './auth-runtime-context.jsx';
+import { ChangePasswordPage, RegisterPage, VerifyEmailPage } from './auth-pages.jsx';
 
 function response(status, data) {
   return {
@@ -93,4 +94,36 @@ it('explains the recovery path when registration did not queue verification emai
     '/resend-verification',
   );
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('passes the in-memory bearer to change-password once and expires the old session', async () => {
+  const expireSession = vi.fn();
+  const fetchMock = vi.fn().mockResolvedValue(response(200, {}));
+  vi.stubGlobal('fetch', fetchMock);
+  const router = createMemoryRouter([
+    { path: '/', element: <ChangePasswordPage /> },
+    { path: '/login', element: <p>Sign in again</p> },
+  ]);
+  render(
+    <AuthRuntimeContext.Provider value={{ accessToken: 'test-only', expireSession }}>
+      <RouterProvider router={router} />
+    </AuthRuntimeContext.Provider>,
+  );
+  const currentPassword = 'Previous 123!',
+    newPassword = 'Replacement 987!';
+  for (const [id, value] of [
+    ['current', currentPassword],
+    ['new', newPassword],
+    ['confirm', newPassword],
+  ])
+    fireEvent.change(document.getElementById('change-' + id), { target: { value } });
+  fireEvent.click(screen.getByRole('button', { name: 'Đổi mật khẩu' }));
+  await screen.findByText('Sign in again');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const [url, options] = fetchMock.mock.calls[0];
+  expect(url).toMatch(/\/auth\/change-password$/);
+  expect(options.method).toBe('POST');
+  expect(new Headers(options.headers).get('Authorization')).toBe('Bearer test-only');
+  expect(JSON.parse(options.body)).toEqual({ currentPassword, newPassword });
+  expect(expireSession).toHaveBeenCalledTimes(1);
 });

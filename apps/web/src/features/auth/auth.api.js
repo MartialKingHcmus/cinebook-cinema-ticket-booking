@@ -63,8 +63,10 @@ export const authApi = {
   async resetPassword(body, options) {
     return dataOf(await request('/auth/reset-password', 'POST', { body, ...options }));
   },
-  async changePassword(body, options) {
-    return dataOf(await request('/auth/change-password', 'POST', { body, ...options }));
+  async changePassword(body, accessToken, options) {
+    return dataOf(
+      await request('/auth/change-password', 'POST', { body, accessToken, ...options }),
+    );
   },
   async getMe(accessToken, options) {
     return dataOf(await request('/users/me', 'GET', { accessToken, ...options }));
