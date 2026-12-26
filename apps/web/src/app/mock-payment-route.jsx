@@ -1,19 +1,39 @@
-import { Link, useSearchParams } from 'react-router';
+import { useRef, useState } from 'react';
+import { apiRequest } from '../lib/api-client.js';
+import { Input } from '../components/ui/fields.jsx';
+import { isRouteGroupReady } from './route-readiness.js';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { Button } from '../components/ui/button.jsx';
 import { EmptyState } from '../components/async-state.jsx';
-import { parseMockPaymentEntry } from './mock-payment-entry.js';
+import {
+  parseMockPaymentEntry,
+  bookingCodeSchema,
+  paymentTransport,
+} from './mock-payment-entry.js';
 import { PaymentMock } from '../features/payment-result/payment-mock.jsx';
 import { useAuth } from './auth-context.js';
 
-// Intentionally no transport: attach only the formally confirmed Core public proxy.
 export function MockPaymentRoute() {
   const [params] = useSearchParams();
   const entry = parseMockPaymentEntry(params);
   const auth = useAuth();
+  const code = bookingCodeSchema.safeParse(useLocation().state?.bookingCode).data;
   if (entry) {
-    // Reuse TV5 UI; missing transports keep its existing fail-closed behavior.
-    // Attach only the officially confirmed Core public proxy in a later change.
-    return <PaymentMock scopeKey={auth.sessionScope} />;
+    if (
+      !code ||
+      auth.authStatus === 'initializing' ||
+      (auth.accessToken &&
+        (!isRouteGroupReady('customer-booking-session') || !auth.user?.roles?.includes('customer')))
+    )
+      return <PaymentMock scopeKey={auth.sessionScope} />;
+    return (
+      <VerifiedContinuation
+        key={JSON.stringify([auth.sessionScope, code, entry.paymentId])}
+        bookingCode={code}
+        paymentId={entry.paymentId}
+        auth={auth}
+      />
+    );
   }
   return (
     <section className="mx-auto max-w-xl space-y-4" aria-labelledby="mock-payment-title">
@@ -28,5 +48,40 @@ export function MockPaymentRoute() {
         <Link to="/bookings">Tra cứu đặt chỗ</Link>
       </Button>
     </section>
+  );
+}
+
+function VerifiedContinuation({ bookingCode, paymentId, auth }) {
+  const [email, setEmail] = useState('');
+  const { accessToken, sessionScope } = auth;
+  const deadline = useRef(0);
+  const transport = paymentTransport({
+    deadline,
+    bookingCode,
+    paymentId,
+    accessToken,
+    email,
+    request: apiRequest,
+  });
+  return (
+    <>
+      {!accessToken && (
+        <form
+          className="mx-auto max-w-xl space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setEmail(new FormData(e.currentTarget).get('email').trim());
+          }}
+        >
+          <label htmlFor="guest-proof">Email đã dùng khi đặt vé</label>
+          <Input type="email" name="email" id="guest-proof" required />
+          <Button type="submit">{email ? 'Cập nhật email' : 'Tiếp tục'}</Button>
+        </form>
+      )}
+      {(accessToken || email) && <PaymentMock scopeKey={sessionScope} {...transport} />}
+      <Link className="underline" to={'/payment/result?bookingCode=' + bookingCode}>
+        Kiểm tra trạng thái đơn
+      </Link>
+    </>
   );
 }
