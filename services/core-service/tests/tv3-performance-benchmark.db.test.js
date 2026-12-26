@@ -474,10 +474,9 @@ async function explainQuery(db, { sql, bindings = [], rollbackWrite = false, run
   const textRows = await runOnce('TEXT');
   const textPlan = textRows.map((row) => row['QUERY PLAN']).join('\n');
   const root = samplePlan.Plan;
-  const affectedRows =
-    root['Node Type'] === 'ModifyTable'
-      ? (root.Plans?.[0]?.['Actual Rows'] ?? 0)
-      : (root['Actual Rows'] ?? null);
+  const isModify = root['Node Type'] === 'ModifyTable';
+  const childScan = isModify ? root.Plans?.[0] : null;
+  const affectedRows = isModify ? (childScan?.['Actual Rows'] ?? 0) : (root['Actual Rows'] ?? null);
 
   return {
     planningTimeMs: round3(median(planTimes)),
@@ -488,6 +487,10 @@ async function explainQuery(db, { sql, bindings = [], rollbackWrite = false, run
     sharedReadBlocks: root['Shared Read Blocks'] ?? 0,
     sharedDirtiedBlocks: root['Shared Dirtied Blocks'] ?? 0,
     totalBufferBlocks: (root['Shared Hit Blocks'] ?? 0) + (root['Shared Read Blocks'] ?? 0),
+    scanTimeMs: childScan ? round3(childScan['Actual Total Time'] ?? 0) : null,
+    scanBufferBlocks: childScan
+      ? (childScan['Shared Hit Blocks'] ?? 0) + (childScan['Shared Read Blocks'] ?? 0)
+      : null,
     nodes: extractPlanNodes(root),
     textPlan,
   };
@@ -734,7 +737,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
 
       await db.raw(
-        'ANALYZE users, cinema_clusters, cinemas, rooms, genres, movies, movie_genres, showtimes',
+        'VACUUM ANALYZE users, cinema_clusters, cinemas, rooms, genres, movies, movie_genres, showtimes',
       );
     }, 180000);
 
@@ -973,11 +976,15 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       }
       const baselineWrites = await measureWriteOverhead(db, targets);
 
-      // 2. Apply candidate secondary indexes in isolated test schema + ANALYZE
+      // Reclaim rolled-back write dead tuples & refresh visibility map so baseline vs. indexed
+      // phases run on identical heap pages and statistics.
+      await db.raw('VACUUM FULL ANALYZE movies, genres, movie_genres, showtimes');
+
+      // 2. Apply candidate secondary indexes in isolated test schema + VACUUM ANALYZE
       for (const idx of CANDIDATE_INDEXES) {
         await db.raw(idx.ddl);
       }
-      await db.raw('ANALYZE movies, genres, movie_genres, showtimes');
+      await db.raw('VACUUM ANALYZE movies, genres, movie_genres, showtimes');
 
       const indexedStorage = await readStorageStats(db);
       const indexedIndexNames = indexedStorage.indexes.map((idx) => idx.indexName);
