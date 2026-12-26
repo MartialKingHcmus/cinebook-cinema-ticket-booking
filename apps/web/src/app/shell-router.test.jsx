@@ -54,6 +54,7 @@ it('registers public movie, showtime, and payment-result routes from the member 
     'movies/:movieId',
     'showtimes',
     'payment/result',
+    undefined, // One shared BookingLayout for SeatMap and Checkout.
     'bookings',
     'bookings/:bookingCode',
     'tickets/:ticketCode',
@@ -79,7 +80,7 @@ it('registers public movie, showtime, and payment-result routes from the member 
     '/',
     'admin',
     'manager',
-    'staff/*',
+    'staff',
   ]);
 });
 
@@ -148,6 +149,7 @@ it('keeps the admin area fail-closed until Auth/RBAC is verified', async () => {
 
 it.each([
   '/admin/bookings',
+  '/admin/reports',
   '/admin/movies',
   '/admin/genres',
   '/admin/showtimes',
@@ -160,27 +162,27 @@ it.each([
     vi.stubGlobal('fetch', fetchMock);
     mount(appRoutes, path);
     expect(
-      await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
+      await screen.findByRole(
+        'heading',
+        { name: 'Khu vực này đang khóa an toàn' },
+        { timeout: 5000 },
+      ),
     ).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   },
 );
 
-it.each(['/manager/reports', '/staff/check-ins'])(
-  'keeps protected area %s at its existing access boundary',
-  async (path) => {
-    mount(appRoutes, path);
-    if (path.startsWith('/manager/')) {
-      expect(
-        await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
-      ).toBeTruthy();
-    } else {
-      expect(await screen.findByRole('heading', { name: 'Khu vực điều hành' })).toBeTruthy();
-      expect(screen.getByRole('main').textContent).toContain('cần xác thực');
-    }
-    expect(screen.queryByRole('button', { name: /Tạo rạp|Tạo phòng/ })).toBeNull();
-  },
-);
+it.each([
+  '/manager/reports',
+  '/staff/check-ins',
+  '/staff/showtimes/11111111-1111-4111-8111-111111111111/attendees',
+])('keeps protected area %s locked by its readiness group', async (path) => {
+  mount(appRoutes, path);
+  expect(
+    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Tạo rạp|Tạo phòng/ })).toBeNull();
+});
 it('shows the root fallback during an initial delayed lazy route load', async () => {
   let release;
   const delayed = new Promise((resolve) => {

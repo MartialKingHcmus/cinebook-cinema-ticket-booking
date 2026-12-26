@@ -5,7 +5,7 @@ import { Button } from '../components/ui/button.jsx';
 import { Drawer } from '../components/ui/overlay.jsx';
 import { customerNavigation, backofficeNavigation } from './navigation.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
-import { AUTH_PROTECTED_ROUTES_VERIFIED } from '../features/auth/protected-route.jsx';
+import { isRouteGroupReady } from './route-readiness.js';
 
 function Navigation({ items, onNavigate, label, vertical = false }) {
   return (
@@ -43,8 +43,8 @@ export function Shell({ backoffice = false, role }) {
     setMenu(false);
   }, [location.pathname]);
   const items = backoffice
-    ? AUTH_PROTECTED_ROUTES_VERIFIED && auth.user?.roles?.includes(role)
-      ? backofficeNavigation[role] || []
+    ? auth.isAuthenticated && auth.user?.roles?.includes(role)
+      ? (backofficeNavigation[role] || []).filter((item) => isRouteGroupReady(item.readinessGroup))
       : []
     : customerNavigation;
   const title = backoffice ? 'Điều hành Cinebook' : 'Cinebook';
@@ -73,7 +73,7 @@ export function Shell({ backoffice = false, role }) {
           <ThemeControl />
           {auth.isAuthenticated ? (
             <>
-              {AUTH_PROTECTED_ROUTES_VERIFIED ? (
+              {isRouteGroupReady('account-profile') ? (
                 <Link className="min-h-11 self-center underline" to="/profile">
                   Hồ sơ
                 </Link>

@@ -12,6 +12,7 @@ import { movieRoutes, adminMovieRoutes } from '../features/movies/index.js';
 import { showtimeRoutes, managerShowtimeRoutes } from '../features/showtimes/index.js';
 import { adminBookingsRoutes } from '../features/admin-bookings/index.js';
 import { bookingRoutes } from '../features/booking/index.js';
+import { staffCheckInRoutes } from '../features/staff-check-in/index.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 
 function routesUnderParent(routes, parentPath) {
@@ -36,6 +37,7 @@ function RequireCustomer() {
 
 const bookingHistoryRoute = {
   path: 'account/bookings',
+  handle: { readinessGroup: 'customer-bookings' },
   Component: RequireCustomer,
   children: ticketsRoutes
     .filter((route) => route.path === 'account/bookings')
@@ -85,12 +87,6 @@ export const customerRoutes = [
   },
 ];
 
-const backofficeBoundary = (area) => ({
-  path: area + '/*',
-  lazy: async () => ({ Component: (await import('../routes/access-boundary.jsx')).AccessBoundary }),
-  handle: { breadcrumb: 'Khu vực điều hành' },
-});
-
 function AdminUserShell() {
   return <BackofficeShell role="admin" />;
 }
@@ -101,6 +97,14 @@ function RequireAdmin() {
 
 function RequireManager() {
   return <RequireAuth roles={['manager', 'admin']} />;
+}
+
+function RequireStaff() {
+  return <RequireAuth roles={['staff']} />;
+}
+
+function StaffShell() {
+  return <BackofficeShell role="staff" />;
 }
 
 function ManagerShell() {
@@ -119,15 +123,18 @@ const managerShowtimeAppRoutes = managerShowtimeRoutes.map((route) => ({
 
 const managerBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'manager').map((route) => ({
   ...route,
-  handle: { breadcrumb: 'Đặt chỗ' },
+  handle: { breadcrumb: 'Đặt chỗ', readinessGroup: 'manager-bookings' },
 }));
 const adminBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'admin').map((route) => ({
   ...route,
-  handle: { breadcrumb: 'Đặt chỗ' },
+  handle: { breadcrumb: 'Đặt chỗ', readinessGroup: 'admin-bookings' },
 }));
 const adminMovieAppRoutes = adminMovieRoutes.map((route) => ({
   ...route,
-  handle: { breadcrumb: route.path === 'movies' ? 'Phim' : 'Thể loại' },
+  handle: {
+    breadcrumb: route.path === 'movies' ? 'Phim' : 'Thể loại',
+    readinessGroup: 'admin-catalog',
+  },
   lazy: async () => {
     const adapters = await import('./catalog-route-adapters.jsx');
     return {
@@ -136,10 +143,10 @@ const adminMovieAppRoutes = adminMovieRoutes.map((route) => ({
   },
 }));
 
-function reportsRoute() {
+function reportsRoute(area) {
   return {
     path: 'reports',
-    handle: { breadcrumb: 'Báo cáo' },
+    handle: { breadcrumb: 'Báo cáo', readinessGroup: area + '-reports' },
     lazy: async () => ({
       Component: (await import('./reports-route.jsx')).ReportsRoute,
     }),
@@ -155,15 +162,18 @@ const adminUserRoute = {
       children: [
         {
           path: 'users',
-          handle: { breadcrumb: 'Người dùng' },
+          handle: { breadcrumb: 'Người dùng', readinessGroup: 'admin-users' },
           lazy: async () => ({
             Component: (await import('../features/auth/admin-users-page.jsx')).AdminUsersPage,
           }),
         },
         ...adminMovieAppRoutes,
-        ...managerShowtimeAppRoutes,
+        ...managerShowtimeAppRoutes.map((route) => ({
+          ...route,
+          handle: { ...route.handle, readinessGroup: 'admin-showtimes' },
+        })),
         ...adminBookingAppRoutes,
-        reportsRoute(),
+        reportsRoute('admin'),
         {
           path: '*',
           lazy: async () => ({
@@ -182,9 +192,12 @@ const managerRoute = {
     {
       Component: ManagerShell,
       children: [
-        ...managerShowtimeAppRoutes,
+        ...managerShowtimeAppRoutes.map((route) => ({
+          ...route,
+          handle: { ...route.handle, readinessGroup: 'manager-showtimes' },
+        })),
         ...managerBookingAppRoutes,
-        reportsRoute(),
+        reportsRoute('manager'),
         {
           path: '*',
           lazy: async () => ({
@@ -192,6 +205,20 @@ const managerRoute = {
           }),
         },
       ],
+    },
+  ],
+};
+
+const staffRoute = {
+  path: 'staff',
+  Component: RequireStaff,
+  children: [
+    {
+      Component: StaffShell,
+      children: routesUnderParent(staffCheckInRoutes, 'staff').map((route) => ({
+        ...route,
+        handle: { breadcrumb: 'Soát vé', readinessGroup: 'staff-checkin' },
+      })),
     },
   ],
 };
@@ -205,7 +232,7 @@ export const appRoutes = [
       { path: '/', Component: AppShell, children: customerRoutes },
       adminUserRoute,
       managerRoute,
-      backofficeBoundary('staff'),
+      staffRoute,
     ],
   },
 ];

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Outlet } from 'react-router';
 import { AuthContext, useAuth } from './auth-context.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
-import { AUTH_PROTECTED_ROUTES_VERIFIED } from '../features/auth/protected-route.jsx';
+import { isRouteGroupReady } from './route-readiness.js';
 
 // Member pages consume the existing context; profile/roles come from Auth runtime,
 // while token and QueryClient lifecycle continue to belong to AppProviders.
@@ -26,7 +26,7 @@ export function MemberAuthBridge({ children }) {
 export function PublicBookingBoundary({ children }) {
   const auth = useAuth();
   const allowCustomerSession =
-    AUTH_PROTECTED_ROUTES_VERIFIED &&
+    isRouteGroupReady('customer-booking-session') &&
     auth.isAuthenticated &&
     auth.user?.roles?.includes('customer');
   const value = useMemo(

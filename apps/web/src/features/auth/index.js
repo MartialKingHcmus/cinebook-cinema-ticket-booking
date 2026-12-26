@@ -27,6 +27,7 @@ export const authCustomerRoutes = [
   },
   {
     path: 'profile',
+    handle: { readinessGroup: 'account-profile' },
     Component: RequireAuth,
     children: [
       {
@@ -37,6 +38,7 @@ export const authCustomerRoutes = [
   },
   {
     path: 'change-password',
+    handle: { readinessGroup: 'account-security' },
     Component: RequireAuth,
     children: [
       {
@@ -50,4 +52,4 @@ export const authCustomerRoutes = [
 export { AdminUsersPage } from './admin-users-page.jsx';
 export { AuthRuntimeProvider } from './auth-provider.jsx';
 export { useAuthRuntime } from './auth-runtime-context.jsx';
-export { AUTH_PROTECTED_ROUTES_VERIFIED, RequireAuth } from './protected-route.jsx';
+export { RequireAuth } from './protected-route.jsx';
