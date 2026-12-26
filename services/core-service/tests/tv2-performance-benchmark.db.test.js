@@ -344,7 +344,9 @@ describe.skipIf(!databaseConfigured)(
       await batchInsert(db, 'pricing_rules', dataset.pricingRules);
       await batchInsert(db, 'combos', dataset.combos);
       await batchInsert(db, 'combo_items', dataset.comboItems);
-      await db.raw('VACUUM FULL ANALYZE');
+      await db.raw(
+        'VACUUM ANALYZE seat_types, cinema_clusters, cinemas, rooms, seats, pricing_rules, combos, combo_items',
+      );
     }, 60_000);
 
     afterAll(async () => {
@@ -393,7 +395,8 @@ describe.skipIf(!databaseConfigured)(
       expect(cinemas30).toBe(2);
 
       const roomsSql = await countSql(() =>
-        roomsRepo.listRoomsByCinema(dataset.cinemas[0].id, {
+        roomsRepo.listRoomsByCinema({
+          cinemaId: dataset.cinemas[0].id,
           page: 1,
           pageSize: 20,
           sort: 'name',
@@ -499,7 +502,9 @@ describe.skipIf(!databaseConfigured)(
       for (const idx of TV2_CANDIDATE_INDEXES) {
         await db.raw(idx.ddl);
       }
-      await db.raw('VACUUM FULL ANALYZE');
+      await db.raw(
+        'VACUUM ANALYZE seat_types, cinema_clusters, cinemas, rooms, seats, pricing_rules, combos, combo_items',
+      );
 
       const indexed = {};
       for (const q of queries) {
