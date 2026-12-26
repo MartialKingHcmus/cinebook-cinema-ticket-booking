@@ -78,7 +78,7 @@ it('registers public movie, showtime, and payment-result routes from the member 
   expect(appRoutes[0].children.map((route) => route.path)).toEqual([
     '/',
     'admin',
-    'manager/*',
+    'manager',
     'staff/*',
   ]);
 });
@@ -120,6 +120,7 @@ it('lazy-loads home and exposes active navigation and skip destination', async (
     '/',
     '/movies',
     '/showtimes',
+    '/bookings',
   ]);
   expect(document.querySelector('main a[href="/movies"]')).toBeTruthy();
   expect(document.querySelector('main a[href="/showtimes"]')).toBeTruthy();
@@ -145,12 +146,37 @@ it('keeps the admin area fail-closed until Auth/RBAC is verified', async () => {
   expect(screen.queryByRole('button', { name: /Tạo rạp|Tạo phòng/ })).toBeNull();
 });
 
+it.each([
+  '/admin/bookings',
+  '/admin/movies',
+  '/admin/genres',
+  '/manager/bookings',
+  '/manager/showtimes',
+])(
+  'keeps newly integrated protected route %s fail-closed without fetching feature data',
+  async (path) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    mount(appRoutes, path);
+    expect(
+      await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
+    ).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
+
 it.each(['/manager/reports', '/staff/check-ins'])(
-  'keeps protected area %s at the existing fail-closed boundary',
+  'keeps protected area %s at its existing access boundary',
   async (path) => {
     mount(appRoutes, path);
-    expect(await screen.findByRole('heading', { name: 'Khu vực điều hành' })).toBeTruthy();
-    expect(screen.getByRole('main').textContent).toContain('cần xác thực');
+    if (path.startsWith('/manager/')) {
+      expect(
+        await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
+      ).toBeTruthy();
+    } else {
+      expect(await screen.findByRole('heading', { name: 'Khu vực điều hành' })).toBeTruthy();
+      expect(screen.getByRole('main').textContent).toContain('cần xác thực');
+    }
     expect(screen.queryByRole('button', { name: /Tạo rạp|Tạo phòng/ })).toBeNull();
   },
 );

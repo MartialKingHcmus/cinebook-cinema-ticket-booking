@@ -8,6 +8,17 @@ import { BackofficeShell } from './shell.jsx';
 import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
 import { bookingLookupRoutes } from '../features/booking-lookup/index.js';
 import { ticketsRoutes } from '../features/tickets/index.js';
+import { movieRoutes, adminMovieRoutes } from '../features/movies/index.js';
+import { showtimeRoutes, managerShowtimeRoutes } from '../features/showtimes/index.js';
+import { adminBookingsRoutes } from '../features/admin-bookings/index.js';
+import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
+
+function routesUnderParent(routes, parentPath) {
+  const prefix = `${parentPath}/`;
+  return routes
+    .filter((route) => route.path.startsWith(prefix))
+    .map((route) => ({ ...route, path: route.path.slice(prefix.length) }));
+}
 
 const guestBookingRoutes = [
   ...bookingLookupRoutes,
@@ -56,24 +67,8 @@ function InitialRouteFallback() {
 // Public feature routes are registered below; protected modules stay unmounted until Auth/RBAC and owner contracts are accepted.
 export const customerRoutes = [
   { index: true, lazy: async () => ({ Component: (await import('../routes/home.jsx')).HomePage }) },
-  {
-    path: 'movies',
-    lazy: async () => ({
-      Component: (await import('../features/movies/MoviesCatalogPage.jsx')).MoviesCatalogPage,
-    }),
-  },
-  {
-    path: 'movies/:movieId',
-    lazy: async () => ({
-      Component: (await import('../features/movies/MovieDetailPage.jsx')).MovieDetailPage,
-    }),
-  },
-  {
-    path: 'showtimes',
-    lazy: async () => ({
-      Component: (await import('../features/showtimes/ShowtimesPage.jsx')).ShowtimesPage,
-    }),
-  },
+  ...movieRoutes,
+  ...showtimeRoutes,
   ...paymentResultRoutes,
   ...guestBookingRoutes,
   bookingHistoryRoute,
@@ -99,6 +94,37 @@ function RequireAdmin() {
   return <RequireAuth roles={['admin']} />;
 }
 
+function RequireManager() {
+  return <RequireAuth roles={['manager', 'admin']} />;
+}
+
+function ManagerShell() {
+  const auth = useAuthRuntime();
+  const role = auth.user?.roles?.includes('manager') ? 'manager' : 'admin';
+  return <BackofficeShell role={role} />;
+}
+
+const managerShowtimeAppRoutes = managerShowtimeRoutes.map((route) => ({
+  ...route,
+  handle: { breadcrumb: 'Suất chiếu' },
+  lazy: async () => ({
+    Component: (await import('./manager-showtimes-route.jsx')).ManagerShowtimesRoute,
+  }),
+}));
+
+const managerBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'manager').map((route) => ({
+  ...route,
+  handle: { breadcrumb: 'Đặt chỗ' },
+}));
+const adminBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'admin').map((route) => ({
+  ...route,
+  handle: { breadcrumb: 'Đặt chỗ' },
+}));
+const adminMovieAppRoutes = adminMovieRoutes.map((route) => ({
+  ...route,
+  handle: { breadcrumb: route.path === 'movies' ? 'Phim' : 'Thể loại' },
+}));
+
 const adminUserRoute = {
   path: 'admin',
   Component: RequireAdmin,
@@ -113,6 +139,28 @@ const adminUserRoute = {
             Component: (await import('../features/auth/admin-users-page.jsx')).AdminUsersPage,
           }),
         },
+        ...adminMovieAppRoutes,
+        ...adminBookingAppRoutes,
+        {
+          path: '*',
+          lazy: async () => ({
+            Component: (await import('../routes/access-boundary.jsx')).AccessBoundary,
+          }),
+        },
+      ],
+    },
+  ],
+};
+
+const managerRoute = {
+  path: 'manager',
+  Component: RequireManager,
+  children: [
+    {
+      Component: ManagerShell,
+      children: [
+        ...managerShowtimeAppRoutes,
+        ...managerBookingAppRoutes,
         {
           path: '*',
           lazy: async () => ({
@@ -132,7 +180,8 @@ export const appRoutes = [
     children: [
       { path: '/', Component: AppShell, children: customerRoutes },
       adminUserRoute,
-      ...['manager', 'staff'].map(backofficeBoundary),
+      managerRoute,
+      backofficeBoundary('staff'),
     ],
   },
 ];
