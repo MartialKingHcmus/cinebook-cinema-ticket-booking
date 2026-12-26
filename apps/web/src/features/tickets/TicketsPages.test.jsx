@@ -8,6 +8,57 @@ import { getSafePaymentContinuation } from './tickets.api.js';
 import { MyBookingsPage } from './MyBookingsPage.jsx';
 import { TicketDetailPage } from './TicketDetailPage.jsx';
 
+const TEST_REQUEST_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+function canonicalApiResponse(payload, status = 200) {
+  let body;
+  if (payload && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+    body = {
+      ...payload,
+      meta: { ...(payload.meta ?? {}), requestId: TEST_REQUEST_ID },
+    };
+  } else if (payload?.error && typeof payload.error === 'object') {
+    body = { error: { ...payload.error, requestId: TEST_REQUEST_ID } };
+  } else {
+    throw new TypeError('Tickets fixture must use a canonical API envelope.');
+  }
+
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Request-Id': TEST_REQUEST_ID,
+    },
+  });
+}
+
+async function normalizeApiFixture(fixture) {
+  if (fixture instanceof Response) {
+    try {
+      return canonicalApiResponse(await fixture.clone().json(), fixture.status);
+    } catch {
+      return fixture;
+    }
+  }
+
+  if (!fixture || typeof fixture.json !== 'function') {
+    throw new TypeError('Tickets fetch fixture must provide a JSON payload.');
+  }
+  return canonicalApiResponse(await fixture.json(), fixture.status ?? 200);
+}
+
+function mockApiFetch(implementation) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+    return normalizeApiFixture(await implementation(...args));
+  });
+}
+
+function requestHeader(options, name) {
+  const headers = options?.headers;
+  if (typeof headers?.get === 'function') return headers.get(name);
+  return headers?.[name] ?? headers?.[name.toLowerCase()];
+}
+
 function renderWithProviders(routes, { initialEntry, accessToken = null } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -50,7 +101,7 @@ describe('TV4 tickets & customer history UI', () => {
   });
 
   it('loads filtered customer booking history and updates query params', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+    const fetchSpy = mockApiFetch(async () => ({
       ok: true,
       json: async () => ({
         data: [
@@ -71,7 +122,7 @@ describe('TV4 tickets & customer history UI', () => {
         ],
         meta: { page: 1, pageSize: 10, totalItems: 1, totalPages: 1 },
       }),
-    });
+    }));
 
     renderWithProviders([{ path: '/account/bookings', Component: MyBookingsPage }], {
       initialEntry: '/account/bookings?status=CONFIRMED&sort=showtimeStartAt&order=asc',
@@ -90,11 +141,11 @@ describe('TV4 tickets & customer history UI', () => {
     expect(url).toContain('status=CONFIRMED');
     expect(url).toContain('sort=showtimeStartAt');
     expect(url).toContain('order=asc');
-    expect(options.headers.Authorization).toBe('Bearer jwt-customer-token');
+    expect(requestHeader(options, 'Authorization')).toBe('Bearer jwt-customer-token');
   });
 
   it('displays customer ticket QR in memory only without persistent storage', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+    mockApiFetch(async () => ({
       ok: true,
       json: async () => ({
         data: {
@@ -113,7 +164,7 @@ describe('TV4 tickets & customer history UI', () => {
           checkedInAt: null,
         },
       }),
-    });
+    }));
 
     renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
       initialEntry: '/tickets/TK9F4K2M8A',
@@ -131,16 +182,16 @@ describe('TV4 tickets & customer history UI', () => {
   });
 
   it('verifies guest ticket via POST JSON body (never query string) and handles 503 QR outage', async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce({
+    let responseIndex = 0;
+    const responseFixtures = [
+      {
         ok: false,
         status: 503,
         json: async () => ({
           error: { code: 'QR_SIGNING_UNAVAILABLE', message: 'Signing unavailable' },
         }),
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: true,
         json: async () => ({
           data: {
@@ -159,7 +210,9 @@ describe('TV4 tickets & customer history UI', () => {
             checkedInAt: null,
           },
         }),
-      });
+      },
+    ];
+    const fetchSpy = mockApiFetch(async () => responseFixtures[responseIndex++]);
 
     renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
       initialEntry: '/tickets/TKABC12345',
@@ -203,7 +256,7 @@ describe('TV4 tickets & customer history UI', () => {
       resolveTicketA = resolve;
     });
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+    mockApiFetch((url) => {
       if (url.includes('/tickets/TKAAAA1111/access')) {
         return promiseA;
       }
@@ -306,7 +359,7 @@ describe('TV4 tickets & customer history UI', () => {
     const validId = '01937651-9100-7b3a-9d22-112233445566';
     const origin = window.location.origin;
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+    mockApiFetch(async () => ({
       ok: true,
       json: async () => ({
         data: [
@@ -355,7 +408,7 @@ describe('TV4 tickets & customer history UI', () => {
         ],
         meta: { page: 1, pageSize: 10, totalItems: 3, totalPages: 1 },
       }),
-    });
+    }));
 
     renderWithProviders([{ path: '/account/bookings', Component: MyBookingsPage }], {
       initialEntry: '/account/bookings',
@@ -378,8 +431,8 @@ describe('TV4 tickets & customer history UI', () => {
       resolveUserB = resolve;
     });
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
-      if (options?.headers?.Authorization === 'Bearer jwt-user-a') {
+    const fetchSpy = mockApiFetch((_url, options) => {
+      if (requestHeader(options, 'Authorization') === 'Bearer jwt-user-a') {
         return Promise.resolve({
           ok: true,
           json: async () => ({
@@ -488,8 +541,8 @@ describe('TV4 tickets & customer history UI', () => {
       resolveUserB = resolve;
     });
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
-      if (options?.headers?.Authorization === 'Bearer jwt-ticket-a') {
+    const fetchSpy = mockApiFetch((_url, options) => {
+      if (requestHeader(options, 'Authorization') === 'Bearer jwt-ticket-a') {
         return Promise.resolve({
           ok: true,
           json: async () => ({
