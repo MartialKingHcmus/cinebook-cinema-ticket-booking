@@ -1,3 +1,4 @@
+import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -111,7 +112,7 @@ export function PaymentResult() {
   if (!code || query.isError)
     return (
       <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
-        <h1 className="text-2xl font-bold">Kết quả thanh toán</h1>
+        <h1 className="font-display text-2xl font-bold">Kết quả thanh toán</h1>
         {!code ? (
           <EmptyState
             title="Thiếu mã đặt chỗ hợp lệ"
@@ -129,7 +130,7 @@ export function PaymentResult() {
             onRetry={() => query.refetch()}
           />
         )}
-        <Button asChild variant="outline" className="min-h-11 border-muted">
+        <Button asChild variant="outline" className="min-h-11">
           <Link to="/">Về trang chủ</Link>
         </Button>
       </section>
@@ -139,19 +140,23 @@ export function PaymentResult() {
     query.data;
   const [Icon, title, hint] = states[status];
   return (
-    <section
+    <Card
+      role="region"
       aria-labelledby="payment-title"
-      className="mx-auto max-w-xl rounded-2xl border border-border bg-surface shadow-sm [overflow-wrap:anywhere]"
+      className="mx-auto max-w-xl rounded-2xl p-0 shadow-sm wrap-anywhere"
     >
       <div className="space-y-3 p-5 md:p-8" aria-live="polite">
-        <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+        <Badge className="items-center gap-2 text-sm">
           <Icon aria-hidden="true" size={22} />
           Kết quả thanh toán
-        </div>
-        <h1 id="payment-title" className="text-2xl font-bold tracking-tight md:text-3xl">
+        </Badge>
+        <h1
+          id="payment-title"
+          className="font-display text-2xl font-bold tracking-tight md:text-3xl"
+        >
           {title}
         </h1>
-        <p className="text-muted">{hint}</p>
+        <p className="text-muted-foreground">{hint}</p>
         {refunds[refundStatus] && <p className="font-semibold">{refunds[refundStatus]}</p>}
       </div>
       <div className="space-y-4 border-y border-dashed border-border bg-background p-5 md:px-8">
@@ -167,7 +172,7 @@ export function PaymentResult() {
               key={term}
               className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm md:text-base"
             >
-              <dt className="shrink-0 text-muted">{term}</dt>
+              <dt className="shrink-0 text-muted-foreground">{term}</dt>
               <dd className="min-w-0 flex-[1_1_9rem] text-right font-semibold">{value}</dd>
             </div>
           ))}
@@ -190,10 +195,10 @@ export function PaymentResult() {
           <RefreshCw className="mr-2" size={16} aria-hidden="true" />
           {query.isFetching ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
         </Button>
-        <Button asChild variant="outline" className="min-h-11 border-muted">
+        <Button asChild variant="outline" className="min-h-11">
           <Link to="/">Về trang chủ</Link>
         </Button>
       </div>
-    </section>
+    </Card>
   );
 }

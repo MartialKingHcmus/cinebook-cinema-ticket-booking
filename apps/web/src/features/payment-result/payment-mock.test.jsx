@@ -140,28 +140,25 @@ it('submits FAILED and navigates to result page on REPLAY without passing status
   expect(destination.textContent).toBe('/payment/result?bookingCode=CBK9F4K2M8');
 });
 
-it('shows clear notices for EXPIRED, CONFLICT, and transport failures without navigating', async () => {
-  const submitOutcome = vi
-    .fn()
-    .mockResolvedValueOnce({ outcome: 'CONFLICT' })
-    .mockResolvedValueOnce({ outcome: 'EXPIRED' })
-    .mockRejectedValueOnce(Object.assign(new Error('rate limited'), { status: 429 }));
-
+it.each([
+  ['EXPIRED', /đã hết hạn thanh toán/i],
+  ['CONFLICT', /đã có kết quả trước đó/i],
+])('locks actions on server %s even before local expiry', async (outcome, message) => {
+  const submitOutcome = vi.fn().mockResolvedValue({ outcome });
   renderMock({ submitOutcome });
-  const succeedButton = await screen.findByRole('button', {
-    name: 'Giả lập thanh toán thành công',
-  });
-
-  fireEvent.click(succeedButton);
-  expect(await screen.findByRole('alert')).toBeTruthy();
-  expect(screen.getByText(/đã có kết quả trước đó/i)).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Giả lập thanh toán thành công' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(message);
+  expect(screen.queryByRole('button')).toBeNull();
   expect(screen.queryByTestId('result-destination')).toBeNull();
+});
 
-  fireEvent.click(succeedButton);
-  expect(await screen.findByText(/đã hết hạn thanh toán/i)).toBeTruthy();
-
-  fireEvent.click(succeedButton);
+it('allows retry after rate limiting', async () => {
+  const submitOutcome = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), { status: 429 }));
+  renderMock({ submitOutcome });
+  const button = await screen.findByRole('button', { name: 'Giả lập thanh toán thành công' });
+  fireEvent.click(button);
   expect(await screen.findByText(/quá nhiều yêu cầu/i)).toBeTruthy();
+  expect(button.disabled).toBe(false);
 });
 
 it('locks payment actions automatically when the hold deadline elapses', async () => {
@@ -267,4 +264,12 @@ it('isolates in-flight submission and alerts when switching to a different payme
   expect(screen.getByRole('button', { name: 'Giả lập thanh toán thành công' }).disabled).toBe(
     false,
   );
+});
+
+it('keeps the demo disabled without an authorized Core adapter', () => {
+  const submitOutcome = vi.fn();
+  renderMock({ loadPayment: null, submitOutcome });
+  expect(screen.getByText('Thanh toán giả lập chưa được bật')).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(submitOutcome).not.toHaveBeenCalled();
 });

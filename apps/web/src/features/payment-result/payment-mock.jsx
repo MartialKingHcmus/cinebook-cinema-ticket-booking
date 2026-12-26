@@ -1,3 +1,4 @@
+import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -46,12 +47,6 @@ const statusCopy = {
   ],
 };
 
-function defaultUnavailableAdapter() {
-  const error = new Error('Cổng thanh toán giả lập chưa được kết nối trong môi trường hiện tại.');
-  error.status = 503;
-  return Promise.reject(error);
-}
-
 function formatRemaining(remainingMs) {
   const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
   const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
@@ -72,22 +67,26 @@ async function readPayment(loadPayment, expectedId, signal) {
   return parsed;
 }
 
-export function PaymentMock({
-  loadPayment = defaultUnavailableAdapter,
-  submitOutcome = defaultUnavailableAdapter,
-} = {}) {
+export function PaymentMock({ loadPayment, submitOutcome, scopeKey }) {
   const [params] = useSearchParams();
   const rawIds = params.getAll('paymentId');
   const paymentId = rawIds.length === 1 ? paymentIdSchema.safeParse(rawIds[0]).data : undefined;
 
-  if (!paymentId) {
+  if (!paymentId || !loadPayment || !submitOutcome) {
     return (
       <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
-        <h1 className="text-2xl font-bold">Cổng thanh toán giả lập</h1>
-        <EmptyState
-          title="Thiếu mã giao dịch hợp lệ"
-          description="Mở lại đường dẫn thanh toán từ đơn đặt vé của bạn."
-        />
+        <h1 className="font-display text-2xl font-bold">Cổng thanh toán giả lập</h1>
+        {paymentId ? (
+          <EmptyState
+            title="Thanh toán giả lập chưa được bật"
+            description="Vui lòng quay lại trang đặt vé để kiểm tra đơn."
+          />
+        ) : (
+          <EmptyState
+            title="Thiếu mã giao dịch hợp lệ"
+            description="Mở lại đường dẫn thanh toán từ đơn đặt vé của bạn."
+          />
+        )}
         <Button asChild variant="outline" className="min-h-11">
           <Link to="/">Về trang chủ</Link>
         </Button>
@@ -97,7 +96,8 @@ export function PaymentMock({
 
   return (
     <PaymentMockSession
-      key={paymentId}
+      key={JSON.stringify([scopeKey, paymentId])}
+      scopeKey={scopeKey}
       paymentId={paymentId}
       loadPayment={loadPayment}
       submitOutcome={submitOutcome}
@@ -105,7 +105,7 @@ export function PaymentMock({
   );
 }
 
-function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
+function PaymentMockSession({ scopeKey, paymentId, loadPayment, submitOutcome }) {
   const navigate = useNavigate();
   const mountedRef = useRef(true);
   const submittingRef = useRef(false);
@@ -118,7 +118,7 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
   }, []);
 
   const query = useQuery({
-    queryKey: ['payment-mock', paymentId],
+    queryKey: ['payment-mock', scopeKey, paymentId],
     enabled: Boolean(paymentId),
     retry: false,
     gcTime: 0,
@@ -134,7 +134,8 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
 
   const isPendingStatus = payment?.status === 'PENDING';
   const remainingMs = Number.isFinite(deadline) ? deadline - now : 0;
-  const isExpired = isPendingStatus && remainingMs <= 0;
+  const isExpired = isPendingStatus && (remainingMs <= 0 || outcomeNotice?.outcome === 'EXPIRED');
+  const hasConflict = outcomeNotice?.outcome === 'CONFLICT';
 
   useEffect(() => {
     if (!isPendingStatus || !Number.isFinite(deadline)) return undefined;
@@ -163,15 +164,16 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
       }
       submittingRef.current = false;
       if (result.outcome === 'EXPIRED') {
-        setNow(Date.now());
         setOutcomeNotice({
+          outcome: result.outcome,
           tone: 'warning',
           message:
-            'Giao dịch đã hết hạn thanh toán. Hệ thống không ghi nhận kết quả mới; vui lòng kiểm tra trạng thái đơn đặt chỗ.',
+            'Giao dịch đã hết hạn thanh toán. Hệ thống không ghi nhận kết quả mới. Vui lòng kiểm tra trạng thái đơn đặt chỗ.',
         });
         return;
       }
       setOutcomeNotice({
+        outcome: result.outcome,
         tone: 'warning',
         message:
           'Giao dịch đã có kết quả trước đó nên không thể thay đổi. Vui lòng kiểm tra trạng thái chính thức tại trang kết quả.',
@@ -193,7 +195,7 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
   if (query.isError) {
     return (
       <section className="mx-auto max-w-xl space-y-4 [&_button]:min-h-11">
-        <h1 className="text-2xl font-bold">Cổng thanh toán giả lập</h1>
+        <h1 className="font-display text-2xl font-bold">Cổng thanh toán giả lập</h1>
         <ErrorState
           message={
             query.error?.status === 404
@@ -236,21 +238,27 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
   };
 
   return (
-    <section
+    <Card
+      role="region"
       aria-labelledby="mock-payment-title"
-      className="mx-auto max-w-xl rounded-2xl border border-border bg-surface shadow-sm [overflow-wrap:anywhere]"
+      className="mx-auto max-w-xl rounded-2xl p-0 shadow-sm wrap-anywhere"
     >
       <div className="space-y-3 p-5 md:p-8" aria-live="polite">
-        <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+        <Badge className="items-center gap-2 text-sm">
           <ShieldCheck aria-hidden="true" size={20} />
           Môi trường thanh toán giả lập
-        </div>
-        <h1 id="mock-payment-title" className="text-2xl font-bold tracking-tight md:text-3xl">
+        </Badge>
+        <h1
+          id="mock-payment-title"
+          className="font-display text-2xl font-bold tracking-tight md:text-3xl"
+        >
           {terminalState
             ? terminalState[1]
             : isExpired
               ? 'Giao dịch đã hết hạn thanh toán'
-              : 'Xác nhận kết quả thanh toán giả lập'}
+              : hasConflict
+                ? 'Giao dịch đã có kết quả'
+                : 'Xác nhận kết quả thanh toán giả lập'}
         </h1>
         <p className="text-sm text-muted-foreground md:text-base">
           {terminalState
@@ -316,7 +324,7 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
           </div>
         )}
 
-        {isPendingStatus && !isExpired ? (
+        {isPendingStatus && !isExpired && !hasConflict ? (
           <div className="grid gap-3 md:grid-cols-2">
             <Button
               type="button"
@@ -358,6 +366,6 @@ function PaymentMockSession({ paymentId, loadPayment, submitOutcome }) {
           </div>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
