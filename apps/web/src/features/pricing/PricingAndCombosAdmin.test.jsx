@@ -32,7 +32,7 @@ function renderWithQuery(ui) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return { ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>), client };
 }
 
 describe('PricingAdminPage & CombosAdminPage', () => {
@@ -163,15 +163,15 @@ describe('PricingAdminPage & CombosAdminPage', () => {
             JSON.stringify({
               error: {
                 code: 'INTERNAL_ERROR',
-                message: 'Internal server error',
-                requestId: 'req-price-err',
+                message: 'unsafe backend detail sentinel',
+                requestId: '123e4567-e89b-42d3-a456-426614174000',
               },
             }),
             {
               status: 500,
               headers: {
                 'Content-Type': 'application/json',
-                'X-Request-Id': 'req-price-err',
+                'X-Request-Id': '123e4567-e89b-42d3-a456-426614174000',
               },
             },
           );
@@ -195,7 +195,14 @@ describe('PricingAdminPage & CombosAdminPage', () => {
 
     const pricingView = renderWithQuery(<PricingAdminPage accessToken="tok" />);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+    expect(alert.textContent).toContain('Yêu cầu thất bại. Vui lòng thử lại.');
+    expect(alert.textContent).not.toContain('unsafe backend detail sentinel');
+    expect(
+      pricingView.client
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.state.error)?.state.error,
+    ).toMatchObject({ status: 500, requestId: '123e4567-e89b-42d3-a456-426614174000' });
     shouldFailPricing = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByText('Chưa có quy tắc giá')).toBeTruthy();

@@ -46,6 +46,10 @@ it('mounts TV3 public and protected feature fragments under the correct shell ro
     'showtimes',
     'bookings',
     'reports',
+    'cinemas',
+    'rooms',
+    'pricing',
+    'combos',
     '*',
   ]);
 

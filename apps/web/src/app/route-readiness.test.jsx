@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider, matchRoutes } from 'react-router';
 import { AuthRuntimeContext } from '../features/auth/auth-runtime-context.jsx';
 import { RequireAuth } from '../features/auth/protected-route.jsx';
 import { appRoutes } from './route-config.jsx';
+import { applyRouteReadiness } from './route-readiness-routes.js';
 import {
   isRouteGroupReady,
   readinessStatusAllows,
@@ -22,6 +23,30 @@ beforeEach(async () => {
   isRouteGroupReady.mockImplementation(actualReadiness.isRouteGroupReady);
 });
 afterEach(cleanup);
+
+it('does not import a locked feature lazy module, including inherited group metadata', async () => {
+  const lazy = vi.fn(async () => ({ Component: () => null }));
+  const [route] = applyRouteReadiness([
+    { handle: { readinessGroup: 'staff-checkin' }, children: [{ index: true, lazy }] },
+  ]);
+  await route.children[0].lazy();
+  expect(lazy).not.toHaveBeenCalled();
+});
+
+it('resolves a ready lazy module without removing its parent Auth guard', async () => {
+  isRouteGroupReady.mockImplementation((group) => group === 'staff-checkin');
+  const lazy = vi.fn(async () => ({ Component: () => null }));
+  const [route] = applyRouteReadiness([
+    {
+      Component: RequireAuth,
+      handle: { readinessGroup: 'staff-checkin' },
+      children: [{ index: true, lazy }],
+    },
+  ]);
+  await route.children[0].lazy();
+  expect(lazy).toHaveBeenCalledOnce();
+  expect(route.Component).toBe(RequireAuth);
+});
 
 it('locks every published group and unknown or inherited keys by default', () => {
   expect(Object.isFrozen(ROUTE_GROUP_READINESS)).toBe(true);

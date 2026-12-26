@@ -1,3 +1,4 @@
+import { applyRouteReadiness } from './route-readiness-routes.js';
 import { RouteFrame } from './route-frame.jsx';
 import { AppShell } from './shell.jsx';
 import { RouteError } from '../components/route-error.jsx';
@@ -178,6 +179,18 @@ const adminUserRoute = {
         })),
         ...adminBookingAppRoutes,
         reportsRoute('admin'),
+        ...[
+          ['cinemas', 'Rạp chiếu', 'AdminCinemasRoute'],
+          ['rooms', 'Phòng chiếu và sơ đồ ghế', 'AdminRoomsRoute'],
+          ['pricing', 'Giá vé', 'AdminPricingRoute'],
+          ['combos', 'Combo', 'AdminCombosRoute'],
+        ].map(([path, breadcrumb, component]) => ({
+          path,
+          handle: { breadcrumb, readinessGroup: 'admin-' + path },
+          lazy: async () => ({
+            Component: (await import('./tv2-admin-route-adapters.jsx'))[component],
+          }),
+        })),
         {
           path: '*',
           lazy: async () => ({
@@ -227,7 +240,7 @@ const staffRoute = {
   ],
 };
 
-export const appRoutes = [
+export const appRoutes = applyRouteReadiness([
   {
     Component: RouteFrame,
     ErrorBoundary: RouteError,
@@ -239,4 +252,4 @@ export const appRoutes = [
       staffRoute,
     ],
   },
-];
+]);

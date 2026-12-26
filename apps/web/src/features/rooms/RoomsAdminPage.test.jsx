@@ -35,7 +35,7 @@ function renderWithQuery(ui) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return { ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>), client };
 }
 
 describe('RoomsAdminPage', () => {
@@ -139,15 +139,15 @@ describe('RoomsAdminPage', () => {
           JSON.stringify({
             error: {
               code: 'INTERNAL_ERROR',
-              message: 'Internal server error',
-              requestId: 'r-err',
+              message: 'unsafe backend detail sentinel',
+              requestId: '123e4567-e89b-42d3-a456-426614174000',
             },
           }),
           {
             status: 500,
             headers: {
               'Content-Type': 'application/json',
-              'X-Request-Id': 'r-err',
+              'X-Request-Id': '123e4567-e89b-42d3-a456-426614174000',
             },
           },
         );
@@ -161,9 +161,18 @@ describe('RoomsAdminPage', () => {
       );
     });
 
-    renderWithQuery(<RoomsAdminPage cinemaId={CINEMA_ID} accessToken="admin-jwt" />);
+    const errorView = renderWithQuery(
+      <RoomsAdminPage cinemaId={CINEMA_ID} accessToken="admin-jwt" />,
+    );
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+    expect(alert.textContent).toContain('Yêu cầu thất bại. Vui lòng thử lại.');
+    expect(alert.textContent).not.toContain('unsafe backend detail sentinel');
+    expect(
+      errorView.client
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.state.error)?.state.error,
+    ).toMatchObject({ status: 500, requestId: '123e4567-e89b-42d3-a456-426614174000' });
 
     shouldFailRooms = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
