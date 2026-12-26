@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { loadPaymentS2sConfig, loadPaymentWorkerConfig } from '../config/s2s-env.js';
 import { paymentRoutes } from '../modules/payments/payments.routes.js';
-import { createDeliveryWorker } from '../modules/webhooks/worker.service.js';
+import { createWebhookWorker } from '../modules/webhooks/runtime.js';
 import { createHttpWebhookDispatcher } from './webhook-dispatcher.js';
 
 function isEnvFlagEnabled(value) {
@@ -79,7 +79,7 @@ export function attachPaymentWebhookWorker({
   workerConfig,
   logger,
   createDispatcherFn = createHttpWebhookDispatcher,
-  createWorkerFn = createDeliveryWorker,
+  createWorkerFn = createWebhookWorker,
 } = {}) {
   if (!database || !lifecycle || !workerConfig) {
     throw new TypeError(
@@ -87,19 +87,32 @@ export function attachPaymentWebhookWorker({
     );
   }
 
-  const dispatcher = createDispatcherFn({
-    coreBaseUrl: workerConfig.coreServiceUrl,
-    webhookSecret: workerConfig.paymentWebhookSecret,
-    timeoutMs: workerConfig.timeoutMs,
-  });
-
-  const deliverNext = createWorkerFn({
-    db: database,
-    coreOrigin: workerConfig.coreServiceUrl,
-    secret: workerConfig.paymentWebhookSecret,
-    schedule: workerConfig.schedule,
-    dispatcher,
-  });
+  let deliverNext;
+  if (createWorkerFn === createWebhookWorker) {
+    deliverNext = createWebhookWorker({
+      db: database,
+      s2s: {
+        coreServiceUrl: workerConfig.coreServiceUrl,
+        paymentWebhookSecret: workerConfig.paymentWebhookSecret,
+        timeoutMs: workerConfig.timeoutMs,
+      },
+      schedule: workerConfig.schedule,
+    });
+  } else {
+    const dispatcher = createDispatcherFn({
+      coreBaseUrl: workerConfig.coreServiceUrl,
+      webhookSecret: workerConfig.paymentWebhookSecret,
+      timeoutMs: workerConfig.timeoutMs,
+    });
+    deliverNext = createWorkerFn({
+      db: database,
+      coreOrigin: workerConfig.coreServiceUrl,
+      secret: workerConfig.paymentWebhookSecret,
+      schedule: workerConfig.schedule,
+      dispatcher,
+      dispatcherFactory: createDispatcherFn,
+    });
+  }
 
   const loop = createPollingWorkerLoop({
     name: 'payment-webhook-delivery',

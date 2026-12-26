@@ -62,14 +62,29 @@ function createPrincipalDbStub({ roles, clusterIds = [], assignments = null }) {
         else if (condOrCol && typeof condOrCol === 'object') Object.assign(state.where, condOrCol);
         return chain;
       },
+      whereNot() {
+        return chain;
+      },
+      whereIn() {
+        return chain;
+      },
+      leftJoin() {
+        return chain;
+      },
       join() {
+        return chain;
+      },
+      groupBy() {
+        return chain;
+      },
+      limit() {
         return chain;
       },
       select() {
         return chain;
       },
       orderBy() {
-        return Promise.resolve(getRows());
+        return chain;
       },
       then(onFulfilled, onRejected) {
         return Promise.resolve(getRows()).then(onFulfilled, onRejected);
@@ -98,8 +113,25 @@ function createPrincipalDbStub({ roles, clusterIds = [], assignments = null }) {
     };
     return chain;
   };
-  db.raw = async () => [{ '?column?': 1 }];
-  return db;
+  const origFactory = db;
+  const wrappedDb = (table) => {
+    const c = origFactory(table);
+    const origWhereIn = c.whereIn.bind(c);
+    c.whereIn = (col, vals) => {
+      wrappedDb.capturedClusterFilters.push({ table, col, vals });
+      return origWhereIn(col, vals);
+    };
+    return c;
+  };
+  wrappedDb.capturedClusterFilters = [];
+  wrappedDb.raw = async (sql) => {
+    if (typeof sql === 'string' && sql.includes('statement_timestamp')) {
+      return { rows: [{ sampled: new Date('2026-12-26T00:00:00.000Z') }] };
+    }
+    return [{ '?column?': 1 }];
+  };
+  wrappedDb.transaction = async (fn) => fn(wrappedDb);
+  return wrappedDb;
 }
 
 describe('M06.7 & M08 guarded integration, RBAC & Reports readiness', () => {
@@ -430,5 +462,44 @@ describe('M06.7 & M08 guarded integration, RBAC & Reports readiness', () => {
     expect(reportUnfiltered.status).toBe(200);
     expect(reportUnfiltered.body.data.clusterIds).toEqual([CLUSTER_A]);
     expect(reportUnfiltered.body.data.isAdmin).toBe(false);
+
+    // Actual mounted /api/v1/reports/overview via createApp + resolveManagerScope + reportRepository
+    const mountedReportsApp = createApp({
+      database: dualDb,
+      settings: { webOrigin: 'http://localhost:5173' },
+      authConfig: {
+        privateKey: authKeyPair.privateKey,
+        publicKey: authKeyPair.publicKey,
+        keyId: 'm08-k1',
+        webOrigin: 'http://localhost:5173',
+        rateLimitMiddleware: false,
+      },
+      featureConfig: {
+        reportsPaymentFactsClient: {
+          getPaymentFactsBatch: async ({ bookingReferences }) =>
+            bookingReferences.map((bookingReference) => ({ bookingReference, facts: [] })),
+        },
+        reports: { maxDays: 31, maxBookings: 5000, maxBatches: 50, timeoutMs: 3000 },
+      },
+    });
+    expect(mountedReportsApp.locals.coreFeatureAssembly.mounted).toContain('tv5-reports');
+
+    const mountedCross = await request(mountedReportsApp)
+      .get(`/api/v1/reports/overview?from=2026-12-01&to=2026-12-10&clusterId=${CLUSTER_B}`)
+      .set('Authorization', `Bearer ${dualJwt}`);
+    expect(mountedCross.status).toBe(404);
+
+    dualDb.capturedClusterFilters.length = 0;
+    const mountedUnfiltered = await request(mountedReportsApp)
+      .get('/api/v1/reports/overview?from=2026-12-01&to=2026-12-10')
+      .set('Authorization', `Bearer ${dualJwt}`);
+    expect(mountedUnfiltered.status).toBe(200);
+    expect(
+      dualDb.capturedClusterFilters.every(
+        (entry) =>
+          entry.col === 'c.cluster_id' && entry.vals.length === 1 && entry.vals[0] === CLUSTER_A,
+      ),
+    ).toBe(true);
+    expect(dualDb.capturedClusterFilters.length).toBeGreaterThanOrEqual(2);
   });
 });

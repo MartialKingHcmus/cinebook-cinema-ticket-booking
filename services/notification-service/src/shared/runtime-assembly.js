@@ -7,6 +7,7 @@ import {
   loadNotificationWorkerConfig,
 } from '../config/s2s-env.js';
 import { notificationRoutes } from '../modules/notifications/notifications.routes.js';
+import { createSmtpWorker } from '../modules/notifications/smtp-runtime.js';
 import { createEmailWorker } from '../modules/notifications/worker.service.js';
 import { sendTemplateEmail } from '../modules/templates/index.js';
 
@@ -83,14 +84,14 @@ export function createNotificationInternalRouter({ database, settings, internalC
   return internalRouter;
 }
 
-export function attachNotificationEmailWorker({
+export async function attachNotificationEmailWorker({
   database,
   settings,
   lifecycle,
   workerConfig,
   logger,
   createTransportFn = createTransport,
-  createWorkerFn = createEmailWorker,
+  createWorkerFn,
 } = {}) {
   if (!database || !settings || !lifecycle || !workerConfig) {
     throw new TypeError(
@@ -105,18 +106,46 @@ export function attachNotificationEmailWorker({
     socketTimeout: workerConfig.schedule.timeoutMs,
   });
 
-  const processNext = createWorkerFn({
-    db: database,
-    keys: workerConfig.keys,
-    schedule: workerConfig.schedule,
-    send: (job) =>
-      sendTemplateEmail({
-        ...job,
-        webOrigin: settings.webOrigin,
-        from: workerConfig.from,
-        transport,
-      }),
-  });
+  let processNext;
+  if (typeof createWorkerFn === 'function') {
+    processNext = await createWorkerFn({
+      db: database,
+      keys: workerConfig.keys,
+      schedule: workerConfig.schedule,
+      transport,
+      from: workerConfig.from,
+      webOrigin: settings.webOrigin,
+      send: (job) =>
+        sendTemplateEmail({
+          ...job,
+          webOrigin: settings.webOrigin,
+          from: workerConfig.from,
+          transport,
+        }),
+    });
+  } else if (typeof database === 'function') {
+    processNext = await createSmtpWorker({
+      db: database,
+      keys: workerConfig.keys,
+      transport,
+      from: workerConfig.from,
+      webOrigin: settings.webOrigin,
+      schedule: workerConfig.schedule,
+    });
+  } else {
+    processNext = createEmailWorker({
+      db: database,
+      keys: workerConfig.keys,
+      schedule: workerConfig.schedule,
+      send: (job) =>
+        sendTemplateEmail({
+          ...job,
+          webOrigin: settings.webOrigin,
+          from: workerConfig.from,
+          transport,
+        }),
+    });
+  }
 
   const loop = createPollingWorkerLoop({
     name: 'notification-email-delivery',

@@ -36,9 +36,9 @@ export async function startServer({
       return loadConfigFn();
     },
     createDbClient: createDbClientFn,
-    createApp: ({ database, settings, logger: appLog, lifecycle }) => {
+    createApp: async ({ database, settings, logger: appLog, lifecycle }) => {
       if (runtimeOptions.workerConfig) {
-        workerLoop = attachNotificationEmailWorker({
+        workerLoop = await attachNotificationEmailWorker({
           database,
           settings,
           lifecycle,

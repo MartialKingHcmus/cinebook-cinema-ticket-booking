@@ -26,6 +26,9 @@ import {
 import { createAdminSeatsRouter } from '../modules/seats/seats.routes.js';
 import { createManagerShowtimesRouter } from '../modules/showtimes/showtimes.routes.js';
 import { createShowtimesService } from '../modules/showtimes/showtimes.service.js';
+import { createM065PaymentFactsReader } from '../modules/reports/payment-facts.client.js';
+import { reportRepository } from '../modules/reports/reports.repository.js';
+import { createReportsRouter } from '../modules/reports/reports.routes.js';
 import {
   createHttpNotificationClient,
   createHttpPaymentClient,
@@ -262,6 +265,9 @@ export async function loadCoreRuntimeEntrypointOptions(
       signer: sharedSigner,
       timeoutMs: s2s.timeoutMs,
     });
+    featureConfig.reports = {
+      timeoutMs: s2s.timeoutMs,
+    };
   }
 
   let workerConfig;
@@ -578,12 +584,34 @@ export function mountCoreProtectedFeatureRouters({
     mounted.push('tv4-admin-bookings');
   }
 
-  const reportsContext = featureConfig.reportsPaymentFactsClient
-    ? createReportsIntegrationContext({
-        authMiddlewares: authModule.middlewares,
-        paymentFactsClient: featureConfig.reportsPaymentFactsClient,
-      })
-    : null;
+  let reportsContext = null;
+  if (featureConfig.reportsPaymentFactsClient && featureConfig.reports?.enabled !== false) {
+    reportsContext = createReportsIntegrationContext({
+      authMiddlewares: authModule.middlewares,
+      paymentFactsClient: featureConfig.reportsPaymentFactsClient,
+    });
+    const reportsLimits = Object.freeze({
+      maxDays: featureConfig.reports?.maxDays ?? 31,
+      maxBookings: featureConfig.reports?.maxBookings ?? 5000,
+      maxBatches: featureConfig.reports?.maxBatches ?? 50,
+      timeoutMs: featureConfig.reports?.timeoutMs ?? 5000,
+    });
+    const reportsRouter = createReportsRouter({
+      authenticate,
+      authorize,
+      resolveManagerScope: reportsContext.resolveManagerScope,
+      repository: reportRepository(database),
+      limits: reportsLimits,
+      createReader: ({ requestId }) =>
+        createM065PaymentFactsReader({
+          client: reportsContext.paymentFactsClient,
+          requestId,
+          timeoutMs: reportsLimits.timeoutMs,
+        }),
+    });
+    app.use('/api/v1/reports', ...withRouteBase('/api/v1/reports', reportsRouter));
+    mounted.push('tv5-reports');
+  }
 
   return Object.freeze({
     mounted: Object.freeze(mounted),

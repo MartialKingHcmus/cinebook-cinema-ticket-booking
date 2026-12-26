@@ -131,6 +131,7 @@ describe('Core runtime integration preparation (TASK 2)', () => {
         'tv3-protected',
         'tv4-bookings',
         'tv4-admin-bookings',
+        'tv5-reports',
       ]);
       expect(app.locals.coreFeatureAssembly.reportsContext).not.toBeNull();
 

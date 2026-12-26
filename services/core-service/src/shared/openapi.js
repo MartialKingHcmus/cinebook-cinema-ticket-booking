@@ -11,6 +11,7 @@ import { registerPublicGenreOpenApi } from '../modules/genres/genres.schema.js';
 import { registerPublicMovieOpenApi } from '../modules/movies/movies.schema.js';
 import { registerPublicPricingOpenApi } from '../modules/pricing/pricing.schema.js';
 import { registerPublicRoomOpenApi } from '../modules/rooms/rooms.schema.js';
+import { registerReportsDraft } from '../modules/reports/reports.openapi.js';
 import { registerPublicSeatOpenApi } from '../modules/seats/seats.schema.js';
 import { registerPublicShowtimeOpenApi } from '../modules/showtimes/showtimes.schema.js';
 
@@ -57,6 +58,7 @@ export function createOpenApi() {
   registerPublicGenreOpenApi(registry);
   registerPublicMovieOpenApi(registry);
   registerPublicShowtimeOpenApi(registry);
+  registerReportsDraft(registry);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
     openapi: '3.1.0',
     info: {
