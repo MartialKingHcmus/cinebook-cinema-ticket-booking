@@ -5,6 +5,7 @@ import {
 } from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { registerAuthAndUsersOpenApi } from '../modules/auth/auth.schemas.js';
+import { registerMockPaymentOpenApi } from '../modules/bookings/schemas.js';
 import { registerPublicCinemaOpenApi } from '../modules/cinemas/cinemas.schema.js';
 import { registerPublicComboOpenApi } from '../modules/combos/combos.schema.js';
 import { registerPublicGenreOpenApi } from '../modules/genres/genres.schema.js';
@@ -50,6 +51,7 @@ export function createOpenApi() {
     },
   });
   registerAuthAndUsersOpenApi(registry);
+  registerMockPaymentOpenApi(registry);
   registerPublicCinemaOpenApi(registry);
   registerPublicRoomOpenApi(registry);
   registerPublicSeatOpenApi(registry);

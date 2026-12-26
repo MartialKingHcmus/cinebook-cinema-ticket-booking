@@ -7,6 +7,7 @@ import {
   cancelBookingBodySchema,
   createBookingBodySchema,
   idempotencyKeyHeaderSchema,
+  mockPaymentBodySchema,
 } from './schemas.js';
 
 function noopOptionalAuth(_req, _res, next) {
@@ -37,11 +38,14 @@ function resolveCancelLimiters(rateLimitMiddleware) {
 export function createBookingsRouter({
   checkoutService,
   refundService,
+  mockPaymentService = null,
+  mockPaymentEnabled = false,
   optionalAuthenticate = noopOptionalAuth,
   rateLimitMiddleware,
 }) {
   const router = express.Router();
   const cancelLimiters = resolveCancelLimiters(rateLimitMiddleware);
+  const mockPaymentLimiters = resolveCancelLimiters(rateLimitMiddleware);
 
   router.post('/bookings', optionalAuthenticate, async (req, res, next) => {
     try {
@@ -143,6 +147,62 @@ export function createBookingsRouter({
       }
     },
   );
+
+  if (mockPaymentEnabled === true && mockPaymentService) {
+    router.post(
+      '/bookings/:bookingCode/mock-payment',
+      ...mockPaymentLimiters,
+      optionalAuthenticate,
+      async (req, res, next) => {
+        try {
+          const parsedParams = bookingCodeParamSchema.safeParse(req.params);
+          if (!parsedParams.success) {
+            return sendErrorResponse(
+              res,
+              req,
+              400,
+              'INVALID_REQUEST',
+              'Invalid bookingCode parameter',
+              formatZodValidationDetails(parsedParams.error),
+            );
+          }
+
+          const parsedBody = mockPaymentBodySchema.safeParse(req.body);
+          if (!parsedBody.success) {
+            return sendErrorResponse(
+              res,
+              req,
+              422,
+              'VALIDATION_ERROR',
+              'Invalid mock payment request body',
+              formatZodValidationDetails(parsedBody.error),
+            );
+          }
+
+          const result = await mockPaymentService.submitMockPayment({
+            bookingCode: parsedParams.data.bookingCode,
+            status: parsedBody.data.status,
+            userId: req.user?.id ?? null,
+            email: parsedBody.data.email ?? null,
+          });
+
+          return sendSuccess(res, req, result, { status: 200, noStore: true });
+        } catch (error) {
+          if (error instanceof DomainError) {
+            return sendErrorResponse(
+              res,
+              req,
+              error.status,
+              error.code,
+              error.message,
+              error.details,
+            );
+          }
+          return next(error);
+        }
+      },
+    );
+  }
 
   return router;
 }

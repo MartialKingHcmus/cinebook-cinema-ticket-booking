@@ -1,4 +1,4 @@
-﻿import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
+import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
 import {
   createSuccessResponseSchema,
   errorResponseSchema,
@@ -64,6 +64,21 @@ export const cancelBookingBodySchema = z
   })
   .strict()
   .default({});
+
+export const mockPaymentBodySchema = z
+  .object({
+    status: z.enum(['SUCCEEDED', 'FAILED']),
+    email: z.string().trim().email().max(255).optional(),
+  })
+  .strict();
+
+export const mockPaymentResultDtoSchema = z.object({
+  bookingCode: z.string(),
+  bookingStatus: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
+  paymentId: z.uuid().nullable(),
+  outcome: z.enum(['SUCCEEDED', 'FAILED']),
+  alreadyRecorded: z.boolean(),
+});
 
 export const paymentWebhookBodySchema = z
   .object({
@@ -150,6 +165,59 @@ export const webhookAckDtoSchema = z.object({
   bookingStatus: z.string(),
   duplicate: z.boolean(),
 });
+
+export function registerMockPaymentOpenApi(registry) {
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/bookings/{bookingCode}/mock-payment',
+    operationId: 'submitMockBookingPayment',
+    tags: ['Bookings'],
+    summary:
+      'Demo-only proxy simulating mock payment outcome (requires non-production demo mode and actor ownership)',
+    security: [{}, { bearerAuth: [] }],
+    request: {
+      params: bookingCodeParamSchema,
+      body: {
+        required: true,
+        content: {
+          'application/json': { schema: mockPaymentBodySchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Mock payment result accepted or idempotently confirmed',
+        content: {
+          'application/json': { schema: createSuccessResponseSchema(mockPaymentResultDtoSchema) },
+        },
+      },
+      400: {
+        description: 'Invalid bookingCode parameter',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      404: {
+        description: 'Mock payment disabled, booking not found, or actor ownership mismatch',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      409: {
+        description: 'Booking or payment expired, not ready, or recorded conflicting outcome',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      422: {
+        description: 'Validation error on request body',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      503: {
+        description: 'Payment service temporarily unavailable',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+    },
+  });
+}
 
 export function registerBookingsOpenApi(registry) {
   registry.registerPath({
