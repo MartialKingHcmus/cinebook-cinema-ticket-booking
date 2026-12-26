@@ -33,6 +33,27 @@ describe('M06.5 Payment Service S2S Auth, Rotation, Config & Webhook Dispatcher'
         { requireApiKey: true },
       ),
     ).rejects.toThrow();
+    await expect(
+      loadPaymentS2sConfig(
+        {
+          NODE_ENV: 'test',
+          CORE_TO_PAYMENT_API_KEY: 'primary_api_key_at_least_32_characters',
+          CORE_TO_PAYMENT_API_KEY_PREVIOUS: 'too-short',
+        },
+        { requireApiKey: true },
+      ),
+    ).rejects.toThrow(/CORE_TO_PAYMENT_API_KEY_PREVIOUS/);
+    for (const emptyPrev of ['', '   ']) {
+      const noPrevCfg = await loadPaymentS2sConfig(
+        {
+          NODE_ENV: 'test',
+          CORE_TO_PAYMENT_API_KEY: 'primary_api_key_at_least_32_characters',
+          CORE_TO_PAYMENT_API_KEY_PREVIOUS: emptyPrev,
+        },
+        { requireApiKey: true },
+      );
+      expect(noPrevCfg.coreToPaymentApiKeyPrevious).toBeUndefined();
+    }
     await expect(parseEd25519PublicKeysJson('{}')).rejects.toThrow();
     await expect(parseEd25519PublicKeysJson(JSON.stringify({ bad: 'not-pem' }))).rejects.toThrow();
 

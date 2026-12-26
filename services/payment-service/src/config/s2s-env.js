@@ -60,11 +60,10 @@ export async function loadPaymentS2sConfig(
           .string()
           .trim()
           .min(32, 'API key must be at least 32 characters'),
-        CORE_TO_PAYMENT_API_KEY_PREVIOUS: z
-          .string()
-          .trim()
-          .min(32, 'Previous API key must be at least 32 characters')
-          .optional(),
+        CORE_TO_PAYMENT_API_KEY_PREVIOUS: z.preprocess(
+          (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+          z.string().trim().min(32, 'Previous API key must be at least 32 characters').optional(),
+        ),
       })
       .safeParse(env);
     if (!res.success) {

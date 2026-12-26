@@ -84,6 +84,24 @@ export function createNotificationInternalRouter({ database, settings, internalC
   return internalRouter;
 }
 
+const LOCAL_PLAINTEXT_SMTP_HOSTS = new Set(['mailpit', 'localhost', '127.0.0.1', '::1']);
+
+export function buildSmtpTransportOptions(workerConfig) {
+  const { host, secure, auth } = workerConfig.smtp;
+  const hasAuth = Boolean(auth);
+  const normalizedHost = String(host).trim().toLowerCase();
+  const isLocalPlaintextMailpit =
+    !secure && !hasAuth && LOCAL_PLAINTEXT_SMTP_HOSTS.has(normalizedHost);
+
+  return {
+    ...workerConfig.smtp,
+    ...(hasAuth && !secure ? { requireTLS: true } : {}),
+    ...(isLocalPlaintextMailpit ? { ignoreTLS: true } : {}),
+    connectionTimeout: workerConfig.schedule.timeoutMs,
+    socketTimeout: workerConfig.schedule.timeoutMs,
+  };
+}
+
 export async function attachNotificationEmailWorker({
   database,
   settings,
@@ -99,12 +117,7 @@ export async function attachNotificationEmailWorker({
     );
   }
 
-  const transport = createTransportFn({
-    ...workerConfig.smtp,
-    ignoreTLS: !workerConfig.smtp.secure,
-    connectionTimeout: workerConfig.schedule.timeoutMs,
-    socketTimeout: workerConfig.schedule.timeoutMs,
-  });
+  const transport = createTransportFn(buildSmtpTransportOptions(workerConfig));
 
   let processNext;
   if (typeof createWorkerFn === 'function') {

@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { sendTemplateEmail } from '../src/modules/templates/index.js';
 import { startServer } from '../src/server.js';
 import {
+  attachNotificationEmailWorker,
   createNotificationInternalRouter,
   loadNotificationRuntimeEntrypointOptions,
 } from '../src/shared/runtime-assembly.js';
@@ -141,5 +142,82 @@ describe('Notification runtime integration preparation (TASK 2)', () => {
     });
     expect(res).toEqual({ outcome: 'EXPIRED' });
     expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it('requires STARTTLS for authenticated SMTP without disabling TLS globally, while preserving unauthenticated local Mailpit', async () => {
+    const payloadRing = { current: 1, keys: { 1: randomBytes(32).toString('base64') } };
+    const fpRing = { current: 1, keys: { 1: randomBytes(32).toString('base64') } };
+    const makeDb = () => Object.assign(() => ({}), { raw: async () => ({ rows: [] }) });
+    const makeLifecycle = () => ({
+      isShuttingDown: () => false,
+      registerCleanupHook: () => {},
+    });
+
+    const inspectTransport = async (smtpOverrides) => {
+      const runtimeOptions = await loadNotificationRuntimeEntrypointOptions({
+        NODE_ENV: 'test',
+        ENABLE_NOTIFICATION_EMAIL_WORKER: 'true',
+        NOTIFICATION_PAYLOAD_KEYS_JSON: JSON.stringify(payloadRing),
+        NOTIFICATION_FINGERPRINT_KEYS_JSON: JSON.stringify(fpRing),
+        MAIL_FROM: 'no-reply@cinebook.local',
+        ...smtpOverrides,
+      });
+      let capturedOptions = null;
+      await attachNotificationEmailWorker({
+        database: makeDb(),
+        settings: { webOrigin: 'http://localhost:5173' },
+        lifecycle: makeLifecycle(),
+        workerConfig: runtimeOptions.workerConfig,
+        createTransportFn: (opts) => {
+          capturedOptions = opts;
+          return { sendMail: async () => ({ accepted: [] }) };
+        },
+        createWorkerFn: async () => async () => 'IDLE',
+      });
+      return capturedOptions;
+    };
+
+    // 1. Authenticated SMTP without SMTP_SECURE=true must require STARTTLS (never ignoreTLS)
+    const authStartTls = await inspectTransport({
+      SMTP_HOST: 'smtp.example.test',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_USER: 'mailer',
+      SMTP_PASS: 'secret-pass',
+    });
+    expect(authStartTls.secure).toBe(false);
+    expect(authStartTls.requireTLS).toBe(true);
+    expect(authStartTls.ignoreTLS).toBeUndefined();
+
+    // 2. Authenticated SMTP with SMTP_SECURE=true uses implicit TLS
+    const authImplicitTls = await inspectTransport({
+      SMTP_HOST: 'smtp.example.test',
+      SMTP_PORT: '465',
+      SMTP_SECURE: 'true',
+      SMTP_USER: 'mailer',
+      SMTP_PASS: 'secret-pass',
+    });
+    expect(authImplicitTls.secure).toBe(true);
+    expect(authImplicitTls.ignoreTLS).toBeUndefined();
+
+    // 3. Unauthenticated remote SMTP does not disable STARTTLS by default
+    const remoteUnauth = await inspectTransport({
+      SMTP_HOST: 'relay.example.test',
+      SMTP_PORT: '25',
+      SMTP_SECURE: 'false',
+    });
+    expect(remoteUnauth.ignoreTLS).toBeUndefined();
+    expect(remoteUnauth.requireTLS).toBeUndefined();
+
+    // 4. Unauthenticated local Mailpit / loopback preserves ignoreTLS for local E2E
+    for (const host of ['mailpit', '127.0.0.1', 'localhost']) {
+      const localSink = await inspectTransport({
+        SMTP_HOST: host,
+        SMTP_PORT: '1025',
+        SMTP_SECURE: 'false',
+      });
+      expect(localSink.ignoreTLS).toBe(true);
+      expect(localSink.requireTLS).toBeUndefined();
+    }
   });
 });
