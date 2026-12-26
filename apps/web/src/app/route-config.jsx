@@ -11,6 +11,7 @@ import { ticketsRoutes } from '../features/tickets/index.js';
 import { movieRoutes, adminMovieRoutes } from '../features/movies/index.js';
 import { showtimeRoutes, managerShowtimeRoutes } from '../features/showtimes/index.js';
 import { adminBookingsRoutes } from '../features/admin-bookings/index.js';
+import { bookingRoutes } from '../features/booking/index.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 
 function routesUnderParent(routes, parentPath) {
@@ -70,6 +71,10 @@ export const customerRoutes = [
   ...movieRoutes,
   ...showtimeRoutes,
   ...paymentResultRoutes,
+  {
+    Component: PublicBookingBoundary,
+    children: bookingRoutes,
+  },
   ...guestBookingRoutes,
   bookingHistoryRoute,
   ...authCustomerRoutes,
