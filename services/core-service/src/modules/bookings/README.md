@@ -2,15 +2,15 @@
 
 ## Chức năng
 
-Quản lý toàn bộ vòng đời đặt vé sau khi giữ ghế: tạo đơn `PENDING_PAYMENT` (`POST /bookings`) có tính giá server-authoritative từ TV2 Pricing & Combo, xử lý webhook thanh toán có chữ ký HMAC (`POST /payment-events`), hủy đơn/hoàn tiền dùng chung (`POST /bookings/:bookingCode/cancel` và `refundService`), sinh vé & QR hash, đóng gói immutable email snapshot cho Notification Service, và chạy background sweeper thu hồi booking/hold quá hạn cũng như retry hoàn tiền/thông báo.
+Quản lý toàn bộ vòng đời đặt vé sau khi giữ ghế: tạo đơn `PENDING_PAYMENT` (`POST /api/v1/bookings`) có tính giá server-authoritative từ TV2 Pricing & Combo, xử lý webhook thanh toán có chữ ký HMAC (`POST /internal/payment-events`), hủy đơn/hoàn tiền dùng chung (`POST /api/v1/bookings/:bookingCode/cancel` và `refundService`), sinh vé & QR hash, đóng gói immutable email snapshot cho Notification Service, và chạy background sweeper thu hồi booking/hold quá hạn cũng như retry hoàn tiền/thông báo.
 
-## Endpoints (`/api/v1`)
+## Endpoints
 
-| Method | Path                            | Quyền                                     | Trạng thái tích hợp                                                                                                                                      |
-| ------ | ------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/bookings`                     | Hold owner (`userId` hoặc `X-Hold-Token`) | Export qua `createBookingsModule` / `createBookingsRouter`; **chưa mount** trong `app.js` / `runtime-assembly.js` (chờ TV5 HTTP Payment & `M065-D09-01`) |
-| `POST` | `/bookings/:bookingCode/cancel` | Chủ đơn (`userId` hoặc guest `email`)     | Export qua `createBookingsModule` / `createBookingsRouter` (có rate limiter mặc định 30 req/60s); **chưa mount** trực tiếp                               |
-| `POST` | `/payment-events`               | Payment Service (HMAC raw body `±300s`)   | Export qua `createPaymentWebhookRouter` (`express.raw`, limit `1mb`); **chưa mount** chờ `M065-PAY-01` & TV5 HTTP                                        |
+| Method | Path                                   | Quyền                                     | Trạng thái tích hợp                                                                                                                                                                                                                                                                    |
+| ------ | -------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/api/v1/bookings`                     | Hold owner (`userId` hoặc `X-Hold-Token`) | Export qua `createBookingsModule` / `createBookingsRouter` (mount dưới `/api/v1`); **chưa mount** trong `app.js` / `runtime-assembly.js` (router Payment đã có trên `develop`, chờ mount runtime ở PR `#73` & `M065-D09-01`)                                                           |
+| `POST` | `/api/v1/bookings/:bookingCode/cancel` | Chủ đơn (`userId` hoặc guest `email`)     | Export qua `createBookingsModule` / `createBookingsRouter` (mount dưới `/api/v1`, có rate limiter mặc định 30 req/60s); **chưa mount** trực tiếp                                                                                                                                       |
+| `POST` | `/internal/payment-events`             | Payment Service (HMAC raw body `±300s`)   | Export qua `createPaymentWebhookRouter` (route `/payment-events` mount dưới `/internal`, dùng `express.raw`, limit `1mb`, khớp `bookings/schemas.js` & `payment-service/src/shared/webhook-dispatcher.js`); **chưa mount** trong runtime, chờ mount runtime ở PR `#73` & `M065-PAY-01` |
 
 Lưu ý: `createRefundService` + `createPostgresBookingStore` đã được tái sử dụng trực tiếp trong `runtime-assembly.js` cho module `admin-bookings` (`ENABLE_TV4_ADMIN_BOOKINGS`). Các cờ `ENABLE_DEFERRED_NOTIFICATION_DISPATCH` (`M065-D09-01`) và `ENABLE_DEFERRED_PAYMENT_WEBHOOKS` (`M065-PAY-01`) hiện fail-closed chặn khởi động cho tới khi TV4/TV5 hoàn tất các gate tích hợp S2S liên quan.
 
@@ -44,8 +44,8 @@ Protocol khóa tuân thủ chiều tăng dần toàn cục để tránh deadlock
 
 - `index.js`: factory `createBookingsModule` và exports (`registerBookingsOpenApi`, helpers crypto/pricing).
 - `router.js`: `createBookingsRouter` và `createPaymentWebhookRouter`.
-- `checkout-service.js`: xử lý `POST /bookings`, verify hold ownership và giá server.
-- `webhook-service.js`: xác minh HMAC webhook, confirm booking, sinh vé/QR hash và immutable snapshot.
+- `checkout-service.js`: xử lý `POST /api/v1/bookings`, verify hold ownership và giá server.
+- `webhook-service.js`: xử lý `POST /internal/payment-events` — xác minh HMAC webhook, confirm booking, sinh vé/QR hash và immutable snapshot.
 - `refund-service.js`: luồng hủy/hoàn tiền dùng chung (customer/guest & admin).
 - `sweeper.js`: batch jobs cho expiry booking/hold, refund retries và notification retries.
 - `notification-payload.js`: đóng gói payload email vé, phân loại lỗi gửi và xác thực ACK.
