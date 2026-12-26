@@ -2,7 +2,10 @@ import { Router } from 'express';
 import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { loadPaymentS2sConfig, loadPaymentWorkerConfig } from '../config/s2s-env.js';
 import { paymentRoutes } from '../modules/payments/payments.routes.js';
+import { assertDemoGrantAllowed, createDemoGrantVerifier } from '../modules/payments/demo-grant.js';
+import { createDemoRouter } from '../modules/payments/demo.routes.js';
 import { createWebhookWorker } from '../modules/webhooks/runtime.js';
+import { createRequireApiKeyMiddleware } from './service-auth.js';
 import { createHttpWebhookDispatcher } from './webhook-dispatcher.js';
 
 function isEnvFlagEnabled(value) {
@@ -17,6 +20,15 @@ export function assertPaymentEntrypointSecurity(env = process.env) {
       'Payment startup blocked (M065-PAY-01): deferred payment webhook delivery cannot be enabled before TV5/An review',
     );
   }
+  if (
+    isEnvFlagEnabled(env.ENABLE_PAYMENT_DEMO_MODE) &&
+    (process.env.NODE_ENV === 'production' ||
+      !['development', 'test'].includes(env.NODE_ENV ?? 'development'))
+  ) {
+    throw new Error(
+      'Payment startup blocked: ENABLE_PAYMENT_DEMO_MODE is strictly forbidden outside development and test environments',
+    );
+  }
 }
 
 export async function loadPaymentRuntimeEntrypointOptions(
@@ -27,13 +39,27 @@ export async function loadPaymentRuntimeEntrypointOptions(
 
   const enableInternalApi = isEnvFlagEnabled(env.ENABLE_PAYMENT_INTERNAL_API);
   const enableWebhookWorker = isEnvFlagEnabled(env.ENABLE_PAYMENT_WEBHOOK_WORKER);
+  const enableDemoMode = isEnvFlagEnabled(env.ENABLE_PAYMENT_DEMO_MODE);
+
+  let demoConfig;
+  if (enableDemoMode) {
+    if (!enableInternalApi) {
+      throw new Error(
+        'Payment startup blocked: ENABLE_PAYMENT_DEMO_MODE requires ENABLE_PAYMENT_INTERNAL_API',
+      );
+    }
+    const grantSecret = env.PAYMENT_DEMO_GRANT_SECRET;
+    assertDemoGrantAllowed({ secret: grantSecret, nodeEnv: env.NODE_ENV ?? 'development' });
+    demoConfig = Object.freeze({ enabled: true, grantSecret });
+  }
 
   let internalConfig;
   if (enableInternalApi) {
-    internalConfig = await loadS2sConfigFn(env, {
+    const s2s = await loadS2sConfigFn(env, {
       requireApiKey: true,
       requireTokenVerifier: true,
     });
+    internalConfig = demoConfig ? Object.freeze({ ...s2s, demo: demoConfig }) : s2s;
   }
 
   let workerConfig;
@@ -70,6 +96,30 @@ export function createPaymentInternalRouter({ database, settings, internalConfig
       webOrigin: settings.webOrigin,
     }),
   );
+  if (internalConfig.demo?.enabled === true) {
+    const verifyGrant = createDemoGrantVerifier({
+      secret: internalConfig.demo.grantSecret,
+      nodeEnv: internalConfig.nodeEnv,
+    });
+    const requireCoreForDemo = createRequireApiKeyMiddleware({
+      apiKey: internalConfig.coreToPaymentApiKey,
+      previousApiKey: internalConfig.coreToPaymentApiKeyPrevious,
+      unauthorizedCode: 'INVALID_API_KEY',
+      allowedEndpoints: [
+        { method: 'POST', pattern: /^\/(?:internal\/)?payments\/[^/]+\/mock-result\/?$/ },
+      ],
+    });
+    internalRouter.use(
+      '/payments',
+      createDemoRouter({
+        db: database,
+        enabled: true,
+        nodeEnv: internalConfig.nodeEnv,
+        verifyGrant,
+        requireCore: requireCoreForDemo,
+      }),
+    );
+  }
   return internalRouter;
 }
 

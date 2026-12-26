@@ -135,4 +135,49 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
     expect(stopRes.timedOut).toBe(false);
     expect(destroy).toHaveBeenCalledTimes(1);
   });
+
+  it('guards PR #68 mock-result receiver against production env and mounts behind requireCore + demoGrant in test/dev', async () => {
+    const k1 = await generateKeyPair('EdDSA', { extractable: true });
+    const spki1 = await exportSPKI(k1.publicKey);
+    const primaryKey = 'a'.repeat(32);
+    const grantSecret = 'd'.repeat(32);
+
+    await expect(
+      loadPaymentRuntimeEntrypointOptions({
+        NODE_ENV: 'production',
+        ENABLE_PAYMENT_INTERNAL_API: 'true',
+        ENABLE_PAYMENT_DEMO_MODE: 'true',
+        PAYMENT_DEMO_GRANT_SECRET: grantSecret,
+        CORE_TO_PAYMENT_API_KEY: primaryKey,
+        S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
+      }),
+    ).rejects.toThrow(/forbidden outside development and test/i);
+
+    const runtimeOptions = await loadPaymentRuntimeEntrypointOptions({
+      NODE_ENV: 'test',
+      ENABLE_PAYMENT_INTERNAL_API: 'true',
+      ENABLE_PAYMENT_DEMO_MODE: 'true',
+      PAYMENT_DEMO_GRANT_SECRET: grantSecret,
+      CORE_TO_PAYMENT_API_KEY: primaryKey,
+      S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
+    });
+    const db = Object.assign(() => ({}), { raw: async () => ({ rows: [{ '?column?': 1 }] }) });
+    const app = createApp({
+      database: db,
+      settings: { webOrigin: 'http://localhost:5173' },
+      internalRouter: createPaymentInternalRouter({
+        database: db,
+        settings: { webOrigin: 'http://localhost:5173' },
+        internalConfig: runtimeOptions.internalConfig,
+      }),
+    });
+
+    // Missing grant fails closed 401 before touching DB
+    const noGrantRes = await request(app)
+      .post(`/internal/payments/${randomUUID()}/mock-result`)
+      .set('X-Api-Key', primaryKey)
+      .set(REQUEST_ID_HEADER, randomUUID())
+      .send({ status: 'SUCCEEDED' });
+    expect(noGrantRes.status).toBe(401);
+  });
 });
