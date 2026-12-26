@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { apiRequest } from '../../lib/api-client.js';
 import { AppProviders } from '../../app/providers.jsx';
 import { useAuthRuntime } from './auth-runtime-context.jsx';
@@ -401,4 +401,82 @@ it('propagates session replacement and logout across tabs without broadcasting s
   fireEvent.click(screen.getAllByRole('button', { name: 'Logout' })[0]);
   await waitFor(() => expect(screen.getAllByTestId('auth-token')[1].textContent).toBe('none'));
   expect(screen.getAllByTestId('auth-status')[1].textContent).toBe('anonymous');
+});
+
+it.each([200, 401])(
+  'clears the old session immediately and isolates its pending refresh with status %s during tab replacement',
+  async (status) => {
+    const channels = installBroadcastChannel();
+    installLocks(undefined, { broadcastChannel: false });
+    const pending = Promise.withResolvers();
+    let refreshCount = 0;
+    const fetchMock = vi.fn((url) => {
+      if (url.endsWith('/auth/login'))
+        return Promise.resolve(response(200, envelope(tokenResponse('old-token'))));
+      if (url.endsWith('/auth/refresh'))
+        return ++refreshCount === 1
+          ? pending.promise
+          : Promise.resolve(response(200, envelope(tokenResponse('replacement-token'))));
+      return Promise.resolve(
+        response(401, {
+          error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_old' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+    await waitFor(() => expect(screen.getByTestId('auth-token').textContent).toBe('old-token'));
+    const oldScope = screen.getByTestId('auth-scope').textContent;
+    fireEvent.click(screen.getByRole('button', { name: 'Run safe reads' }));
+    await waitFor(() => expect(refreshCount).toBe(1));
+    act(() =>
+      channels
+        .findLast((channel) => !channel.closed)
+        .onmessage({ data: { type: 'session-replaced' } }),
+    );
+    expect(screen.getByTestId('auth-token').textContent).toBe('none');
+    expect(screen.getByTestId('auth-scope').textContent).toBe('none');
+    expect(screen.getByTestId('auth-status').textContent).toBe('initializing');
+    await act(async () =>
+      pending.resolve(
+        status === 200
+          ? response(200, envelope(tokenResponse('obsolete-token')))
+          : response(401, {
+              error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_old' },
+            }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('auth-token').textContent).toBe('replacement-token'),
+    );
+    expect(screen.getByTestId('auth-scope').textContent).not.toBe(oldScope);
+    expect(refreshCount).toBe(2);
+  },
+);
+
+it('keeps failed cross-tab restoration anonymous instead of retaining the old token', async () => {
+  const channels = installBroadcastChannel();
+  installLocks(undefined, { broadcastChannel: false });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url) =>
+      url.endsWith('/auth/login')
+        ? response(200, envelope(tokenResponse('old-token')))
+        : response(401, {
+            error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_old' },
+          }),
+    ),
+  );
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+  await waitFor(() => expect(screen.getByTestId('auth-token').textContent).toBe('old-token'));
+  act(() =>
+    channels
+      .findLast((channel) => !channel.closed)
+      .onmessage({ data: { type: 'session-replaced' } }),
+  );
+  await waitFor(() => expect(screen.getByTestId('auth-status').textContent).toBe('anonymous'));
+  expect(screen.getByTestId('auth-token').textContent).toBe('none');
+  expect(screen.getByTestId('auth-scope').textContent).toBe('none');
 });

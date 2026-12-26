@@ -125,7 +125,11 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
         const response = await authApi.refresh();
         if (generation !== generationRef.current) return null;
         return acceptTokenResponse(response, { newSession: replaceSession || !tokenRef.current });
-      }, channelRef.current);
+      }, channelRef.current).catch((error) => {
+        // Obsolete-session failures must not expire a later session.
+        if (generation !== generationRef.current) return null;
+        throw error;
+      });
       refreshPromiseRef.current = refreshPromise;
       void refreshPromise
         .finally(() => {
@@ -240,13 +244,25 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
           sessionRef.current.endSession();
           setState(anonymousState('anonymous'));
         } else if (event.data?.type === 'session-replaced') {
-          void refreshSession({ force: true, replaceSession: true }).catch((error) => {
-            if (error?.code === 'REFRESH_REUSE_DETECTED') expireSession(error);
-            else if (error?.status === 401) setState(anonymousState());
-            else if (typeof error?.code === 'string' && error.code.startsWith('AUTH_')) {
-              markCoordinationUnavailable(error);
-            } else setState(anonymousState('coordination-unavailable', error));
-          });
+          const replacementGeneration = ++generationRef.current;
+          tokenRef.current = null;
+          sessionRef.current.endSession();
+          setState(anonymousState('initializing'));
+          const previousRefresh = refreshPromiseRef.current;
+          void Promise.resolve(previousRefresh)
+            .catch(() => {})
+            .then(() => {
+              if (replacementGeneration !== generationRef.current) return null;
+              return refreshSession({ force: true, replaceSession: true });
+            })
+            .catch((error) => {
+              if (replacementGeneration !== generationRef.current) return;
+              if (error?.code === 'REFRESH_REUSE_DETECTED') expireSession(error);
+              else if (error?.status === 401) setState(anonymousState());
+              else if (typeof error?.code === 'string' && error.code.startsWith('AUTH_')) {
+                markCoordinationUnavailable(error);
+              } else setState(anonymousState('coordination-unavailable', error));
+            });
         }
       };
       channel.onmessageerror = () =>
