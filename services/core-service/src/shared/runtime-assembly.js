@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { loadCoreAuthConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
 import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
-import { loadCoreS2sConfig } from '../config/s2s-env.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
 import { createBookingTicketsModule, resolveQrSecret } from '../modules/booking-tickets/index.js';
 import {
@@ -26,6 +25,7 @@ import {
 } from '../modules/seat-reservations/index.js';
 import { createAdminSeatsRouter } from '../modules/seats/seats.routes.js';
 import { createManagerShowtimesRouter } from '../modules/showtimes/showtimes.routes.js';
+import { createShowtimesService } from '../modules/showtimes/showtimes.service.js';
 import {
   createHttpNotificationClient,
   createHttpPaymentClient,
@@ -375,6 +375,50 @@ export function mountCoreProtectedFeatureRouters({
   const { authenticate, optionalAuthenticate, authorize, scopeToCinema } = authModule.middlewares;
   const mounted = [];
   let bookingsModule = null;
+  let srModule = null;
+
+  if (featureConfig.seatReservations && featureConfig.seatReservations.enabled !== false) {
+    const srConfig = featureConfig.seatReservations;
+    if (typeof srConfig.holdSecret !== 'string' || srConfig.holdSecret.trim().length < 32) {
+      throw new TypeError(
+        'seatReservations configuration requires a holdSecret of at least 32 characters',
+      );
+    }
+    if (srConfig.requireDistinctSecrets) {
+      if (
+        typeof srConfig.guestSessionSecret !== 'string' ||
+        srConfig.guestSessionSecret.trim().length < 32 ||
+        srConfig.guestSessionSecret.trim() === srConfig.holdSecret.trim()
+      ) {
+        throw new TypeError(
+          'seatReservations production configuration requires distinct guestSessionSecret (>= 32 chars)',
+        );
+      }
+      if (
+        typeof srConfig.ipHashPepper !== 'string' ||
+        srConfig.ipHashPepper.trim().length < 32 ||
+        srConfig.ipHashPepper.trim() === srConfig.holdSecret.trim()
+      ) {
+        throw new TypeError(
+          'seatReservations production configuration requires distinct ipHashPepper (>= 32 chars)',
+        );
+      }
+    }
+    srModule = createSeatReservationsModule({
+      database,
+      pricingProvider:
+        srConfig.pricingProvider ??
+        createTv2PricingProvider({
+          pricingService: createPricingService({ repository: createPricingRepository(database) }),
+        }),
+      optionalAuthenticate,
+      holdSecret: srConfig.holdSecret,
+      guestSessionSecret: srConfig.guestSessionSecret ?? srConfig.holdSecret,
+      ipHashPepper: srConfig.ipHashPepper ?? srConfig.holdSecret,
+      holdKeyVersion: srConfig.holdKeyVersion ?? 1,
+      cookieSecure: srConfig.cookieSecure,
+    });
+  }
 
   if (featureConfig.enableTv2Admin !== false) {
     const adminBase = '/api/v1/admin';
@@ -416,57 +460,38 @@ export function mountCoreProtectedFeatureRouters({
         createAdminGenresRouter({ database, authenticate, authorize }),
       ),
     );
+    const showtimesService = srModule
+      ? createShowtimesService({
+          database,
+          seatSetAdapter: srModule.service,
+          bookingReferenceAdapter: {
+            async hasShowtimeReferences(trx, showtimeId) {
+              const [bookingRef, holdRef] = await Promise.all([
+                trx('bookings').where({ showtime_id: showtimeId }).first('id'),
+                trx('seat_holds').where({ showtime_id: showtimeId }).first('id'),
+              ]);
+              return Boolean(bookingRef || holdRef);
+            },
+          },
+        })
+      : undefined;
     app.use(
       '/api/v1/manager/showtimes',
       ...withRouteBase(
         '/api/v1/manager/showtimes',
-        createManagerShowtimesRouter({ database, authenticate, authorize, scopeToCinema }),
+        createManagerShowtimesRouter({
+          database,
+          service: showtimesService,
+          authenticate,
+          authorize,
+          scopeToCinema,
+        }),
       ),
     );
     mounted.push('tv3-protected');
   }
 
-  if (featureConfig.seatReservations && featureConfig.seatReservations.enabled !== false) {
-    const srConfig = featureConfig.seatReservations;
-    if (typeof srConfig.holdSecret !== 'string' || srConfig.holdSecret.trim().length < 32) {
-      throw new TypeError(
-        'seatReservations configuration requires a holdSecret of at least 32 characters',
-      );
-    }
-    if (srConfig.requireDistinctSecrets) {
-      if (
-        typeof srConfig.guestSessionSecret !== 'string' ||
-        srConfig.guestSessionSecret.trim().length < 32 ||
-        srConfig.guestSessionSecret.trim() === srConfig.holdSecret.trim()
-      ) {
-        throw new TypeError(
-          'seatReservations production configuration requires distinct guestSessionSecret (>= 32 chars)',
-        );
-      }
-      if (
-        typeof srConfig.ipHashPepper !== 'string' ||
-        srConfig.ipHashPepper.trim().length < 32 ||
-        srConfig.ipHashPepper.trim() === srConfig.holdSecret.trim()
-      ) {
-        throw new TypeError(
-          'seatReservations production configuration requires distinct ipHashPepper (>= 32 chars)',
-        );
-      }
-    }
-    const srModule = createSeatReservationsModule({
-      database,
-      pricingProvider:
-        srConfig.pricingProvider ??
-        createTv2PricingProvider({
-          pricingService: createPricingService({ repository: createPricingRepository(database) }),
-        }),
-      optionalAuthenticate,
-      holdSecret: srConfig.holdSecret,
-      guestSessionSecret: srConfig.guestSessionSecret ?? srConfig.holdSecret,
-      ipHashPepper: srConfig.ipHashPepper ?? srConfig.holdSecret,
-      holdKeyVersion: srConfig.holdKeyVersion ?? 1,
-      cookieSecure: srConfig.cookieSecure,
-    });
+  if (srModule) {
     app.use('/api/v1', ...withRouteBase('/api/v1', srModule.router));
     mounted.push('tv4-seat-reservations');
   }
