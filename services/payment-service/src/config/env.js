@@ -35,6 +35,7 @@ export function loadConfig(env = process.env) {
       webOrigin: result.data.WEB_ORIGIN,
       governanceMode: 'governed',
       databaseName: governed.databaseName,
+      dbSsl: governed.ssl,
     };
   }
   return {

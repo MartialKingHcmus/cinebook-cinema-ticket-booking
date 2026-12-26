@@ -6,6 +6,7 @@ import {
   toSafeDiagnosticError,
 } from '@cinebook/contracts/http-errors';
 import { sendSuccess } from '@cinebook/contracts/http-responses';
+import { DEFAULT_READINESS_TIMEOUT_MS, createReadinessProbe } from '@cinebook/contracts/lifecycle';
 import {
   REQUEST_ID_HEADER,
   createRequestIdMiddleware,
@@ -21,6 +22,7 @@ import { rateLimit } from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { loadConfig } from './config/env.js';
+import { createAuthModule } from './modules/auth/index.js';
 import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
 import { createPublicCombosRouter } from './modules/combos/combos.routes.js';
 import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
@@ -31,13 +33,26 @@ import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
 import { createPublicShowtimesRouter } from './modules/showtimes/showtimes.routes.js';
 import { logger } from './shared/logger.js';
 import { createOpenApi } from './shared/openapi.js';
+import { mountCoreProtectedFeatureRouters } from './shared/runtime-assembly.js';
 
 export function createApp({
   database,
   settings = loadConfig(),
   logger: appLogger = logger,
   internalRouter,
+  lifecycle,
+  readinessTimeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
+  authConfig,
+  authModule,
+  notificationClient,
+  featureConfig,
 } = {}) {
+  const readinessProbe = createReadinessProbe({
+    database,
+    timeoutMs: readinessTimeoutMs,
+    isShuttingDown: () => lifecycle?.isShuttingDown?.() ?? false,
+    isStarted: () => lifecycle?.isStarted?.() ?? true,
+  });
   const app = express();
   const safeSerializers = createSafeHttpSerializers();
   app.disable('x-powered-by');
@@ -90,7 +105,7 @@ export function createApp({
   app.get('/health', (req, res) => sendSuccess(res, req, { status: 'ok', service: 'core' }));
   app.get('/ready', async (req, res) => {
     try {
-      await database.raw('select 1');
+      await readinessProbe.check();
       return sendSuccess(res, req, { status: 'ready', service: 'core' });
     } catch (error) {
       req.log.warn(
@@ -130,6 +145,45 @@ export function createApp({
   );
   // TV3 public showtime routes (manager routes await TV1 runtime authenticate/authorize/scopeToCinema middlewares).
   app.use('/api/v1', ...withRouteBase('/api/v1', createPublicShowtimesRouter({ database })));
+  const resolvedAuthModule =
+    authModule ??
+    (authConfig?.privateKey
+      ? createAuthModule({
+          database,
+          privateKey: authConfig.privateKey,
+          publicKey: authConfig.publicKey,
+          publicKeys: authConfig.publicKeys,
+          keyId: authConfig.keyId,
+          issuer: authConfig.issuer,
+          audience: authConfig.audience,
+          webOrigin: authConfig.webOrigin ?? settings.webOrigin,
+          accessTtlSeconds: authConfig.accessTtlSeconds,
+          refreshTtlSeconds: authConfig.refreshTtlSeconds,
+          emailVerificationTtlSeconds: authConfig.emailVerificationTtlSeconds,
+          passwordResetTtlSeconds: authConfig.passwordResetTtlSeconds,
+          bcryptCost: authConfig.bcryptCost,
+          secureCookie: authConfig.secureCookie,
+          notificationClient,
+          rateLimitMiddleware: authConfig.rateLimitMiddleware,
+          logger: appLogger,
+        })
+      : null);
+  if (resolvedAuthModule) {
+    app.use('/api/v1/auth', ...withRouteBase('/api/v1/auth', resolvedAuthModule.authRouter));
+    app.use('/api/v1/users', ...withRouteBase('/api/v1/users', resolvedAuthModule.usersRouter));
+    app.use(
+      '/api/v1/admin/users',
+      ...withRouteBase('/api/v1/admin/users', resolvedAuthModule.adminUsersRouter),
+    );
+    if (featureConfig !== false) {
+      mountCoreProtectedFeatureRouters({
+        app,
+        database,
+        authModule: resolvedAuthModule,
+        featureConfig: featureConfig ?? {},
+      });
+    }
+  }
   if (internalRouter) {
     app.use('/internal', ...withRouteBase('/internal', internalRouter));
   }

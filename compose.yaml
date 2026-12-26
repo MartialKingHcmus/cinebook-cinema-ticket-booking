@@ -18,24 +18,50 @@ services:
       timeout: 3s
       retries: 5
 
+  db-governed-init:
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile }
+    command: [node, infra/postgres/governance/compose-bootstrap.js]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
+      COMPOSE_CORE_ADMIN_URL: postgresql://core:${CORE_DB_PASSWORD}@core-db:5432/core_db
+      COMPOSE_PAYMENT_ADMIN_URL: postgresql://payment:${PAYMENT_DB_PASSWORD}@payment-db:5432/payment_db
+      COMPOSE_NOTIFICATION_ADMIN_URL: postgresql://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification_db
+      CB_CORE_MIGRATOR_PASSWORD: ${CB_CORE_MIGRATOR_PASSWORD:?Copy .env.example to .env}
+      CB_CORE_APP_PASSWORD: ${CB_CORE_APP_PASSWORD:?Copy .env.example to .env}
+      CB_PAYMENT_MIGRATOR_PASSWORD: ${CB_PAYMENT_MIGRATOR_PASSWORD:?Copy .env.example to .env}
+      CB_PAYMENT_APP_PASSWORD: ${CB_PAYMENT_APP_PASSWORD:?Copy .env.example to .env}
+      CB_NOTIFICATION_MIGRATOR_PASSWORD: ${CB_NOTIFICATION_MIGRATOR_PASSWORD:?Copy .env.example to .env}
+      CB_NOTIFICATION_APP_PASSWORD: ${CB_NOTIFICATION_APP_PASSWORD:?Copy .env.example to .env}
+      CB_NOTIFICATION_RETENTION_PASSWORD: ${CB_NOTIFICATION_RETENTION_PASSWORD:?Copy .env.example to .env}
+    depends_on:
+      core-db: { condition: service_healthy }
+      payment-db: { condition: service_healthy }
+      notification-db: { condition: service_healthy }
+    networks: [core-private, payment-private, notification-private]
+    restart: 'no'
+
   core-service:
     build: { context: ., dockerfile: infra/docker/service.Dockerfile }
-    command:
-      [
-        sh,
-        -c,
-        'npm run migrate:latest -w @cinebook/core-service && npm run start -w @cinebook/core-service',
-      ]
+    command: [npm, run, start, -w, '@cinebook/core-service']
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
       CORE_PORT: 3001
-      CORE_DATABASE_URL: postgresql://core:${CORE_DB_PASSWORD}@core-db:5432/core_db
+      CORE_DATABASE_URL: postgresql://cb_core_app:${CB_CORE_APP_PASSWORD}@core-db:5432/core_db
       WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
       PAYMENT_SERVICE_URL: http://payment-service:3002
       NOTIFICATION_SERVICE_URL: http://notification-service:3003
     ports: ['${CORE_PORT:-3001}:3001']
     depends_on:
       core-db: { condition: service_healthy }
+      db-governed-init: { condition: service_completed_successfully }
     networks: [public, core-private]
     healthcheck:
       test:
@@ -51,21 +77,21 @@ services:
 
   payment-service:
     build: { context: ., dockerfile: infra/docker/service.Dockerfile }
-    command:
-      [
-        sh,
-        -c,
-        'npm run migrate:latest -w @cinebook/payment-service && npm run start -w @cinebook/payment-service',
-      ]
+    command: [npm, run, start, -w, '@cinebook/payment-service']
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
       PAYMENT_PORT: 3002
-      PAYMENT_DATABASE_URL: postgresql://payment:${PAYMENT_DB_PASSWORD}@payment-db:5432/payment_db
+      PAYMENT_DATABASE_URL: postgresql://cb_payment_app:${CB_PAYMENT_APP_PASSWORD}@payment-db:5432/payment_db
       WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
       CORE_SERVICE_URL: http://core-service:3001
     ports: ['${PAYMENT_PORT:-3002}:3002']
     depends_on:
       payment-db: { condition: service_healthy }
+      db-governed-init: { condition: service_completed_successfully }
     networks: [public, payment-private]
     healthcheck:
       test:
@@ -81,22 +107,22 @@ services:
 
   notification-service:
     build: { context: ., dockerfile: infra/docker/service.Dockerfile }
-    command:
-      [
-        sh,
-        -c,
-        'npm run migrate:latest -w @cinebook/notification-service && npm run start -w @cinebook/notification-service',
-      ]
+    command: [npm, run, start, -w, '@cinebook/notification-service']
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
       NOTIFICATION_PORT: 3003
-      NOTIFICATION_DATABASE_URL: postgresql://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification_db
+      NOTIFICATION_DATABASE_URL: postgresql://cb_notification_app:${CB_NOTIFICATION_APP_PASSWORD}@notification-db:5432/notification_db
       WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
     ports: ['${NOTIFICATION_PORT:-3003}:3003']
     depends_on:
       notification-db: { condition: service_healthy }
+      db-governed-init: { condition: service_completed_successfully }
       mailpit: { condition: service_healthy }
     networks: [public, notification-private]
     healthcheck:

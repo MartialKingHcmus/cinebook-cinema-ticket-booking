@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router';
 import { ArrowLeft, Calendar, Clock, ExternalLink, Film } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { ShowtimesDiscoverySection } from '../showtimes/ShowtimesDiscoverySection.jsx';
 import { MOVIE_STATUS_LABELS, fetchPublicMovie, movieQueryKeys } from './movies.api.js';
 
@@ -89,100 +90,101 @@ export function MovieDetailPage({
         </Link>
       </div>
 
-      <article className="grid grid-cols-1 gap-6 rounded-lg border border-border bg-surface p-4 sm:p-6 md:grid-cols-[240px_1fr]">
-        <div className="mx-auto w-full max-w-[240px]">
-          <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg border border-border bg-background">
-            {showPoster ? (
-              <img
-                src={movie.posterUrl}
-                alt={`Poster phim ${movie.title}`}
-                width={240}
-                height={360}
-                loading="lazy"
-                onError={() => setImageError(true)}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div
-                aria-label={`Poster chữ thay thế cho phim ${movie.title}`}
-                className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-muted"
-              >
-                <Film aria-hidden="true" className="h-10 w-10" />
-                <span className="text-sm font-semibold text-foreground">{movie.title}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded border border-border bg-background px-2.5 py-1 font-semibold text-primary">
-              {statusLabel}
-            </span>
-            {movie.ageRating && (
-              <span className="rounded border border-border bg-background px-2.5 py-1 font-semibold text-foreground">
-                {movie.ageRating}
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1 text-muted">
-              <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-              {movie.durationMinutes} phút
-            </span>
-            {releaseLabel && (
-              <span className="inline-flex items-center gap-1 text-muted">
-                <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
-                Khởi chiếu: {releaseLabel}
-              </span>
-            )}
-          </div>
-
-          <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{movie.title}</h1>
-
-          {Array.isArray(movie.genres) && movie.genres.length > 0 && (
-            <ul aria-label="Thể loại phim" className="flex flex-wrap gap-2">
-              {movie.genres.map((genre) => (
-                <li
-                  key={genre.id}
-                  className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground"
+      <article>
+        <Card className="grid grid-cols-1 gap-6 sm:p-6 md:grid-cols-[240px_1fr]">
+          <div className="mx-auto w-full max-w-[240px]">
+            <div className="relative aspect-[2/3] w-full overflow-hidden rounded-control border border-border bg-background">
+              {showPoster ? (
+                <img
+                  src={movie.posterUrl}
+                  alt={`Poster phim ${movie.title}`}
+                  width={240}
+                  height={360}
+                  loading="lazy"
+                  onError={() => setImageError(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div
+                  aria-label={`Poster chữ thay thế cho phim ${movie.title}`}
+                  className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-muted-foreground"
                 >
-                  {genre.name}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {movie.synopsis && (
-            <p className="whitespace-pre-line text-sm leading-relaxed text-foreground">
-              {movie.synopsis}
-            </p>
-          )}
-
-          <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-            {movie.director && (
-              <div>
-                <dt className="font-semibold text-muted">Đạo diễn</dt>
-                <dd className="text-foreground">{movie.director}</dd>
-              </div>
-            )}
-            {Array.isArray(movie.castNames) && movie.castNames.length > 0 && (
-              <div>
-                <dt className="font-semibold text-muted">Diễn viên</dt>
-                <dd className="text-foreground">{movie.castNames.join(', ')}</dd>
-              </div>
-            )}
-          </dl>
-
-          {safeTrailerUrl && (
-            <div className="pt-2">
-              <Button asChild variant="outline" className="min-h-11 gap-2">
-                <a href={safeTrailerUrl} target="_blank" rel="noopener noreferrer">
-                  Xem trailer
-                  <ExternalLink aria-hidden="true" className="h-4 w-4" />
-                </a>
-              </Button>
+                  <Film aria-hidden="true" className="h-10 w-10" />
+                  <span className="film-title text-base text-foreground">{movie.title}</span>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-metadata">
+              <Badge>{statusLabel}</Badge>
+              {movie.ageRating && (
+                <Badge className="border border-border bg-background text-foreground">
+                  {movie.ageRating}
+                </Badge>
+              )}
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+                {movie.durationMinutes} phút
+              </span>
+              {releaseLabel && (
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
+                  Khởi chiếu: {releaseLabel}
+                </span>
+              )}
+            </div>
+
+            <h1 className="film-title text-heading-lg text-foreground sm:text-heading-xl">
+              {movie.title}
+            </h1>
+
+            {Array.isArray(movie.genres) && movie.genres.length > 0 && (
+              <ul aria-label="Thể loại phim" className="flex flex-wrap gap-2">
+                {movie.genres.map((genre) => (
+                  <li key={genre.id}>
+                    <Badge className="border border-border bg-background text-foreground">
+                      {genre.name}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {movie.synopsis && (
+              <p className="whitespace-pre-line text-small leading-relaxed text-foreground">
+                {movie.synopsis}
+              </p>
+            )}
+
+            <dl className="grid grid-cols-1 gap-2 text-small sm:grid-cols-2">
+              {movie.director && (
+                <div>
+                  <dt className="font-semibold text-muted-foreground">Đạo diễn</dt>
+                  <dd className="text-foreground">{movie.director}</dd>
+                </div>
+              )}
+              {Array.isArray(movie.castNames) && movie.castNames.length > 0 && (
+                <div>
+                  <dt className="font-semibold text-muted-foreground">Diễn viên</dt>
+                  <dd className="text-foreground">{movie.castNames.join(', ')}</dd>
+                </div>
+              )}
+            </dl>
+
+            {safeTrailerUrl && (
+              <div className="pt-2">
+                <Button asChild variant="outline" className="min-h-11 gap-2">
+                  <a href={safeTrailerUrl} target="_blank" rel="noopener noreferrer">
+                    Xem trailer
+                    <ExternalLink aria-hidden="true" className="h-4 w-4" />
+                  </a>
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
       </article>
 
       <ShowtimesDiscoverySection

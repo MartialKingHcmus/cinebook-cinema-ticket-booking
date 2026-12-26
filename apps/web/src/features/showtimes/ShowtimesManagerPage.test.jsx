@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeAuthCacheScope, showtimeQueryKeys } from './showtimes.api.js';
 import { ShowtimesManagerPage } from './ShowtimesManagerPage.jsx';
 
@@ -10,8 +10,26 @@ const CINEMA_ID = '30000000-0000-4000-8000-000000000001';
 const ROOM_ID = '40000000-0000-4000-8000-000000000001';
 const SHOWTIME_ID = '50000000-0000-4000-8000-000000000001';
 
+let originalShowModal;
+let originalClose;
+
+beforeEach(() => {
+  originalShowModal = HTMLDialogElement.prototype.showModal;
+  originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+});
+
 afterEach(() => {
   cleanup();
+  if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+  else delete HTMLDialogElement.prototype.showModal;
+  if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+  else delete HTMLDialogElement.prototype.close;
   vi.restoreAllMocks();
 });
 

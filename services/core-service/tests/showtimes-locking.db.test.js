@@ -445,7 +445,12 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       await withShowtimeRace(db, async (race) => {
         const peeked = race.gate(),
           release = race.gate();
-        const manager = { ...actor, roles: ['manager'], clusterIds: [CLUSTER_IDS.HCM_CENTRAL] };
+        const manager = {
+          ...actor,
+          roles: ['manager'],
+          clusterIdsByRole: { manager: [CLUSTER_IDS.HCM_CENTRAL] },
+          clusterIds: [CLUSTER_IDS.HCM_CENTRAL],
+        };
         const task = race.track(
           service({
             beforeResourceLocks: async () => {

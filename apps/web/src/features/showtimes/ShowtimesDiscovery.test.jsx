@@ -254,7 +254,8 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
 
     fireEvent.change(screen.getByLabelText('Rạp chiếu'), { target: { value: CINEMA_ID_2 } });
     expect(await screen.findByRole('heading', { name: 'Cinebook Quận 7' })).toBeTruthy();
-    expect(screen.getByText('Trang 1 / 2 · 25 suất chiếu')).toBeTruthy();
+    expect(screen.getByText('Trang 1 / 2')).toBeTruthy();
+    expect(screen.getByText('Tổng cộng 25 suất chiếu')).toBeTruthy();
     expect(
       requestedUrls.some(
         (u) =>
@@ -315,5 +316,16 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
     expect(cinemaHeadings).toHaveLength(2);
     expect(screen.getByText(/15 thg 6, 2029/)).toBeTruthy();
     expect(screen.getByText(/16 thg 6, 2029/)).toBeTruthy();
+  });
+
+  it('exports lazy showtimeRoutes and managerShowtimeRoutes fragments resolving to TV3 pages', async () => {
+    const { managerShowtimeRoutes, showtimeRoutes } = await import('./index.js');
+    expect(showtimeRoutes.map((r) => r.path)).toEqual(['showtimes']);
+    expect(managerShowtimeRoutes.map((r) => r.path)).toEqual(['showtimes']);
+
+    const resolvedPublic = await showtimeRoutes[0].lazy();
+    const resolvedManager = await managerShowtimeRoutes[0].lazy();
+    expect(resolvedPublic.Component).toBe(ShowtimesPage);
+    expect(typeof resolvedManager.Component).toBe('function');
   });
 });

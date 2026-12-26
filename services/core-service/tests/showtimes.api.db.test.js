@@ -39,16 +39,19 @@ const USERS = {
   MANAGER_HCM: {
     id: '60000000-0000-4000-8000-000000000082',
     roles: ['manager'],
+    clusterIdsByRole: { manager: [CLUSTER_IDS.HCM_CENTRAL] },
     clusterIds: [CLUSTER_IDS.HCM_CENTRAL],
   },
   MANAGER_HN: {
     id: '60000000-0000-4000-8000-000000000083',
     roles: ['manager'],
+    clusterIdsByRole: { manager: [CLUSTER_IDS.HN_CENTRAL] },
     clusterIds: [CLUSTER_IDS.HN_CENTRAL],
   },
   MANAGER_EMPTY: {
     id: '60000000-0000-4000-8000-000000000084',
     roles: ['manager'],
+    clusterIdsByRole: { manager: [] },
     clusterIds: [],
   },
 };

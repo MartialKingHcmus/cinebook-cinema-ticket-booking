@@ -1,3 +1,5 @@
+import { resolveRoleScopedClusterIds } from '../../middlewares/auth.js';
+
 export class AppError extends Error {
   constructor(status, code, message, details = []) {
     super(message);
@@ -61,15 +63,18 @@ export function resolveActor(req) {
     return { isAuthenticated: false, isAdmin: false, isManager: false, clusterIds: [] };
   }
 
-  const rawRoles = Array.isArray(user.roles) ? user.roles : user.role ? [user.role] : [];
-  const roles = new Set(rawRoles.map((r) => String(r).toUpperCase()));
-  const isAdmin = roles.has('ADMIN');
-  const isManager = !isAdmin && roles.has('MANAGER');
-  const clusterIds = Array.isArray(user.clusterIds)
-    ? user.clusterIds.map((id) => String(id))
-    : Array.isArray(user.cluster_ids)
-      ? user.cluster_ids.map((id) => String(id))
+  const normalizedRoles = Array.isArray(user.roles)
+    ? user.roles.map((r) => String(r).toLowerCase())
+    : user.role
+      ? [String(user.role).toLowerCase()]
       : [];
+  const scoped = resolveRoleScopedClusterIds({ ...user, roles: normalizedRoles }, [
+    'manager',
+    'admin',
+  ]);
+  const isAdmin = scoped.isAdmin;
+  const isManager = !isAdmin && normalizedRoles.includes('manager');
+  const clusterIds = isManager ? [...scoped.clusterIds] : [];
 
   return { isAuthenticated: true, isAdmin, isManager, clusterIds };
 }

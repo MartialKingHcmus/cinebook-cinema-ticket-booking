@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { resolveRoleScopedClusterIds } from '../../middlewares/auth.js';
 import {
   computeShowtimeWindow,
   deriveBookability,
@@ -13,13 +14,15 @@ function formatUtcTimestamp(value) {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
-function isAdmin(actor) {
-  return Boolean(actor?.roles?.includes('admin'));
+function resolveManagerClusters(actor) {
+  return resolveRoleScopedClusterIds(actor, ['manager', 'admin']);
 }
 
 function hasClusterAccess(actor, clusterId) {
-  if (isAdmin(actor)) return true;
-  return Array.isArray(actor?.clusterIds) && actor.clusterIds.includes(clusterId);
+  const scoped = resolveManagerClusters(actor);
+  if (!scoped.authorized) return false;
+  if (scoped.isAdmin) return true;
+  return scoped.clusterIds.includes(clusterId);
 }
 
 function notFoundError() {
@@ -253,8 +256,9 @@ export function createShowtimesService({
     },
 
     async listManagerShowtimes(actor, query) {
-      const adminActor = isAdmin(actor);
-      const clusterIds = adminActor ? undefined : (actor?.clusterIds ?? []);
+      const scoped = resolveManagerClusters(actor);
+      const adminActor = scoped.isAdmin;
+      const clusterIds = adminActor ? undefined : scoped.clusterIds;
 
       if (query.cinemaId) {
         const cinema = await repository.findCinemaWithCluster(database, query.cinemaId);
@@ -270,7 +274,7 @@ export function createShowtimesService({
         }
       }
 
-      if (!adminActor && clusterIds.length === 0) {
+      if (!scoped.authorized || (!adminActor && clusterIds.length === 0)) {
         return {
           items: [],
           page: query.page,

@@ -215,7 +215,11 @@ describe('TV2 Cinema, Room & Seat routes (Supertest)', () => {
     expect(res401.headers['cache-control']).toBe('no-store');
 
     const managerApp = buildTestApp({
-      actor: { roles: ['MANAGER'], clusterIds: [CLUSTER_ID] },
+      actor: {
+        roles: ['MANAGER'],
+        clusterIdsByRole: { manager: [CLUSTER_ID] },
+        clusterIds: [CLUSTER_ID],
+      },
       ...defaultRepos(),
     });
     const res403 = await request(managerApp).post('/api/v1/admin/cinemas').send({

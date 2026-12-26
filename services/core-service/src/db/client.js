@@ -8,6 +8,7 @@ export function createDbClient(config = loadConfig()) {
       service: 'core',
       databaseUrl: config.databaseUrl,
       expectedDatabase: config.databaseName,
+      ssl: config.dbSsl,
     });
   }
   return knex({
@@ -16,5 +17,3 @@ export function createDbClient(config = loadConfig()) {
     pool: { min: 0, max: 10 },
   });
 }
-
-export const db = createDbClient();

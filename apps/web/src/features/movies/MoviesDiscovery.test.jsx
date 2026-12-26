@@ -288,4 +288,17 @@ describe('Customer Movie Discovery & Search UI', () => {
     expect(showtimeReq).toBeTruthy();
     expect(showtimeReq).not.toContain('movieId=');
   });
+
+  it('exports lazy movieRoutes and adminMovieRoutes fragments resolving to TV3 pages', async () => {
+    const { adminMovieRoutes, movieRoutes } = await import('./index.js');
+    expect(movieRoutes.map((r) => r.path)).toEqual(['movies', 'movies/:movieId']);
+    expect(adminMovieRoutes.map((r) => r.path)).toEqual(['movies', 'genres']);
+
+    const resolvedPublic = await Promise.all(movieRoutes.map((r) => r.lazy()));
+    const resolvedAdmin = await Promise.all(adminMovieRoutes.map((r) => r.lazy()));
+    expect(resolvedPublic[0].Component).toBe(MoviesCatalogPage);
+    expect(resolvedPublic[1].Component).toBe(MovieDetailPage);
+    expect(typeof resolvedAdmin[0].Component).toBe('function');
+    expect(typeof resolvedAdmin[1].Component).toBe('function');
+  });
 });

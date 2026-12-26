@@ -161,7 +161,11 @@ describe('TV2 Pricing & Combo routes (Supertest)', () => {
     expect(res401.body.error.code).toBe('UNAUTHENTICATED');
 
     const managerApp = buildTestApp({
-      actor: { roles: ['MANAGER'], clusterIds: [CLUSTER_ID] },
+      actor: {
+        roles: ['MANAGER'],
+        clusterIdsByRole: { manager: [CLUSTER_ID] },
+        clusterIds: [CLUSTER_ID],
+      },
       ...defaultRepos(),
     });
     const res403 = await request(managerApp)

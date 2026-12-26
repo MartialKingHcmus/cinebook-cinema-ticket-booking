@@ -5,6 +5,7 @@ import {
   configureGovernedSessionSettings,
   loadGovernedMigrationConfig,
   parseGovernedDatabaseUrl,
+  resolvePostgresTlsConfig,
   sanitizeCredentialError,
   verifyGovernedSearchPath,
 } from './credential-config.js';
@@ -1217,10 +1218,16 @@ export async function runGovernedMigrations({
             expectedUser: profile.migratorRole,
             forbidBootstrapUsers: true,
           });
+          const tls = resolvePostgresTlsConfig({
+            rawUrl: parsed.url,
+            env,
+            governanceMode: 'governed',
+          });
           return {
             profile,
             databaseUrl: parsed.url,
             databaseName: parsed.databaseName,
+            ssl: tls.ssl,
           };
         })()
       : loadGovernedMigrationConfig({ service: profile.service, env, expectedDatabase });
@@ -1229,6 +1236,7 @@ export async function runGovernedMigrations({
   const sessionClient = clientFactory({
     connectionString: resolvedConfig.databaseUrl,
     connectionTimeoutMillis,
+    ...(resolvedConfig.ssl ? { ssl: resolvedConfig.ssl } : {}),
   });
   const pinnedPool = createPinnedSessionPool(sessionClient, {
     acquireTimeoutMs: effectiveAcquireTimeoutMs,
@@ -1730,4 +1738,159 @@ export async function transferLegacyMigrationLedger({
       throw wrapped;
     }
   });
+}
+
+export const SERVICE_SEED_TIERS = Object.freeze({
+  core: Object.freeze({
+    reference: Object.freeze(['roles', 'seat_types']),
+    demo: Object.freeze([
+      '01_tv1_roles_and_demo_users.js',
+      '02_tv2_cinema_room_seat.js',
+      '03_tv1_demo_cluster_assignments.js',
+      '04_tv2_pricing_combo.js',
+      '05_tv3_movie_genre.js',
+    ]),
+  }),
+  payment: Object.freeze({
+    reference: Object.freeze([]),
+    demo: Object.freeze([]),
+  }),
+  notification: Object.freeze({
+    reference: Object.freeze(['01_tv5_notification_templates.js']),
+    demo: Object.freeze([]),
+  }),
+});
+
+export async function runGovernedSeedsByTier({
+  service,
+  tier = 'reference',
+  env = process.env,
+  databaseUrl = undefined,
+  expectedDatabase = undefined,
+  clientFactory = (opts) => new Client(opts),
+  knexFactory = defaultKnex,
+} = {}) {
+  const profile = getServiceProfile(service);
+  if (!['reference', 'demo', 'all'].includes(tier)) {
+    throw new GovernanceError(
+      'GOV3_INVALID_SEED_TIER',
+      'Seed tier must be one of: reference, demo, all',
+    );
+  }
+  if ((tier === 'demo' || tier === 'all') && env?.NODE_ENV === 'production') {
+    throw new GovernanceError(
+      'GOV2_SEED_FORBIDDEN_IN_PRODUCTION',
+      'Demo seed execution is strictly forbidden when NODE_ENV=production',
+    );
+  }
+
+  if (tier === 'demo' || tier === 'all') {
+    const demoRes = await runGovernedMigrations({
+      service: profile.service,
+      env,
+      databaseUrl,
+      expectedDatabase,
+      action: 'seed',
+      clientFactory,
+      knexFactory,
+    });
+    return Object.freeze({
+      service: profile.service,
+      tier,
+      ...demoRes,
+    });
+  }
+
+  if (profile.service === 'payment') {
+    return Object.freeze({
+      service: profile.service,
+      tier: 'reference',
+      seededTables: Object.freeze([]),
+    });
+  }
+
+  if (profile.service === 'notification') {
+    const refRes = await runGovernedMigrations({
+      service: 'notification',
+      env: { ...env, NODE_ENV: env?.NODE_ENV === 'production' ? 'test' : env?.NODE_ENV },
+      databaseUrl,
+      expectedDatabase,
+      action: 'seed',
+      seedSpecific: '01_tv5_notification_templates.js',
+      clientFactory,
+      knexFactory,
+    });
+    return Object.freeze({
+      service: 'notification',
+      tier: 'reference',
+      seededTables: Object.freeze(['notification_templates']),
+      backendPid: refRes.backendPid,
+    });
+  }
+
+  // Core reference-only tier (roles + seat_types): safe even when NODE_ENV=production (zero demo users/cinemas).
+  const resolvedConfig =
+    databaseUrl !== undefined
+      ? (() => {
+          const parsed = parseGovernedDatabaseUrl(databaseUrl, {
+            label: 'CORE_MIGRATION_DATABASE_URL',
+            expectedDatabase,
+            expectedUser: profile.migratorRole,
+            forbidBootstrapUsers: true,
+          });
+          const tls = resolvePostgresTlsConfig({
+            rawUrl: parsed.url,
+            env,
+            governanceMode: 'governed',
+          });
+          return { databaseUrl: parsed.url, databaseName: parsed.databaseName, ssl: tls.ssl };
+        })()
+      : loadGovernedMigrationConfig({ service: 'core', env, expectedDatabase });
+
+  const client = clientFactory({
+    connectionString: resolvedConfig.databaseUrl,
+    connectionTimeoutMillis: DEFAULT_CONNECT_TIMEOUT_MS,
+    ...(resolvedConfig.ssl ? { ssl: resolvedConfig.ssl } : {}),
+  });
+
+  try {
+    await client.connect();
+    return await withExclusiveClient(client, 'runGovernedReferenceSeed', async () => {
+      await verifyAndElevateMigratorConnection(client, {
+        profile,
+        expectedDatabase: resolvedConfig.databaseName,
+      });
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          INSERT INTO public.roles (id, code, name)
+          VALUES
+            ('00000000-0000-4000-8000-000000000001', 'customer', 'Khách hàng'),
+            ('00000000-0000-4000-8000-000000000002', 'staff', 'Nhân viên'),
+            ('00000000-0000-4000-8000-000000000003', 'manager', 'Quản lý'),
+            ('00000000-0000-4000-8000-000000000004', 'admin', 'Quản trị viên')
+          ON CONFLICT DO NOTHING
+        `);
+        await client.query(`
+          INSERT INTO public.seat_types (id, code, name, description)
+          VALUES
+            ('51000000-0000-4000-8000-000000000001', 'NORMAL', 'Ghế thường', 'Ghế tiêu chuẩn'),
+            ('51000000-0000-4000-8000-000000000002', 'VIP', 'Ghế VIP', 'Ghế vị trí trung tâm'),
+            ('51000000-0000-4000-8000-000000000003', 'COUPLE', 'Ghế đôi', 'Cặp ghế đôi bán nguyên cặp')
+          ON CONFLICT DO NOTHING
+        `);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw sanitizeCredentialError('run_governed_reference_seed', err);
+      }
+      return Object.freeze({
+        service: 'core',
+        tier: 'reference',
+        seededTables: Object.freeze(['roles', 'seat_types']),
+      });
+    });
+  } finally {
+    await client.end().catch(() => {});
+  }
 }

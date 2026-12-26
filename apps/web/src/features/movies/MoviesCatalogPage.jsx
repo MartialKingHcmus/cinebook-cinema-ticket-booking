@@ -1,8 +1,10 @@
-import { useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
+import { Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
 import {
   DEFAULT_MOVIE_PAGE_SIZE,
   fetchGenres,
@@ -20,8 +22,6 @@ const STATUS_TABS = [
 ];
 
 export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE_SIZE } = {}) {
-  const genreSelectId = useId();
-  const sortSelectId = useId();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const filters = parseMovieFiltersFromSearchParams(searchParams);
@@ -74,15 +74,18 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE
   return (
     <section aria-labelledby="movies-catalog-heading" className="space-y-6">
       <header className="space-y-2">
-        <h1 id="movies-catalog-heading" className="text-2xl font-bold text-foreground sm:text-3xl">
+        <h1
+          id="movies-catalog-heading"
+          className="film-title text-heading-lg text-foreground sm:text-heading-xl"
+        >
           Khám phá phim
         </h1>
-        <p className="text-sm text-muted">
+        <p className="text-small text-muted-foreground">
           Tìm phim đang chiếu, sắp chiếu theo thể loại hoặc tên phim để xem lịch chiếu.
         </p>
       </header>
 
-      <div className="space-y-4 rounded-lg border border-border bg-surface p-4 sm:p-6">
+      <Card className="space-y-4 sm:p-6">
         <div
           role="group"
           aria-label="Trạng thái chiếu phim"
@@ -112,44 +115,32 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE
         />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <label htmlFor={genreSelectId} className="mb-1 block text-sm font-medium">
-              Thể loại
-            </label>
-            <select
-              id={genreSelectId}
-              value={filters.genreId}
-              onChange={(event) => updateFilters({ genreId: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">Tất cả thể loại</option>
-              {genres.map((genre) => (
-                <option key={genre.id} value={genre.id}>
-                  {genre.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Select
+            label="Thể loại"
+            value={filters.genreId}
+            onChange={(event) => updateFilters({ genreId: event.target.value })}
+          >
+            <option value="">Tất cả thể loại</option>
+            {genres.map((genre) => (
+              <option key={genre.id} value={genre.id}>
+                {genre.name}
+              </option>
+            ))}
+          </Select>
 
-          <div>
-            <label htmlFor={sortSelectId} className="mb-1 block text-sm font-medium">
-              Sắp xếp theo
-            </label>
-            <select
-              id={sortSelectId}
-              value={`${filters.sort}:${filters.order}`}
-              onChange={(event) => {
-                const [sort, order] = event.target.value.split(':');
-                updateFilters({ sort, order });
-              }}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            >
-              <option value="releaseDate:desc">Mới khởi chiếu</option>
-              <option value="releaseDate:asc">Khởi chiếu cũ nhất</option>
-              <option value="title:asc">Tên phim A → Z</option>
-              <option value="title:desc">Tên phim Z → A</option>
-            </select>
-          </div>
+          <Select
+            label="Sắp xếp theo"
+            value={`${filters.sort}:${filters.order}`}
+            onChange={(event) => {
+              const [sort, order] = event.target.value.split(':');
+              updateFilters({ sort, order });
+            }}
+          >
+            <option value="releaseDate:desc">Mới khởi chiếu</option>
+            <option value="releaseDate:asc">Khởi chiếu cũ nhất</option>
+            <option value="title:asc">Tên phim A → Z</option>
+            <option value="title:desc">Tên phim Z → A</option>
+          </Select>
 
           {hasActiveFilters && (
             <div className="flex items-end">
@@ -173,7 +164,7 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE
             </div>
           )}
         </div>
-      </div>
+      </Card>
 
       {moviesQuery.isPending && <LoadingState label="Đang tải danh sách phim…" />}
 
@@ -203,34 +194,17 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = DEFAULT_MOVIE_PAGE
             ))}
           </div>
 
-          <nav
-            aria-label="Phân trang danh sách phim"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-          >
-            <p className="text-muted">
-              Trang {meta.page} / {Math.max(meta.totalPages, 1)} · {meta.totalItems} phim
+          <Card className="space-y-3">
+            <p className="text-small text-muted-foreground">
+              Tổng cộng {meta.totalItems} phim phù hợp
             </p>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={meta.page <= 1}
-                onClick={() => updateFilters({ page: meta.page - 1 })}
-                className="min-h-11"
-              >
-                Trang trước
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={meta.totalPages === 0 || meta.page >= meta.totalPages}
-                onClick={() => updateFilters({ page: meta.page + 1 })}
-                className="min-h-11"
-              >
-                Trang sau
-              </Button>
-            </div>
-          </nav>
+            <Pagination
+              label="Phân trang danh sách phim"
+              page={meta.page}
+              totalPages={Math.max(meta.totalPages, 1)}
+              onPageChange={(nextPage) => updateFilters({ page: nextPage })}
+            />
+          </Card>
         </>
       )}
     </section>

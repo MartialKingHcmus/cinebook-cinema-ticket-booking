@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { Clock, Film } from 'lucide-react';
+import { Badge } from '../../components/ui/feedback.jsx';
 import { MOVIE_STATUS_LABELS } from './movies.api.js';
 
 function formatReleaseDate(value) {
@@ -19,7 +20,7 @@ export function MovieCard({ movie, onSelectMovie, to }) {
 
   const content = (
     <>
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-t-lg border-b border-border bg-background">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-t-control border-b border-border bg-background">
         {showPoster ? (
           <img
             src={movie.posterUrl}
@@ -33,47 +34,45 @@ export function MovieCard({ movie, onSelectMovie, to }) {
         ) : (
           <div
             aria-label={`Poster chữ thay thế cho phim ${movie.title}`}
-            className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-muted"
+            className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-muted-foreground"
           >
             <Film aria-hidden="true" className="h-8 w-8" />
-            <span className="line-clamp-3 text-sm font-semibold text-foreground">
-              {movie.title}
-            </span>
+            <span className="film-title line-clamp-3 text-base text-foreground">{movie.title}</span>
           </div>
         )}
         {movie.ageRating && (
-          <span className="absolute left-2 top-2 rounded border border-border bg-surface px-2 py-0.5 text-xs font-semibold text-foreground">
+          <Badge className="absolute left-2 top-2 border border-border bg-surface text-foreground">
             {movie.ageRating}
-          </span>
+          </Badge>
         )}
       </div>
 
       <div className="flex flex-1 flex-col gap-2 p-4">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="rounded border border-border bg-background px-2 py-0.5 font-semibold text-primary">
-            {statusLabel}
-          </span>
-          <span className="inline-flex items-center gap-1 text-muted">
+        <div className="flex items-center justify-between gap-2 text-metadata">
+          <Badge>{statusLabel}</Badge>
+          <span className="inline-flex items-center gap-1 text-muted-foreground">
             <Clock aria-hidden="true" className="h-3.5 w-3.5" />
             {movie.durationMinutes} phút
           </span>
         </div>
 
-        <h3 className="line-clamp-2 text-base font-semibold text-foreground">{movie.title}</h3>
+        <h3 className="film-title line-clamp-2 text-heading-sm text-foreground">{movie.title}</h3>
 
         {Array.isArray(movie.genres) && movie.genres.length > 0 && (
-          <p className="line-clamp-1 text-xs text-muted">
+          <p className="line-clamp-1 text-metadata text-muted-foreground">
             {movie.genres.map((genre) => genre.name).join(' · ')}
           </p>
         )}
 
-        {releaseLabel && <p className="mt-auto text-xs text-muted">Khởi chiếu: {releaseLabel}</p>}
+        {releaseLabel && (
+          <p className="mt-auto text-metadata text-muted-foreground">Khởi chiếu: {releaseLabel}</p>
+        )}
       </div>
     </>
   );
 
   const cardClasses =
-    'group flex h-full flex-col rounded-lg border border-border bg-surface text-left transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+    'group flex h-full flex-col rounded-control border border-border bg-surface text-left transition-colors hover:border-primary hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
   if (onSelectMovie) {
     return (
