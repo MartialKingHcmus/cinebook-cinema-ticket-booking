@@ -5,25 +5,20 @@ import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
 import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
+import {
+  assertNotificationEntrypointSecurity,
+  attachNotificationEmailWorker,
+  createNotificationInternalRouter,
+  loadNotificationRuntimeEntrypointOptions,
+} from './shared/runtime-assembly.js';
 
-function isEnvFlagEnabled(value) {
-  if (typeof value !== 'string') return false;
-  const normalized = value.trim().toLowerCase();
-  return normalized === 'true' || normalized === '1';
-}
-
-export function assertNotificationEntrypointSecurity(env = process.env) {
-  if (isEnvFlagEnabled(env.ENABLE_DEFERRED_NOTIFICATION_DISPATCH)) {
-    throw new Error(
-      'Notification startup blocked (M065-D09-01): deferred notification dispatch integration cannot be enabled before owner sign-off',
-    );
-  }
-}
+export { assertNotificationEntrypointSecurity };
 
 export async function startServer({
   loadConfigFn = loadConfig,
   createDbClientFn = createDbClient,
   createAppFn = createApp,
+  resolveRuntimeOptionsFn = loadNotificationRuntimeEntrypointOptions,
   env = process.env,
   logger: appLogger = logger,
   timeouts,
@@ -31,20 +26,50 @@ export async function startServer({
   exit,
   afterInit,
 } = {}) {
-  return startServiceServer({
+  const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
+  let workerLoop = null;
+
+  const started = await startServiceServer({
     service: 'notification',
     loadConfig: () => {
       assertNotificationEntrypointSecurity(env);
       return loadConfigFn();
     },
     createDbClient: createDbClientFn,
-    createApp: createAppFn,
+    createApp: async ({ database, settings, logger: appLog, lifecycle }) => {
+      if (runtimeOptions.workerConfig) {
+        workerLoop = await attachNotificationEmailWorker({
+          database,
+          settings,
+          lifecycle,
+          workerConfig: runtimeOptions.workerConfig,
+          logger: appLog,
+        });
+      }
+      const internalRouter = runtimeOptions.internalConfig
+        ? createNotificationInternalRouter({
+            database,
+            settings,
+            internalConfig: runtimeOptions.internalConfig,
+          })
+        : undefined;
+      return createAppFn({
+        database,
+        settings,
+        logger: appLog,
+        lifecycle,
+        ...(internalRouter ? { internalRouter } : {}),
+      });
+    },
     logger: appLogger,
     timeouts,
     attachSignalHandlers,
     exit,
     afterInit,
   });
+
+  workerLoop?.start();
+  return started;
 }
 
 const isEntrypoint =

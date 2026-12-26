@@ -1,11 +1,7 @@
-﻿import express from 'express';
+import express from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import {
-  DomainError,
-  formatZodValidationDetails,
-  resolveRequestId,
-  sendErrorResponse,
-} from './errors.js';
+import { sendSuccess } from '@cinebook/contracts/http-responses';
+import { DomainError, formatZodValidationDetails, sendErrorResponse } from './errors.js';
 import {
   bookingCodeParamSchema,
   cancelBookingBodySchema,
@@ -83,10 +79,9 @@ export function createBookingsRouter({
         holdToken: req.get('X-Hold-Token') ?? null,
       });
 
-      res.set('Cache-Control', 'no-store');
-      return res.status(result.replayed ? 200 : 201).json({
-        data: result.booking,
-        meta: { requestId: resolveRequestId(req) },
+      return sendSuccess(res, req, result.booking, {
+        status: result.replayed ? 200 : 201,
+        noStore: true,
       });
     } catch (error) {
       if (error instanceof DomainError) {
@@ -132,11 +127,7 @@ export function createBookingsRouter({
           email: parsedBody.data.email ?? null,
         });
 
-        res.set('Cache-Control', 'no-store');
-        return res.status(result.statusCode).json({
-          data: result.data,
-          meta: { requestId: resolveRequestId(req) },
-        });
+        return sendSuccess(res, req, result.data, { status: result.statusCode, noStore: true });
       } catch (error) {
         if (error instanceof DomainError) {
           return sendErrorResponse(
@@ -184,11 +175,7 @@ export function createPaymentWebhookRouter({ webhookService }) {
           rawBody,
           headers: req.headers,
         });
-        res.set('Cache-Control', 'no-store');
-        return res.status(200).json({
-          data: result,
-          meta: { requestId: resolveRequestId(req) },
-        });
+        return sendSuccess(res, req, result, { status: 200, noStore: true });
       } catch (error) {
         if (error instanceof DomainError) {
           return sendErrorResponse(

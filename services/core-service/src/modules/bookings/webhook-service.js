@@ -1,9 +1,11 @@
-﻿import { randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { DomainError } from './errors.js';
 import { generateTicketCode, hashQrToken, verifyWebhookSignature } from './crypto.js';
 import {
   buildBookingTicketsEmailRequest,
   classifyNotificationDeliveryFailure,
+  computeBookingNotifyDeadlineMs,
+  GOV_D09_RETRY_DELAYS_MS,
   isValidNotificationAck,
   resolveQrSecret,
 } from './notification-payload.js';
@@ -24,10 +26,12 @@ export function createWebhookService({
   qrSecrets,
   qrKeyVersion = 1,
   maxNotifyRetries = 5,
+  notifyPolicy = 'legacy',
   onAsyncRefundNeeded = async () => {},
   onSendBookingTicketsEmail = async () => {},
   onOpsAlert = () => {},
 }) {
+  const retryScheduleMs = notifyPolicy === 'gov-d09' ? GOV_D09_RETRY_DELAYS_MS : null;
   async function handlePaymentEvent({ rawBody, headers, nowSeconds }) {
     const normalizedHeaders = Object.fromEntries(
       Object.entries(headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]),
@@ -222,7 +226,8 @@ export function createWebhookService({
             };
           });
 
-          const notifyRetryAt = new Date(now.getTime() + 60_000);
+          const initialDelayMs = retryScheduleMs ? retryScheduleMs[0] : 60_000;
+          const notifyRetryAt = new Date(now.getTime() + initialDelayMs);
           await tx.confirmBookingBookSeatsAndIssueTickets({
             bookingId: booking.id,
             showtimeId: booking.showtimeId,
@@ -441,6 +446,10 @@ export function createWebhookService({
                     retryCount: lockedBooking.notificationRetryCount,
                     maxNotifyRetries,
                     now,
+                    retryScheduleMs,
+                    deadlineMs: retryScheduleMs
+                      ? computeBookingNotifyDeadlineMs(lockedBooking.confirmedAt ?? now)
+                      : null,
                   },
                 );
                 await tx.updateBookingNotificationState({
@@ -474,6 +483,10 @@ export function createWebhookService({
                 retryCount: lockedBooking.notificationRetryCount,
                 maxNotifyRetries,
                 now,
+                retryScheduleMs,
+                deadlineMs: retryScheduleMs
+                  ? computeBookingNotifyDeadlineMs(lockedBooking.confirmedAt ?? now)
+                  : null,
               });
               await tx.updateBookingNotificationState({
                 bookingId: lockedBooking.id,

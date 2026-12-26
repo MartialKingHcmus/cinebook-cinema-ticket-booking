@@ -1,6 +1,8 @@
-﻿import {
+import {
   buildBookingTicketsEmailRequest,
   classifyNotificationDeliveryFailure,
+  computeBookingNotifyDeadlineMs,
+  GOV_D09_RETRY_DELAYS_MS,
   isValidNotificationAck,
 } from './notification-payload.js';
 
@@ -21,7 +23,9 @@ export function createBookingSweeper({
   refundSlaMs = DEFAULT_REFUND_SLA_MS,
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
   maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES,
+  notifyPolicy = 'legacy',
 }) {
+  const retryScheduleMs = notifyPolicy === 'gov-d09' ? GOV_D09_RETRY_DELAYS_MS : null;
   async function expirePendingBookings() {
     const candidateIds = await store.findExpiredPendingBookingIds(batchLimit);
     let expiredCount = 0;
@@ -201,6 +205,21 @@ export function createBookingSweeper({
             return { skip: true };
           }
 
+          const retryDeadlineMs = retryScheduleMs
+            ? computeBookingNotifyDeadlineMs(booking.confirmedAt)
+            : null;
+          if (retryScheduleMs && (retryDeadlineMs === null || now.getTime() >= retryDeadlineMs)) {
+            await tx.updateBookingNotificationState({
+              bookingId: booking.id,
+              notificationStatus: 'FAILED',
+              notificationRetryCount: booking.notificationRetryCount,
+              notificationNextRetryAt: null,
+              notificationId: booking.notificationId,
+              now,
+            });
+            return { skip: true };
+          }
+
           if (booking.notificationRetryCount >= maxNotifyRetries) {
             await tx.updateBookingNotificationState({
               bookingId: booking.id,
@@ -275,6 +294,11 @@ export function createBookingSweeper({
               retryCount: nextRetries,
               maxNotifyRetries,
               now,
+              retryScheduleMs,
+              deadlineMs: retryScheduleMs
+                ? computeBookingNotifyDeadlineMs(booking.confirmedAt)
+                : null,
+              requireDeadline: Boolean(retryScheduleMs),
             });
             await tx.updateBookingNotificationState({
               bookingId: booking.id,

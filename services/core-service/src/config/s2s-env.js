@@ -114,7 +114,10 @@ export async function loadCoreS2sConfig(
     }
     let privateKey;
     try {
-      privateKey = await importPKCS8(res.data.S2S_ED25519_PRIVATE_KEY, 'EdDSA');
+      privateKey = await importPKCS8(
+        res.data.S2S_ED25519_PRIVATE_KEY.replace(/\\n/g, '\n'),
+        'EdDSA',
+      );
     } catch {
       throw new Error(
         'Core S2S Signer config invalid at S2S_ED25519_PRIVATE_KEY: invalid PKCS#8 PEM',
