@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from './auth-context.js';
 import { AuthRuntimeProvider } from '../features/auth/auth-provider.jsx';
+import { MemberAuthBridge } from './feature-auth-adapters.jsx';
 
 function createQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
@@ -120,7 +121,9 @@ export function AppProviders({ children, initializeAuth = true }) {
     <QueryClientProvider client={session.queryClient}>
       <AuthContext.Provider value={auth}>
         <AuthRuntimeProvider initialize={initializeAuth}>
-          <SessionBoundary key={session.sessionScope ?? 'anonymous'}>{children}</SessionBoundary>
+          <MemberAuthBridge>
+            <SessionBoundary key={session.sessionScope ?? 'anonymous'}>{children}</SessionBoundary>
+          </MemberAuthBridge>
         </AuthRuntimeProvider>
       </AuthContext.Provider>
     </QueryClientProvider>

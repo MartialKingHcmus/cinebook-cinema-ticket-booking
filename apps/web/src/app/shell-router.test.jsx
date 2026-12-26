@@ -54,6 +54,10 @@ it('registers public movie, showtime, and payment-result routes from the member 
     'movies/:movieId',
     'showtimes',
     'payment/result',
+    'bookings',
+    'bookings/:bookingCode',
+    'tickets/:ticketCode',
+    'account/bookings',
     'login',
     'register',
     'verify-email',
@@ -215,4 +219,22 @@ it.each([
   expect(await screen.findByRole('heading', { level: 1 })).toBeTruthy();
   expect(screen.queryByRole('link', { name: label })).toBeNull();
   expect(screen.getByRole('navigation', { name: 'Đường dẫn' }).textContent).toContain('Fixture');
+});
+
+it('keeps merged booking history fail-closed without requesting private data', async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  mount(appRoutes, '/account/bookings');
+  expect(
+    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
+  ).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('opens the merged guest ticket proof form without an authenticated ticket request', async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  mount(appRoutes, '/tickets/TKABC123');
+  expect(await screen.findByRole('heading', { name: 'Xác minh quyền sở hữu vé' })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
 });

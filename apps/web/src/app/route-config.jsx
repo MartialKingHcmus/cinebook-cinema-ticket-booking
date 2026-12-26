@@ -5,6 +5,30 @@ import { LoadingState } from '../components/async-state.jsx';
 import { routes as paymentResultRoutes } from '../features/payment-result/index.js';
 import { authCustomerRoutes, RequireAuth } from '../features/auth/index.js';
 import { BackofficeShell } from './shell.jsx';
+import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
+import { bookingLookupRoutes } from '../features/booking-lookup/index.js';
+import { ticketsRoutes } from '../features/tickets/index.js';
+
+const guestBookingRoutes = [
+  ...bookingLookupRoutes,
+  ...ticketsRoutes.filter((route) => route.path === 'tickets/:ticketCode'),
+].map(({ path, ...feature }) => ({
+  path,
+  Component: PublicBookingBoundary,
+  children: [{ index: true, ...feature }],
+}));
+
+function RequireCustomer() {
+  return <RequireAuth roles={['customer']} />;
+}
+
+const bookingHistoryRoute = {
+  path: 'account/bookings',
+  Component: RequireCustomer,
+  children: ticketsRoutes
+    .filter((route) => route.path === 'account/bookings')
+    .map(({ path: _path, ...feature }) => ({ index: true, ...feature })),
+};
 
 const developerShowcaseRoutes = import.meta.env.DEV
   ? [
@@ -51,6 +75,8 @@ export const customerRoutes = [
     }),
   },
   ...paymentResultRoutes,
+  ...guestBookingRoutes,
+  bookingHistoryRoute,
   ...authCustomerRoutes,
   ...developerShowcaseRoutes,
   {

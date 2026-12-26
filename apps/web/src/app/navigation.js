@@ -2,6 +2,7 @@ export const customerNavigation = [
   { to: '/', label: 'Trang chủ' },
   { to: '/movies', label: 'Phim' },
   { to: '/showtimes', label: 'Lịch chiếu' },
+  { to: '/bookings', label: 'Tra cứu đơn' },
 ];
 
 // Display metadata only. Auth integration owns guards, grants and feature registration.
