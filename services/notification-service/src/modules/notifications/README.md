@@ -11,3 +11,7 @@ Nhánh độc lập dựa trên N04 (#41). Chưa mount API, cấu hình khóa, c
 - `tests/retention-reference.js` chỉ mô phỏng dọn dữ liệu bằng DML trong schema kiểm thử cô lập. Không import vào ứng dụng. Theo ADR-0001, khi TV1 hoàn tất GOV.4, adapter production chỉ được gọi routine đã duyệt bằng login bảo trì riêng có quyền EXECUTE. DB tự xác định cutoff và giới hạn batch. Không cấp quyền đọc, sửa hoặc xóa trực tiếp cho login này, không cấp DELETE cho cb_notification_app. Chưa có adapter production.
 - Trong test ở ngưỡng 720 giờ, replay giữ `FOR SHARE` đến commit nên purge dùng `FOR UPDATE SKIP LOCKED` bỏ qua dòng. Nếu purge xóa trước, replay chờ giao dịch đó rồi kiểm tra lại điều kiện enqueue khi không còn dòng. Unique key xử lý hai yêu cầu tạo mới cùng lúc. Routine GOV.4 cần giữ hành vi tương đương và kiểm thử lại dưới đúng ACL.
 - Chạy `npm test -w @cinebook/notification-service` với PostgreSQL 17 test cô lập theo CI. Các ca queue dùng transaction rollback của notification-migrations.test.js.
+
+## Worker SMTP trong tiến trình Notification
+
+TV1 quản lý createDbClient(), transport, keyring, lịch chạy và shutdown. createSmtpWorker nhận các dependency đó, kiểm tra phiên bản khóa đang dùng trong queue rồi trả hàm xử lý một job. Cấp khóa mới cho worker trước khi chuyển phiên bản enqueue và giữ khóa cũ đến khi xử lý hết queue.

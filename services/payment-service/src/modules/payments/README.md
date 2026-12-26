@@ -28,3 +28,7 @@ npm test -w @cinebook/payment-service
 ```
 
 Lệnh test:db:validate cần đủ cả ba URL test khi dùng để kiểm tra môi trường CI.
+
+### Worker webhook trong tiến trình Payment
+
+TV1 quản lý createDbClient(), lịch chạy và shutdown. createWebhookWorker nhận db, cấu hình s2s và schedule, dùng createHttpWebhookDispatcher của M06.5 rồi trả hàm xử lý một delivery. Giới hạn mỗi lần gửi theo lease, timeout và cửa sổ retry. Tôn trọng Retry-After cho 429 và 503. Dừng nếu thời gian chờ không biểu diễn được hoặc vượt hạn.
