@@ -143,7 +143,7 @@ function Results({ report }) {
         ))}
       </dl>
       {!!daily.length && (
-        <Card className="min-w-0 md:p-6">
+        <Card className="min-w-0 overflow-x-clip md:p-6">
           <h2 className="mb-4 text-lg font-semibold">Thu trừ hoàn theo ngày giao dịch</h2>
           <div className="h-64" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
@@ -186,7 +186,10 @@ function Results({ report }) {
             <summary className="min-h-11 cursor-pointer rounded-lg py-2 font-semibold text-primary">
               Xem số liệu từng ngày
             </summary>
-            <Table label="Số liệu từng ngày" className="text-right tabular-nums">
+            <p className="mb-2 text-small text-muted-foreground md:hidden">
+              Cuộn ngang để xem đủ các cột.
+            </p>
+            <Table label="Số liệu từng ngày" className="min-w-[34rem] text-right tabular-nums">
               <caption className="sr-only">Số liệu theo ngày, giờ Việt Nam</caption>
               <thead>
                 <tr>
@@ -279,7 +282,7 @@ function ReportFilters({ schema, options, values, appliedErrors, apply, refreshi
       <Button
         className="min-h-11 md:col-span-2 lg:col-span-1 lg:mt-6"
         type="submit"
-        disabled={refreshing}
+        loading={refreshing}
       >
         {refreshing ? 'Đang cập nhật…' : 'Xem báo cáo'}
       </Button>
@@ -309,6 +312,7 @@ function ReportContent({ report }) {
             403: 'Bạn không có quyền xem báo cáo.',
             404: 'Không tìm thấy dữ liệu trong phạm vi được phép.',
             400: 'Kiểm tra lại khoảng ngày và bộ lọc.',
+            429: 'Bạn đã gửi quá nhiều yêu cầu. Vui lòng chờ một lát rồi thử lại.',
           }[report.error.status] ?? 'Chưa thể đối soát dữ liệu báo cáo.'
         }
         onRetry={() => report.refetch()}
@@ -382,9 +386,11 @@ export function ReportsDashboard({
   const appliedErrors = waiting || parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
 
   return (
-    <section className="space-y-5">
+    <section className="space-y-5 [&_button]:min-h-11">
       <header>
-        <h1 className="font-display text-2xl font-bold md:text-3xl">Báo cáo kinh doanh</h1>
+        <h1 className="font-display text-2xl font-bold leading-[1.35] md:text-3xl">
+          Báo cáo kinh doanh
+        </h1>
         <p className="mt-2 text-muted-foreground">
           Doanh thu tính theo ngày thu và hoàn tiền. Vé bán và tỷ lệ lấp đầy tính theo ngày chiếu,
           giờ Việt Nam.

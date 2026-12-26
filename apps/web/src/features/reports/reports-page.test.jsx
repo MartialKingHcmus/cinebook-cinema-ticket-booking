@@ -100,3 +100,51 @@ it('refreshes a submitted date range even when the filters are unchanged', async
   expect(apiRequest).toHaveBeenCalledTimes(2);
   expect(apiRequest.mock.calls[1][0]).toBe(apiRequest.mock.calls[0][0]);
 });
+
+it('shows rate-limit message for HTTP 429 and retries cleanly after HTTP 503', async () => {
+  apiRequest.mockRejectedValueOnce({ status: 429 });
+  const first = page();
+  expect(await screen.findByText(/quá nhiều yêu cầu/i)).toBeTruthy();
+  cleanup();
+
+  apiRequest.mockRejectedValueOnce({ status: 503 }).mockResolvedValueOnce({ data });
+  page('test-session', 'from=2026-12-01&to=2026-12-31');
+  expect(await screen.findByText(/Chưa thể đối soát dữ liệu báo cáo/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  expect(await screen.findByRole('rowheader', { name: 'Cinebook A' })).toBeTruthy();
+  expect(apiRequest).toHaveBeenCalledTimes(3);
+  expect(first).toBeTruthy();
+});
+
+it('renders empty state when manager has no assigned cinemas or no activity in range', async () => {
+  apiRequest.mockResolvedValue({
+    data: {
+      ...data,
+      totals: { sold: 0, revenueVnd: 0, occupancyPercent: null },
+      byCinema: [],
+      byMovie: [],
+      daily: [],
+    },
+  });
+  page();
+  expect(await screen.findByText('Chưa có dữ liệu trong khoảng ngày này')).toBeTruthy();
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+});
+
+it('flags an out-of-scope cinemaId from URL without calling the filtered API endpoint', async () => {
+  const outsideCinemaId = '99999999-9999-4999-8999-999999999999';
+  apiRequest.mockResolvedValue({ data });
+  page('manager-session', 'from=2026-12-01&to=2026-12-31&cinemaId=' + outsideCinemaId);
+  const cinemaSelect = await screen.findByRole('combobox', { name: 'Rạp' });
+  await waitFor(() => expect(cinemaSelect.getAttribute('aria-invalid')).toBe('true'));
+  expect(cinemaSelect.value).toBe(outsideCinemaId);
+  expect(cinemaSelect.selectedOptions[0].textContent).toBe('Lựa chọn hiện không khả dụng');
+  expect(
+    document.getElementById(cinemaSelect.getAttribute('aria-describedby')).textContent,
+  ).toContain('Rạp đã chọn không có trong danh sách hiện tại');
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+  expect(apiRequest).toHaveBeenCalledWith(
+    '/reports/overview?from=2026-12-01&to=2026-12-31',
+    expect.objectContaining({ accessToken: 'manager-session', cache: 'no-store' }),
+  );
+});
