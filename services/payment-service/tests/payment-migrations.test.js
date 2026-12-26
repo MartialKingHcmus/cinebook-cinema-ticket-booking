@@ -18,6 +18,18 @@ describePaymentDatabase('Payment migrations on PostgreSQL', (getDb) => {
   beforeEach(() => {
     trx = getDb();
   });
+  it('indexes only PENDING work by retry time in the current schema', async () => {
+    const index = await trx('pg_indexes')
+      .where({
+        schemaname: trx.raw('current_schema()'),
+        tablename: 'webhook_deliveries',
+        indexname: 'webhook_deliveries_due_idx',
+      })
+      .first('indexdef');
+    expect(index?.indexdef).toContain('USING btree (next_retry_at)');
+    expect(index?.indexdef).toContain("WHERE (status = 'PENDING'::text)");
+  });
+
   // Each expected PostgreSQL violation needs its own savepoint.
   async function rejects(table, row, code = '23514') {
     await expect(trx.transaction((tx) => tx(table).insert(row))).rejects.toMatchObject({ code });
