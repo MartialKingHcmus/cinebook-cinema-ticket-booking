@@ -16,7 +16,7 @@ export function createEmailWorker({ db, keys, send, schedule, clock = Date.now }
   const limits = policy.parse(schedule);
   if (typeof send !== 'function') throw new TypeError('Missing email transport');
   return async function processNext() {
-    const job = await claimEmail(db, limits);
+    const job = await claimEmail(db, limits, keys.payload.keys);
     if (!job) return 'IDLE';
     if (job.expired) return 'FAILED';
     let outcome = 'PAYLOAD_UNAVAILABLE';

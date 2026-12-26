@@ -54,8 +54,8 @@ export function createDeliveryWorker({
   coreOrigin,
   secret,
   schedule,
-  dispatcher,
   fetchImpl = fetch,
+  dispatcherFactory,
   clock = deliveryTime,
 }) {
   const origin = new URL(coreOrigin);
@@ -69,31 +69,53 @@ export function createDeliveryWorker({
     if (!job) return 'IDLE';
     if (job.exhausted) return 'FAILED';
     const now = () => Math.max(job.now, clock(job));
-    const currentNow = now();
-    // Claim/commit consumes part of both budgets. A zero-length
+    const event = {
+      rawBody: job.rawBody,
+      now: now(),
+      requestId: randomUUID(),
+    };
+    const signed = dispatcherFactory ? null : signDelivery({ ...event, secret });
+    // Claim/commit and signing consume part of both budgets. A zero-length
     // timeout would still let fetch start before the abort event fires.
-    const remaining = Math.min(job.deadlineMs, job.leaseUntil.getTime()) - currentNow;
+    const start = now();
+    const remaining = Math.min(job.deadlineMs, job.leaseUntil.getTime()) - start;
     if (remaining <= 0) {
-      if (currentNow >= job.leaseUntil.getTime()) return 'SUPERSEDED';
+      if (start >= job.leaseUntil.getTime()) return 'SUPERSEDED';
       const failed = await finishDelivery(db, job, { status: 'FAILED' }, 'RETRY_EXHAUSTED');
       return failed ? 'FAILED' : 'SUPERSEDED';
     }
-    const requestId = randomUUID();
+    const timeoutMs = Math.min(options.timeoutMs, remaining);
+    // M06.5 accepts budgets >= 500 ms. Never round up a short remaining lease.
     let result;
-    if (dispatcher && typeof dispatcher.dispatchPaymentEvent === 'function') {
-      result = await dispatcher.dispatchPaymentEvent({
-        rawBody: job.rawBody,
-        requestId,
-        now: currentNow,
-      });
-    } else {
-      const signed = signDelivery({
-        rawBody: job.rawBody,
-        secret,
-        now: currentNow,
-        requestId,
-      });
-      result = await send(url, signed, Math.min(options.timeoutMs, remaining), fetchImpl);
+    if (!dispatcherFactory) result = await send(url, signed, timeoutMs, fetchImpl);
+    else if (timeoutMs < 500) result = { code: 'TIMEOUT' };
+    else {
+      try {
+        const dispatcher = dispatcherFactory({
+          coreBaseUrl: coreOrigin,
+          webhookSecret: secret,
+          timeoutMs,
+          fetchImpl,
+        });
+        const reply = await dispatcher.dispatchPaymentEvent(event);
+        const { status, code } = reply;
+        // Never persist arbitrary upstream messages or codes.
+        result = {
+          status,
+          code:
+            status === 200
+              ? null
+              : status === 401 && code === 'STALE_TIMESTAMP'
+                ? 'STALE_TIMESTAMP'
+                : status == null
+                  ? 'TIMEOUT'
+                  : 'HTTP_' + status,
+          retryAfter: reply.retryAfter,
+          retryAfterInfo: reply.retryAfterInfo,
+        };
+      } catch {
+        result = { status: null, code: 'TIMEOUT' };
+      }
     }
     const plan = planDelivery({
       ...result,

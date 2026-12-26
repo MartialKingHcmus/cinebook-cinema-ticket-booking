@@ -1,3 +1,8 @@
+import {
+  ReportResourceNotFound,
+  ReportLimitExceeded,
+  ReportDeadlineExceeded,
+} from './reports.errors.js';
 function scoped(db, { scope, filters }) {
   const query = db('showtimes as s')
     .join('cinemas as c', 'c.id', 's.cinema_id')
@@ -24,10 +29,18 @@ export function reportRepository(db) {
         async (trx) => {
           async function constrainStatement() {
             const ms = Math.floor(deadline - performance.now());
-            if (ms <= 0) throw new Error('Report deadline exceeded');
+            if (ms <= 0) throw new ReportDeadlineExceeded();
             await trx.raw("select set_config('statement_timeout', ?, true)", [String(ms)]);
           }
           await constrainStatement();
+          if (args.filters.cinemaId && args.scope.role === 'manager') {
+            const cinema = await trx('cinemas')
+              .where('id', args.filters.cinemaId)
+              .whereIn('cluster_id', args.scope.clusterIds)
+              .first('id');
+            if (!cinema) throw new ReportResourceNotFound();
+            await constrainStatement();
+          }
           const {
             rows: [stamp],
           } = await trx.raw('select statement_timestamp() as sampled');
@@ -39,7 +52,7 @@ export function reportRepository(db) {
             .orderBy('b.booking_code')
             .limit(maxBookings + 1)
             .select(...labels, 'b.booking_code as reference');
-          if (bookings.length > maxBookings) throw new RangeError('Report booking budget exceeded');
+          if (bookings.length > maxBookings) throw new ReportLimitExceeded();
           await constrainStatement();
           const showtimes = await scoped(trx, args)
             .leftJoin('bookings as b', 'b.showtime_id', 's.id')
