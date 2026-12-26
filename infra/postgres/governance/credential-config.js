@@ -25,6 +25,7 @@ export const SERVICE_ENV_VARS = Object.freeze({
 const ALLOWED_GOVERNANCE_MODES = new Set(['governed', 'legacy']);
 const ALLOWED_SSL_MODES = new Set(['verify-full', 'disable']);
 const FORBIDDEN_BOOTSTRAP_USERS = new Set(['postgres', ...FORBIDDEN_COMPOSE_BOOTSTRAP_USERS]);
+const COMPOSE_PRIVATE_DB_HOSTS = new Set(['core-db', 'payment-db', 'notification-db']);
 
 export function resolvePostgresTlsConfig({
   rawUrl,
@@ -77,18 +78,25 @@ export function resolvePostgresTlsConfig({
 
   const isSharedDeployment = env?.DB_DEPLOYMENT_ENV === 'shared';
   const isLoopback = parsed?.hostname ? LOOPBACK_HOSTS.includes(parsed.hostname) : false;
+  const isComposePrivateFixture =
+    nodeEnv !== 'production' &&
+    !isSharedDeployment &&
+    env?.DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE === '1' &&
+    env?.DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT === '1' &&
+    Boolean(parsed?.hostname && COMPOSE_PRIVATE_DB_HOSTS.has(parsed.hostname));
+  const isIsolatedPlaintextHost = isLoopback || isComposePrivateFixture;
   const allowLocalPlaintext =
     env?.DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE === '1' &&
     nodeEnv !== 'production' &&
     !isSharedDeployment &&
-    isLoopback;
+    isIsolatedPlaintextHost;
 
   const mustEnforceVerifyFull =
     nodeEnv === 'production' ||
     isSharedDeployment ||
     rawSslMode === 'verify-full' ||
     requireExplicitTls ||
-    (mode === 'governed' && Boolean(parsed?.hostname) && !isLoopback);
+    (mode === 'governed' && Boolean(parsed?.hostname) && !isIsolatedPlaintextHost);
 
   if (mustEnforceVerifyFull) {
     if (rawSslMode === 'disable') {
@@ -128,7 +136,7 @@ export function resolvePostgresTlsConfig({
     });
   }
 
-  if (rawSslMode === 'disable' && !allowLocalPlaintext && !isLoopback) {
+  if (rawSslMode === 'disable' && !allowLocalPlaintext && !isIsolatedPlaintextHost) {
     throw new GovernanceError(
       'GOV3_TLS_DOWNGRADE_FORBIDDEN',
       'Plaintext PostgreSQL connection requires isolated loopback fixture configuration',

@@ -4,6 +4,9 @@ import { useSearchParams } from 'react-router';
 import { Calendar, MapPin } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
+import { Pagination } from '../../components/ui/pagination.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
   DEFAULT_SHOWTIME_PAGE_SIZE,
@@ -39,11 +42,6 @@ export function ShowtimesDiscoverySection({
   pageSize = DEFAULT_SHOWTIME_PAGE_SIZE,
   heading = 'Lịch chiếu',
 } = {}) {
-  const cinemaSelectId = useId();
-  const dateInputId = useId();
-  const formatSelectId = useId();
-  const timeFromId = useId();
-  const timeToId = useId();
   const timeErrorId = useId();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -162,11 +160,13 @@ export function ShowtimesDiscoverySection({
   return (
     <section aria-label={heading} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-bold text-foreground">{heading}</h2>
-        <p className="text-xs text-muted">Múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7)</p>
+        <h2 className="text-heading-sm font-bold text-foreground">{heading}</h2>
+        <p className="text-metadata text-muted-foreground">
+          Múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7)
+        </p>
       </div>
 
-      <div className="space-y-4 rounded-lg border border-border bg-surface p-4">
+      <Card className="space-y-4">
         <div role="group" aria-label="Chọn nhanh ngày chiếu" className="flex flex-wrap gap-2">
           <Button
             type="button"
@@ -196,87 +196,57 @@ export function ShowtimesDiscoverySection({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {!fixedCinemaId && (
-            <div>
-              <label htmlFor={cinemaSelectId} className="mb-1 block text-sm font-medium">
-                Rạp chiếu
-              </label>
-              <select
-                id={cinemaSelectId}
-                value={filters.cinemaId}
-                onChange={(event) => updateFilters({ cinemaId: event.target.value })}
-                className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-              >
-                <option value="">Tất cả rạp</option>
-                {cinemas.map((cinema) => (
-                  <option key={cinema.id} value={cinema.id}>
-                    {cinema.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor={dateInputId} className="mb-1 block text-sm font-medium">
-              Ngày chiếu
-            </label>
-            <input
-              id={dateInputId}
-              type="date"
-              value={filters.date}
-              onChange={(event) => updateFilters({ date: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={formatSelectId} className="mb-1 block text-sm font-medium">
-              Định dạng
-            </label>
-            <select
-              id={formatSelectId}
-              value={filters.format}
-              onChange={(event) => updateFilters({ format: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            <Select
+              label="Rạp chiếu"
+              value={filters.cinemaId}
+              onChange={(event) => updateFilters({ cinemaId: event.target.value })}
             >
-              <option value="">Tất cả định dạng</option>
-              {SHOWTIME_FORMATS.map((fmt) => (
-                <option key={fmt} value={fmt}>
-                  {fmt}
+              <option value="">Tất cả rạp</option>
+              {cinemas.map((cinema) => (
+                <option key={cinema.id} value={cinema.id}>
+                  {cinema.name}
                 </option>
               ))}
-            </select>
-          </div>
+            </Select>
+          )}
 
-          <div>
-            <label htmlFor={timeFromId} className="mb-1 block text-sm font-medium">
-              Từ giờ
-            </label>
-            <input
-              id={timeFromId}
-              type="time"
-              value={filters.timeFrom}
-              aria-invalid={Boolean(timeWindowError)}
-              aria-describedby={timeWindowError ? timeErrorId : undefined}
-              onChange={(event) => updateFilters({ timeFrom: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
+          <Input
+            label="Ngày chiếu"
+            type="date"
+            value={filters.date}
+            onChange={(event) => updateFilters({ date: event.target.value })}
+          />
 
-          <div>
-            <label htmlFor={timeToId} className="mb-1 block text-sm font-medium">
-              Đến giờ
-            </label>
-            <input
-              id={timeToId}
-              type="time"
-              value={filters.timeTo}
-              aria-invalid={Boolean(timeWindowError)}
-              aria-describedby={timeWindowError ? timeErrorId : undefined}
-              onChange={(event) => updateFilters({ timeTo: event.target.value })}
-              className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-            />
-          </div>
+          <Select
+            label="Định dạng"
+            value={filters.format}
+            onChange={(event) => updateFilters({ format: event.target.value })}
+          >
+            <option value="">Tất cả định dạng</option>
+            {SHOWTIME_FORMATS.map((fmt) => (
+              <option key={fmt} value={fmt}>
+                {fmt}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            label="Từ giờ"
+            type="time"
+            value={filters.timeFrom}
+            aria-invalid={Boolean(timeWindowError)}
+            aria-describedby={timeWindowError ? timeErrorId : undefined}
+            onChange={(event) => updateFilters({ timeFrom: event.target.value })}
+          />
+
+          <Input
+            label="Đến giờ"
+            type="time"
+            value={filters.timeTo}
+            aria-invalid={Boolean(timeWindowError)}
+            aria-describedby={timeWindowError ? timeErrorId : undefined}
+            onChange={(event) => updateFilters({ timeTo: event.target.value })}
+          />
         </div>
 
         {timeWindowError && (
@@ -306,7 +276,7 @@ export function ShowtimesDiscoverySection({
             </Button>
           </div>
         )}
-      </div>
+      </Card>
 
       {!timeWindowError && showtimesQuery.isPending && (
         <LoadingState label="Đang tải danh sách suất chiếu…" />
@@ -335,16 +305,13 @@ export function ShowtimesDiscoverySection({
         groupedByCinema.length > 0 && (
           <div className="space-y-4">
             {groupedByCinema.map((group) => (
-              <article
-                key={group.key}
-                className="space-y-3 rounded-lg border border-border bg-surface p-4"
-              >
+              <Card key={group.key} className="space-y-3">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
                   <h3 className="inline-flex items-center gap-2 text-base font-semibold text-foreground">
                     <MapPin aria-hidden="true" className="h-4 w-4 text-primary" />
                     {group.cinemaName}
                   </h3>
-                  <span className="inline-flex items-center gap-1 text-xs text-muted">
+                  <span className="inline-flex items-center gap-1 text-metadata text-muted-foreground">
                     <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
                     {formatVietnamTime(group.items[0].startAt, {
                       dateStyle: 'medium',
@@ -362,38 +329,21 @@ export function ShowtimesDiscoverySection({
                     />
                   ))}
                 </div>
-              </article>
+              </Card>
             ))}
 
             {meta.totalPages > 1 && (
-              <nav
-                aria-label="Phân trang lịch chiếu"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
-              >
-                <p className="text-muted">
-                  Trang {meta.page} / {meta.totalPages} · {meta.totalItems} suất chiếu
+              <Card className="space-y-3">
+                <p className="text-small text-muted-foreground">
+                  Tổng cộng {meta.totalItems} suất chiếu
                 </p>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={meta.page <= 1}
-                    onClick={() => updateFilters({ page: meta.page - 1 })}
-                    className="min-h-11"
-                  >
-                    Trang trước
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={meta.page >= meta.totalPages}
-                    onClick={() => updateFilters({ page: meta.page + 1 })}
-                    className="min-h-11"
-                  >
-                    Trang sau
-                  </Button>
-                </div>
-              </nav>
+                <Pagination
+                  label="Phân trang lịch chiếu"
+                  page={meta.page}
+                  totalPages={meta.totalPages}
+                  onPageChange={(nextPage) => updateFilters({ page: nextPage })}
+                />
+              </Card>
             )}
           </div>
         )}

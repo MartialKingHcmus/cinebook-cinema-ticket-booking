@@ -39,12 +39,15 @@ async function signAccessJwt({ sub, sid, roles }) {
     .sign(authKeyPair.privateKey);
 }
 
-function createPrincipalDbStub({ roles, clusterIds }) {
+function createPrincipalDbStub({ roles, clusterIds = [], assignments = null }) {
   const db = (table) => {
     const state = { table, where: {} };
     const getRows = () => {
       if (state.table === 'user_roles') return roles.map((code) => ({ code }));
       if (state.table === 'user_cluster_assignments') {
+        if (Array.isArray(assignments)) {
+          return assignments.filter((row) => row.active !== false);
+        }
         return clusterIds.map((id) => ({
           cluster_id: id,
           assignment_role: roles[0],
@@ -352,5 +355,80 @@ describe('M06.7 & M08 guarded integration, RBAC & Reports readiness', () => {
         featureConfig: { bookingTickets: { qrSecrets: { 1: v1, 2: 'too-short' } } },
       }),
     ).toThrow(/QR secret for version 2 is unavailable/);
+  });
+
+  it('prevents cross-role cluster privilege escalation for Manager@A + Staff@B across Showtimes and Reports Integration Context', async () => {
+    const dualDb = createPrincipalDbStub({
+      roles: ['manager', 'staff'],
+      assignments: [
+        { cluster_id: CLUSTER_A, assignment_role: 'manager', active: true },
+        { cluster_id: CLUSTER_B, assignment_role: 'staff', active: true },
+      ],
+    });
+    const app = createApp({
+      database: dualDb,
+      settings: { webOrigin: 'http://localhost:5173' },
+      authConfig: {
+        privateKey: authKeyPair.privateKey,
+        publicKey: authKeyPair.publicKey,
+        keyId: 'm08-k1',
+        webOrigin: 'http://localhost:5173',
+        rateLimitMiddleware: false,
+      },
+    });
+    const dualJwt = await signAccessJwt({
+      sub: '40000000-0000-4000-8000-000000000099',
+      sid: '50000000-0000-4000-8000-000000000099',
+      roles: ['manager', 'staff'],
+    });
+
+    // Manager@A + Staff@B cannot access CLUSTER_B showtime route (404, not 200)
+    const crossClusterShowtime = await request(app)
+      .get(`/api/v1/manager/showtimes/${SHOWTIME_B}`)
+      .set('Authorization', `Bearer ${dualJwt}`);
+    expect(crossClusterShowtime.status).toBe(404);
+    expect(crossClusterShowtime.body.error.code).toBe('RESOURCE_NOT_FOUND');
+
+    // Reports Integration Context exposes role-specific Manager scope [CLUSTER_A] only
+    const authMiddlewares = createAuthMiddlewares({
+      database: dualDb,
+      publicKey: authKeyPair.publicKey,
+    });
+    const reportsCtx = createReportsIntegrationContext({
+      authMiddlewares,
+      paymentFactsClient: { getPaymentFactsBatch: async () => [] },
+    });
+    const reportsApp = express();
+    reportsApp.get(
+      '/api/v1/reports/overview',
+      ...reportsCtx.createReportGuards((req) =>
+        req.query.clusterId ? { clusterId: String(req.query.clusterId) } : null,
+      ),
+      (req, res) => {
+        const managerScope = reportsCtx.resolveManagerScope(req.user);
+        res.json({ data: managerScope });
+      },
+    );
+    reportsApp.get(
+      '/api/v1/reports/overview-unfiltered',
+      authMiddlewares.authenticate(),
+      authMiddlewares.authorize('manager', 'admin'),
+      (req, res) => {
+        const managerScope = reportsCtx.resolveManagerScope(req.user);
+        res.json({ data: managerScope });
+      },
+    );
+
+    const reportCrossCluster = await request(reportsApp)
+      .get(`/api/v1/reports/overview?clusterId=${CLUSTER_B}`)
+      .set('Authorization', `Bearer ${dualJwt}`);
+    expect(reportCrossCluster.status).toBe(404);
+
+    const reportUnfiltered = await request(reportsApp)
+      .get('/api/v1/reports/overview-unfiltered')
+      .set('Authorization', `Bearer ${dualJwt}`);
+    expect(reportUnfiltered.status).toBe(200);
+    expect(reportUnfiltered.body.data.clusterIds).toEqual([CLUSTER_A]);
+    expect(reportUnfiltered.body.data.isAdmin).toBe(false);
   });
 });

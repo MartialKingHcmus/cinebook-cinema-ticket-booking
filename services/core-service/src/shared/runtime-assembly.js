@@ -3,6 +3,8 @@ import { withRouteBase } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
 import { loadCoreAuthConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
+import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
+import { loadCoreS2sConfig } from '../config/s2s-env.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
 import { createBookingTicketsModule, resolveQrSecret } from '../modules/booking-tickets/index.js';
 import {
@@ -341,6 +343,7 @@ export function createReportsIntegrationContext({
 
   return Object.freeze({
     paymentFactsClient,
+    resolveManagerScope: (actor) => resolveRoleScopedClusterIds(actor, ['manager', 'admin']),
     createReportGuards: (resolveClusterFilter) => [
       authMiddlewares.authenticate(),
       authMiddlewares.authorize('manager', 'admin'),

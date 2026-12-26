@@ -1,10 +1,20 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
+import { Input } from '../../components/ui/fields.jsx';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
 import {
   createAdminGenre,
   deleteAdminGenre,
@@ -71,10 +81,9 @@ export function GenresAdminPage({ accessToken, cacheScope } = {}) {
 }
 
 function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
-  const nameId = useId();
-  const slugId = useId();
   const queryClient = useQueryClient();
   const mountedRef = useRef(true);
+  const headingRef = useRef(null);
   const [editingGenre, setEditingGenre] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [feedback, setFeedback] = useState(null);
@@ -168,14 +177,22 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
   }
 
   const genres = hasAuthContext ? (genresQuery.data?.data ?? []) : [];
+  const confirmDeleteGenre = confirmDeleteId
+    ? (genres.find((g) => g.id === confirmDeleteId) ?? null)
+    : null;
 
   return (
     <section aria-labelledby="genres-admin-heading" className="space-y-6">
       <header className="space-y-1">
-        <h1 id="genres-admin-heading" className="text-2xl font-bold text-foreground">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          id="genres-admin-heading"
+          className="text-heading-md font-bold text-foreground"
+        >
           Quản lý thể loại phim
         </h1>
-        <p className="text-sm text-muted">
+        <p className="text-small text-muted-foreground">
           Tạo, cập nhật hoặc xóa thể loại chưa gắn phim. Dữ liệu danh mục áp dụng cho toàn hệ thống.
         </p>
       </header>
@@ -183,10 +200,10 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
       {!hasAuthContext ? (
         <div
           role="alert"
-          className="rounded-lg border border-border bg-surface p-4 text-sm text-foreground"
+          className="rounded-control border border-border bg-surface p-4 text-sm text-foreground"
         >
           <p className="font-semibold">Phiên quản trị chưa sẵn sàng</p>
-          <p className="mt-1 text-muted">
+          <p className="mt-1 text-muted-foreground">
             Cần ngữ cảnh xác thực hợp lệ (access token và session scope từ hệ thống Auth UI.5) để
             truy cập và thực hiện thao tác quản lý thể loại.
           </p>
@@ -196,10 +213,10 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
           {feedback && (
             <div
               role={feedback.type === 'error' ? 'alert' : 'status'}
-              className={`rounded-lg border p-3 text-sm font-medium ${
+              className={`rounded-control border p-3 text-sm font-medium ${
                 feedback.type === 'error'
                   ? 'border-destructive bg-surface text-destructive'
-                  : 'border-border bg-surface text-primary'
+                  : 'border-success-foreground bg-surface text-success-foreground'
               }`}
             >
               {feedback.message}
@@ -218,58 +235,29 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
               });
             })}
             noValidate
-            className="space-y-4 rounded-lg border border-border bg-surface p-4"
+            className="space-y-4 rounded-control border border-border bg-surface p-4"
           >
             <h2 className="text-base font-semibold text-foreground">
               {editingGenre ? `Chỉnh sửa thể loại: ${editingGenre.name}` : 'Thêm thể loại mới'}
             </h2>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor={nameId} className="mb-1 block text-sm font-medium">
-                  Tên thể loại
-                </label>
-                <input
-                  id={nameId}
-                  type="text"
-                  aria-invalid={Boolean(errors.name)}
-                  aria-describedby={errors.name ? `${nameId}-err` : undefined}
-                  {...register('name', {
-                    onBlur: () => {
-                      if (!editingGenre && !getValues('slug')) {
-                        setValue('slug', slugifyVietnamese(getValues('name')), {
-                          shouldValidate: true,
-                        });
-                      }
-                    },
-                  })}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                />
-                {errors.name && (
-                  <p id={`${nameId}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.name.message}
-                  </p>
-                )}
-              </div>
+              <Input
+                label="Tên thể loại"
+                type="text"
+                error={errors.name?.message}
+                {...register('name', {
+                  onBlur: () => {
+                    if (!editingGenre && !getValues('slug')) {
+                      setValue('slug', slugifyVietnamese(getValues('name')), {
+                        shouldValidate: true,
+                      });
+                    }
+                  },
+                })}
+              />
 
-              <div>
-                <label htmlFor={slugId} className="mb-1 block text-sm font-medium">
-                  Slug
-                </label>
-                <input
-                  id={slugId}
-                  type="text"
-                  aria-invalid={Boolean(errors.slug)}
-                  aria-describedby={errors.slug ? `${slugId}-err` : undefined}
-                  {...register('slug')}
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                />
-                {errors.slug && (
-                  <p id={`${slugId}-err`} className="mt-1 text-xs text-destructive">
-                    {errors.slug.message}
-                  </p>
-                )}
-              </div>
+              <Input label="Slug" type="text" error={errors.slug?.message} {...register('slug')} />
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -302,79 +290,65 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
             />
           )}
           {!genresQuery.isPending && !genresQuery.isError && genres.length > 0 && (
-            <div
-              role="region"
-              aria-label="Bảng danh sách thể loại"
-              tabIndex={0}
-              className="overflow-x-auto rounded-lg border border-border bg-surface"
-            >
-              <table className="w-full min-w-[520px] border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border bg-background text-xs uppercase text-muted">
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Tên thể loại
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Slug
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Thao tác
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="rounded-control border border-border bg-surface">
+              <Table label="Bảng danh sách thể loại" className="min-w-[520px]">
+                <TableHeader>
+                  <TableRow className="bg-background text-metadata uppercase text-muted-foreground">
+                    <TableHead>Tên thể loại</TableHead>
+                    <TableHead>Slug</TableHead>
+                    <TableHead>Thao tác</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {genres.map((genre) => (
-                    <tr key={genre.id} className="border-b border-border last:border-b-0">
-                      <td className="px-4 py-3 font-medium text-foreground">{genre.name}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-muted">{genre.slug}</td>
-                      <td className="px-4 py-3">
+                    <TableRow key={genre.id}>
+                      <TableCell className="font-medium text-foreground">{genre.name}</TableCell>
+                      <TableCell className="font-mono text-metadata text-muted-foreground">
+                        {genre.slug}
+                      </TableCell>
+                      <TableCell>
                         <div className="flex flex-wrap items-center gap-2">
                           <Button type="button" variant="outline" onClick={() => startEdit(genre)}>
                             Sửa
                           </Button>
-                          {confirmDeleteId === genre.id ? (
-                            <>
-                              <Button
-                                type="button"
-                                disabled={deleteMutation.isPending || !hasAuthContext}
-                                onClick={() => {
-                                  if (!hasAuthContext) return;
-                                  deleteMutation.mutate({
-                                    genreId: genre.id,
-                                    token: accessToken,
-                                    scope: cacheScope,
-                                  });
-                                }}
-                              >
-                                Xác nhận xóa
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                onClick={() => setConfirmDeleteId(null)}
-                              >
-                                Hủy
-                              </Button>
-                            </>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              onClick={() => {
-                                if (!hasAuthContext) return;
-                                setConfirmDeleteId(genre.id);
-                              }}
-                            >
-                              Xóa
-                            </Button>
-                          )}
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            onClick={() => {
+                              if (!hasAuthContext) return;
+                              setConfirmDeleteId(genre.id);
+                            }}
+                          >
+                            Xóa
+                          </Button>
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
+          )}
+
+          {confirmDeleteGenre && (
+            <ConfirmDialog
+              open
+              title="Xác nhận xóa thể loại"
+              description={`Bạn có chắc muốn xóa thể loại "${confirmDeleteGenre.name}"? Thao tác này không thể hoàn tác nếu thể loại chưa gắn phim.`}
+              confirmLabel="Xác nhận xóa"
+              loading={deleteMutation.isPending}
+              disabled={!hasAuthContext}
+              returnFocusRef={headingRef}
+              onClose={() => setConfirmDeleteId(null)}
+              onConfirm={() => {
+                if (!hasAuthContext) return;
+                deleteMutation.mutate({
+                  genreId: confirmDeleteGenre.id,
+                  token: accessToken,
+                  scope: cacheScope,
+                });
+              }}
+            />
           )}
         </>
       )}

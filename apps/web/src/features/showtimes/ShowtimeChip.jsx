@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 import { Clock } from 'lucide-react';
+import { Badge } from '../../components/ui/feedback.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import { UNAVAILABLE_REASON_LABELS } from './showtimes.api.js';
 
@@ -28,11 +29,11 @@ export function ShowtimeChip({ showtime, onSelectShowtime, to }) {
           {startLabel} – {endLabel}
         </span>
       </span>
-      <span className="flex items-center justify-between gap-2 text-xs">
-        <span className="rounded border border-border bg-background px-1.5 py-0.5 font-semibold text-foreground">
-          {showtime.format}
-        </span>
-        <span className={showtime.isBookable ? 'font-medium text-primary' : 'text-muted'}>
+      <span className="flex items-center justify-between gap-2 text-metadata">
+        <Badge className="px-1.5 py-0.5">{showtime.format}</Badge>
+        <span
+          className={showtime.isBookable ? 'font-medium text-primary' : 'text-disabled-foreground'}
+        >
           {statusText}
         </span>
       </span>
@@ -43,7 +44,7 @@ export function ShowtimeChip({ showtime, onSelectShowtime, to }) {
     return (
       <div
         aria-disabled="true"
-        className="flex min-h-14 min-w-[168px] flex-col justify-between gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-left text-muted"
+        className="flex min-h-14 min-w-[168px] flex-col justify-between gap-1.5 rounded-control border border-border bg-disabled-background px-3 py-2 text-left text-disabled-foreground"
       >
         {inner}
       </div>
@@ -51,7 +52,7 @@ export function ShowtimeChip({ showtime, onSelectShowtime, to }) {
   }
 
   const interactiveClasses =
-    'flex min-h-14 min-w-[168px] flex-col justify-between gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-left text-foreground transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+    'flex min-h-14 min-w-[168px] flex-col justify-between gap-1.5 rounded-control border border-border-interactive bg-surface px-3 py-2 text-left text-foreground transition-colors hover:border-primary hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
   if (onSelectShowtime) {
     return (

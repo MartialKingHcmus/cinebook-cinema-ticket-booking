@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GenresAdminPage } from './GenresAdminPage.jsx';
 import { movieQueryKeys, normalizeCatalogCacheScope } from './movies.api.js';
 import { MoviesAdminPage } from './MoviesAdminPage.jsx';
@@ -9,8 +9,26 @@ import { MoviesAdminPage } from './MoviesAdminPage.jsx';
 const MOVIE_ID = '10000000-0000-4000-8000-000000000001';
 const GENRE_ID = '20000000-0000-4000-8000-000000000001';
 
+let originalShowModal;
+let originalClose;
+
+beforeEach(() => {
+  originalShowModal = HTMLDialogElement.prototype.showModal;
+  originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+});
+
 afterEach(() => {
   cleanup();
+  if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+  else delete HTMLDialogElement.prototype.showModal;
+  if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+  else delete HTMLDialogElement.prototype.close;
   vi.restoreAllMocks();
 });
 
@@ -161,7 +179,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'INVALID SLUG!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
     expect(
-      await screen.findByText('Slug chỉ gồm chữ thường a-z, số 0-9 và dấu gạch nối.'),
+      await screen.findByText(/Slug chỉ gồm chữ thường a-z, số 0-9 và dấu gạch nối\./),
     ).toBeTruthy();
 
     // Valid slug submits POST /admin/genres

@@ -26,3 +26,22 @@ export {
   showtimeQueryKeys,
   validateTimeWindow,
 } from './showtimes.api.js';
+
+// Lazy route fragments exported for TV1 root router integration (UI.6 / docs/08 §7).
+export const showtimeRoutes = [
+  {
+    path: 'showtimes',
+    lazy: async () => ({
+      Component: (await import('./ShowtimesPage.jsx')).ShowtimesPage,
+    }),
+  },
+];
+
+export const managerShowtimeRoutes = [
+  {
+    path: 'showtimes',
+    lazy: async () => ({
+      Component: (await import('./ShowtimesManagerPage.jsx')).ShowtimesManagerPage,
+    }),
+  },
+];

@@ -59,6 +59,8 @@ export async function bootstrapDatabaseGovernance(
     NODE_ENV: process.env.NODE_ENV ?? 'development',
     DB_GOVERNANCE_MODE: 'governed',
     DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1',
+    DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT:
+      process.env.DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT === '1' ? '1' : '0',
     DB_SSL_MODE: 'disable',
   };
 
