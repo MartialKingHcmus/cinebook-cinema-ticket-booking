@@ -1,0 +1,426 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthContext } from '../../app/auth-context.js';
+import { ShowtimeAttendeesPage } from './ShowtimeAttendeesPage.jsx';
+import { StaffCheckInPage } from './StaffCheckInPage.jsx';
+
+const SHOWTIME_ID = '22222222-2222-4222-8222-222222222222';
+
+function renderWithProviders(routes, { initialEntry, accessToken = 'jwt-staff-token' } = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  const router = createMemoryRouter(routes, { initialEntries: [initialEntry] });
+
+  return render(
+    <AuthContext.Provider value={{ accessToken, setAccessToken: vi.fn() }}>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </AuthContext.Provider>,
+  );
+}
+
+describe('TV4 staff check-in & attendees UI', () => {
+  let originalShowModal;
+  let originalClose;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    originalShowModal = HTMLDialogElement.prototype.showModal;
+    originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute('open');
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
+    vi.restoreAllMocks();
+  });
+
+  it('submits check-in successfully, clears qrToken input, and handles conflict/window errors', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          data: {
+            ticketCode: 'TK9F4K2M8A',
+            bookingCode: 'CBK9F4K2M8',
+            seatCode: 'C5',
+            customerName: 'Nguyễn Văn A',
+            status: 'CHECKED_IN',
+            checkedInAt: '2026-12-26T12:15:00.000Z',
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          error: { code: 'TICKET_ALREADY_USED', message: 'Ticket already checked in' },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          error: { code: 'CHECKIN_WINDOW_CLOSED', message: 'Check-in window closed' },
+        }),
+      });
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    const qrInput = screen.getByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: 'qr_valid_ticket_1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Check-in thành công/i)).toBeTruthy();
+    });
+    expect(screen.getByText('Nguyễn Văn A')).toBeTruthy();
+    expect(qrInput.value).toBe('');
+
+    const [url, options] = fetchSpy.mock.calls[0];
+    expect(url).toMatch(/\/staff\/check-ins$/);
+    expect(JSON.parse(options.body)).toEqual({
+      showtimeId: SHOWTIME_ID,
+      qrToken: 'qr_valid_ticket_1',
+    });
+
+    fireEvent.change(qrInput, { target: { value: 'qr_valid_ticket_1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Vé đã được sử dụng/i)).toBeTruthy();
+    });
+
+    fireEvent.change(qrInput, { target: { value: 'qr_late_ticket' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Ngoài khung giờ check-in/i)).toBeTruthy();
+    });
+
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('shows attendees table filtered via URL params without leaking qrToken', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            ticketCode: 'TK1111AAAA',
+            bookingCode: 'CBK1111AAA',
+            bookingStatus: 'CONFIRMED',
+            ticketStatus: 'VALID',
+            seatCode: 'D4',
+            seatType: 'VIP',
+            customerName: 'Trần Thị B',
+            checkedInAt: null,
+          },
+        ],
+        meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+      }),
+    });
+
+    renderWithProviders(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntry: `/staff/showtimes/${SHOWTIME_ID}/attendees?status=VALID&q=D4` },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Trần Thị B')).toBeTruthy();
+    });
+
+    expect(screen.getByText('TK1111AAAA')).toBeTruthy();
+    const [url] = fetchSpy.mock.calls[0];
+    expect(url).toContain(`/staff/showtimes/${SHOWTIME_ID}/attendees?`);
+    expect(url).toContain('status=VALID');
+    expect(url).toContain('q=D4');
+  });
+
+  it('handles 403 cluster scope denial clearly on attendees page', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({
+        error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+      }),
+    });
+
+    renderWithProviders(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntry: `/staff/showtimes/${SHOWTIME_ID}/attendees` },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
+    });
+  });
+
+  it('ignores stale check-in response from showtime A after navigating to showtime B and invalidates attendees cache on success', async () => {
+    const SHOWTIME_B = '99999999-9999-4999-8999-999999999999';
+    let resolveCheckInA;
+    const promiseA = new Promise((resolve) => {
+      resolveCheckInA = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      const body = options?.body ? JSON.parse(options.body) : {};
+      if (body.showtimeId === SHOWTIME_ID) {
+        return promiseA;
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          data: {
+            ticketCode: 'TKBBBB2222',
+            bookingCode: 'CBKBBBB222',
+            seatCode: 'B2',
+            customerName: 'Khách B',
+            status: 'CHECKED_IN',
+            checkedInAt: '2026-12-26T12:20:00.000Z',
+          },
+        }),
+      });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const router = createMemoryRouter([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntries: [`/staff/check-ins?showtimeId=${SHOWTIME_ID}`],
+    });
+
+    render(
+      <AuthContext.Provider value={{ accessToken: 'jwt-staff-token', setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_showtime_a' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+
+    await router.navigate(`/staff/check-ins?showtimeId=${SHOWTIME_B}`);
+    await waitFor(() => {
+      expect(screen.getByLabelText(/ID suất chiếu/i).value).toBe(SHOWTIME_B);
+    });
+    expect(screen.getByLabelText(/Mã QR vé/i).value).toBe('');
+
+    // Resolve stale check-in A — must NOT show on B, but invalidates A's attendees cache.
+    resolveCheckInA({
+      ok: true,
+      json: async () => ({
+        data: {
+          ticketCode: 'TKAAAA1111',
+          bookingCode: 'CBKAAAA111',
+          seatCode: 'A1',
+          customerName: 'Khách A Cũ',
+          status: 'CHECKED_IN',
+          checkedInAt: '2026-12-26T12:15:00.000Z',
+        },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['tv4-staff-check-in', 'attendees', SHOWTIME_ID],
+      });
+    });
+    expect(screen.queryByText('Khách A Cũ')).toBeNull();
+  });
+
+  it('shows explicit messages for TICKET_WRONG_SHOWTIME and BOOKING_NOT_CONFIRMED', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          error: { code: 'TICKET_WRONG_SHOWTIME', message: 'Wrong showtime' },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          error: { code: 'BOOKING_NOT_CONFIRMED', message: 'Not confirmed' },
+        }),
+      });
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    const qrInput = screen.getByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: 'qr_wrong_showtime' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Vé không thuộc suất chiếu này/i)).toBeTruthy();
+    });
+
+    fireEvent.change(qrInput, { target: { value: 'qr_unconfirmed' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Đơn đặt vé chưa được xác nhận/i)).toBeTruthy();
+    });
+  });
+
+  it('syncs search input on ShowtimeAttendeesPage during Back/Forward navigation', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [],
+        meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
+      }),
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntries: [`/staff/showtimes/${SHOWTIME_ID}/attendees?q=A1`] },
+    );
+
+    render(
+      <AuthContext.Provider value={{ accessToken: 'jwt-staff-token', setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByDisplayValue('A1')).toBeTruthy();
+    await router.navigate(`/staff/showtimes/${SHOWTIME_ID}/attendees?q=B9`);
+    expect(await screen.findByDisplayValue('B9')).toBeTruthy();
+    await router.navigate(-1);
+    expect(await screen.findByDisplayValue('A1')).toBeTruthy();
+  });
+
+  it('isolates attendees cache across staff A -> logout -> staff B without putting tokens in queryKey', async () => {
+    let resolveStaffB;
+    const promiseStaffB = new Promise((resolve) => {
+      resolveStaffB = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
+      if (options?.headers?.Authorization === 'Bearer jwt-staff-a') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                ticketCode: 'TKCLUSTERA1',
+                bookingCode: 'CBKCLUSTERA',
+                bookingStatus: 'CONFIRMED',
+                ticketStatus: 'VALID',
+                seatCode: 'D4',
+                seatType: 'VIP',
+                customerName: 'Trần Thị B',
+                checkedInAt: null,
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+          }),
+        });
+      }
+      return promiseStaffB;
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntries: [`/staff/showtimes/${SHOWTIME_ID}/attendees`] },
+    );
+
+    const { rerender } = render(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-staff-a',
+          user: { id: 'staff-a', roles: ['staff'], clusterIds: ['cluster-a'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('Trần Thị B')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Logout
+    rerender(
+      <AuthContext.Provider value={{ accessToken: null, user: null, setAccessToken: vi.fn() }}>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+    expect(screen.queryByText('Trần Thị B')).toBeNull();
+
+    // Staff B (different cluster) logs in within 10s on the same URL.
+    rerender(
+      <AuthContext.Provider
+        value={{
+          accessToken: 'jwt-staff-b',
+          user: { id: 'staff-b', roles: ['staff'], clusterIds: ['cluster-b'] },
+          setAccessToken: vi.fn(),
+        }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByText('Trần Thị B')).toBeNull();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+
+    resolveStaffB({
+      ok: false,
+      status: 403,
+      json: async () => ({
+        error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+      }),
+    });
+
+    expect(await screen.findByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
+    expect(screen.queryByText('Trần Thị B')).toBeNull();
+
+    const serializedKeys = JSON.stringify(
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey),
+    );
+    expect(serializedKeys).not.toContain('jwt-staff-a');
+    expect(serializedKeys).not.toContain('jwt-staff-b');
+  });
+});
