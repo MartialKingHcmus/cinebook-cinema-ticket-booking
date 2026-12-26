@@ -1,3 +1,4 @@
+import knex from 'knex';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 import * as mC01 from '../src/db/migrations/202612140001_tv1_create_users_and_roles.js';
@@ -410,9 +411,32 @@ async function captureKnexQueries(db, fn) {
   }
 }
 
+function toKnexRawSql(sql, bindings = []) {
+  if (bindings.length === 0 || sql.includes('?')) {
+    return sql;
+  }
+  let expectedIndex = 0;
+  const converted = sql.replace(/\$(\d+)/g, (_match, numStr) => {
+    expectedIndex += 1;
+    if (Number(numStr) !== expectedIndex) {
+      throw new Error(
+        `Unexpected non-sequential parameter placeholder $${numStr} (expected $${expectedIndex})`,
+      );
+    }
+    return '?';
+  });
+  if (expectedIndex !== bindings.length) {
+    throw new Error(
+      `Placeholder count mismatch while converting PG SQL: found ${expectedIndex}, bindings=${bindings.length}`,
+    );
+  }
+  return converted;
+}
+
 async function explainQuery(db, { sql, bindings = [], rollbackWrite = false, runs = 3 }) {
+  const knexSql = toKnexRawSql(sql, bindings);
   const runOnce = async (format) => {
-    const stmt = `EXPLAIN (ANALYZE, BUFFERS, FORMAT ${format}) ${sql}`;
+    const stmt = `EXPLAIN (ANALYZE, BUFFERS, FORMAT ${format}) ${knexSql}`;
     if (rollbackWrite) {
       let rows;
       const trx = await db.transaction();
@@ -644,6 +668,26 @@ describe('TV3 performance benchmark dataset and index invariants (unit)', () => 
       names.add(idx.name);
       expect(idx.ddl).toContain(`CREATE INDEX ${idx.name} ON ${idx.table}`);
     }
+  });
+
+  it('converts pg-positioned $1..$N SQL from Knex query events back to raw bindings cleanly', () => {
+    const dryDb = knex({ client: 'pg' });
+    const capturedStyleSql =
+      'select "movies"."id" from "movies" where "movies"."status" in ($1, $2) and movies.title ILIKE $3 ESCAPE \'\\\' limit $4';
+    const bindings = ['now_showing', 'coming_soon', '%Cyber Odyssey%', 8];
+    const normalized = toKnexRawSql(capturedStyleSql, bindings);
+    const compiled = dryDb
+      .raw(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${normalized}`, bindings)
+      .toSQL()
+      .toNative();
+
+    expect(compiled.sql).toContain('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)');
+    expect(compiled.sql).toContain('$4');
+    expect(compiled.bindings).toEqual(bindings);
+
+    // Already-Knex ? placeholders remain untouched
+    const rawQ = 'select "id" from "showtimes" where "room_id" = ? limit ?';
+    expect(toKnexRawSql(rawQ, ['r1', 1])).toBe(rawQ);
   });
 });
 
