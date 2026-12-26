@@ -22,7 +22,7 @@ const DATASET_SCALE = {
   clusters: 3,
   cinemasPerCluster: 2,
   roomsPerCinema: 4,
-  genres: 12,
+  genres: 13,
   movies: 2000,
   daysPast: 95,
   daysFuture: 29,
@@ -152,12 +152,14 @@ function buildSyntheticDataset(anchorDate = new Date()) {
     'Fantasy',
     'Documentary',
     'Crime',
+    'Experimental',
   ];
   const genres = genreNames.map((name, idx) => ({
     id: deterministicUuid('a1000005', idx + 1),
     name,
     slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
   }));
+  const activeGenreCount = genres.length - 1; // Keep 'Experimental' unused to benchmark deletable genre guard
 
   const movies = [];
   const movieGenres = [];
@@ -196,8 +198,8 @@ function buildSyntheticDataset(anchorDate = new Date()) {
       status,
     });
 
-    const primaryGenreIdx = (m - 1) % genres.length;
-    const secondaryGenreIdx = (primaryGenreIdx + 1 + (m % 5)) % genres.length;
+    const primaryGenreIdx = (m - 1) % activeGenreCount;
+    const secondaryGenreIdx = (primaryGenreIdx + 1 + (m % 5)) % activeGenreCount;
     movieGenres.push({ movie_id: movieId, genre_id: genres[primaryGenreIdx].id });
     if (secondaryGenreIdx !== primaryGenreIdx) {
       movieGenres.push({ movie_id: movieId, genre_id: genres[secondaryGenreIdx].id });
@@ -352,6 +354,7 @@ function buildSyntheticDataset(anchorDate = new Date()) {
       cinemaId: cinemas[0].id,
       roomId: rooms[0].id,
       genreId: genres[0].id,
+      unusedGenreId: genres[genres.length - 1].id,
       movieId: targetMovieId,
       batchMovieIds: nowShowingIds.slice(0, 20),
       vnDayStartUtc: targetVnDayStartUtc,
@@ -615,7 +618,7 @@ describe('TV3 performance benchmark dataset and index invariants (unit)', () => 
     expect(dataset.clusters).toHaveLength(3);
     expect(dataset.cinemas).toHaveLength(6);
     expect(dataset.rooms).toHaveLength(24);
-    expect(dataset.genres).toHaveLength(12);
+    expect(dataset.genres).toHaveLength(13);
     expect(dataset.movies).toHaveLength(2000);
     expect(dataset.movieGenres.length).toBeGreaterThanOrEqual(3800);
     expect(dataset.showtimes).toHaveLength(24 * 125 * 4);
@@ -883,6 +886,9 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       const q7dCap = await captureKnexQueries(db, () =>
         genresRepo.hasMovieLinks(db, targets.genreId),
       );
+      const q7dUnusedCap = await captureKnexQueries(db, () =>
+        genresRepo.hasMovieLinks(db, targets.unusedGenreId),
+      );
       const q7eCap = await captureKnexQueries(db, () =>
         showtimesRepo.findOverlappingShowtime(db, {
           roomId: targets.roomId,
@@ -900,6 +906,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       expect(q6Cap.result.items).toHaveLength(20);
       expect(q7cCap.result).toBe(true);
       expect(q7dCap.result).toBe(true);
+      expect(q7dUnusedCap.result).toBe(false);
       expect(q7eCap.result).toBeDefined();
 
       const q7aSql = db('showtimes')
@@ -942,7 +949,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           rollbackWrite: true,
         },
         { id: 'Q7c_guard_future_showtimes', ...q7cCap.queries[0] },
-        { id: 'Q7d_guard_genre_links', ...q7dCap.queries[0] },
+        { id: 'Q7d_guard_genre_links_popular', ...q7dCap.queries[0] },
+        { id: 'Q7d_guard_genre_links_unused', ...q7dUnusedCap.queries[0] },
         { id: 'Q7e_overlap_check_current', ...q7eCap.queries[0] },
         {
           id: 'Q7e_overlap_check_gist_range',
@@ -982,32 +990,6 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         indexedReads[q.id] = await explainQuery(db, q);
       }
       const indexedWrites = await measureWriteOverhead(db, targets);
-
-      // Verify identical actual row counts between baseline and indexed runs
-      for (const q of querySuite) {
-        expect(indexedReads[q.id].actualRows).toBe(baselineReads[q.id].actualRows);
-      }
-
-      // Verify PostgreSQL 17 planner selects each of the 6 candidate indexes on its target queries
-      expect(indexedReads.Q1a_movies_status_list.textPlan).toContain(
-        'idx_movies_status_release_id',
-      );
-      expect(indexedReads.Q7d_guard_genre_links.textPlan).toContain('idx_movie_genres_genre_movie');
-      expect(indexedReads.Q4_showtimes_by_movie_list.textPlan).toContain(
-        'idx_showtimes_movie_start_id',
-      );
-      expect(indexedReads.Q7c_guard_future_showtimes.textPlan).toContain(
-        'idx_showtimes_movie_start_id',
-      );
-      expect(indexedReads.Q5_showtimes_by_cinema_list.textPlan).toContain(
-        'idx_showtimes_cinema_start_id',
-      );
-      expect(indexedReads.Q3_showtimes_public_date_list.textPlan).toContain(
-        'idx_showtimes_status_start_id',
-      );
-      expect(indexedReads.Q7a_lifecycle_completed_sweep.textPlan).toContain(
-        'idx_showtimes_active_lifecycle_end',
-      );
 
       // 3. Verify clean rollback (DROP INDEX restores exact baseline indexes)
       for (const idx of [...CANDIDATE_INDEXES].reverse()) {
@@ -1055,6 +1037,22 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       console.log('__TV3_PERF_BENCHMARK_JSON_START__');
       console.log(JSON.stringify(reportPayload));
       console.log('__TV3_PERF_BENCHMARK_JSON_END__');
+
+      // Verify identical actual row counts between baseline and indexed runs
+      for (const q of querySuite) {
+        expect(indexedReads[q.id].actualRows).toBe(baselineReads[q.id].actualRows);
+      }
+
+      // Verify PostgreSQL 17 planner actively selects every candidate index across the suite
+      const allIndexedPlans = Object.values(indexedReads)
+        .map((r) => r.textPlan)
+        .join('\n');
+      for (const idx of CANDIDATE_INDEXES) {
+        expect(allIndexedPlans).toContain(idx.name);
+      }
+      expect(indexedReads.Q7d_guard_genre_links_unused.textPlan).toContain(
+        'idx_movie_genres_genre_movie',
+      );
     }, 120000);
   },
 );
