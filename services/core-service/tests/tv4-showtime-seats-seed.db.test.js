@@ -73,6 +73,20 @@ describe('TV4 showtime_seats demo seed invariants (unit)', () => {
     expect(blocked.every((row) => row.seat_id === SEAT_A2)).toBe(true);
   });
 
+  it('builds rows only for showtimes whose status is on_sale (or omitted in fixture helper calls)', () => {
+    const rows = buildShowtimeSeatSeedRows(
+      [
+        { id: SHOWTIME_IDS.NT_IMAX_DAY1_EVENING, room_id: ROOM_IDS.NT_IMAX_01, status: 'on_sale' },
+        { id: SHOWTIME_IDS.NT_IMAX_DAY1_LATE, room_id: ROOM_IDS.NT_IMAX_01, status: 'completed' },
+        { id: SHOWTIME_IDS.NT_2D_DAY1_EVENING, room_id: ROOM_IDS.NT_2D_02, status: 'started' },
+        { id: SHOWTIME_IDS.NT_2D_DAY2_DRAFT, room_id: ROOM_IDS.NT_2D_02, status: 'draft' },
+      ],
+      seats,
+    );
+    expect(rows).toHaveLength(5);
+    expect(rows.every((row) => row.showtime_id === SHOWTIME_IDS.NT_IMAX_DAY1_EVENING)).toBe(true);
+  });
+
   it('throws when a target showtime room has no seats', () => {
     expect(() =>
       buildShowtimeSeatSeedRows(
@@ -336,6 +350,72 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         `TV4 showtime_seats seed missing demo showtime ${SHOWTIME_IDS.HK_3D_DAY2_EVENING}`,
       );
       expect(await trx('showtime_seats')).toHaveLength(0);
+    });
+
+    it('skips transitioned completed showtime on re-seed while backfilling still-on_sale showtime', async () => {
+      await seedShowtimeSeats(trx);
+
+      const completedId = SHOWTIME_IDS.NT_IMAX_DAY1_EVENING;
+      const onSaleId = SHOWTIME_IDS.NT_IMAX_DAY1_LATE;
+
+      await trx('showtimes').where({ id: completedId }).update({ status: 'completed' });
+      await trx('showtime_seats').where({ showtime_id: completedId, seat_id: SEAT_C2 }).del();
+      const beforeCompletedRows = await trx('showtime_seats')
+        .where({ showtime_id: completedId })
+        .select('seat_id', 'status', 'updated_at')
+        .orderBy('seat_id', 'asc');
+      expect(beforeCompletedRows).toHaveLength(4);
+
+      await trx('showtime_seats').where({ showtime_id: onSaleId, seat_id: SEAT_C2 }).del();
+
+      await seedShowtimeSeats(trx);
+
+      const afterCompletedRows = await trx('showtime_seats')
+        .where({ showtime_id: completedId })
+        .select('seat_id', 'status', 'updated_at')
+        .orderBy('seat_id', 'asc');
+      expect(afterCompletedRows).toHaveLength(4);
+      expect(afterCompletedRows.map((row) => row.seat_id)).not.toContain(SEAT_C2);
+      for (let i = 0; i < beforeCompletedRows.length; i += 1) {
+        expect(afterCompletedRows[i].seat_id).toBe(beforeCompletedRows[i].seat_id);
+        expect(afterCompletedRows[i].status).toBe(beforeCompletedRows[i].status);
+        expect(new Date(afterCompletedRows[i].updated_at).getTime()).toBe(
+          new Date(beforeCompletedRows[i].updated_at).getTime(),
+        );
+      }
+
+      const afterOnSaleRows = await trx('showtime_seats')
+        .where({ showtime_id: onSaleId })
+        .select('seat_id', 'status');
+      expect(afterOnSaleRows).toHaveLength(5);
+      expect(afterOnSaleRows.find((row) => row.seat_id === SEAT_C2)?.status).toBe('AVAILABLE');
+
+      const totalCount = await trx('showtime_seats').count('id as count').first();
+      expect(Number(totalCount.count)).toBe(20);
+    });
+
+    it('skips showtimes already completed in DB on fresh seed and no-ops when all are completed', async () => {
+      await trx('showtimes')
+        .where({ id: SHOWTIME_IDS.NT_IMAX_DAY1_EVENING })
+        .update({ status: 'completed' });
+
+      await seedShowtimeSeats(trx);
+
+      const completedRows = await trx('showtime_seats').where({
+        showtime_id: SHOWTIME_IDS.NT_IMAX_DAY1_EVENING,
+      });
+      expect(completedRows).toHaveLength(0);
+      const totalCount = await trx('showtime_seats').count('id as count').first();
+      expect(Number(totalCount.count)).toBe(16);
+
+      await trx('showtimes')
+        .whereIn('id', ON_SALE_DEMO_SHOWTIME_IDS)
+        .update({ status: 'completed' });
+      await trx('showtime_seats').del();
+
+      await expect(seedShowtimeSeats(trx)).resolves.toBeUndefined();
+      const emptyCount = await trx('showtime_seats').count('id as count').first();
+      expect(Number(emptyCount.count)).toBe(0);
     });
   },
 );
