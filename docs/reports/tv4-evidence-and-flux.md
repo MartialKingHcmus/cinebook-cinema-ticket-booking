@@ -82,10 +82,10 @@ flowchart TD
 ### Đã xác minh trên `develop`
 
 - Các unit/route/component tests thuộc TV4 trong `services/core-service/tests/`: `seat-reservations.{domain,tokens,api,db}.test.js`, `bookings.{domain,api,db}.test.js`, `tv4-booking-db.test.js`, `booking-tickets.{domain,api,db}.test.js`, `admin-bookings.{domain,api,db}.test.js` (và `tv4-showtime-seats-seed.db.test.js` tại PR #78 đang mở).
+- **Benchmark `DB-PERF-01` trên PostgreSQL 17.12:** Đã xác minh tại PR #82 (head commit `c93d4d4`, CI run [#51962219191](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/51962219191), job `checks` `160657832582`): `tv4-performance-benchmark.db.test.js` đạt **5/5 PASS** (`Q1_seat_map = 0.206 ms < 100 ms`, cả 8 candidate indexes được PG 17.12 planner sử dụng thay cho `Seq Scan` trên `Q2`–`Q9`, rollback `34 → 26` PASS; full workspace 118/118 files & 1,116/1,116 tests PASS).
 - Các Vitest suites frontend TV4 trong `apps/web/src/features/`: `BookingFlow.test.jsx`, `BookingLookupPage.test.jsx`, `TicketsPages.test.jsx`, `StaffCheckInPages.test.jsx`, `AdminBookingsPages.test.jsx`.
 
 ### Chưa hoàn tất / Chờ bước tích hợp cuối
 
-- **Số đo `DB-PERF-01` trên PostgreSQL 17:** Pending GitHub Actions CI run của `services/core-service/tests/tv4-performance-benchmark.db.test.js`.
 - **Full-stack E2E & Video demo toàn luồng:** Chờ TV1 hoàn tất mounting route & TV5 hoàn tất HTTP S2S routers (`/internal/payments`, `/internal/notifications`) cùng quyết định `M065-D09-01` / `M065-PAY-01`.
 - **GOV-D06 PII retention routine:** Đang tắt theo quyết định governance cho tới khi TV1/TV4/TV5 triển khai tại PR governance riêng.

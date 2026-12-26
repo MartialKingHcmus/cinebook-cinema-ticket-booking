@@ -3,7 +3,7 @@
 - **Owner:** TV4 — Trần Lê Vũ Hoàng
 - **Task / Nguồn yêu cầu:** `DB-PERF-01` (`docs/implementation-backlog.md`), `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` §4–§5
 - **Baseline nhánh `develop`:** `e0ff540`
-- **Trạng thái số liệu:** **Pending GitHub Actions PG17 CI Run** — Môi trường local chưa cấu hình `CORE_TEST_DATABASE_URL`, do đó bộ test `tv4-performance-benchmark.db.test.js` tự skip DB suite cục bộ và sẽ chạy đầy đủ trên PostgreSQL 17 ở GitHub Actions CI sau khi mở PR. Tài liệu này **không** chứa số liệu độ trễ hay buffer giả lập; sau khi CI run hoàn tất, bảng kết quả đo thực tế (`executionTimeMs`, `totalBufferBlocks`, `nodes`, `writeProbeMs`) sẽ được dán trực tiếp từ CI log ở bản cập nhật kế tiếp.
+- **Trạng thái số liệu:** **Verified on PostgreSQL 17.12 (GitHub Actions CI)** — chạy trên PR #82 (head commit `c93d4d4`), CI run [#51962219191](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/51962219191) (job `checks` `160657832582`, full workspace 118/118 test files & 1,116/1,116 tests PASS; Core 59/59 files & 626/626 tests PASS; `tv4-performance-benchmark.db.test.js` 5/5 PASS).
 - **Bộ đo tái lập:** `services/core-service/tests/tv4-performance-benchmark.db.test.js`
 - **Ranh giới phạm vi PR:** PR này **chỉ** bổ sung bộ đo tái lập trên schema cách ly (`tv4_perf_*`) và báo cáo phân tích `DB-PERF-01`. Không sửa các migration đã merge (`C12`–`C16`), không tự thêm migration production khi chưa có TV1 và các owner liên quan duyệt.
 
@@ -87,7 +87,32 @@ Tập dữ liệu trong `tv4-performance-benchmark.db.test.js` được sinh t�
 
 ## 5. Kết quả đo thực tế (`EXPLAIN (ANALYZE, BUFFERS)`)
 
-> **Pending GitHub Actions PG17 CI Run** — Chưa có số liệu đo thực tế. Sau khi PR chạy xong workflow CI trên PostgreSQL 17, điền bảng `baselineMs`, `baselineBlocks`, `baselineNodes`, `indexedMs`, `indexedBlocks`, `indexedNodes` và `writeProbeMs` từ JSON output `TV4_DB_PERF_01` trong log job `checks`.
+Nguồn: JSON `TV4_DB_PERF_01` từ CI run [#51962219191](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/51962219191) (job `checks` `160657832582`, PR #82, commit `c93d4d4`).
+
+- **Engine:** PostgreSQL `17.12` (`postgres:17-alpine`)
+- **Số chỉ mục:** `baselineIndexCount = 26` → `indexedIndexCount = 34` (+8 candidate indexes)
+- **Write overhead probe (rolled-back `booking_events` insert):** `writeProbeMs = 2.566 ms`
+- **Kiểm chứng rollback:** toàn bộ 8 chỉ mục đã được `DROP INDEX IF EXISTS` sạch (`34 → 26`) ngay trong cùng test run.
+
+| Truy vấn                          | Baseline (ms) | Baseline blocks | Baseline plan node(s)                                | Indexed (ms) | Indexed blocks | Indexed plan node(s)                                  |
+| --------------------------------- | ------------: | --------------: | ---------------------------------------------------- | -----------: | -------------: | ----------------------------------------------------- |
+| `Q1_seat_map`                     |         0.282 |              18 | `Bitmap Index Scan(uq_showtime_seats_showtime_seat)` |        0.206 |             18 | `Bitmap Index Scan(uq_showtime_seats_showtime_seat)`  |
+| `Q2_customer_history`             |          0.17 |              67 | `Seq Scan`                                           |        0.065 |             14 | `Bitmap Index Scan(idx_bookings_user_created_id)`     |
+| `Q3_manager_bookings`             |         0.257 |              70 | `Seq Scan` (nested loop)                             |        0.083 |              6 | `Index Scan(idx_bookings_showtime_status_created)`    |
+| `Q4_sweeper_expired_bookings`     |         0.323 |              67 | `Seq Scan`                                           |        0.141 |             61 | `Bitmap Index Scan(idx_bookings_pending_expires_at)`  |
+| `Q5_sweeper_expired_holds`        |         0.268 |              52 | `Seq Scan`                                           |        0.062 |             16 | `Index Scan(idx_seat_holds_active_expires_at)`        |
+| `Q6_sweeper_refund_retries`       |         0.239 |              67 | `Seq Scan`                                           |         0.06 |             26 | `Index Scan(idx_bookings_refund_next_retry)`          |
+| `Q7_sweeper_notification_retries` |         0.297 |              67 | `Seq Scan`                                           |        0.058 |             26 | `Index Scan(idx_bookings_notification_next_retry)`    |
+| `Q8_tickets_by_booking_status`    |         0.191 |              59 | `Seq Scan`                                           |        0.043 |              3 | `Index Scan(idx_tickets_booking_id_status)`           |
+| `Q9_booking_email_snapshot`       |         0.141 |              54 | `Seq Scan`                                           |        0.044 |              3 | `Index Scan(idx_booking_events_booking_type_created)` |
+| `Q10_ticket_by_qr_hash`           |         0.041 |               3 | `Index Scan(tickets_qr_token_hash_unique)`           |        0.045 |              3 | `Index Scan(tickets_qr_token_hash_unique)`            |
+
+### Nhận xét từ kế hoạch thực thi PostgreSQL 17.12
+
+- **`Q1_seat_map`:** giữ nguyên `Bitmap Index Scan(uq_showtime_seats_showtime_seat)` với `0.206 ms` (`< 100 ms` target) và `18` shared blocks; không cần thêm chỉ mục trùng.
+- **`Q2`–`Q9`:** toàn bộ 8 truy vấn đều chuyển từ `Seq Scan` sang dùng đúng 8 chỉ mục đề xuất (`idx_bookings_user_created_id`, `idx_bookings_showtime_status_created`, `idx_bookings_pending_expires_at`, `idx_seat_holds_active_expires_at`, `idx_bookings_refund_next_retry`, `idx_bookings_notification_next_retry`, `idx_tickets_booking_id_status`, `idx_booking_events_booking_type_created`), giảm đồng thời thời gian thực thi và số block bộ đệm (đặc biệt `Q3`: `70 → 6`, `Q8`: `59 → 3`, `Q9`: `54 → 3`).
+- **`Q10_ticket_by_qr_hash`:** đã tận dụng `tickets_qr_token_hash_unique` sẵn có từ `C15` (`0.041 ms` / `0.045 ms`, `3` blocks) — xác nhận không thêm chỉ mục dư thừa.
+- **Trạng thái triển khai production:** chưa tạo migration production; chờ TV1 và các owner liên quan duyệt theo quy trình `DB-PERF-01`.
 
 ---
 
