@@ -25,23 +25,30 @@ const overview = z.object({
 });
 
 export function ReportsPage() {
-  const { accessToken } = useAuth();
+  const { accessToken, sessionScope } = useAuth();
   // Rotate cache keys on session changes without putting credentials in query keys.
   const session = useMemo(
     () =>
       accessToken
         ? {
-            scopeKey: crypto.randomUUID(),
-            async loadReport(filters, signal) {
-              const response = await apiRequest(
-                '/reports/overview?' + new URLSearchParams(filters),
-                { accessToken, cache: 'no-store', signal },
-              );
-              return overview.parse(response?.data);
-            },
+            scopeKey: sessionScope ?? crypto.randomUUID(),
+            loadReport: (filters, signal) => loadReportsOverview(filters, signal, accessToken),
           }
         : null,
-    [accessToken],
+    [accessToken, sessionScope],
   );
   return <ReportsDashboard {...session} discoverOptions />;
+}
+
+export async function loadReportsOverview(filters, signal, accessToken) {
+  if (typeof accessToken !== 'string' || !accessToken.trim()) {
+    throw new TypeError('An authenticated session is required for reports.');
+  }
+  const response = await apiRequest('/reports/overview', {
+    accessToken,
+    query: filters,
+    cache: 'no-store',
+    signal,
+  });
+  return overview.parse(response?.data);
 }

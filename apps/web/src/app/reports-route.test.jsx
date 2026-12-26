@@ -11,7 +11,13 @@ const signal = new AbortController().signal;
 
 it('loads the scoped overview through the shared API client and unwraps its canonical envelope', async () => {
   const report = {
-    metadata: { coreReadAt: '2026-12-26T12:00:00.000Z' },
+    metadata: {
+      coreReadAt: '2026-12-26T12:00:00.000Z',
+      paymentConsistency: 'eventual',
+      timeZone: 'Asia/Ho_Chi_Minh',
+      revenueTime: 'occurredAt',
+      attendanceTime: 'startAt',
+    },
     totals: { revenueVnd: 90000, sold: 1, occupancyPercent: 50 },
     daily: [],
     byMovie: [],
@@ -19,10 +25,11 @@ it('loads the scoped overview through the shared API client and unwraps its cano
   };
   apiRequest.mockResolvedValue({ data: report });
 
-  await expect(loadReportsOverview(filters, signal, 'memory-token')).resolves.toBe(report);
+  await expect(loadReportsOverview(filters, signal, 'memory-token')).resolves.toEqual(report);
   expect(apiRequest).toHaveBeenCalledExactlyOnceWith('/reports/overview', {
     accessToken: 'memory-token',
     query: filters,
+    cache: 'no-store',
     signal,
   });
   expect(apiRequest.mock.calls[0][1].query).not.toHaveProperty('clusterId');
@@ -41,6 +48,7 @@ it('propagates a scoped 404 without trying another report or data source', async
   expect(apiRequest).toHaveBeenCalledExactlyOnceWith('/reports/overview', {
     accessToken: 'memory-token',
     query: filters,
+    cache: 'no-store',
     signal,
   });
 });

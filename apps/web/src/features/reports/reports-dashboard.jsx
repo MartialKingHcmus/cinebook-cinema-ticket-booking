@@ -66,7 +66,7 @@ function createFilterSchema(options) {
     }
     for (const { name, unavailable } of filterFields) {
       if (
-        options &&
+        options?.[name] &&
         unavailable &&
         values[name] &&
         !options[name].some((item) => item.id === values[name])
@@ -227,7 +227,15 @@ function Results({ report }) {
   );
 }
 
-function ReportFilters({ schema, options, values, appliedErrors, apply, refreshing }) {
+function ReportFilters({
+  schema,
+  options,
+  values,
+  appliedErrors,
+  apply,
+  refreshing,
+  suggestionsOnly,
+}) {
   const formId = useId();
   const { control, handleSubmit } = useForm({ resolver: zodResolver(schema), values });
   return (
@@ -259,8 +267,10 @@ function ReportFilters({ schema, options, values, appliedErrors, apply, refreshi
                   {choices ? (
                     <Select {...controlProps}>
                       {unmatched && (
-                        <option value={field.value} disabled>
-                          Lựa chọn hiện không khả dụng
+                        <option value={field.value} disabled={!suggestionsOnly[name]}>
+                          {suggestionsOnly[name]
+                            ? 'Bộ lọc đã chọn (chưa có số liệu trong kỳ)'
+                            : 'Lựa chọn hiện không khả dụng'}
                         </option>
                       )}
                       <option value="">Tất cả</option>
@@ -357,7 +367,7 @@ export function ReportsDashboard({
   const available = Boolean(scopeKey && loadReport);
   const dates = { from: values.from, to: values.to };
   // Use the same scoped overview for filter choices and the unfiltered report.
-  const valid = createFilterSchema().safeParse(values).success;
+  const valid = createFilterSchema().safeParse({ ...values, cinemaId: '', movieId: '' }).success;
   const discover = available && discoverOptions && valid;
   const overview = useReport(scopeKey, loadReport, dates, discover);
   const waiting = discover && !overview.isSuccess;
@@ -365,7 +375,15 @@ export function ReportsDashboard({
     cinemaId: cinemas ?? choices(overview.data?.byCinema),
     movieId: movies ?? choices(overview.data?.byMovie),
   };
-  const schema = createFilterSchema(waiting ? undefined : options);
+  // Breakdown rows are scoped suggestions, never a complete permission inventory.
+  const schema = createFilterSchema(
+    waiting
+      ? undefined
+      : {
+          cinemaId: cinemas ?? (discoverOptions ? undefined : options.cinemaId),
+          movieId: movies ?? (discoverOptions ? undefined : options.movieId),
+        },
+  );
   const parsed = schema.safeParse(values);
   const filters = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
   const unfiltered = discover && !values.movieId && !values.cinemaId;
@@ -409,6 +427,10 @@ export function ReportsDashboard({
           appliedErrors={appliedErrors}
           apply={apply}
           refreshing={current.isRefetching}
+          suggestionsOnly={{
+            cinemaId: discoverOptions && !cinemas,
+            movieId: discoverOptions && !movies,
+          }}
         />
       </Card>
       {!available ? (

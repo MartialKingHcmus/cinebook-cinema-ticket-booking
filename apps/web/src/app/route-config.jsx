@@ -73,7 +73,8 @@ export const customerRoutes = [
   { index: true, lazy: async () => ({ Component: (await import('../routes/home.jsx')).HomePage }) },
   ...movieRoutes,
   ...showtimeRoutes,
-  ...paymentResultRoutes,
+  // TV5 exports both routes; TV1 supplies the sole Mock adapter boundary.
+  ...paymentResultRoutes.filter((route) => route.path !== 'payment/mock'),
   {
     path: 'payment/mock',
     lazy: async () => ({ Component: (await import('./mock-payment-route.jsx')).MockPaymentRoute }),
