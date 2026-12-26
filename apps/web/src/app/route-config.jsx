@@ -131,6 +131,16 @@ const adminMovieAppRoutes = adminMovieRoutes.map((route) => ({
   },
 }));
 
+function reportsRoute() {
+  return {
+    path: 'reports',
+    handle: { breadcrumb: 'Báo cáo' },
+    lazy: async () => ({
+      Component: (await import('./reports-route.jsx')).ReportsRoute,
+    }),
+  };
+}
+
 const adminUserRoute = {
   path: 'admin',
   Component: RequireAdmin,
@@ -148,6 +158,7 @@ const adminUserRoute = {
         ...adminMovieAppRoutes,
         ...managerShowtimeAppRoutes,
         ...adminBookingAppRoutes,
+        reportsRoute(),
         {
           path: '*',
           lazy: async () => ({
@@ -168,6 +179,7 @@ const managerRoute = {
       children: [
         ...managerShowtimeAppRoutes,
         ...managerBookingAppRoutes,
+        reportsRoute(),
         {
           path: '*',
           lazy: async () => ({

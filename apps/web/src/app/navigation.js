@@ -16,6 +16,7 @@ export const backofficeNavigation = {
     { to: '/admin/pricing', label: 'Giá vé', owner: 'TV2' },
     { to: '/admin/combos', label: 'Combo', owner: 'TV2' },
     { to: '/admin/bookings', label: 'Đặt chỗ', owner: 'TV4' },
+    { to: '/admin/reports', label: '\u0042\u00e1o c\u00e1o', owner: 'TV5' },
     { to: '/admin/users', label: 'Người dùng', owner: 'TV1' },
   ],
   manager: [

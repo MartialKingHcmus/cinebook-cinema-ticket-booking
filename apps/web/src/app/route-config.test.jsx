@@ -21,9 +21,17 @@ it('mounts TV3 public and protected feature fragments under the correct shell ro
   const rootChildren = appRoutes[0].children;
   const admin = rootChildren.find((route) => route.path === 'admin');
   const adminPages = admin.children[0].children.map((route) => route.path);
-  expect(adminPages).toEqual(['users', 'movies', 'genres', 'showtimes', 'bookings', '*']);
+  expect(adminPages).toEqual([
+    'users',
+    'movies',
+    'genres',
+    'showtimes',
+    'bookings',
+    'reports',
+    '*',
+  ]);
 
   const manager = rootChildren.find((route) => route.path === 'manager');
   const managerPages = manager.children[0].children.map((route) => route.path);
-  expect(managerPages).toEqual(['showtimes', 'bookings', '*']);
+  expect(managerPages).toEqual(['showtimes', 'bookings', 'reports', '*']);
 });

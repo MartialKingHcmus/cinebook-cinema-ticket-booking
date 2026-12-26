@@ -28,6 +28,7 @@ const reportFilters = z.strictObject({
   movieId: optionalId,
   cinemaId: optionalId,
 });
+const reportDateRange = z.strictObject({ from: reportDate, to: reportDate });
 const filterFields = [
   { name: 'from', label: 'Từ ngày' },
   { name: 'to', label: 'Đến ngày' },
@@ -52,13 +53,36 @@ function createFilterSchema(options) {
         path: ['to'],
         message: 'Ngày kết thúc phải từ ngày bắt đầu trở đi.',
       });
+    } else {
+      const fromDay = Date.parse(values.from + 'T00:00:00Z');
+      const toDay = Date.parse(values.to + 'T00:00:00Z');
+      const inclusiveDays = (toDay - fromDay) / 86_400_000 + 1;
+      if (Number.isFinite(inclusiveDays) && inclusiveDays > 31) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['to'],
+          message: 'Khoảng thời gian báo cáo không được vượt quá 31 ngày.',
+        });
+      }
     }
     for (const { name, unavailable } of filterFields) {
-      if (unavailable && values[name] && !options[name].some((item) => item.id === values[name])) {
+      if (
+        unavailable &&
+        values[name] &&
+        options[name] &&
+        !options[name].some((item) => item.id === values[name])
+      ) {
         ctx.addIssue({ code: 'custom', path: [name], message: unavailable });
       }
     }
   });
+}
+function isValidDateRange(values) {
+  if (!reportDateRange.safeParse(values).success || values.from > values.to) return false;
+  const fromDay = Date.parse(values.from + 'T00:00:00Z');
+  const toDay = Date.parse(values.to + 'T00:00:00Z');
+  const inclusiveDays = (toDay - fromDay) / 86_400_000 + 1;
+  return Number.isFinite(inclusiveDays) && inclusiveDays >= 1 && inclusiveDays <= 31;
 }
 const percent = (value) =>
   value === null
@@ -210,7 +234,7 @@ function Results({ report }) {
   );
 }
 
-function ReportFilters({ schema, options, values, appliedErrors, apply }) {
+function ReportFilters({ schema, options, values, appliedErrors, apply, cinemaSuggestionsOnly }) {
   const formId = useId();
   const { control, handleSubmit } = useForm({ resolver: zodResolver(schema), values });
   const controlStyle =
@@ -249,8 +273,13 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
                   {choices ? (
                     <select {...controlProps}>
                       {unmatched && (
-                        <option value={field.value} disabled>
-                          Lựa chọn hiện không khả dụng
+                        <option
+                          value={field.value}
+                          disabled={name !== 'cinemaId' || !cinemaSuggestionsOnly}
+                        >
+                          {name === 'cinemaId' && cinemaSuggestionsOnly
+                            ? 'Rạp đã chọn (chưa có số liệu trong danh sách gợi ý)'
+                            : 'Lựa chọn hiện không khả dụng'}
                         </option>
                       )}
                       <option value="">Tất cả</option>
@@ -281,23 +310,25 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
   );
 }
 
-function ScopedReport({ scopeKey, loadReport, filters }) {
+function ScopedReport({ scopeKey, loadReport, filters, initialReport }) {
   const report = useQuery({
     queryKey: ['reports', scopeKey, filters],
+    enabled: initialReport === undefined,
     retry: false,
     gcTime: 0,
     placeholderData: undefined,
     queryFn: ({ signal }) => loadReport(filters, signal),
   });
 
-  if (report.isPending) return <LoadingState />;
-  if (report.isError) {
+  const data = initialReport ?? report.data;
+  if (data === undefined && report.isPending) return <LoadingState />;
+  if (data === undefined && report.isError) {
     return (
       <ErrorState message="Chưa thể đối soát dữ liệu báo cáo." onRetry={() => report.refetch()} />
     );
   }
 
-  const coreReadAt = coreReadTime.safeParse(report.data.metadata?.coreReadAt);
+  const coreReadAt = coreReadTime.safeParse(data.metadata?.coreReadAt);
   const readTime =
     coreReadAt.success && Number.isFinite(Date.parse(coreReadAt.data)) ? coreReadAt.data : null;
   return (
@@ -308,7 +339,7 @@ function ScopedReport({ scopeKey, loadReport, filters }) {
           Việt Nam).
         </p>
       )}
-      <Results report={report.data} />
+      <Results report={data} />
     </>
   );
 }
@@ -323,11 +354,25 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas, movies }) {
     cinemaId: params.get('cinemaId') ?? '',
     movieId: params.get('movieId') ?? '',
   };
-  const options = { cinemaId: cinemas ?? [], movieId: movies ?? [] };
-  const schema = createFilterSchema(options);
+  const dateRangeValid = isValidDateRange({ from: values.from, to: values.to });
+  const available = Boolean(scopeKey && loadReport);
+  const optionFilters = { from: values.from, to: values.to };
+  const scopedOptions = useQuery({
+    queryKey: ['reports', scopeKey, 'scoped-cinema-options', optionFilters],
+    enabled: available && !cinemas && dateRangeValid,
+    retry: false,
+    gcTime: 0,
+    placeholderData: undefined,
+    queryFn: ({ signal }) => loadReport(optionFilters, signal),
+  });
+  const scopedCinemas =
+    cinemas ?? (scopedOptions.data?.byCinema ?? []).map(({ id, label }) => ({ id, name: label }));
+  const options = { cinemaId: scopedCinemas, movieId: movies ?? [] };
+  // Overview breakdown is a scoped suggestion list, not an assignment/authorization inventory.
+  // Preserve valid URL cinema filters when a date range has no rows; Core validates scope.
+  const schema = createFilterSchema({ ...options, cinemaId: cinemas });
   const parsed = schema.safeParse(values);
   const appliedErrors = parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
-  const available = Boolean(scopeKey && loadReport);
 
   return (
     <section className="space-y-5">
@@ -348,22 +393,38 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas, movies }) {
         options={options}
         values={values}
         appliedErrors={appliedErrors}
+        cinemaSuggestionsOnly={!cinemas}
         apply={(filters) => setParams(new URLSearchParams(filters))}
       />
+      {available && dateRangeValid && scopedOptions.isPending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Đang tải danh sách rạp trong phạm vi được cấp.
+        </p>
+      )}
+      {available && !cinemas && dateRangeValid && scopedOptions.isError && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+          <p>Không tải được danh sách rạp trong phạm vi được cấp.</p>
+          <Button type="button" variant="outline" onClick={() => scopedOptions.refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
       {!available ? (
         <ErrorState message="Báo cáo chưa khả dụng trong phiên làm việc này." />
       ) : !parsed.success ? (
         <p className="text-sm text-muted-foreground">
           Điều chỉnh bộ lọc rồi bấm Xem báo cáo để tải dữ liệu.
         </p>
-      ) : (
+      ) : !cinemas && scopedOptions.isPending ? null : !cinemas && scopedOptions.isError ? null : (
         <ScopedReport
-          key={scopeKey}
           scopeKey={scopeKey}
           loadReport={loadReport}
           filters={Object.fromEntries(
             Object.entries(parsed.data).filter(([, value]) => value !== ''),
           )}
+          initialReport={
+            !parsed.data.cinemaId && !parsed.data.movieId ? scopedOptions.data : undefined
+          }
         />
       )}
     </section>
