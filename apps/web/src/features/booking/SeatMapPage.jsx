@@ -27,17 +27,18 @@ import {
   groupSeatsByRow,
   isSeatSelectable,
   isValidUuid,
+  reconcileSelectedSeatIds,
   toggleSeatSelection,
 } from './booking.helpers.js';
 import { SeatPovPreview } from './SeatPovPreview.jsx';
 import { useBooking } from './booking-context.js';
 
 function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
-  if (isSelected) return 'SELECTED';
-  if (isCurrentHold || seat.status === 'CURRENT_HOLD') return 'CURRENT_HOLD';
   if (seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED') return 'BLOCKED';
   if (seat.status === 'BOOKED') return 'BOOKED';
-  if (seat.status === 'HELD') return 'HELD';
+  if (seat.status === 'HELD' && !isCurrentHold) return 'HELD';
+  if (isSelected) return 'SELECTED';
+  if (isCurrentHold || seat.status === 'CURRENT_HOLD') return 'CURRENT_HOLD';
   if (seat.status === 'AVAILABLE') return 'AVAILABLE';
   return 'BLOCKED';
 }
@@ -153,22 +154,55 @@ export function SeatMapPage() {
   const showtime = seatMapQuery.data?.showtime ?? null;
 
   const heldSeatIdSet = useMemo(() => new Set(activeHold?.seatIds ?? []), [activeHold?.seatIds]);
-  const selectedSeatIdSet = useMemo(() => new Set(state.selectedSeatIds), [state.selectedSeatIds]);
+  const hasLoadedSeatMap =
+    Boolean(seatMapQuery.data?.seatMap) &&
+    (!seatMapQuery.data?.showtime?.id || seatMapQuery.data.showtime.id === showtimeId) &&
+    state.showtimeId === showtimeId;
+
+  const reconciledSelection = useMemo(() => {
+    if (!hasLoadedSeatMap) {
+      return { nextIds: state.selectedSeatIds, removedSeats: [] };
+    }
+    return reconcileSelectedSeatIds(state.selectedSeatIds, seats, heldSeatIdSet);
+  }, [hasLoadedSeatMap, state.selectedSeatIds, seats, heldSeatIdSet]);
+
+  const effectiveSelectedSeatIds = reconciledSelection.nextIds;
+
+  useEffect(() => {
+    if (!hasLoadedSeatMap || reconciledSelection.removedSeats.length === 0) return;
+    holdKeyRef.current = null;
+    const removedCodes = reconciledSelection.removedSeats
+      .map((seat) => seat.seatCode)
+      .filter(Boolean)
+      .join(', ');
+    dispatch({
+      type: 'SET_SELECTED_SEATS',
+      seatIds: reconciledSelection.nextIds,
+      notice: removedCodes
+        ? `Ghế ${removedCodes} không còn khả dụng và đã được bỏ khỏi lựa chọn của bạn.`
+        : 'Một số ghế bạn chọn không còn khả dụng và đã được bỏ khỏi lựa chọn.',
+    });
+  }, [dispatch, hasLoadedSeatMap, reconciledSelection]);
+
+  const selectedSeatIdSet = useMemo(
+    () => new Set(effectiveSelectedSeatIds),
+    [effectiveSelectedSeatIds],
+  );
   const rows = useMemo(() => groupSeatsByRow(seats), [seats]);
   const seatSubtotalVnd = useMemo(
-    () => computeSeatSubtotal(state.selectedSeatIds, seats),
-    [seats, state.selectedSeatIds],
+    () => computeSeatSubtotal(effectiveSelectedSeatIds, seats),
+    [seats, effectiveSelectedSeatIds],
   );
   const focusedSeat = useMemo(() => {
     if (focusedSeatId) {
       const found = seats.find((item) => item.seatId === focusedSeatId);
       if (found) return found;
     }
-    if (state.selectedSeatIds.length > 0) {
-      return seats.find((item) => item.seatId === state.selectedSeatIds[0]) ?? null;
+    if (effectiveSelectedSeatIds.length > 0) {
+      return seats.find((item) => item.seatId === effectiveSelectedSeatIds[0]) ?? null;
     }
     return null;
-  }, [focusedSeatId, seats, state.selectedSeatIds]);
+  }, [focusedSeatId, seats, effectiveSelectedSeatIds]);
   const { maxCol, maxRow } = useMemo(() => {
     if (seats.length === 0) return { maxCol: 10, maxRow: 7 };
     const maxX = Math.max(...seats.map((item) => Number(item.positionX ?? 0)));
@@ -343,7 +377,7 @@ export function SeatMapPage() {
 
   const selectionMatchesHold =
     Boolean(activeHold) &&
-    activeHold.seatIds.length === state.selectedSeatIds.length &&
+    activeHold.seatIds.length === effectiveSelectedSeatIds.length &&
     activeHold.seatIds.every((id) => selectedSeatIdSet.has(id));
 
   const selectedSeats = seats.filter((s) => selectedSeatIdSet.has(s.seatId));
@@ -356,7 +390,7 @@ export function SeatMapPage() {
   function handleSeatClick(seat) {
     setFocusedSeatId(seat.seatId);
     const { nextIds, error } = toggleSeatSelection(
-      state.selectedSeatIds,
+      effectiveSelectedSeatIds,
       seat,
       seats,
       heldSeatIdSet,
@@ -487,13 +521,18 @@ export function SeatMapPage() {
                           isSelected,
                           isCurrentHold,
                         });
-                        const statusLabel = isSelected
-                          ? SEAT_STATUS_LABELS.SELECTED
-                          : isCurrentHold || seat.status === 'CURRENT_HOLD'
-                            ? SEAT_STATUS_LABELS.CURRENT_HOLD
-                            : seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
-                              ? SEAT_STATUS_LABELS.BLOCKED
-                              : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
+                        const statusLabel =
+                          seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
+                            ? SEAT_STATUS_LABELS.BLOCKED
+                            : seat.status === 'BOOKED'
+                              ? SEAT_STATUS_LABELS.BOOKED
+                              : seat.status === 'HELD' && !isCurrentHold
+                                ? SEAT_STATUS_LABELS.HELD
+                                : isSelected
+                                  ? SEAT_STATUS_LABELS.SELECTED
+                                  : isCurrentHold || seat.status === 'CURRENT_HOLD'
+                                    ? SEAT_STATUS_LABELS.CURRENT_HOLD
+                                    : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
                         const displayPrice =
                           seat.seatType === 'COUPLE' && Number.isInteger(seat.groupPriceVnd)
                             ? `${formatVnd(seat.groupPriceVnd)}/cặp`
@@ -586,7 +625,7 @@ export function SeatMapPage() {
                 Ghế đã chọn
               </h2>
               <Badge>
-                {state.selectedSeatIds.length} / {MAX_SELECTED_SEATS}
+                {effectiveSelectedSeatIds.length} / {MAX_SELECTED_SEATS}
               </Badge>
             </div>
 
@@ -624,15 +663,16 @@ export function SeatMapPage() {
                 <Button
                   type="button"
                   className="min-h-11 w-full"
-                  disabled={state.selectedSeatIds.length === 0 || holdMutation.isPending}
-                  onClick={() =>
+                  disabled={effectiveSelectedSeatIds.length === 0 || holdMutation.isPending}
+                  onClick={() => {
+                    if (effectiveSelectedSeatIds.length === 0) return;
                     holdMutation.mutate({
                       targetShowtimeId: showtimeId,
-                      targetSeatIds: state.selectedSeatIds,
+                      targetSeatIds: effectiveSelectedSeatIds,
                       replaceHoldId: activeHold?.holdId,
                       replaceHoldToken: activeHold?.holdToken,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <Lock aria-hidden="true" size={15} className="mr-1.5" />
                   {holdMutation.isPending

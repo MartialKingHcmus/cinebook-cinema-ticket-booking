@@ -62,8 +62,62 @@ export function getCoupleGroupSeatIds(seat, allSeats = []) {
 export function isSeatSelectable(seat, heldSeatIdSet = new Set()) {
   if (!seat || seat.physicalStatus !== 'ACTIVE') return false;
   if (seat.status === 'AVAILABLE') return true;
-  if (seat.status === 'HELD' && heldSeatIdSet.has(seat.seatId)) return true;
+  if (
+    (seat.status === 'HELD' || seat.status === 'CURRENT_HOLD') &&
+    heldSeatIdSet.has(seat.seatId)
+  ) {
+    return true;
+  }
   return false;
+}
+
+export function reconcileSelectedSeatIds(
+  selectedSeatIds = [],
+  seats = [],
+  heldSeatIdSet = new Set(),
+) {
+  if (!Array.isArray(selectedSeatIds) || selectedSeatIds.length === 0) {
+    return { nextIds: [], removedSeats: [] };
+  }
+
+  const byId = new Map(seats.map((seat) => [seat.seatId, seat]));
+  const isMemberValid = (seat) => {
+    if (!seat || seat.physicalStatus !== 'ACTIVE') return false;
+    if (heldSeatIdSet.has(seat.seatId)) {
+      return (
+        seat.status === 'AVAILABLE' || seat.status === 'HELD' || seat.status === 'CURRENT_HOLD'
+      );
+    }
+    return seat.status === 'AVAILABLE';
+  };
+
+  const invalidCoupleGroups = new Set();
+  for (const id of selectedSeatIds) {
+    const seat = byId.get(id);
+    if (!seat || seat.seatType !== 'COUPLE' || !seat.seatGroupId) continue;
+    const groupIds = getCoupleGroupSeatIds(seat, seats);
+    if (groupIds.length < 2 || groupIds.some((memberId) => !isMemberValid(byId.get(memberId)))) {
+      invalidCoupleGroups.add(seat.seatGroupId);
+    }
+  }
+
+  const seen = new Set();
+  const nextIds = [];
+  const removedSeats = [];
+  for (const id of selectedSeatIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const seat = byId.get(id);
+    const isInvalidCouple =
+      seat?.seatType === 'COUPLE' && seat?.seatGroupId && invalidCoupleGroups.has(seat.seatGroupId);
+    if (!isMemberValid(seat) || isInvalidCouple) {
+      removedSeats.push(seat ?? { seatId: id, seatCode: id });
+    } else {
+      nextIds.push(id);
+    }
+  }
+
+  return { nextIds, removedSeats };
 }
 
 export function toggleSeatSelection(currentSelectedIds, seat, allSeats = [], heldSeatIdSet) {

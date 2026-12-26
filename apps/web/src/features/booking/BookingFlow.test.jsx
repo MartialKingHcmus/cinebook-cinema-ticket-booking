@@ -693,4 +693,258 @@ describe('TV4 Booking UI flow', () => {
     });
     expect(document.activeElement).toBe(zoomBtn);
   });
+
+  it('prunes unheld seat after AVAILABLE -> BLOCKED on refresh and allows holding valid seats only', async () => {
+    let getCount = 0;
+    const postedSeatIds = [];
+    const refreshedPayload = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        seatMap: {
+          ...seatMapPayload.data.seatMap,
+          seats: seatMapPayload.data.seatMap.seats.map((seat) =>
+            seat.seatId === SEAT_A1
+              ? { ...seat, physicalStatus: 'ACTIVE', status: 'BLOCKED' }
+              : seat,
+          ),
+        },
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          getCount += 1;
+          return new Response(JSON.stringify(getCount === 1 ? seatMapPayload : refreshedPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          const body = JSON.parse(init.body);
+          postedSeatIds.push(body.seatIds);
+          return new Response(
+            JSON.stringify({
+              data: {
+                holdId: HOLD_ID,
+                holdToken: 'hld_v1.after-refresh-token-123456',
+                showtimeId: SHOWTIME_ID,
+                seatIds: body.seatIds,
+                expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+              },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    expect(screen.getByText('1 / 8')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }).hasAttribute('disabled'),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }));
+
+    await waitFor(() => {
+      const a01 = screen.getByRole('button', { name: /Ghế A01/i });
+      expect(a01.hasAttribute('disabled')).toBe(true);
+      expect(a01.getAttribute('aria-disabled')).toBe('true');
+      expect(a01.getAttribute('aria-pressed')).toBe('false');
+      expect(a01.textContent).toContain('Không khả dụng');
+      expect(a01.textContent).not.toContain('Đã chọn');
+      expect(a01.getAttribute('aria-label')).toContain('Ngưng bán');
+    });
+
+    expect(screen.getByRole('alert').textContent).toMatch(/A01.*không còn khả dụng/i);
+    expect(screen.getByText('0 / 8')).toBeTruthy();
+    expect(screen.getByText(/^0\s*₫$/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }).hasAttribute('disabled'),
+    ).toBe(true);
+    expect(postedSeatIds).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Ghế C01/i }));
+    expect(screen.getByText('2 / 8')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+
+    await waitFor(() => expect(postedSeatIds).toHaveLength(1));
+    expect(postedSeatIds[0]).toEqual([SEAT_C1, SEAT_C2]);
+    expect(postedSeatIds[0]).not.toContain(SEAT_A1);
+  });
+
+  it('prunes the entire couple pair atomically on refresh while keeping valid selected seats', async () => {
+    let getCount = 0;
+    const postedSeatIds = [];
+    const refreshedPayload = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        seatMap: {
+          ...seatMapPayload.data.seatMap,
+          seats: seatMapPayload.data.seatMap.seats.map((seat) =>
+            seat.seatId === SEAT_C1
+              ? { ...seat, physicalStatus: 'ACTIVE', status: 'BLOCKED' }
+              : seat,
+          ),
+        },
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          getCount += 1;
+          return new Response(JSON.stringify(getCount === 1 ? seatMapPayload : refreshedPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          const body = JSON.parse(init.body);
+          postedSeatIds.push(body.seatIds);
+          return new Response(
+            JSON.stringify({
+              data: {
+                holdId: HOLD_ID,
+                holdToken: 'hld_v1.keep-a01-token-123456',
+                showtimeId: SHOWTIME_ID,
+                seatIds: body.seatIds,
+                expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+              },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Ghế C01/i }));
+    expect(screen.getByText('3 / 8')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('1 / 8')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Ghế C02/i }).getAttribute('aria-pressed')).toBe(
+        'false',
+      );
+      expect(screen.getByRole('button', { name: /Ghế A01/i }).getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+    });
+
+    expect(screen.getByRole('alert').textContent).toMatch(/C01, C02.*không còn khả dụng/i);
+    expect(screen.getByText(/^115\.000\s*₫$/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    await waitFor(() => expect(postedSeatIds).toHaveLength(1));
+    expect(postedSeatIds[0]).toEqual([SEAT_A1]);
+  });
+
+  it('preserves seats held by the current session on refresh while pruning newly blocked unheld seats', async () => {
+    let getCount = 0;
+    const heldAndBlockedPayload = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        seatMap: {
+          ...seatMapPayload.data.seatMap,
+          seats: seatMapPayload.data.seatMap.seats.map((seat) => {
+            if (seat.seatId === SEAT_A1) {
+              return { ...seat, status: 'HELD' };
+            }
+            if (seat.seatId === SEAT_C1) {
+              return { ...seat, physicalStatus: 'ACTIVE', status: 'BLOCKED' };
+            }
+            return seat;
+          }),
+        },
+      },
+    };
+
+    const heldOnlyPayload = {
+      ...seatMapPayload,
+      data: {
+        ...seatMapPayload.data,
+        seatMap: {
+          ...seatMapPayload.data.seatMap,
+          seats: seatMapPayload.data.seatMap.seats.map((seat) =>
+            seat.seatId === SEAT_A1 ? { ...seat, status: 'HELD' } : seat,
+          ),
+        },
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          getCount += 1;
+          if (getCount === 1) {
+            return new Response(JSON.stringify(seatMapPayload), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (getCount === 2) {
+            return new Response(JSON.stringify(heldOnlyPayload), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify(heldAndBlockedPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          const body = JSON.parse(init.body);
+          return new Response(
+            JSON.stringify({
+              data: {
+                holdId: HOLD_ID,
+                holdToken: 'hld_v1.current-session-hold-1234',
+                showtimeId: SHOWTIME_ID,
+                seatIds: body.seatIds,
+                expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+              },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+
+    await screen.findByRole('button', { name: /Tiếp tục thanh toán/i });
+
+    fireEvent.click(screen.getByRole('button', { name: /Ghế C01/i }));
+    expect(screen.getByText('3 / 8')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('1 / 8')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Tiếp tục thanh toán/i })).toBeTruthy();
+    });
+
+    const a01 = screen.getByRole('button', { name: /Ghế A01/i });
+    expect(a01.getAttribute('aria-pressed')).toBe('true');
+    expect(a01.textContent).toContain('Đã chọn');
+    expect(screen.getByRole('alert').textContent).toMatch(/C01, C02.*không còn khả dụng/i);
+  });
 });

@@ -32,6 +32,7 @@ export {
   groupSeatsByRow,
   isSeatSelectable,
   isValidUuid,
+  reconcileSelectedSeatIds,
   resolveSafePaymentPath,
   toggleSeatSelection,
 } from './booking.helpers.js';
