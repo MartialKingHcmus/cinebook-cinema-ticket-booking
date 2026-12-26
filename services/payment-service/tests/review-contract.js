@@ -1,3 +1,4 @@
+import { demoParams, demoBody } from '../src/modules/payments/demo.routes.js';
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
@@ -153,6 +154,37 @@ for (const { operationId, path, query, params, body, key, output } of inputs) {
     },
   });
 }
+const demoError = registry.register('DemoError', errorResponseSchema);
+const demoFailure = (description) => ({ description, content: json(demoError) });
+registry.registerComponent('securitySchemes', 'demoGrant', {
+  type: 'http',
+  scheme: 'bearer',
+  description:
+    'Proposed short-lived demo-only credential bound to one payment, never enabled in production.',
+});
+registry.registerPath({
+  method: 'post',
+  path: '/internal/payments/{paymentId}/mock-result',
+  operationId: 'demoPaymentResult',
+  summary: 'Core proxy only. Requires Core API key and a payment-bound demo grant.',
+  security: [{ coreApiKey: [], demoGrant: [] }],
+  request: { params: demoParams, body: { required: true, content: json(demoBody) } },
+  responses: {
+    200: {
+      description: 'Recorded or replayed result',
+      content: json(
+        createSuccessResponseSchema(z.strictObject({ outcome: z.enum(['RECORDED', 'REPLAY']) })),
+      ),
+    },
+    400: demoFailure('Invalid parameters'),
+    401: demoFailure('Invalid Core credentials or missing or expired grant'),
+    403: demoFailure('Wrong payment'),
+    404: demoFailure('Missing payment or demo disabled'),
+    409: demoFailure('Expired or conflicting payment'),
+    422: demoFailure('Invalid result'),
+    500: demoFailure('Unexpected error'),
+  },
+});
 export const draft = new OpenApiGeneratorV31(registry.definitions).generateDocument({
   openapi: '3.1.0',
   info: { title: 'Cinebook payment review only', version: '0.1.0-draft' },

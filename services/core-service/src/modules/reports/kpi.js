@@ -9,7 +9,7 @@ export function showtimeKpis(sellableSeatCount, ticketStatuses) {
   return { sold, occupancyPercent: capacity && sold <= capacity ? (sold * 100) / capacity : null };
 }
 
-const movement = z.object({
+export const movement = z.object({
   kind: z.enum(['CAPTURE', 'REFUND']),
   factId: z.uuid(),
   occurredAt: z.iso.datetime(),

@@ -1,163 +1,20 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { ReportResourceNotFound } from '../src/modules/reports/reports.errors.js';
+import { randomUUID } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
-import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 import { reportRepository } from '../src/modules/reports/reports.repository.js';
 import { buildReport } from '../src/modules/reports/reports.service.js';
-
-async function seedScreening(db, label, { user, movie, type, price }) {
-  const cluster = randomUUID(),
-    cinema = randomUUID(),
-    room = randomUUID();
-  const show = randomUUID(),
-    seat = randomUUID(),
-    hold = randomUUID(),
-    booking = randomUUID(),
-    line = randomUUID();
-  const reference = 'CBKTEST' + label;
-  const start = '2026-12-20T10:00:00Z',
-    end = '2026-12-20T12:00:00Z';
-  const created = '2026-12-19T17:00:00Z',
-    expires = '2026-12-19T17:07:00Z';
-  await db('cinema_clusters').insert({
-    id: cluster,
-    code: 'CLU' + label,
-    name: 'Cluster ' + label,
-  });
-  await db('cinemas').insert({
-    id: cinema,
-    cluster_id: cluster,
-    name: 'Cinema ' + label,
-    address: 'Test',
-  });
-  await db('rooms').insert({
-    id: room,
-    cinema_id: cinema,
-    name: 'Room',
-    screen_type: '2D',
-    supported_formats: ['2D'],
-    total_rows: 1,
-    total_cols: 2,
-  });
-  await db('seats').insert({
-    id: seat,
-    room_id: room,
-    seat_type_id: type,
-    row_label: 'A',
-    seat_number: 1,
-    seat_code: 'A01',
-    display_order: 1,
-    position_x: 0,
-    position_y: 0,
-    status: 'ACTIVE',
-  });
-  const screening = {
-    movie_id: movie,
-    cinema_id: cinema,
-    room_id: room,
-    format: '2D',
-    buffer_minutes: 15,
-    created_by: user,
-  };
-  await db('showtimes').insert([
-    {
-      ...screening,
-      id: show,
-      start_at: start,
-      end_at: end,
-      occupied_until_at: '2026-12-20T12:15:00Z',
-      sellable_seat_count: 2,
-      status: 'on_sale',
-    },
-    {
-      ...screening,
-      id: randomUUID(),
-      start_at: '2026-12-20T13:00:00Z',
-      end_at: '2026-12-20T15:00:00Z',
-      occupied_until_at: '2026-12-20T15:15:00Z',
-      sellable_seat_count: null,
-      status: 'draft',
-    },
-  ]);
-  await db('showtime_seats').insert({ showtime_id: show, seat_id: seat, status: 'AVAILABLE' });
-  await db('seat_holds').insert({
-    id: hold,
-    showtime_id: show,
-    actor_type: 'CUSTOMER',
-    user_id: user,
-    status: 'CONVERTED',
-    created_at: created,
-    expires_at: expires,
-  });
-  await db('bookings').insert({
-    id: booking,
-    booking_code: reference,
-    hold_id: hold,
-    user_id: user,
-    showtime_id: show,
-    showtime_start_at: start,
-    showtime_end_at: end,
-    status: 'CONFIRMED',
-    notification_status: 'SENT',
-    subtotal_vnd: 95000,
-    total_vnd: 95000,
-    created_at: created,
-    expires_at: expires,
-    confirmed_at: created,
-  });
-  await db('showtime_seats')
-    .where({ showtime_id: show, seat_id: seat })
-    .update({ status: 'BOOKED', current_booking_id: booking });
-  await db('booking_seats').insert({
-    id: line,
-    booking_id: booking,
-    showtime_id: show,
-    seat_id: seat,
-    seat_code_snapshot: 'A01',
-    seat_type_snapshot: 'VIP',
-    price_vnd: 95000,
-    pricing_rule_id: price,
-  });
-  await db('tickets').insert({
-    id: randomUUID(),
-    booking_id: booking,
-    booking_seat_id: line,
-    showtime_id: show,
-    ticket_code: 'TKTEST' + label,
-    qr_token_hash: createHash('sha256').update(randomUUID()).digest('hex'),
-    qr_key_version: 1,
-    status: 'VALID',
-  });
-  return { cluster, cinema, seat, booking, reference };
-}
+import { seedReportBookings, withReportsDatabase } from './support/reports-fixture.js';
 
 it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
   'executes the scoped report joins against the migrated Core schema',
-  async () => {
-    const migrations = import.meta.glob('../src/db/migrations/2026121400[0-9][0-9]_*.js', {
-      eager: true,
-    });
-    const context = await openIsolatedTestDatabase({
-      envName: 'CORE_TEST_DATABASE_URL',
-      expectedDatabase: 'cinebook_core_test',
-      schemaPrefix: 'tv5_reports_',
-      requiredExtension: 'btree_gist',
-    });
-    try {
-      const { db, name } = await context.createSchema();
-      await db.migrate.latest({
-        schemaName: name,
-        migrationSource: {
-          getMigrations: () => Object.keys(migrations).sort(),
-          getMigrationName: (path) => path.split('/').at(-1),
-          getMigration: (path) => migrations[path],
-        },
-      });
+  () =>
+    withReportsDatabase(async (db) => {
       const readFacts = vi.fn();
       const user = (role, clusterIds = []) => ({
-        id: randomUUID(),
-        sessionId: randomUUID(),
-        roles: [role],
-        clusterIds,
+        authorized: true,
+        isAdmin: role === 'admin',
+        effectiveRoles: [role],
+        clusterIds: role === 'admin' ? null : clusterIds,
       });
       const deps = {
         repository: reportRepository(db),
@@ -174,37 +31,15 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         expect(result.byCinema).toEqual([]);
       }
       expect(readFacts).not.toHaveBeenCalled();
-      const ids = {
-        user: randomUUID(),
-        movie: randomUUID(),
-        type: randomUUID(),
-        price: randomUUID(),
-      };
-      await db('users').insert({
-        id: ids.user,
-        email: 'report@example.test',
-        password_hash: 'fixture',
-        full_name: 'Report Test',
-        status: 'ACTIVE',
-      });
-      await db('movies').insert({
-        id: ids.movie,
-        title: 'Test',
-        slug: 'report-test',
-        duration_minutes: 120,
-        status: 'now_showing',
-      });
-      await db('seat_types').insert({ id: ids.type, code: 'VIP', name: 'VIP' });
-      await db('pricing_rules').insert({
-        id: ids.price,
-        name: 'Test',
-        scope_type: 'GLOBAL',
-        seat_type_id: ids.type,
-        price_vnd: 95000,
-        status: 'ACTIVE',
-      });
-      const a = await seedScreening(db, 'A', ids);
-      const b = await seedScreening(db, 'B', ids);
+      const { ids, a, b } = await seedReportBookings(db);
+      await expect(
+        buildReport(deps, user('manager', [a.cluster]), {
+          from: '2026-12-19',
+          to: '2026-12-21',
+          cinemaId: b.cinema,
+        }),
+      ).rejects.toThrow(ReportResourceNotFound);
+      expect(readFacts).not.toHaveBeenCalled();
       await db('seats').where({ id: a.seat }).update({ status: 'INACTIVE' });
       await db('tickets').where({ booking_id: a.booking }).update({
         status: 'CHECKED_IN',
@@ -325,9 +160,6 @@ it.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
       const after = await deps.repository.snapshot(snapshotArgs, 100, performance.now() + 5000);
       expect(after.bookings.map((item) => item.reference)).toEqual([updatedReference]);
       expect(after.showtimes.map((show) => show.tickets)).toEqual([['CANCELLED']]);
-    } finally {
-      await context.close();
-    }
-  },
+    }),
   30000,
 );

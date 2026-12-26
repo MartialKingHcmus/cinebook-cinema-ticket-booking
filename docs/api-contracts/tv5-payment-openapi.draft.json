@@ -20,9 +20,37 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-Api-Key"
+      },
+      "demoGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Proposed short-lived demo-only credential bound to one payment, never enabled in production."
       }
     },
-    "schemas": {},
+    "schemas": {
+      "DemoError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {},
+              "requestId": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message", "requestId"]
+          }
+        },
+        "required": ["error"]
+      }
+    },
     "parameters": {}
   },
   "paths": {
@@ -1731,6 +1759,152 @@
                     }
                   },
                   "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/payments/{paymentId}/mock-result": {
+      "post": {
+        "operationId": "demoPaymentResult",
+        "summary": "Core proxy only. Requires Core API key and a payment-bound demo grant.",
+        "security": [
+          {
+            "coreApiKey": [],
+            "demoGrant": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["SUCCEEDED", "FAILED"]
+                  }
+                },
+                "required": ["status"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded or replayed result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string",
+                          "enum": ["RECORDED", "REPLAY"]
+                        }
+                      },
+                      "required": ["outcome"],
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["requestId"]
+                    }
+                  },
+                  "required": ["data", "meta"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid Core credentials or missing or expired grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Missing payment or demo disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired or conflicting payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoError"
                 }
               }
             }

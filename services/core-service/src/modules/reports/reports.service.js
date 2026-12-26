@@ -1,31 +1,42 @@
+import { ReportLimitExceeded, ReportDeadlineExceeded } from './reports.errors.js';
+import { withCancellation } from './with-cancellation.js';
 import { z } from 'zod';
 import { netRevenueVnd, showtimeKpis } from './kpi.js';
-const filters = z.strictObject({
+export const filters = z.strictObject({
   from: z.iso.date(),
   to: z.iso.date(),
   movieId: z.uuid().optional(),
   cinemaId: z.uuid().optional(),
   clusterId: z.uuid().toLowerCase().optional(),
 });
-const principal = z.object({
+export const principal = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
   roles: z.array(z.string()),
-  clusterIds: z.array(z.uuid().toLowerCase()),
+  clusterIdsByRole: z.record(z.string(), z.array(z.uuid().toLowerCase())).optional(),
 });
 // Supplied by the composition root, never by request filters. No implicit production defaults.
-const budget = z.strictObject({
+export const budget = z.strictObject({
   maxDays: z.int().positive(),
   maxBookings: z.int().positive().max(2147483646),
   maxBatches: z.int().positive().max(21474836),
   timeoutMs: z.int().positive().max(2147483647),
 });
-function reportScope(user) {
-  const { roles, clusterIds } = principal.parse(user);
-  if (roles.includes('admin')) return { role: 'admin' };
-  if (roles.includes('manager')) return { role: 'manager', clusterIds };
-  throw new Error('Forbidden report scope');
-}
+// Accept only TV1's resolved scope, never the legacy principal.clusterIds union.
+export const reportScope = z.discriminatedUnion('isAdmin', [
+  z.object({
+    authorized: z.literal(true),
+    isAdmin: z.literal(true),
+    effectiveRoles: z.array(z.string()).refine((roles) => roles.includes('admin')),
+    clusterIds: z.null(),
+  }),
+  z.object({
+    authorized: z.literal(true),
+    isAdmin: z.literal(false),
+    effectiveRoles: z.tuple([z.literal('manager')]),
+    clusterIds: z.array(z.uuid().toLowerCase()),
+  }),
+]);
 // The caller unwraps the Payment envelope. A null or missing list is not zero.
 const factsBatch = z
   .array(
@@ -54,22 +65,16 @@ function complete(row) {
 // forward the signal to cancel I/O rather than only discarding its result.
 async function readBatch(readFacts, bookingReferences, signal, deadline) {
   signal.throwIfAborted();
-  if (performance.now() >= deadline) throw new Error('Report deadline exceeded');
-  let abort;
-  const expired = new Promise((_, reject) => {
-    abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-  });
-  try {
-    return await Promise.race([readFacts({ bookingReferences }, { signal }), expired]);
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
+  if (performance.now() >= deadline) throw new ReportDeadlineExceeded();
+  return withCancellation(signal, () => readFacts({ bookingReferences }, { signal }));
 }
 
 // Scope comes from authenticated Core middleware, never from the filter query.
-export async function buildReport({ repository, readFacts, limits }, user, input) {
-  const allowed = reportScope(user);
+export async function buildReport({ repository, readFacts, limits }, resolvedScope, input) {
+  const scope = reportScope.parse(resolvedScope);
+  const allowed = scope.isAdmin
+    ? { role: 'admin' }
+    : { role: 'manager', clusterIds: scope.clusterIds };
   const filter = filters.parse(input);
   if (
     allowed.role === 'manager' &&
@@ -92,7 +97,7 @@ export async function buildReport({ repository, readFacts, limits }, user, input
     deadline,
   );
   signal.throwIfAborted();
-  if (bookings.length > maxBookings) throw new RangeError('Report booking budget exceeded');
+  if (bookings.length > maxBookings) throw new ReportLimitExceeded();
   const movies = new Map(),
     cinemas = new Map(),
     days = new Map();
@@ -142,7 +147,7 @@ export async function buildReport({ repository, readFacts, limits }, user, input
       }
     }
   }
-  if (performance.now() >= deadline) throw new Error('Report deadline exceeded');
+  if (performance.now() >= deadline) throw new ReportDeadlineExceeded();
   const sorted = (map) =>
     Array.from(map.values(), complete).sort((a, b) => a.id.localeCompare(b.id));
   return {

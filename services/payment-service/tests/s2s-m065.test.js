@@ -705,7 +705,7 @@ describe('M06.5 Payment Service S2S Auth, Rotation, Config & Webhook Dispatcher'
         }),
       ).toEqual({ status: 'FAILED' });
 
-      // 9. Preserve existing 503 behavior (Retry-After parsed cleanly, planDelivery keeps backoff for 503)
+      // 9. M065-PAY-01: respect a 503 Retry-After longer than the scheduled backoff.
       responseSpec = {
         status: 503,
         headers: { 'Retry-After': '30' },
@@ -715,7 +715,7 @@ describe('M06.5 Payment Service S2S Auth, Rotation, Config & Webhook Dispatcher'
       expect(res503.retryAfterInfo).toEqual({ kind: 'valid', delayMs: 30_000 });
       expect(planDelivery({ ...budget, ...res503 })).toEqual({
         status: 'PENDING',
-        nextRetryAt: new Date(baseNow + 5000),
+        nextRetryAt: new Date(baseNow + 30_000),
       });
     } finally {
       await new Promise((r) => server.close(r));

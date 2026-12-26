@@ -88,3 +88,11 @@ it('fails closed on invalid retry timing or exhausted retry windows', () => {
     new Date(budget.deadlineMs - 1000),
   );
 });
+
+it.each([429, 503])('keeps M06.5 Retry-After within the worker window for %i', (status) => {
+  const compute = (retryAfterInfo) => planDelivery({ ...budget, status, retryAfterInfo });
+  expect(compute({ kind: 'valid', delayMs: 12000 }).nextRetryAt).toEqual(new Date(now + 12000));
+  expect(compute({ kind: 'unrepresentable' })).toEqual({ status: 'FAILED' });
+  expect(compute({ kind: 'valid', delayMs: 60000 })).toEqual({ status: 'FAILED' });
+  expect(compute({ kind: 'invalid' }).nextRetryAt).toEqual(new Date(now + 5000));
+});

@@ -6,9 +6,9 @@ import { payment as fixture } from '../../../docs/api-contracts/examples/tv5-rev
 const labels = { movieId: randomUUID(), cinemaId: randomUUID(), movieTitle: 'A', cinemaName: 'B' };
 const limits = { maxDays: 31, maxBookings: 200, maxBatches: 2, timeoutMs: 5000 };
 const manager = {
-  id: randomUUID(),
-  sessionId: randomUUID(),
-  roles: ['manager'],
+  authorized: true,
+  isAdmin: false,
+  effectiveRoles: ['manager'],
   clusterIds: [randomUUID()],
 };
 const buildReport = (deps, user, input) => generate({ limits, ...deps }, user, input);
@@ -118,10 +118,11 @@ it('uses fresh assigned clusters and normalizes both sides of the user filter', 
   expect(spy.mock.calls[0][0].scope).toEqual({ role: 'manager', clusterIds: [id] });
   for (const user of [
     null,
-    { ...manager, roles: ['staff'] },
-    { ...manager, roles: [] },
+    { ...manager, effectiveRoles: ['staff'] },
+    { ...manager, authorized: false },
     { ...manager, clusterIds: undefined },
     { role: 'admin' },
+    { id: randomUUID(), sessionId: randomUUID(), roles: ['manager', 'staff'], clusterIds: [id] },
   ]) {
     await expect(buildReport({ repository: repo }, user, dates)).rejects.toThrow();
   }
