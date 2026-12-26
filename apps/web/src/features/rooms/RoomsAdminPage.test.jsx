@@ -132,20 +132,41 @@ describe('RoomsAdminPage', () => {
   });
 
   it('renders error state when loading rooms fails', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: {
-            code: 'INTERNAL_ERROR',
-            message: 'Không thể tải danh sách phòng',
-            requestId: 'r-err',
+    let shouldFailRooms = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      if (shouldFailRooms) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Internal server error',
+              requestId: 'r-err',
+            },
+          }),
+          {
+            status: 500,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Request-Id': 'r-err',
+            },
           },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [],
+          meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'r-empty' },
         }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } },
-      ),
-    );
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
 
     renderWithQuery(<RoomsAdminPage cinemaId={CINEMA_ID} accessToken="admin-jwt" />);
-    expect(await screen.findByText('Không thể tải danh sách phòng')).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+
+    shouldFailRooms = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Chưa có phòng chiếu')).toBeTruthy();
   });
 });

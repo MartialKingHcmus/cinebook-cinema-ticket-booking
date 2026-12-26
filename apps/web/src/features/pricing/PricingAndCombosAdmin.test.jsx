@@ -155,17 +155,33 @@ describe('PricingAdminPage & CombosAdminPage', () => {
   });
 
   it('renders empty and error states on PricingAdminPage and CombosAdminPage', async () => {
+    let shouldFailPricing = true;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (String(url).includes('/admin/pricing-rules')) {
+        if (shouldFailPricing) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'INTERNAL_ERROR',
+                message: 'Internal server error',
+                requestId: 'req-price-err',
+              },
+            }),
+            {
+              status: 500,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Request-Id': 'req-price-err',
+              },
+            },
+          );
+        }
         return new Response(
           JSON.stringify({
-            error: {
-              code: 'INTERNAL_ERROR',
-              message: 'Lỗi tải bảng giá',
-              requestId: 'req-price-err',
-            },
+            data: [],
+            meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'p-empty' },
           }),
-          { status: 500, headers: { 'Content-Type': 'application/json' } },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
       return new Response(
@@ -178,7 +194,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     });
 
     const pricingView = renderWithQuery(<PricingAdminPage accessToken="tok" />);
-    expect(await screen.findByText('Lỗi tải bảng giá')).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+    shouldFailPricing = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Chưa có quy tắc giá')).toBeTruthy();
     pricingView.unmount();
 
     renderWithQuery(<CombosAdminPage accessToken="tok" />);

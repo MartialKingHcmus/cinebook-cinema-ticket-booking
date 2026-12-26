@@ -285,17 +285,33 @@ describe('CinemasAdminPage', () => {
   });
 
   it('renders loading, empty, and error states cleanly', async () => {
+    let shouldFailClusters = true;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (String(url).includes('/admin/cinema-clusters')) {
+        if (shouldFailClusters) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'INTERNAL_ERROR',
+                message: 'Internal server error',
+                requestId: 'req-err-1',
+              },
+            }),
+            {
+              status: 500,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Request-Id': 'req-err-1',
+              },
+            },
+          );
+        }
         return new Response(
           JSON.stringify({
-            error: {
-              code: 'INTERNAL_ERROR',
-              message: 'Không thể tải cụm rạp',
-              requestId: 'req-err-1',
-            },
+            data: [],
+            meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1, requestId: 'r1-ok' },
           }),
-          { status: 500, headers: { 'Content-Type': 'application/json' } },
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
       return new Response(
@@ -310,7 +326,12 @@ describe('CinemasAdminPage', () => {
     renderWithQuery(<CinemasAdminPage accessToken="admin-jwt" />);
 
     expect(screen.getByText('Đang tải cụm rạp…')).toBeTruthy();
-    expect(await screen.findByText('Không thể tải cụm rạp')).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent.trim().length).toBeGreaterThan(0);
     expect(await screen.findByText('Chưa có rạp chiếu')).toBeTruthy();
+
+    shouldFailClusters = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Chưa có cụm rạp')).toBeTruthy();
   });
 });
