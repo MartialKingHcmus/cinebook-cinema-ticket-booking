@@ -1,0 +1,235 @@
+import { z } from 'zod';
+import { apiRequest } from '../../lib/api-client.js';
+
+export const ATTENDEE_STATUS_OPTIONS = [
+  { value: '', label: 'Tất cả trạng thái vé' },
+  { value: 'VALID', label: 'Chưa check-in' },
+  { value: 'CHECKED_IN', label: 'Đã check-in' },
+  { value: 'CANCELLED', label: 'Đã hủy' },
+];
+
+export const showtimeIdSchema = z.string().trim().uuid('ID suất chiếu phải là UUID hợp lệ.');
+
+export const staffCheckInSchema = z.object({
+  showtimeId: showtimeIdSchema,
+  qrToken: z
+    .string()
+    .trim()
+    .min(1, 'Vui lòng nhập hoặc quét mã QR trên vé.')
+    .max(200, 'Mã QR không được vượt quá 200 ký tự.'),
+});
+
+let lastTokenFp = null;
+let lastScopeFp = '';
+let staffSessionCounter = 0;
+
+function fingerprintToken(token) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < token.length; i += 1) {
+    const code = token.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
+function fingerprintUserScope(user) {
+  const id = typeof user?.id === 'string' || typeof user?.id === 'number' ? String(user.id) : '';
+  const roles = Array.isArray(user?.roles)
+    ? [...user.roles]
+        .filter((role) => typeof role === 'string')
+        .map((role) => role.trim().toLowerCase())
+        .sort()
+        .join(',')
+    : '';
+  const clusterIds = Array.isArray(user?.clusterIds)
+    ? [...user.clusterIds]
+        .filter((clusterId) => typeof clusterId === 'string' || typeof clusterId === 'number')
+        .map((clusterId) => String(clusterId).trim())
+        .sort()
+        .join(',')
+    : '';
+  return `${id}|${roles}|${clusterIds}`;
+}
+
+export function resolveStaffSessionId(accessToken, user) {
+  if (!accessToken || typeof accessToken !== 'string') {
+    if (lastTokenFp !== null) {
+      lastTokenFp = null;
+      lastScopeFp = '';
+      staffSessionCounter += 1;
+    }
+    return 0;
+  }
+  const tokenFp = fingerprintToken(accessToken);
+  const scopeFp = fingerprintUserScope(user);
+  if (tokenFp !== lastTokenFp || scopeFp !== lastScopeFp) {
+    lastTokenFp = tokenFp;
+    lastScopeFp = scopeFp;
+    staffSessionCounter += 1;
+  }
+  return staffSessionCounter;
+}
+
+export const staffCheckInQueryKeys = {
+  all: ['tv4-staff-check-in'],
+  attendees: (showtimeId, params, sessionId = 0) => [
+    'tv4-staff-check-in',
+    'attendees',
+    showtimeId,
+    sessionId,
+    params,
+  ],
+};
+
+export function getTicketStatusMeta(status) {
+  switch (status) {
+    case 'VALID':
+      return {
+        label: 'Chưa check-in',
+        style: { color: 'var(--success-foreground)', borderColor: 'var(--success-foreground)' },
+      };
+    case 'CHECKED_IN':
+      return {
+        label: 'Đã check-in',
+        style: { color: 'var(--info-foreground)', borderColor: 'var(--info-foreground)' },
+      };
+    case 'CANCELLED':
+      return {
+        label: 'Đã hủy',
+        style: { color: 'var(--destructive)', borderColor: 'var(--destructive)' },
+      };
+    default:
+      return {
+        label: status || 'Không rõ',
+        style: { color: 'var(--muted-foreground)', borderColor: 'var(--border)' },
+      };
+  }
+}
+
+export function getStaffCheckInErrorInfo(error) {
+  if (!error) {
+    return {
+      title: 'Không thể xử lý yêu cầu',
+      message: 'Vui lòng thử lại sau.',
+    };
+  }
+
+  if (error.code === 'QR_SIGNING_UNAVAILABLE' || error.status === 503) {
+    return {
+      title: 'Hệ thống xác thực QR tạm ngưng',
+      message: 'Không thể xác minh chữ ký mã QR lúc này. Vui lòng thử lại sau ít phút.',
+    };
+  }
+
+  switch (error.code) {
+    case 'TICKET_ALREADY_USED':
+      return {
+        title: 'Vé đã được sử dụng',
+        message: 'Vé này đã check-in trước đó. Không thể check-in lần thứ hai.',
+      };
+    case 'TICKET_CANCELLED':
+      return {
+        title: 'Vé đã bị hủy',
+        message: 'Đơn đặt vé hoặc vé này đã bị hủy nên không hợp lệ để vào phòng chiếu.',
+      };
+    case 'REFUND_IN_PROGRESS':
+      return {
+        title: 'Đơn đang trong quá trình hoàn tiền',
+        message: 'Không thể check-in khi giao dịch hoàn tiền đang được xử lý.',
+      };
+    case 'CHECKIN_WINDOW_CLOSED':
+      return {
+        title: 'Ngoài khung giờ check-in',
+        message: 'Suất chiếu chưa mở check-in hoặc đã quá thời hạn check-in cho phép.',
+      };
+    case 'TICKET_WRONG_SHOWTIME':
+      return {
+        title: 'Vé không thuộc suất chiếu này',
+        message:
+          'Mã QR thuộc về một suất chiếu khác. Vui lòng kiểm tra lại suất chiếu đang soát vé.',
+      };
+    case 'BOOKING_NOT_CONFIRMED':
+      return {
+        title: 'Đơn đặt vé chưa được xác nhận',
+        message: 'Đơn đặt vé chưa hoàn tất xác nhận thanh toán nên không thể check-in.',
+      };
+    default:
+      break;
+  }
+
+  switch (error.status) {
+    case 400:
+      return {
+        title: 'Dữ liệu không đúng định dạng',
+        message: 'Vui lòng kiểm tra lại ID suất chiếu và bộ lọc tìm kiếm.',
+      };
+    case 401:
+      return {
+        title: 'Chưa đăng nhập',
+        message: 'Vui lòng đăng nhập bằng tài khoản nhân viên rạp để thực hiện thao tác này.',
+      };
+    case 403:
+      return {
+        title: 'Không có quyền truy cập cụm rạp',
+        message:
+          'Tài khoản hiện tại không đủ quyền hoặc không còn được phân công phụ trách cụm rạp của suất chiếu này.',
+      };
+    case 404:
+      return {
+        title: 'Không tìm thấy dữ liệu',
+        message: 'Không tìm thấy suất chiếu hoặc vé tương ứng.',
+      };
+    case 409:
+      return {
+        title: 'Trạng thái vé xung đột',
+        message: error.message || 'Vé không thể check-in ở trạng thái hiện tại.',
+      };
+    case 422:
+      return {
+        title: 'Không hợp lệ để check-in',
+        message:
+          error.message || 'Mã QR không khớp suất chiếu hoặc suất chiếu ngoài khung giờ check-in.',
+      };
+    default:
+      return {
+        title: 'Đã xảy ra lỗi',
+        message: error.message || 'Không thể hoàn tất yêu cầu check-in.',
+      };
+  }
+}
+
+export async function fetchShowtimeAttendees(showtimeId, params, { accessToken, signal } = {}) {
+  const query = new URLSearchParams();
+  query.set('page', String(params.page ?? 1));
+  query.set('pageSize', String(params.pageSize ?? 20));
+  if (params.q) query.set('q', params.q);
+  if (params.status) query.set('status', params.status);
+
+  const payload = await apiRequest(
+    `/staff/showtimes/${encodeURIComponent(showtimeId)}/attendees?${query.toString()}`,
+    { accessToken, signal },
+  );
+  return {
+    data: Array.isArray(payload?.data) ? payload.data : [],
+    meta: payload?.meta ?? {
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 20,
+      totalItems: 0,
+      totalPages: 1,
+    },
+  };
+}
+
+export async function submitStaffCheckIn({ showtimeId, qrToken }, { accessToken, signal } = {}) {
+  const payload = await apiRequest('/staff/check-ins', {
+    method: 'POST',
+    accessToken,
+    body: { showtimeId, qrToken },
+    signal,
+  });
+  return payload?.data ?? null;
+}
