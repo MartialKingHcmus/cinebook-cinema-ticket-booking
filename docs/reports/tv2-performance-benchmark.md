@@ -3,28 +3,29 @@
 - **Owner:** TV2 — Bùi Nhật Bảo (`@kioma1305`)
 - **Phạm vi:** `cinema_clusters`, `cinemas`, `rooms`, `seat_types`, `seats`, `pricing_rules`, `combos`, `combo_items`
 - **Đối chiếu yêu cầu:** `docs/implementation-backlog.md` (`T2-04`, `DB-PERF-01`), `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` (§4, §5)
+- **Trạng thái số liệu:** **Verified on PostgreSQL 17.12 (GitHub Actions CI)** — CI run [#51982918139](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/51982918139) (commit `f442c87`, job `checks` `160723314409`, `GOV.1` PASS, `GOV.2` PASS)
 - **Bộ đo tái lập:** `services/core-service/tests/tv2-performance-benchmark.db.test.js`
 
 ---
 
 ## 1. Kiểm kê chỉ mục hiện có (`C04`, `C06`, `C07`, `C08`)
 
-| Bảng              | Chỉ mục / Ràng buộc hiện có                                                         | Định nghĩa                                                                                               | Ghi chú truy vấn                                                                                                                |
-| ----------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `cinema_clusters` | `pk_cinema_clusters`, `uq_cinema_clusters_code`                                     | `(id)`, `(lower(btrim(code)))`                                                                           | Đủ cho lookup theo `id` và check trùng `code`.                                                                                  |
-| `cinemas`         | `pk_cinemas`, `uq_cinemas_cluster_name`                                             | `(id)`, `(cluster_id, lower(btrim(name)))`                                                               | `cluster_id` đã có prefix index; public `GET /api/v1/cinemas` lọc `status = 'ACTIVE' ORDER BY name, id` chưa có chỉ mục hỗ trợ. |
-| `rooms`           | `pk_rooms`, `uq_rooms_id_cinema`, `uq_rooms_cinema_name`                            | `(id)`, `(id, cinema_id)`, `(cinema_id, lower(btrim(name)))`                                             | `cinema_id` đã có prefix index; `ORDER BY name, id` khi lọc `status` vẫn cần `Sort`.                                            |
-| `seat_types`      | `pk_seat_types`, `uq_seat_types_code`                                               | `(id)`, `(code)`                                                                                         | Bảng danh mục cố định 3 dòng (`NORMAL`, `VIP`, `COUPLE`).                                                                       |
-| `seats`           | `pk_seats`, `uq_seats_room_code`, `uq_seats_room_row_num`, `uq_seats_room_position` | `(id)`, `(room_id, seat_code)`, `(room_id, row_label, seat_number)`, `(room_id, position_x, position_y)` | `listSeatsByRoom` lọc `room_id` và `ORDER BY display_order ASC, seat_number ASC, id ASC` cần `Sort` nếu phòng lớn.              |
-| `pricing_rules`   | `pk_pricing_rules`                                                                  | `(id)`                                                                                                   | **Chưa có secondary index.** Mọi yêu cầu `POST /api/v1/pricing/quote` (`findCandidateQuoteRules`) quét toàn bảng (`Seq Scan`).  |
-| `combos`          | `pk_combos`, `uq_combos_name`                                                       | `(id)`, `(lower(btrim(name)))`                                                                           | `GET /api/v1/combos` lọc `status = 'ACTIVE' ORDER BY name, id` chưa có chỉ mục hỗ trợ.                                          |
-| `combo_items`     | `pk_combo_items`, `uq_combo_items_combo_name`                                       | `(id)`, `(combo_id, lower(btrim(item_name)))`                                                            | `combo_id` đã là cột đầu của unique index → `WHERE combo_id = ANY(?)` dùng index trực tiếp.                                     |
+| Bảng              | Chỉ mục / Ràng buộc hiện có                                                         | Định nghĩa                                                                                               | Ghi chú truy vấn                                                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `cinema_clusters` | `pk_cinema_clusters`, `uq_cinema_clusters_code`                                     | `(id)`, `(lower(btrim(code)))`                                                                           | Đủ cho lookup theo `id` và check trùng `code`.                                                                                           |
+| `cinemas`         | `pk_cinemas`, `uq_cinemas_cluster_name`                                             | `(id)`, `(cluster_id, lower(btrim(name)))`                                                               | `cluster_id` đã có prefix index; public `GET /api/v1/cinemas` JOIN `cinema_clusters` lọc `cl.status = 'ACTIVE' AND c.status = 'ACTIVE'`. |
+| `rooms`           | `pk_rooms`, `uq_rooms_id_cinema`, `uq_rooms_cinema_name`                            | `(id)`, `(id, cinema_id)`, `(cinema_id, lower(btrim(name)))`                                             | `cinema_id` đã có prefix index.                                                                                                          |
+| `seat_types`      | `pk_seat_types`, `uq_seat_types_code`                                               | `(id)`, `(code)`                                                                                         | Bảng danh mục cố định 3 dòng (`NORMAL`, `VIP`, `COUPLE`).                                                                                |
+| `seats`           | `pk_seats`, `uq_seats_room_code`, `uq_seats_room_row_num`, `uq_seats_room_position` | `(id)`, `(room_id, seat_code)`, `(room_id, row_label, seat_number)`, `(room_id, position_x, position_y)` | `listSeatsByRoom` lọc `room_id` và `ORDER BY display_order ASC, seat_number ASC, id ASC` (phát sinh `Sort` ở baseline).                  |
+| `pricing_rules`   | `pk_pricing_rules`                                                                  | `(id)`                                                                                                   | Chưa có secondary index; cần theo dõi khi số dòng tăng lớn.                                                                              |
+| `combos`          | `pk_combos`, `uq_combos_name`                                                       | `(id)`, `(lower(btrim(name)))`                                                                           | `GET /api/v1/combos` lọc `status = 'ACTIVE' ORDER BY name, id`.                                                                          |
+| `combo_items`     | `pk_combo_items`, `uq_combo_items_combo_name`                                       | `(id)`, `(combo_id, lower(btrim(item_name)))`                                                            | `combo_id` đã là cột đầu của unique index → `WHERE combo_id IN (...)` dùng index trực tiếp.                                              |
 
 ---
 
 ## 2. Chứng minh không có lỗi N+1
 
-Bộ test `tv2-performance-benchmark.db.test.js` đếm trực tiếp số câu SQL phát sinh qua sự kiện `query` của Knex trên PostgreSQL 17:
+Bộ test `tv2-performance-benchmark.db.test.js` đếm trực tiếp số câu SQL phát sinh qua sự kiện `query` của Knex trên PostgreSQL 17.12:
 
 | Repository method                   | Số SQL (`pageSize` nhỏ)                                                                                                     | Số SQL (`pageSize` lớn)                                     | Kết luận  |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | --------- |
@@ -35,34 +36,47 @@ Bộ test `tv2-performance-benchmark.db.test.js` đếm trực tiếp số câu 
 
 ---
 
-## 3. Quy mô tập đo tất định & 5 truy vấn đại diện
+## 3. Số liệu `EXPLAIN (ANALYZE, BUFFERS)` thực tế trên PostgreSQL 17.12
 
-Tập dữ liệu tổng hợp tất định trong `tv2-performance-benchmark.db.test.js` (chạy trên schema cô lập `tv2_perf_*`, chạy `VACUUM ANALYZE` trên 8 bảng TV2 giữa pha Baseline và pha Indexed):
+Tập dữ liệu tổng hợp tất định trong `tv2-performance-benchmark.db.test.js` (schema cô lập `tv2_perf_*`, `VACUUM ANALYZE` trên 8 bảng TV2 giữa hai pha): **10** `cinema_clusters`, **30** `cinemas`, **120** `rooms`, **3,600** `seats` (đủ cặp `COUPLE`), **1,200** `pricing_rules`, **200** `combos`, **600** `combo_items`.
 
-- **10** `cinema_clusters`, **30** `cinemas`, **120** `rooms`, **3,600** `seats` (gồm `NORMAL`, `VIP` và đầy đủ cặp `COUPLE` có `seat_group_id`), **1,200** `pricing_rules` (`GLOBAL`/`CLUSTER`/`CINEMA`, `2D`/`3D`/`IMAX`, `ACTIVE`/`INACTIVE`), **200** `combos` và **600** `combo_items`.
-- 5 truy vấn đại diện đo `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`:
-  - `Q1_cinemas_active_list`: `GET /api/v1/cinemas` (`JOIN cinema_clusters cl ON cl.id = c.cluster_id WHERE cl.status = 'ACTIVE' AND c.status = 'ACTIVE' ORDER BY c.name ASC, c.id ASC LIMIT 20`).
-  - `Q2_rooms_by_cinema_active`: `GET /api/v1/cinemas/:cinemaId/rooms` (`cinema_id = ? AND status = 'ACTIVE' ORDER BY name ASC, id ASC LIMIT 20`).
-  - `Q3_seats_by_room_ordered`: `GET /api/v1/rooms/:roomId/seats` (`JOIN seat_types WHERE room_id = ? ORDER BY display_order ASC, seat_number ASC, id ASC`).
-  - `Q4_pricing_quote_candidates`: `POST /api/v1/pricing/quote` (`findCandidateQuoteRules` cho `CINEMA > CLUSTER > GLOBAL`, `format`, `status = 'ACTIVE'`, `[valid_from, valid_to)`).
-  - `Q5_combos_active_list`: `GET /api/v1/combos` (`status = 'ACTIVE' ORDER BY name ASC, id ASC LIMIT 20`).
+| Truy vấn                                                                                      | Actual Rows | Baseline Exec (ms) | Indexed Exec (ms) | Baseline → Indexed Buffers | Node Type (Baseline → Indexed)         |
+| --------------------------------------------------------------------------------------------- | ----------: | -----------------: | ----------------: | -------------------------: | -------------------------------------- |
+| `Q1_cinemas_active_list` (`JOIN cinema_clusters`, `cl.status='ACTIVE' AND c.status='ACTIVE'`) |          20 |            `0.100` |           `0.123` |                  `2` → `2` | `Limit` → `Limit`                      |
+| `Q2_rooms_by_cinema_active` (`cinema_id = ? AND status = 'ACTIVE'`)                           |           4 |            `0.040` |           `0.053` |                  `3` → `3` | `Limit` → `Limit`                      |
+| `Q3_seats_by_room_ordered` (`ORDER BY display_order, seat_number, id`)                        |          30 |            `0.110` |       **`0.091`** |                  `4` → `4` | **`Sort` → `Nested Loop`** (bỏ `Sort`) |
+| `Q4_pricing_quote_candidates` (`CINEMA > CLUSTER > GLOBAL`, `2D`, `ACTIVE`)                   |         100 |            `0.174` |           `0.220` |                `24` → `27` | `Nested Loop` → `Nested Loop`          |
+| `Q5_combos_active_list` (`status = 'ACTIVE' ORDER BY name, id`)                               |          20 |            `0.070` |           `0.072` |                  `3` → `3` | `Limit` → `Limit`                      |
 
 ---
 
-## 4. Đề xuất 5 chỉ mục ứng viên (chưa thêm vào migration production)
+## 4. Dung lượng 5 chỉ mục ứng viên, chi phí ghi & Quyết định
 
-Toàn bộ chỉ mục đề xuất đều nằm trên bảng thuộc quyền sở hữu của TV2, không sửa các migration đã merge (`C04`, `C06`, `C07`, `C08`), và được kiểm chứng rollback `DROP INDEX` khôi phục nguyên trạng danh sách `pg_indexes` trong suite benchmark:
+### 4.1. Dung lượng từng chỉ mục (`pg_relation_size`) — Tổng **336 KiB** (`344,064 bytes`)
 
-| #   | Tên chỉ mục                           | Bảng            | DDL đề xuất                                                                                                                      | Tác dụng chính                                                                   |
-| --- | ------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| 1   | `idx_pricing_rules_active_scope_seat` | `pricing_rules` | `CREATE INDEX idx_pricing_rules_active_scope_seat ON pricing_rules (scope_type, scope_id, seat_type_id) WHERE status = 'ACTIVE'` | Tránh `Seq Scan` trên hot-path `POST /api/v1/pricing/quote` và checkout `T4-02`. |
-| 2   | `idx_seats_room_display_order`        | `seats`         | `CREATE INDEX idx_seats_room_display_order ON seats (room_id, display_order, seat_number, id)`                                   | Loại bỏ `Sort` khi tải sơ đồ ghế theo `display_order, seat_number, id`.          |
-| 3   | `idx_cinemas_status_name_id`          | `cinemas`       | `CREATE INDEX idx_cinemas_status_name_id ON cinemas (status, name, id)`                                                          | Hỗ trợ `GET /api/v1/cinemas` public không cần `Sort`.                            |
-| 4   | `idx_rooms_cinema_status_name_id`     | `rooms`         | `CREATE INDEX idx_rooms_cinema_status_name_id ON rooms (cinema_id, status, name, id)`                                            | Hỗ trợ `GET /api/v1/cinemas/:cinemaId/rooms` theo trạng thái và tên.             |
-| 5   | `idx_combos_status_name_id`           | `combos`        | `CREATE INDEX idx_combos_status_name_id ON combos (status, name, id)`                                                            | Hỗ trợ `GET /api/v1/combos` public không cần `Sort`.                             |
+| #   | Tên chỉ mục                           | Bảng            | DDL ứng viên                                                                                                                     |              Dung lượng |
+| --- | ------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------: |
+| 1   | `idx_pricing_rules_active_scope_seat` | `pricing_rules` | `CREATE INDEX idx_pricing_rules_active_scope_seat ON pricing_rules (scope_type, scope_id, seat_type_id) WHERE status = 'ACTIVE'` |   `32 KiB` (`32,768 B`) |
+| 2   | `idx_seats_room_display_order`        | `seats`         | `CREATE INDEX idx_seats_room_display_order ON seats (room_id, display_order, seat_number, id)`                                   | `224 KiB` (`229,376 B`) |
+| 3   | `idx_cinemas_status_name_id`          | `cinemas`       | `CREATE INDEX idx_cinemas_status_name_id ON cinemas (status, name, id)`                                                          |   `16 KiB` (`16,384 B`) |
+| 4   | `idx_rooms_cinema_status_name_id`     | `rooms`         | `CREATE INDEX idx_rooms_cinema_status_name_id ON rooms (cinema_id, status, name, id)`                                            |   `32 KiB` (`32,768 B`) |
+| 5   | `idx_combos_status_name_id`           | `combos`        | `CREATE INDEX idx_combos_status_name_id ON combos (status, name, id)`                                                            |   `32 KiB` (`32,768 B`) |
 
-- **Rollback DDL:** `DROP INDEX idx_combos_status_name_id; DROP INDEX idx_rooms_cinema_status_name_id; DROP INDEX idx_cinemas_status_name_id; DROP INDEX idx_seats_room_display_order; DROP INDEX idx_pricing_rules_active_scope_seat;`
-- **Đo dung lượng index & chi phí ghi (`TV2_DB_PERF_01`):** Suite `tv2-performance-benchmark.db.test.js` đo trực tiếp `pg_relation_size(index::regclass)` cho cả 5 chỉ mục ứng viên và chi phí ghi trước/sau chỉ mục trong transaction rollback (INSERT 200 `pricing_rules`, UPDATE 30 `seats` của 1 phòng), in JSON đầy đủ `baseline`, `indexed`, `indexSizesBytes`, `writeCosts` trong log CI PostgreSQL 17.12 để đối chiếu trước khi mở PR migration riêng.
+- **Rollback DDL (đã kiểm chứng khôi phục nguyên trạng `pg_indexes`):**
+  `DROP INDEX idx_combos_status_name_id; DROP INDEX idx_rooms_cinema_status_name_id; DROP INDEX idx_cinemas_status_name_id; DROP INDEX idx_seats_room_display_order; DROP INDEX idx_pricing_rules_active_scope_seat;`
+
+### 4.2. Chi phí ghi (rolled-back transactions trên PostgreSQL 17.12)
+
+| Phép ghi                           | Baseline (ms) | Indexed (ms) |                     Chênh lệch |
+| ---------------------------------- | ------------: | -----------: | -----------------------------: |
+| `INSERT` 200 dòng `pricing_rules`  |       `6.374` |     `12.552` | `+6.178 ms` (`+0.031 ms/dòng`) |
+| `UPDATE` 30 dòng `seats` (1 phòng) |       `2.579` |      `2.772` | `+0.193 ms` (`+0.006 ms/dòng`) |
+
+### 4.3. Kết luận kỹ thuật (không thêm migration production)
+
+- Ở quy mô MVP (30 rạp, 120 phòng, 3,600 ghế, 1,200 quy tắc giá, 200 combo), **các chỉ mục hiện có từ `C04/C06/C07/C08` đã rất nhanh (`0.040–0.174 ms`, `2–24` shared buffers) và đạt 0 N+1**.
+- Duy nhất `idx_seats_room_display_order` loại bỏ được bước `Sort` ở `Q3` (`0.110 → 0.091 ms`, `+0.193 ms` khi update phòng); các chỉ mục còn lại chưa mang lại lợi ích rõ rệt ở quy mô bảng nhỏ và làm tăng chi phí ghi `pricing_rules`.
+- **Khuyến nghị:** **Không tạo migration production mới lúc này**; chỉ cân nhắc áp dụng `idx_seats_room_display_order` và `idx_pricing_rules_active_scope_seat` khi dữ liệu thực tế vượt hàng chục nghìn dòng.
 
 ---
 
@@ -75,4 +89,4 @@ Toàn bộ chỉ mục đề xuất đều nằm trên bảng thuộc quyền s�
 | Cinema, Room & Seat Layout APIs + OpenAPI + PG17 concurrency/locking tests      | PR #17 (`feat/tv2-cinema-room-seat-api`)                                    |
 | Pricing Rules, Server Quote (`COUPLE` odd-VND, `{ trx, atTime }`) & Combos APIs | PR #25 (`feat/tv2-pricing-combo-api`)                                       |
 | Admin UI Features + Shared UI v1.0 Adoption + Route fragments (`/admin/*`)      | PR #31 (`feat/tv2-admin-cinema-ui`), PR #71 (`feat/tv2-shared-ui-adoption`) |
-| DB Performance Benchmark & Module READMEs                                       | PR hiện tại (`docs/tv2-performance-benchmark-and-evidence`)                 |
+| DB Performance Benchmark & Module READMEs                                       | PR #83 (`docs/tv2-performance-benchmark-and-evidence`)                      |
