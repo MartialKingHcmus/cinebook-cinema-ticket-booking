@@ -74,6 +74,10 @@ export const customerRoutes = [
   ...showtimeRoutes,
   ...paymentResultRoutes,
   {
+    path: 'payment/mock',
+    lazy: async () => ({ Component: (await import('./mock-payment-route.jsx')).MockPaymentRoute }),
+  },
+  {
     Component: PublicBookingBoundary,
     children: bookingRoutes,
   },

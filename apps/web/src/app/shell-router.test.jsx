@@ -54,6 +54,7 @@ it('registers public movie, showtime, and payment-result routes from the member 
     'movies/:movieId',
     'showtimes',
     'payment/result',
+    'payment/mock',
     undefined, // One shared BookingLayout for SeatMap and Checkout.
     'bookings',
     'bookings/:bookingCode',
