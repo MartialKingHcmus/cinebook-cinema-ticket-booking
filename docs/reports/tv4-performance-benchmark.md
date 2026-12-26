@@ -53,33 +53,33 @@ Tập dữ liệu trong `tv4-performance-benchmark.db.test.js` được sinh t�
 
 ## 3. Danh mục truy vấn `Q1`–`Q10`
 
-| Mã    | Repository / Tác vụ                                                                     | Mục tiêu kiểm chứng                                                           |
-| ----- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `Q1`  | `getSeatMapData(showtimeId)`                                                            | Sơ đồ ghế suất chiếu (`< 100 ms`), tận dụng `uq_showtime_seats_showtime_seat` |
-| `Q2`  | `listCustomerBookings(userId, ...)`                                                     | Lịch sử đặt vé khách hàng theo `created_at DESC, id DESC`                     |
-| `Q3`  | `listOperationsBookings({ cluster, showtime, status })`                                 | Lọc đơn vận hành Manager/Admin trong cụm rạp                                  |
-| `Q4`  | `findExpiredPendingBookingIds(25)`                                                      | Sweeper thu hồi đơn `PENDING_PAYMENT` quá hạn                                 |
-| `Q5`  | `findExpiredActiveHoldIds(25)`                                                          | Sweeper giải phóng `seat_holds` `ACTIVE` quá hạn                              |
-| `Q6`  | `findRefundRetryCandidateIds(25)`                                                       | Sweeper retry hoàn tiền theo `refund_next_retry_at`                           |
-| `Q7`  | `findNotificationRetryCandidateIds(25)`                                                 | Sweeper retry thông báo theo `notification_next_retry_at`                     |
-| `Q8`  | `tickets WHERE booking_id = ? AND status = 'VALID'`                                     | Lọc danh sách vé còn hiệu lực của một đơn                                     |
-| `Q9`  | `booking_events WHERE booking_id = ? AND event_type = 'BOOKING_TICKETS_EMAIL_SNAPSHOT'` | Đọc immutable email snapshot để retry gửi mail                                |
-| `Q10` | `findTicketByQrHash(qrTokenHash)`                                                       | Quét QR check-in (đối chứng index unique `C15` sẵn có)                        |
+| Mã    | Repository / Tác vụ                                                                                                                         | Mục tiêu kiểm chứng                                                                                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Q1`  | SQL danh sách ghế (`showtime_seats JOIN seats JOIN seat_types`) + đo riêng `getSeatMapData(showtimeId)` end-to-end                          | Sơ đồ ghế suất chiếu (`< 100 ms`): SQL rút gọn kiểm tra `uq_showtime_seats_showtime_seat`, còn `getSeatMapData` E2E bao gồm cả `readShowtimeSummary` và mapping ở ứng dụng |
+| `Q2`  | `listCustomerBookings(userId, ...)`                                                                                                         | Lịch sử đặt vé khách hàng theo `created_at DESC, id DESC`                                                                                                                  |
+| `Q3`  | `listOperationsBookings({ cluster, showtime, status })`                                                                                     | Lọc đơn vận hành Manager/Admin trong cụm rạp                                                                                                                               |
+| `Q4`  | `findExpiredPendingBookingIds(25)`                                                                                                          | Sweeper thu hồi đơn `PENDING_PAYMENT` quá hạn                                                                                                                              |
+| `Q5`  | `findExpiredActiveHoldIds(25)`                                                                                                              | Sweeper giải phóng `seat_holds` `ACTIVE` quá hạn                                                                                                                           |
+| `Q6`  | `findRefundRetryCandidateIds(25)`                                                                                                           | Sweeper retry hoàn tiền theo `refund_next_retry_at`                                                                                                                        |
+| `Q7`  | `findNotificationRetryCandidateIds(25)`                                                                                                     | Sweeper retry thông báo theo `notification_next_retry_at`                                                                                                                  |
+| `Q8`  | `tickets WHERE booking_id = ? AND status = 'VALID'`                                                                                         | Lọc danh sách vé còn hiệu lực của một đơn                                                                                                                                  |
+| `Q9`  | `SELECT payload FROM booking_events WHERE booking_id = ? AND event_type = 'BOOKING_TICKETS_EMAIL_SNAPSHOT' ORDER BY created_at ASC LIMIT 1` | Đọc immutable email snapshot để retry gửi mail (khớp `readBookingTicketEmailSnapshot` tại `bookings/repository.js:782-786`)                                                |
+| `Q10` | `findTicketByQrHash(qrTokenHash)`                                                                                                           | Quét QR check-in (đối chứng index unique `C15` sẵn có)                                                                                                                     |
 
 ---
 
 ## 4. Tám chỉ mục đề xuất (`CANDIDATE_INDEXES`)
 
-| #   | Tên index                                 | DDL                                                                                                                                           | Trade-off / Lưu ý                                     |
-| --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 1   | `idx_bookings_user_created_id`            | `CREATE INDEX idx_bookings_user_created_id ON bookings (user_id, created_at DESC, id DESC) WHERE user_id IS NOT NULL`                         | Partial index bỏ qua đơn guest → giảm kích thước      |
-| 2   | `idx_bookings_showtime_status_created`    | `CREATE INDEX idx_bookings_showtime_status_created ON bookings (showtime_id, status, created_at DESC, id DESC)`                               | Tăng nhẹ chi phí insert/update status trên `bookings` |
-| 3   | `idx_bookings_pending_expires_at`         | `CREATE INDEX idx_bookings_pending_expires_at ON bookings (expires_at ASC) WHERE status = 'PENDING_PAYMENT'`                                  | Rất nhỏ khi phần lớn đơn ở trạng thái kết thúc        |
-| 4   | `idx_bookings_refund_next_retry`          | `CREATE INDEX idx_bookings_refund_next_retry ON bookings (refund_next_retry_at ASC) WHERE refund_next_retry_at IS NOT NULL`                   | Gần như rỗng ở trạng thái ổn định                     |
-| 5   | `idx_bookings_notification_next_retry`    | `CREATE INDEX idx_bookings_notification_next_retry ON bookings (notification_next_retry_at ASC) WHERE notification_next_retry_at IS NOT NULL` | Phục vụ quét retry thông báo O(log N)                 |
-| 6   | `idx_seat_holds_active_expires_at`        | `CREATE INDEX idx_seat_holds_active_expires_at ON seat_holds (expires_at ASC) WHERE status = 'ACTIVE'`                                        | Bỏ qua toàn bộ hold `CONVERTED`/`RELEASED`/`EXPIRED`  |
-| 7   | `idx_tickets_booking_id_status`           | `CREATE INDEX idx_tickets_booking_id_status ON tickets (booking_id, status)`                                                                  | Tăng tốc lấy vé theo đơn & đếm trạng thái             |
-| 8   | `idx_booking_events_booking_type_created` | `CREATE INDEX idx_booking_events_booking_type_created ON booking_events (booking_id, event_type, created_at DESC)`                            | Truy xuất snapshot retry nhanh, không cần quét bảng   |
+| #   | Tên index                                 | DDL                                                                                                                                           | Trade-off / Lưu ý                                                                                   |
+| --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1   | `idx_bookings_user_created_id`            | `CREATE INDEX idx_bookings_user_created_id ON bookings (user_id, created_at DESC, id DESC) WHERE user_id IS NOT NULL`                         | Partial index bỏ qua đơn guest → giảm kích thước                                                    |
+| 2   | `idx_bookings_showtime_status_created`    | `CREATE INDEX idx_bookings_showtime_status_created ON bookings (showtime_id, status, created_at DESC, id DESC)`                               | Tăng nhẹ chi phí insert/update status trên `bookings`                                               |
+| 3   | `idx_bookings_pending_expires_at`         | `CREATE INDEX idx_bookings_pending_expires_at ON bookings (expires_at ASC) WHERE status = 'PENDING_PAYMENT'`                                  | Rất nhỏ khi phần lớn đơn ở trạng thái kết thúc                                                      |
+| 4   | `idx_bookings_refund_next_retry`          | `CREATE INDEX idx_bookings_refund_next_retry ON bookings (refund_next_retry_at ASC) WHERE refund_next_retry_at IS NOT NULL`                   | Gần như rỗng ở trạng thái ổn định                                                                   |
+| 5   | `idx_bookings_notification_next_retry`    | `CREATE INDEX idx_bookings_notification_next_retry ON bookings (notification_next_retry_at ASC) WHERE notification_next_retry_at IS NOT NULL` | Phục vụ quét retry thông báo O(log N)                                                               |
+| 6   | `idx_seat_holds_active_expires_at`        | `CREATE INDEX idx_seat_holds_active_expires_at ON seat_holds (expires_at ASC) WHERE status = 'ACTIVE'`                                        | Bỏ qua toàn bộ hold `CONVERTED`/`RELEASED`/`EXPIRED`                                                |
+| 7   | `idx_tickets_booking_id_status`           | `CREATE INDEX idx_tickets_booking_id_status ON tickets (booking_id, status)`                                                                  | Tăng tốc lấy vé theo đơn & đếm trạng thái                                                           |
+| 8   | `idx_booking_events_booking_type_created` | `CREATE INDEX idx_booking_events_booking_type_created ON booking_events (booking_id, event_type, created_at ASC)`                             | Khớp hướng `ORDER BY created_at ASC` của `readBookingTicketEmailSnapshot`, truy xuất snapshot nhanh |
 
 **Kế hoạch rollback:** Tất cả 8 chỉ mục đều được `DROP INDEX IF EXISTS <name>` ngay trong cùng bài test để xác nhận không phá vỡ schema gốc. Nếu sau này đưa vào migration production (PR riêng được TV1 duyệt), `down()` chỉ cần drop ngược thứ tự 8 tên index này.
 
@@ -107,12 +107,24 @@ Nguồn: JSON `TV4_DB_PERF_01` từ CI run [#51962219191](https://github.com/Mar
 | `Q9_booking_email_snapshot`       |         0.141 |              54 | `Seq Scan`                                           |        0.044 |              3 | `Index Scan(idx_booking_events_booking_type_created)` |
 | `Q10_ticket_by_qr_hash`           |         0.041 |               3 | `Index Scan(tickets_qr_token_hash_unique)`           |        0.045 |              3 | `Index Scan(tickets_qr_token_hash_unique)`            |
 
-### Nhận xét từ kế hoạch thực thi PostgreSQL 17.12
+### Nhận xét từ kế hoạch thực thi PostgreSQL 17.12 (lượt đo `c93d4d4`)
 
 - **`Q1_seat_map`:** giữ nguyên `Bitmap Index Scan(uq_showtime_seats_showtime_seat)` với `0.206 ms` (`< 100 ms` target) và `18` shared blocks; không cần thêm chỉ mục trùng.
 - **`Q2`–`Q9`:** toàn bộ 8 truy vấn đều chuyển từ `Seq Scan` sang dùng đúng 8 chỉ mục đề xuất (`idx_bookings_user_created_id`, `idx_bookings_showtime_status_created`, `idx_bookings_pending_expires_at`, `idx_seat_holds_active_expires_at`, `idx_bookings_refund_next_retry`, `idx_bookings_notification_next_retry`, `idx_tickets_booking_id_status`, `idx_booking_events_booking_type_created`), giảm đồng thời thời gian thực thi và số block bộ đệm (đặc biệt `Q3`: `70 → 6`, `Q8`: `59 → 3`, `Q9`: `54 → 3`).
 - **`Q10_ticket_by_qr_hash`:** đã tận dụng `tickets_qr_token_hash_unique` sẵn có từ `C15` (`0.041 ms` / `0.045 ms`, `3` blocks) — xác nhận không thêm chỉ mục dư thừa.
 - **Trạng thái triển khai production:** chưa tạo migration production; chờ TV1 và các owner liên quan duyệt theo quy trình `DB-PERF-01`.
+
+### Lưu ý phạm vi số liệu `c93d4d4` & cập nhật sau review PR #82
+
+- Trong lượt đo `c93d4d4` (bảng trên):
+  - `Q1_seat_map` chỉ đo SQL danh sách ghế rút gọn (`showtime_seats JOIN seats JOIN seat_types`), chưa bao gồm `readShowtimeSummary` và xử lý mapping ở ứng dụng.
+  - `writeProbeMs = 2.566 ms` chỉ đo 1 lần `INSERT` kèm rollback khi đã có index, chưa đo chênh lệch trước/sau.
+  - `Q9_booking_email_snapshot` ở `c93d4d4` chọn `id, payload, created_at` với `created_at DESC`.
+- Ở bản cập nhật kế tiếp trên PR #82 (`tv4-performance-benchmark.db.test.js`), bộ đo đã được điều chỉnh theo góp ý của `@huynhan2807`:
+  - Đồng bộ `Q9_booking_email_snapshot` sang `SELECT payload ... ORDER BY created_at ASC LIMIT 1` và index #8 sang `created_at ASC` (khớp `readBookingTicketEmailSnapshot` tại `bookings/repository.js:782-786`).
+  - Bổ sung đo `getSeatMapData` end-to-end (`baselineSeatMapE2eMs` / `indexedSeatMapE2eMs`, bao gồm `readShowtimeSummary` + truy vấn ghế + JS mapping).
+  - Bổ sung đo chi phí ghi **trước và sau** 8 candidate indexes bằng `EXPLAIN (ANALYZE, BUFFERS)` cho lô 50 dòng `booking_events` rolled-back (`baselineWriteOverhead` / `indexedWriteOverhead`).
+  - Các chỉ số mới này đang ở trạng thái **Pending GitHub Actions PG17 CI Run** của commit cập nhật (không giả lập số liệu trước khi CI chạy).
 
 ---
 

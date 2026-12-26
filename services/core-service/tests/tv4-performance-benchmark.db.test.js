@@ -90,7 +90,7 @@ export const CANDIDATE_INDEXES = [
   {
     name: 'idx_booking_events_booking_type_created',
     table: 'booking_events',
-    ddl: 'CREATE INDEX idx_booking_events_booking_type_created ON booking_events (booking_id, event_type, created_at DESC)',
+    ddl: 'CREATE INDEX idx_booking_events_booking_type_created ON booking_events (booking_id, event_type, created_at ASC)',
   },
 ];
 
@@ -620,10 +620,20 @@ async function captureKnexQueries(db, fn) {
   }
 }
 
-async function explainQuery(db, { sql, bindings = [], runs = 3 }) {
+async function explainQuery(db, { sql, bindings = [], rollbackWrite = false, runs = 3 }) {
   const knexSql = toKnexRawSql(sql, bindings);
   const runOnce = async (format) => {
     const stmt = `EXPLAIN (ANALYZE, BUFFERS, FORMAT ${format}) ${knexSql}`;
+    if (rollbackWrite) {
+      let rows;
+      const trx = await db.transaction();
+      try {
+        ({ rows } = await trx.raw(stmt, bindings));
+      } finally {
+        await trx.rollback();
+      }
+      return rows;
+    }
     const { rows } = await db.raw(stmt, bindings);
     return rows;
   };
@@ -651,8 +661,43 @@ async function explainQuery(db, { sql, bindings = [], runs = 3 }) {
     actualRows: root['Actual Rows'] ?? null,
     sharedHitBlocks: root['Shared Hit Blocks'] ?? 0,
     sharedReadBlocks: root['Shared Read Blocks'] ?? 0,
+    sharedDirtiedBlocks: root['Shared Dirtied Blocks'] ?? 0,
     totalBufferBlocks: (root['Shared Hit Blocks'] ?? 0) + (root['Shared Read Blocks'] ?? 0),
     nodes: extractPlanNodes(root),
+  };
+}
+
+async function measureSeatMapEndToEnd(db, showtimeId, runs = 3) {
+  const seatStore = createPostgresSeatReservationStore(db);
+  await seatStore.getSeatMapData(showtimeId);
+  const times = [];
+  for (let i = 0; i < runs; i += 1) {
+    const start = performance.now();
+    await seatStore.getSeatMapData(showtimeId);
+    times.push(performance.now() - start);
+  }
+  return round3(median(times));
+}
+
+async function measureWriteOverhead(db, targetBookingId) {
+  const rows = Array.from({ length: 50 }, (_, i) => ({
+    id: deterministicUuid('b4000098', i + 1),
+    booking_id: targetBookingId,
+    ticket_id: null,
+    event_type: 'BENCHMARK_WRITE_PROBE',
+    payload: { probe: i + 1 },
+  }));
+  const insertSql = db('booking_events').insert(rows).toSQL();
+  const res = await explainQuery(db, {
+    sql: insertSql.sql,
+    bindings: insertSql.bindings,
+    rollbackWrite: true,
+    runs: 3,
+  });
+  return {
+    executionTimeMs: res.executionTimeMs,
+    totalBufferBlocks: res.totalBufferBlocks,
+    sharedDirtiedBlocks: res.sharedDirtiedBlocks,
   };
 }
 
@@ -797,12 +842,12 @@ function buildBenchmarkQueries(db, targets) {
     {
       id: 'Q9_booking_email_snapshot',
       ...db('booking_events')
-        .select('id', 'payload', 'created_at')
+        .select('payload')
         .where({
           booking_id: targets.bookingIdWithSnapshot,
           event_type: 'BOOKING_TICKETS_EMAIL_SNAPSHOT',
         })
-        .orderBy('created_at', 'desc')
+        .orderBy('created_at', 'asc')
         .limit(1)
         .toSQL(),
     },
@@ -1080,6 +1125,11 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       for (const q of queries) {
         baselinePlans[q.id] = await explainQuery(db, q);
       }
+      const baselineSeatMapE2eMs = await measureSeatMapEndToEnd(db, dataset.targets.showtimeId);
+      const baselineWriteOverhead = await measureWriteOverhead(
+        db,
+        dataset.targets.bookingIdWithSnapshot,
+      );
 
       for (const idx of CANDIDATE_INDEXES) {
         await db.raw(idx.ddl);
@@ -1091,24 +1141,14 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       for (const q of queries) {
         indexedPlans[q.id] = await explainQuery(db, q);
       }
+      const indexedSeatMapE2eMs = await measureSeatMapEndToEnd(db, dataset.targets.showtimeId);
+      const indexedWriteOverhead = await measureWriteOverhead(
+        db,
+        dataset.targets.bookingIdWithSnapshot,
+      );
 
       expect(indexedPlans.Q1_seat_map.executionTimeMs).toBeLessThan(100);
-
-      // Verify single-row rolled-back INSERT write overhead with candidate indexes present
-      const insertStart = performance.now();
-      const trx = await db.transaction();
-      try {
-        await trx('booking_events').insert({
-          id: deterministicUuid('b4000098', 1),
-          booking_id: dataset.targets.bookingIdWithSnapshot,
-          ticket_id: null,
-          event_type: 'BENCHMARK_WRITE_PROBE',
-          payload: { probe: true },
-        });
-      } finally {
-        await trx.rollback();
-      }
-      const writeProbeMs = round3(performance.now() - insertStart);
+      expect(indexedSeatMapE2eMs).toBeLessThan(100);
 
       // Verify clean rollback of all 8 candidate indexes
       for (const idx of [...CANDIDATE_INDEXES].reverse()) {
@@ -1126,7 +1166,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             serverVersion,
             baselineIndexCount: baselineStorage.indexes.length,
             indexedIndexCount: indexedStorage.indexes.length,
-            writeProbeMs,
+            baselineSeatMapE2eMs,
+            indexedSeatMapE2eMs,
+            baselineWriteOverhead,
+            indexedWriteOverhead,
             queries: queries.map((q) => ({
               id: q.id,
               baselineMs: baselinePlans[q.id].executionTimeMs,
