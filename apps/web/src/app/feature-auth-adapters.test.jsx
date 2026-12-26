@@ -70,3 +70,10 @@ it('does not expose a stale user while Auth runtime initializes or expires', () 
   expect(JSON.parse(screen.getByTestId('member').textContent).user).toBeNull();
   expect(JSON.parse(screen.getByTestId('guest').textContent).token).toBeNull();
 });
+
+it('waits for session restoration before letting booking issue guest requests', () => {
+  const view = render(fixture({ status: 'initializing', isAuthenticated: false }));
+  expect(screen.queryByTestId('guest')).toBeNull();
+  view.rerender(fixture({ status: 'anonymous', isAuthenticated: false }));
+  expect(screen.getByTestId('guest')).toBeTruthy();
+});

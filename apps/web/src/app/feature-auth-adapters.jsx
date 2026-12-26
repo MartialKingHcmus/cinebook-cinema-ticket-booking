@@ -1,3 +1,4 @@
+import { LoadingState } from '../components/async-state.jsx';
 import { useMemo } from 'react';
 import { Outlet } from 'react-router';
 import { AuthContext, useAuth } from './auth-context.js';
@@ -36,5 +37,6 @@ export function PublicBookingBoundary({ children }) {
         : { ...auth, accessToken: null, sessionScope: null, user: null, isAuthenticated: false },
     [allowCustomerSession, auth],
   );
+  if (auth.authStatus === 'initializing') return <LoadingState label="Đang khôi phục phiên…" />;
   return <AuthContext.Provider value={value}>{children ?? <Outlet />}</AuthContext.Provider>;
 }

@@ -235,6 +235,8 @@ for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) 
     'anonymous',
   ]) {
     try {
+      // Space independent logins and refreshes within the real Core limiter.
+      await delay(4500);
       await browserRun(async ({ evaluate, navigate, wait, send, network, browser }) => {
         if (persona !== 'anonymous') {
           const account = config.accounts?.[persona];
@@ -278,7 +280,9 @@ for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) 
               .slice(mark)
               .some(
                 (event) =>
-                  event.path?.endsWith('/seats') &&
+                  event.method === 'GET' &&
+                  event.path?.startsWith('/api/v1/showtimes/') &&
+                  event.path.endsWith('/seats') &&
                   event.authorizationPresent !== (persona === 'customer'),
               )
           )
