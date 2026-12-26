@@ -58,7 +58,12 @@ Cửa sổ idempotency của MVP kéo dài theo vòng đời của message, đ�
 
 Enqueue và purge phải tuần tự hóa việc tra key, quyết định tạo message và xóa message tại ngưỡng ngày 30. Đề xuất dùng chung khóa transaction ổn định theo idempotency key tại Notification DB, lấy trước khóa dòng. Định danh khóa đồng nhất giữa enqueue và purge, độc lập với phiên bản fingerprint và không ghi raw key vào log. Enqueue đọc trạng thái dưới khóa trước khi trả ACK hoặc thử chèn. Purge kiểm lại tuổi và trạng thái terminal dưới khóa, xóa attempts trước message rồi commit. Khi enqueue lấy khóa trước, bản ghi còn đó để đối chiếu. Khi purge đã commit trước, yêu cầu được đánh giá theo guard của lượt mới. Giữ unique constraint cho key đang lưu, giới hạn thời gian chờ khóa và trả lỗi tạm thời nếu chưa thể đối chiếu.
 
-Sau khi dọn, `GET /internal/notifications/:id` trả `404 NOTIFICATION_NOT_FOUND`. Core giữ trạng thái bàn giao, dừng retry sau ACK `202` và không tự resend khi nhận 404. Trước ACK, Core giới hạn retry theo cả số lần và deadline. Đề xuất cửa sổ tối đa 15 phút từ lần gọi đầu, trong giới hạn tối đa năm lần retry của §4.4. Không lên lịch retry vượt deadline hoặc hạn Auth. Nếu `Retry-After` nằm ngoài cửa sổ thì dừng. Khi hết cửa sổ, Core ghi nhận kết quả bàn giao chưa rõ và chuyển sang đối soát. Tác vụ đã kết thúc không phát lại key booking-confirmed. TV1/TV4 xác nhận con số cấu hình cụ thể trong PR triển khai.
+Sau khi dọn, `GET /internal/notifications/:id` trả `404 NOTIFICATION_NOT_FOUND`. Core giữ trạng thái bàn giao, dừng retry sau ACK `202` và không tự resend khi nhận 404. Trước ACK, theo quyết định **GOV-D09 / M065-D09-01 đã được TV1 phê duyệt**:
+
+- **Booking handoff deadline cố định:** `confirmed_at + 15 phút` (**không** tính từ lần gọi HTTP đầu và **không** reset theo retry). Lịch chờ retry: **`30 / 60 / 120 / 240 / 420` giây**, tối đa **5 lần retry** (**6 HTTP attempts** gồm lần gọi ban đầu); deadline luôn ưu tiên hơn số lần thử, không lên lịch hoặc gửi vượt deadline.
+- **Auth handoff (`VERIFY_EMAIL`, `PASSWORD_RESET`):** bị chặn bởi `min(expiresAt, deadline gốc tác vụ)` ổn định (không gia hạn theo retry).
+- **Xử lý `Retry-After` & Timeout (`M065-D09-01` / `M065-PAY-01`):** `valid` dùng `max(backoff, header delay)` (dừng nếu vượt deadline); `missing`/`invalid` dùng `backoff` hữu hạn; `unrepresentable` dừng retry ngay và chuyển đối soát (`FAILED`). Timeout mỗi HTTP attempt bị giới hạn bởi phần còn lại của lease / window / deadline.
+- **Lost ACK & giới hạn replay:** Retry luôn giữ nguyên `Idempotency-Key` và payload snapshot bất biến; cùng key và payload chỉ trả `notificationId` cũ (`202 QUEUED`) khi bản ghi idempotency còn tồn tại, không tự replay tác vụ cũ sau khi bản ghi đã bị purge. Tác vụ đã kết thúc không phát lại key `booking-confirmed`.
 
 MVP chấp nhận rủi ro replay muộn ngoài cửa sổ lưu. Ví dụ một tác vụ cũ được phát lại khi Booking vẫn `CONFIRMED` và caller có service token hợp lệ, Notification có thể nhận như lượt mới vì dấu đối chiếu đã bị xóa. Trạng thái Booking và TTL của JWT giúp giảm rủi ro, không loại bỏ mọi replay. Resend chủ động tiếp tục dùng snapshot hiện tại và key mới.
 
@@ -98,19 +103,23 @@ Chọn phương án A. Ưu tiên một migration `N04` trên baseline MVP sạch
 
 ### Vận hành và khôi phục dữ liệu
 
-**Cấu hình đề xuất cho PR triển khai.** TV1 và TV4 sẽ xác nhận các giá trị dưới đây trước khi áp dụng vào runtime.
+**Cấu hình vận hành đã chốt theo GOV-D09 (TV1 Final Approved; phối hợp runtime TV4/TV5 khi triển khai):**
 
-| Thông số                                                  | Giá trị đề xuất                |
-| --------------------------------------------------------- | ------------------------------ |
-| Deadline retry HTTP từ lần gọi đầu của Core               | 15 phút                        |
-| Thời gian tối đa trong hàng đợi SMTP, tính từ lúc enqueue | 24 giờ                         |
-| Số lượt thử gửi SMTP tối đa mỗi message                   | 5 lượt                         |
-| Tần suất chạy job retention                               | Mỗi giờ                        |
-| Mục tiêu độ trễ xử lý dữ liệu đã đủ điều kiện             | Trong 24 giờ kể từ từng ngưỡng |
+| Thông số                                                    | Giá trị chính thức                                              |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
+| Deadline retry HTTP của Core (Booking)                      | `confirmed_at + 15 phút` (không reset, không vượt deadline)     |
+| Chặn hạn Auth handoff (`VERIFY_EMAIL` / `PASSWORD_RESET`)   | `min(expiresAt, deadline gốc tác vụ)` ổn định                   |
+| Lịch chờ retry & giới hạn lượt phía Core                    | `30 / 60 / 120 / 240 / 420` giây; tối đa 5 retries (6 attempts) |
+| Thời gian tối đa trong hàng đợi SMTP, tính từ lúc enqueue   | 24 giờ (bị chặn bởi `expiresAt` với Auth)                       |
+| Số lượt thử gửi SMTP tối đa mỗi message                     | 5 attempts (gồm lần đầu)                                        |
+| Ngưỡng retention Notification từ `terminal_at`              | Che PII sau 7 ngày; xóa attempts & message sau 30 ngày          |
+| Tần suất chạy job retention                                 | Mỗi giờ                                                         |
+| Mục tiêu độ trễ xử lý dữ liệu đã đủ điều kiện (backlog SLA) | Trong 24 giờ kể từ từng ngưỡng                                  |
+| Thời hạn đối soát legacy `N04`                              | Trong 7 ngày từ khi phát hiện                                   |
 
-- **Retention scheduler.** Chạy theo lịch với batch và thời gian xử lý hữu hạn. Ngưỡng 7 ngày để che PII và ngưỡng 30 ngày để dọn chỉ xác định thời điểm dòng bắt đầu đủ điều kiện xử lý. Độ trễ 24 giờ là mục tiêu vận hành đề xuất, không phải giới hạn lưu cứng hoặc phần gia hạn chính sách retention. Nếu chậm, dữ liệu có thể còn sau ngưỡng. Cảnh báo khi độ trễ vượt mục tiêu hoặc job lỗi liên tiếp. Chỉ ghi trạng thái job, số dòng và tuổi backlog theo loại hành động.
+- **Retention scheduler.** Chạy mỗi giờ với batch và thời gian xử lý hữu hạn. Ngưỡng 7 ngày để che PII và ngưỡng 30 ngày để dọn xác định thời điểm dòng terminal đủ điều kiện xử lý (giữ nguyên mốc 0 ngày xóa ciphertext ngay khi chuyển terminal). Độ trễ 24 giờ là SLA cảnh báo vận hành, không gia hạn chính sách retention. Nếu chậm, cảnh báo khi độ trễ vượt mục tiêu hoặc job lỗi liên tiếp; chỉ ghi trạng thái job, số dòng và tuổi backlog theo loại hành động.
 
-- **Hàng đợi SMTP.** Đề xuất tối đa 5 lượt SMTP cho một message và tối đa 24 giờ kể từ khi enqueue. Với Auth, chặn ở mốc sớm hơn giữa hạn hàng đợi và `expiresAt`. SMTP gọi với timeout hữu hạn. Worker kiểm hạn và lease của attempt khi claim, ghi kết quả theo attempt còn hiệu lực. Trường hợp SMTP đã nhận thư nhưng ACK bị mất có thể gửi lặp khi retry. Idempotency ở API giới hạn việc enqueue lặp. Kết quả SMTP vẫn cần được đối soát theo attempt. Watchdog kiểm tra `QUEUED` hết hạn và attempt có lease hết hạn, khóa dòng trước khi quyết định retry trong ngân sách hoặc ghi `FAILED` cuối cùng. Khi chuyển cuối, đặt `terminal_at`, dọn payload mã hóa và phiên bản khóa cùng transaction. Retention job chỉ dọn dòng terminal đủ điều kiện. Tuổi của dòng `QUEUED` dùng để phát hiện hàng đợi treo, không phải điều kiện purge. Mốc queue và số lượt trên là đề xuất để TV1/TV4 duyệt.
+- **Hàng đợi SMTP.** Tối đa 5 attempts SMTP (gồm lần đầu) cho một message trong tối đa 24 giờ từ khi enqueue. Với Auth, chặn ở mốc sớm hơn giữa hạn hàng đợi 24 giờ và `expiresAt`. SMTP gọi với timeout hữu hạn bị chặn theo lease/window còn lại. Worker kiểm hạn và lease của attempt khi claim, ghi kết quả theo attempt còn hiệu lực. Trường hợp SMTP đã nhận thư nhưng ACK bị mất có thể gửi lặp khi retry. Idempotency ở API giới hạn việc enqueue lặp. Kết quả SMTP vẫn cần được đối soát theo attempt. Watchdog kiểm tra `QUEUED` hết hạn và attempt có lease hết hạn, khóa dòng trước khi quyết định retry trong ngân sách hoặc ghi `FAILED` cuối cùng. Khi chuyển cuối, đặt `terminal_at`, dọn payload mã hóa và phiên bản khóa cùng transaction. Retention job chỉ dọn dòng terminal đủ điều kiện. Tuổi của dòng `QUEUED` dùng để phát hiện hàng đợi treo, không phải điều kiện purge.
 - **Xóa trên runtime và bản sao.** Mốc 7/30 ngày áp dụng cho dữ liệu runtime trong Notification DB. Dữ liệu có thể còn trong backup, WAL và hệ thống nhận/gửi SMTP theo lịch lưu riêng. TV1 rà thời hạn lưu, quyền truy cập, mã hóa và quy trình xóa của từng hệ thống theo [quy tắc backup/restore](../database/database-governance-and-security.md).
 - **Khôi phục có kiểm soát.** Restore vào DB cách ly với enqueue/SMTP worker tắt. Giữ mốc terminal và hạn lưu gốc. Xác minh phiên bản schema, ACL và các khóa fingerprint lịch sử. Đối chiếu dấu vết idempotency còn lưu với mốc khôi phục và dữ liệu sau snapshot nếu có, chạy lại các bước redact/purge và xử lý queue treo trước khi nối runtime. TV1 duyệt kết quả và cách xử lý dữ liệu chưa đủ bằng chứng. Không khôi phục thư đã hết hạn thành việc gửi mới.
 - **Log.** Không ghi PII, raw key, digest, fingerprint, token, action URL, QR hoặc payload. Log kết quả bằng mã lỗi chuẩn hóa và số lượng.
@@ -121,7 +130,7 @@ Chọn phương án A. Ưu tiên một migration `N04` trên baseline MVP sạch
 
 - Xóa payload mã hóa và phiên bản khóa payload ngay trong transaction chuyển sang trạng thái cuối. Áp dụng ngưỡng 7 ngày để che PII và 30 ngày để xóa attempts trước message. Giữ lịch sử template và fingerprint còn hiệu lực theo vòng đời message. Tombstone 90 ngày thuộc backlog hậu MVP.
 - Chọn N04 tiếp nối với bốn trường ở mục Schema N04. Kiểm tra precondition và dừng khi gặp dữ liệu cũ chưa xác minh. Dùng role retention riêng, giữ quyền runtime hiện tại. Kiểm tra DB-SEC-01 trước khi dùng dữ liệu thật.
-- Các giá trị vận hành trong bảng cấu hình vẫn là đề xuất. TV1 và TV4 sẽ xác nhận khi review PR triển khai. PR #20 ghi nhận quyết định kiến trúc, giữ Draft trong khi chờ kiểm tra CI và review consumer trên revision cuối.
+- Các thông số vận hành và deadline/retry trong bảng `GOV-D09` đã được TV1 chốt ở mức chính sách quản trị; các PR triển khai runtime phía Core/Notification của TV4/TV5 giữ nguyên deadline `confirmed_at + 15 phút`, lịch `30/60/120/240/420s`, xử lý `unrepresentable` fail-closed và cơ chế lost-ACK/404 hậu-purge trước khi mở luồng S2S thật.
 
 ## Consequences
 

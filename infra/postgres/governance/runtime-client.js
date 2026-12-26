@@ -157,6 +157,7 @@ export function createGovernedRuntimeKnex({
   service,
   databaseUrl,
   expectedDatabase = undefined,
+  ssl = undefined,
   pool = { min: 0, max: 10 },
   connectionTimeoutMillis = DEFAULT_CONNECT_TIMEOUT_MS,
   lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
@@ -176,6 +177,7 @@ export function createGovernedRuntimeKnex({
     connection: {
       connectionString: parsed.url,
       connectionTimeoutMillis,
+      ...(ssl ? { ssl } : {}),
     },
     pool: {
       ...pool,

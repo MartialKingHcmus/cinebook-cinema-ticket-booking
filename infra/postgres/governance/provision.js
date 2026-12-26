@@ -1193,6 +1193,65 @@ export function assertSnapshotPostconditions(
   }
 }
 
+export async function applyBaselineDatabasePrivileges(
+  client,
+  { profile, expectedDatabase, devGroupRoles = [] } = {},
+) {
+  const ownerIdent = quoteIdent(profile.ownerRole);
+  const migratorIdent = quoteIdent(profile.migratorRole);
+  const appIdent = quoteIdent(profile.appRole);
+  const dbIdent = quoteIdent(expectedDatabase);
+  const businessSchemaIdent = quoteIdent(BUSINESS_SCHEMA);
+  const metaSchemaIdent = quoteIdent(METADATA_SCHEMA);
+
+  await client.query(`REVOKE CONNECT, TEMPORARY, CREATE ON DATABASE ${dbIdent} FROM PUBLIC`);
+  await client.query(
+    `REVOKE ALL PRIVILEGES ON DATABASE ${dbIdent} FROM ${ownerIdent}, ${migratorIdent}, ${appIdent}`,
+  );
+  await client.query(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${migratorIdent}, ${appIdent}`);
+
+  if (devGroupRoles.length > 0) {
+    const groupList = devGroupRoles.map((r) => quoteIdent(r)).join(', ');
+    await client.query(`REVOKE ALL PRIVILEGES ON DATABASE ${dbIdent} FROM ${groupList}`);
+    await client.query(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${groupList}`);
+  }
+
+  await client.query(`REVOKE USAGE, CREATE ON SCHEMA ${businessSchemaIdent} FROM PUBLIC`);
+  await client.query(`REVOKE USAGE, CREATE ON SCHEMA ${businessSchemaIdent} FROM ${migratorIdent}`);
+  await client.query(`REVOKE CREATE ON SCHEMA ${businessSchemaIdent} FROM ${appIdent}`);
+  await client.query(`GRANT USAGE, CREATE ON SCHEMA ${businessSchemaIdent} TO ${ownerIdent}`);
+  await client.query(`GRANT USAGE ON SCHEMA ${businessSchemaIdent} TO ${appIdent}`);
+
+  if (devGroupRoles.length > 0) {
+    const groupList = devGroupRoles.map((r) => quoteIdent(r)).join(', ');
+    await client.query(`REVOKE CREATE ON SCHEMA ${businessSchemaIdent} FROM ${groupList}`);
+    await client.query(`GRANT USAGE ON SCHEMA ${businessSchemaIdent} TO ${groupList}`);
+  }
+
+  await client.query(`CREATE SCHEMA IF NOT EXISTS ${metaSchemaIdent} AUTHORIZATION ${ownerIdent}`);
+  await client.query(`REVOKE ALL ON SCHEMA ${metaSchemaIdent} FROM PUBLIC`);
+  await client.query(`REVOKE ALL ON SCHEMA ${metaSchemaIdent} FROM ${migratorIdent}, ${appIdent}`);
+  if (devGroupRoles.length > 0) {
+    const groupList = devGroupRoles.map((r) => quoteIdent(r)).join(', ');
+    await client.query(`REVOKE ALL ON SCHEMA ${metaSchemaIdent} FROM ${groupList}`);
+  }
+
+  for (const scopeClause of ['', `IN SCHEMA ${businessSchemaIdent} `]) {
+    await client.query(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE ALL ON TABLES FROM PUBLIC`,
+    );
+    await client.query(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE ALL ON SEQUENCES FROM PUBLIC`,
+    );
+    await client.query(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`,
+    );
+    await client.query(
+      `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE USAGE ON TYPES FROM PUBLIC`,
+    );
+  }
+}
+
 async function ensureRole(client, roleName, createClause) {
   const { rows } = await client.query('SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1', [
     roleName,
@@ -1314,65 +1373,11 @@ async function provisionVerifiedDatabaseTargetInternal(
       alreadyProvisioned,
     );
 
-    const ownerIdent = quoteIdent(profile.ownerRole);
-    const migratorIdent = quoteIdent(profile.migratorRole);
-    const appIdent = quoteIdent(profile.appRole);
-    const dbIdent = quoteIdent(expectedDatabase);
-    const businessSchemaIdent = quoteIdent(BUSINESS_SCHEMA);
-    const metaSchemaIdent = quoteIdent(METADATA_SCHEMA);
-
-    await client.query(`REVOKE CONNECT, TEMPORARY, CREATE ON DATABASE ${dbIdent} FROM PUBLIC`);
-    await client.query(
-      `REVOKE ALL PRIVILEGES ON DATABASE ${dbIdent} FROM ${ownerIdent}, ${migratorIdent}, ${appIdent}`,
-    );
-    await client.query(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${migratorIdent}, ${appIdent}`);
-
-    if (devGroupRoles.length > 0) {
-      const groupList = devGroupRoles.map((r) => quoteIdent(r)).join(', ');
-      await client.query(`REVOKE ALL PRIVILEGES ON DATABASE ${dbIdent} FROM ${groupList}`);
-      await client.query(`GRANT CONNECT ON DATABASE ${dbIdent} TO ${groupList}`);
-    }
-
-    await client.query(`REVOKE USAGE, CREATE ON SCHEMA ${businessSchemaIdent} FROM PUBLIC`);
-    await client.query(
-      `REVOKE USAGE, CREATE ON SCHEMA ${businessSchemaIdent} FROM ${migratorIdent}`,
-    );
-    await client.query(`REVOKE CREATE ON SCHEMA ${businessSchemaIdent} FROM ${appIdent}`);
-    await client.query(`GRANT USAGE, CREATE ON SCHEMA ${businessSchemaIdent} TO ${ownerIdent}`);
-    await client.query(`GRANT USAGE ON SCHEMA ${businessSchemaIdent} TO ${appIdent}`);
-
-    if (devGroupRoles.length > 0) {
-      const groupList = devGroupRoles.map((r) => quoteIdent(r)).join(', ');
-      await client.query(`REVOKE CREATE ON SCHEMA ${businessSchemaIdent} FROM ${groupList}`);
-      await client.query(`GRANT USAGE ON SCHEMA ${businessSchemaIdent} TO ${groupList}`);
-    }
-
-    await client.query(
-      `CREATE SCHEMA IF NOT EXISTS ${metaSchemaIdent} AUTHORIZATION ${ownerIdent}`,
-    );
-    await client.query(`REVOKE ALL ON SCHEMA ${metaSchemaIdent} FROM PUBLIC`);
-    await client.query(
-      `REVOKE ALL ON SCHEMA ${metaSchemaIdent} FROM ${migratorIdent}, ${appIdent}`,
-    );
-    if (devGroupRoles.length > 0) {
-      const groupList = devGroupRoles.map((r) => quoteIdent(r)).join(', ');
-      await client.query(`REVOKE ALL ON SCHEMA ${metaSchemaIdent} FROM ${groupList}`);
-    }
-
-    for (const scopeClause of ['', `IN SCHEMA ${businessSchemaIdent} `]) {
-      await client.query(
-        `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE ALL ON TABLES FROM PUBLIC`,
-      );
-      await client.query(
-        `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE ALL ON SEQUENCES FROM PUBLIC`,
-      );
-      await client.query(
-        `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`,
-      );
-      await client.query(
-        `ALTER DEFAULT PRIVILEGES FOR ROLE ${ownerIdent} ${scopeClause}REVOKE USAGE ON TYPES FROM PUBLIC`,
-      );
-    }
+    await applyBaselineDatabasePrivileges(client, {
+      profile,
+      expectedDatabase,
+      devGroupRoles,
+    });
 
     snapshot = await inspectDatabaseGovernance(client, {
       service: profile.service,

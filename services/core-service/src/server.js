@@ -1,19 +1,54 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startServiceServer } from '@cinebook/contracts/lifecycle';
 import { createApp } from './app.js';
-import { db } from './db/client.js';
 import { loadConfig } from './config/env.js';
+import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
+import { loadCoreRuntimeEntrypointOptions } from './shared/runtime-assembly.js';
 
-const config = loadConfig();
-const server = createApp({ database: db, settings: config }).listen(config.port, () =>
-  logger.info({ port: config.port }, 'core listening'),
-);
-async function shutdown(signal) {
-  logger.info({ signal }, 'shutting down');
-  server.close(async () => {
-    await db.destroy();
-    process.exit(0);
+export async function startServer({
+  loadConfigFn = loadConfig,
+  createDbClientFn = createDbClient,
+  createAppFn = createApp,
+  resolveRuntimeOptionsFn = loadCoreRuntimeEntrypointOptions,
+  env = process.env,
+  logger: appLogger = logger,
+  timeouts,
+  attachSignalHandlers = true,
+  exit,
+  afterInit,
+} = {}) {
+  const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
+  return startServiceServer({
+    service: 'core',
+    loadConfig: loadConfigFn,
+    createDbClient: createDbClientFn,
+    createApp: ({ database, settings, logger: appLog, lifecycle }) =>
+      createAppFn({
+        database,
+        settings,
+        logger: appLog,
+        lifecycle,
+        ...(runtimeOptions.authConfig ? { authConfig: runtimeOptions.authConfig } : {}),
+        ...(runtimeOptions.notificationClient
+          ? { notificationClient: runtimeOptions.notificationClient }
+          : {}),
+        ...(runtimeOptions.featureConfig ? { featureConfig: runtimeOptions.featureConfig } : {}),
+      }),
+    logger: appLogger,
+    timeouts,
+    attachSignalHandlers,
+    exit,
+    afterInit,
   });
-  setTimeout(() => process.exit(1), 10_000).unref();
 }
-process.once('SIGINT', shutdown);
-process.once('SIGTERM', shutdown);
+
+const isEntrypoint =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isEntrypoint) {
+  startServer().catch(() => {
+    process.exit(1);
+  });
+}
