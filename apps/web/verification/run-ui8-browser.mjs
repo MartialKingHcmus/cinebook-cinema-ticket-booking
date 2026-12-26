@@ -101,6 +101,8 @@ async function browserRun(test) {
     config.chromeExecutable,
     [
       '--headless=new',
+      '--disable-gpu',
+      '--disable-extensions',
       '--incognito',
       '--remote-debugging-port=0',
       '--user-data-dir=' + profile,
@@ -288,7 +290,7 @@ for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) 
           )
             pass = false;
           const screenshot = `${scenario.group}-${persona}-${i}.png`;
-          const image = await send('Page.captureScreenshot', { format: 'png' });
+          const image = await send('Page.captureScreenshot', { format: 'png', fromSurface: false });
           await writeFile(path.join(output, screenshot), Buffer.from(image.data, 'base64'));
           results.push({
             group: scenario.group,
