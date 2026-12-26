@@ -1,3 +1,7 @@
+import { Card } from '../../components/ui/feedback.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
+import { Table } from '../../components/ui/table.jsx';
+import { Banknote, Ticket, Armchair } from 'lucide-react';
 import { useId } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -53,8 +57,20 @@ function createFilterSchema(options) {
         message: 'Ngày kết thúc phải từ ngày bắt đầu trở đi.',
       });
     }
+    if (Date.parse(values.to) - Date.parse(values.from) >= 31 * 86400000) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'Chọn tối đa 31 ngày, tính cả ngày bắt đầu.',
+      });
+    }
     for (const { name, unavailable } of filterFields) {
-      if (unavailable && values[name] && !options[name].some((item) => item.id === values[name])) {
+      if (
+        options &&
+        unavailable &&
+        values[name] &&
+        !options[name].some((item) => item.id === values[name])
+      ) {
         ctx.addIssue({ code: 'custom', path: [name], message: unavailable });
       }
     }
@@ -70,13 +86,8 @@ const today = () =>
   );
 function Breakdown({ title, items }) {
   return (
-    <div
-      aria-label={title}
-      role="region"
-      tabIndex={0}
-      className="overflow-x-auto rounded-xl border border-border bg-surface p-4 md:p-6"
-    >
-      <table className="w-full text-right text-sm">
+    <Card className="min-w-0 md:p-6">
+      <Table label={title} className="min-w-[34rem] text-right">
         <caption className="mb-4 text-left text-lg font-semibold">{title}</caption>
         <thead>
           <tr>
@@ -103,8 +114,8 @@ function Breakdown({ title, items }) {
             </tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </Table>
+    </Card>
   );
 }
 function Results({ report }) {
@@ -115,24 +126,31 @@ function Results({ report }) {
     <>
       <dl className="grid gap-4 md:grid-cols-3">
         {[
-          ['Doanh thu thuần', formatVnd(totals.revenueVnd)],
-          ['Vé bán theo ngày chiếu', totals.sold],
-          ['Tỷ lệ lấp đầy theo ngày chiếu', percent(totals.occupancyPercent)],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-xl border border-border bg-surface p-5">
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="mt-2 break-words text-2xl font-bold tabular-nums">{value}</dd>
-          </div>
+          ['Doanh thu thuần', formatVnd(totals.revenueVnd), Banknote],
+          ['Vé bán theo ngày chiếu', totals.sold, Ticket],
+          ['Tỷ lệ lấp đầy theo ngày chiếu', percent(totals.occupancyPercent), Armchair],
+        ].map(([label, value, Icon]) => (
+          <Card key={label} className="min-w-0 p-5">
+            <dt className="flex items-center justify-between gap-2 text-small text-muted-foreground md:min-h-10 lg:min-h-0">
+              {label}
+              <Icon size={20} className="shrink-0 text-primary" aria-hidden="true" />
+            </dt>
+            <dd className="mt-2 wrap-anywhere text-2xl font-bold tabular-nums">{value}</dd>
+          </Card>
         ))}
       </dl>
       {!!daily.length && (
-        <section className="min-w-0 rounded-xl border border-border bg-surface p-4 md:p-6">
+        <Card className="min-w-0 md:p-6">
           <h2 className="mb-4 text-lg font-semibold">Thu trừ hoàn theo ngày giao dịch</h2>
           <div className="h-64" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart accessibilityLayer={false} data={daily}>
                 <CartesianGrid vertical={false} stroke="var(--border)" />
-                <XAxis dataKey="day" tick={{ fill: 'var(--muted-foreground)' }} />
+                <XAxis
+                  tickFormatter={(day) => day.slice(5).split('-').reverse().join('/')}
+                  dataKey="day"
+                  tick={{ fill: 'var(--muted-foreground)' }}
+                />
                 <YAxis
                   width={90}
                   domain={['auto', 'auto']}
@@ -165,44 +183,37 @@ function Results({ report }) {
             <summary className="min-h-11 cursor-pointer rounded-lg py-2 font-semibold text-primary">
               Xem số liệu từng ngày
             </summary>
-            <div
-              className="overflow-x-auto"
-              role="region"
-              aria-label="Số liệu từng ngày"
-              tabIndex={0}
-            >
-              <table className="w-full text-right text-sm tabular-nums">
-                <caption className="sr-only">Số liệu theo ngày, giờ Việt Nam</caption>
-                <thead>
-                  <tr>
-                    {[
-                      'Ngày',
-                      'Doanh thu theo ngày giao dịch',
-                      'Vé bán theo ngày chiếu',
-                      'Lấp đầy theo ngày chiếu',
-                    ].map((label) => (
-                      <th key={label} scope="col" className="px-3 py-2 first:text-left">
-                        {label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {daily.map((row) => (
-                    <tr key={row.day} className="border-t border-border">
-                      <th scope="row" className="whitespace-nowrap px-3 py-2 text-left">
-                        {row.day}
-                      </th>
-                      <td className="whitespace-nowrap px-3 py-2">{formatVnd(row.revenueVnd)}</td>
-                      <td className="px-3 py-2">{row.sold}</td>
-                      <td className="px-3 py-2">{percent(row.occupancyPercent)}</td>
-                    </tr>
+            <Table label="Số liệu từng ngày" className="text-right tabular-nums">
+              <caption className="sr-only">Số liệu theo ngày, giờ Việt Nam</caption>
+              <thead>
+                <tr>
+                  {[
+                    'Ngày',
+                    'Doanh thu theo ngày giao dịch',
+                    'Vé bán theo ngày chiếu',
+                    'Lấp đầy theo ngày chiếu',
+                  ].map((label) => (
+                    <th key={label} scope="col" className="px-3 py-2 first:text-left">
+                      {label}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </tr>
+              </thead>
+              <tbody>
+                {daily.map((row) => (
+                  <tr key={row.day} className="border-t border-border">
+                    <th scope="row" className="whitespace-nowrap px-3 py-2 text-left">
+                      {row.day}
+                    </th>
+                    <td className="whitespace-nowrap px-3 py-2">{formatVnd(row.revenueVnd)}</td>
+                    <td className="px-3 py-2">{row.sold}</td>
+                    <td className="px-3 py-2">{percent(row.occupancyPercent)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
           </details>
-        </section>
+        </Card>
       )}
       {byMovie.length > 0 && <Breakdown title="Theo phim" items={byMovie} />}
       {byCinema.length > 0 && <Breakdown title="Theo rạp" items={byCinema} />}
@@ -213,8 +224,6 @@ function Results({ report }) {
 function ReportFilters({ schema, options, values, appliedErrors, apply }) {
   const formId = useId();
   const { control, handleSubmit } = useForm({ resolver: zodResolver(schema), values });
-  const controlStyle =
-    'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-border-interactive bg-surface px-3 py-2 text-foreground';
   return (
     <form
       noValidate
@@ -223,7 +232,6 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
     >
       {filterFields.map(({ name, label }) => {
         const fieldId = formId + '-' + name;
-        const errorId = fieldId + '-error';
         const choices = options[name];
         return (
           <Controller
@@ -235,19 +243,15 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
               const controlProps = {
                 ...field,
                 id: fieldId,
-                className: controlStyle,
-                'aria-invalid': issue ? true : undefined,
-                'aria-describedby': issue ? errorId : undefined,
+                error: issue,
+                label,
               };
               const unmatched =
                 choices && field.value && !choices.some((item) => item.id === field.value);
               return (
                 <div className="min-w-0 text-sm">
-                  <label htmlFor={fieldId} className="font-medium">
-                    {label}
-                  </label>
                   {choices ? (
-                    <select {...controlProps}>
+                    <Select {...controlProps}>
                       {unmatched && (
                         <option value={field.value} disabled>
                           Lựa chọn hiện không khả dụng
@@ -259,14 +263,9 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
                           {item.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   ) : (
-                    <input {...controlProps} type="date" required />
-                  )}
-                  {issue && (
-                    <p id={errorId} role="alert" className="mt-1 text-destructive">
-                      {issue}
-                    </p>
+                    <Input {...controlProps} type="date" required />
                   )}
                 </div>
               );
@@ -274,26 +273,39 @@ function ReportFilters({ schema, options, values, appliedErrors, apply }) {
           />
         );
       })}
-      <Button className="min-h-11 lg:mt-6" type="submit">
+      <Button className="min-h-11 md:col-span-2 lg:col-span-1 lg:mt-6" type="submit">
         Xem báo cáo
       </Button>
     </form>
   );
 }
 
-function ScopedReport({ scopeKey, loadReport, filters }) {
-  const report = useQuery({
-    queryKey: ['reports', scopeKey, filters],
+function useReport(scopeKey, loadReport, filters, enabled) {
+  return useQuery({
+    enabled,
+    queryKey: enabled ? ['reports', scopeKey, filters] : ['reports', 'disabled'],
     retry: false,
     gcTime: 0,
     placeholderData: undefined,
     queryFn: ({ signal }) => loadReport(filters, signal),
   });
+}
 
+function ReportContent({ report }) {
   if (report.isPending) return <LoadingState />;
   if (report.isError) {
     return (
-      <ErrorState message="Chưa thể đối soát dữ liệu báo cáo." onRetry={() => report.refetch()} />
+      <ErrorState
+        message={
+          {
+            401: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+            403: 'Bạn không có quyền xem báo cáo.',
+            404: 'Không tìm thấy dữ liệu trong phạm vi được phép.',
+            400: 'Kiểm tra lại khoảng ngày và bộ lọc.',
+          }[report.error.status] ?? 'Chưa thể đối soát dữ liệu báo cáo.'
+        }
+        onRetry={() => report.refetch()}
+      />
     );
   }
 
@@ -313,8 +325,16 @@ function ScopedReport({ scopeKey, loadReport, filters }) {
   );
 }
 
-// TV1 supplies a non-secret session/scope identifier and the approved Core client.
-export function ReportsDashboard({ scopeKey, loadReport, cinemas, movies }) {
+function choices(rows) {
+  return rows?.map(({ id, label }) => ({ id, name: label })) ?? [];
+}
+export function ReportsDashboard({
+  scopeKey,
+  loadReport,
+  cinemas,
+  movies,
+  discoverOptions = false,
+}) {
   const [params, setParams] = useSearchParams();
   const date = today();
   const values = {
@@ -323,16 +343,33 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas, movies }) {
     cinemaId: params.get('cinemaId') ?? '',
     movieId: params.get('movieId') ?? '',
   };
-  const options = { cinemaId: cinemas ?? [], movieId: movies ?? [] };
-  const schema = createFilterSchema(options);
-  const parsed = schema.safeParse(values);
-  const appliedErrors = parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
   const available = Boolean(scopeKey && loadReport);
+  const dates = { from: values.from, to: values.to };
+  // Use the same scoped overview for filter choices and the unfiltered report.
+  const valid = createFilterSchema().safeParse(values).success;
+  const discover = available && discoverOptions && valid;
+  const overview = useReport(scopeKey, loadReport, dates, discover);
+  const waiting = discover && !overview.isSuccess;
+  const options = {
+    cinemaId: cinemas ?? choices(overview.data?.byCinema),
+    movieId: movies ?? choices(overview.data?.byMovie),
+  };
+  const schema = createFilterSchema(waiting ? undefined : options);
+  const parsed = schema.safeParse(values);
+  const filters = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
+  const unfiltered = discover && !values.movieId && !values.cinemaId;
+  const filtered = useReport(
+    scopeKey,
+    loadReport,
+    filters,
+    available && !waiting && !unfiltered && parsed.success,
+  );
+  const appliedErrors = waiting || parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
 
   return (
     <section className="space-y-5">
       <header>
-        <h1 className="text-2xl font-bold">Báo cáo kinh doanh</h1>
+        <h1 className="font-display text-2xl font-bold md:text-3xl">Báo cáo kinh doanh</h1>
         <p className="mt-2 text-muted-foreground">
           Doanh thu tính theo ngày thu và hoàn tiền. Vé bán và tỷ lệ lấp đầy tính theo ngày chiếu,
           giờ Việt Nam.
@@ -342,29 +379,26 @@ export function ReportsDashboard({ scopeKey, loadReport, cinemas, movies }) {
           sổ tài chính đã chốt để đối soát cuối kỳ.
         </p>
       </header>
-      <ReportFilters
-        key={scopeKey ?? 'unavailable'}
-        schema={schema}
-        options={options}
-        values={values}
-        appliedErrors={appliedErrors}
-        apply={(filters) => setParams(new URLSearchParams(filters))}
-      />
+      <Card>
+        <ReportFilters
+          key={scopeKey ?? 'unavailable'}
+          schema={schema}
+          options={options}
+          values={values}
+          appliedErrors={appliedErrors}
+          apply={(filters) => setParams(new URLSearchParams(filters))}
+        />
+      </Card>
       {!available ? (
         <ErrorState message="Báo cáo chưa khả dụng trong phiên làm việc này." />
+      ) : waiting ? (
+        <ReportContent report={overview} />
       ) : !parsed.success ? (
         <p className="text-sm text-muted-foreground">
           Điều chỉnh bộ lọc rồi bấm Xem báo cáo để tải dữ liệu.
         </p>
       ) : (
-        <ScopedReport
-          key={scopeKey}
-          scopeKey={scopeKey}
-          loadReport={loadReport}
-          filters={Object.fromEntries(
-            Object.entries(parsed.data).filter(([, value]) => value !== ''),
-          )}
-        />
+        <ReportContent report={unfiltered ? overview : filtered} />
       )}
     </section>
   );
