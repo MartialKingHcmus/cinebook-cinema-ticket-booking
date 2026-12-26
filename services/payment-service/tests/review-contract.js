@@ -1,4 +1,9 @@
-import { demoParams, demoBody } from '../src/modules/payments/demo.routes.js';
+import {
+  demoParams,
+  demoBody,
+  demoGrantBody,
+  demoGrantResponse,
+} from '../src/modules/payments/demo.routes.js';
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
@@ -164,11 +169,45 @@ registry.registerComponent('securitySchemes', 'demoGrant', {
 });
 registry.registerPath({
   method: 'post',
+  path: '/internal/payments/{paymentId}/demo-grant',
+  operationId: 'issuePaymentDemoGrant',
+  summary:
+    'Core only. Issue a demo grant for a pending payment until expiry or 15 minutes, whichever comes first.',
+  security: [{ coreApiKey: [] }],
+  request: {
+    params: demoParams,
+    headers: z.object({ 'X-Request-Id': traceId }),
+    body: { required: false, content: json(demoGrantBody) },
+  },
+  responses: {
+    200: {
+      description: 'Payment-bound grant for Core only. Cache-Control: no-store.',
+      content: json(
+        createSuccessResponseSchema(demoGrantResponse).extend({
+          meta: z.strictObject({ requestId: traceId }),
+        }),
+      ),
+    },
+    400: demoFailure('Invalid request ID, query or payment ID'),
+    401: demoFailure('Invalid Core credentials'),
+    403: demoFailure('Endpoint not authorized'),
+    404: demoFailure('Missing payment or demo disabled'),
+    409: demoFailure('Expired or non-pending payment'),
+    422: demoFailure('Unexpected request body fields'),
+    500: demoFailure('Unexpected error'),
+  },
+});
+registry.registerPath({
+  method: 'post',
   path: '/internal/payments/{paymentId}/mock-result',
   operationId: 'demoPaymentResult',
   summary: 'Core proxy only. Requires Core API key and a payment-bound demo grant.',
   security: [{ coreApiKey: [], demoGrant: [] }],
-  request: { params: demoParams, body: { required: true, content: json(demoBody) } },
+  request: {
+    params: demoParams,
+    headers: z.object({ 'X-Request-Id': traceId }),
+    body: { required: true, content: json(demoBody) },
+  },
   responses: {
     200: {
       description: 'Recorded or replayed result',
