@@ -2,11 +2,13 @@
 
 Quản lý **Quy tắc giá vé (`pricing_rules`)** và dịch vụ **Server Quote (`POST /api/v1/pricing/quote`)** làm nguồn giá duy nhất cho TV3 (`showtimes`) và TV4 (`seat-reservations`, `bookings`).
 
-## Endpoints
+## Endpoints (theo runtime hiện tại)
 
-- Public Quote: `POST /api/v1/pricing/quote`
-- Admin CRUD (chờ TV1 gắn `authenticate`/`authorize('ADMIN')` middleware):
-  - `GET/POST /api/v1/admin/pricing-rules`, `PATCH /api/v1/admin/pricing-rules/:ruleId`
+- Public Quote (đã mount tại `app.js` qua `createPublicPricingRouter`):
+  - `POST /api/v1/pricing/quote`
+- Admin CRUD (factory `createAdminPricingRouter` trong `pricing.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
+  - `GET /api/v1/admin/pricing-rules`, `POST /api/v1/admin/pricing-rules`
+  - `PATCH /api/v1/admin/pricing-rules/:ruleId`
 
 ## Pricing Precedence & Integration Contract
 

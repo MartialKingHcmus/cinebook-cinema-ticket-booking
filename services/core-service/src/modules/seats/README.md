@@ -2,10 +2,11 @@
 
 Quản lý **Sơ đồ ghế vật lý (`seats`)** và loại ghế (`seat_types`: `NORMAL`, `VIP`, `COUPLE`) theo từng phòng chiếu. Không lưu trạng thái giữ/đặt theo suất (thuộc TV4 `showtime_seats`).
 
-## Endpoints
+## Endpoints (theo runtime hiện tại)
 
-- Public / Scoped Read: `GET /api/v1/rooms/:roomId/seats` (chạy trong `REPEATABLE READ READ ONLY` snapshot để `layoutVersion` và danh sách ghế luôn nhất quán).
-- Admin Batch Replace (chờ TV1 gắn `authenticate`/`authorize('ADMIN')` middleware):
+- Public Read (đã mount tại `app.js` qua `createPublicSeatsRouter`):
+  - `GET /api/v1/rooms/:roomId/seats` (chạy trong `REPEATABLE READ READ ONLY` snapshot, sắp xếp `display_order ASC, seat_number ASC, id ASC`)
+- Admin Batch Replace (factory `createAdminSeatsRouter` trong `seats.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
   - `PUT /api/v1/admin/rooms/:roomId/seats`
 
 ## Concurrency & Invariants

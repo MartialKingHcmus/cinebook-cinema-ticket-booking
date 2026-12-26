@@ -2,10 +2,11 @@
 
 Quản lý **Combo bắp nước (`combos`)** và **Thành phần combo (`combo_items`)** trong `core-service`.
 
-## Endpoints
+## Endpoints (theo runtime hiện tại)
 
-- Public / Scoped Read: `GET /api/v1/combos`
-- Admin CRUD (chờ TV1 gắn `authenticate`/`authorize('ADMIN')` middleware):
+- Public Read (đã mount tại `app.js` qua `createPublicCombosRouter`):
+  - `GET /api/v1/combos`
+- Admin CRUD (factory `createAdminCombosRouter` trong `combos.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
   - `POST /api/v1/admin/combos`, `PATCH /api/v1/admin/combos/:comboId`
 
 ## Invariants & Performance

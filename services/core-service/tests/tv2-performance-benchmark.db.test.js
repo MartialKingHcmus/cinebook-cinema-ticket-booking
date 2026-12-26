@@ -32,7 +32,7 @@ export const TV2_CANDIDATE_INDEXES = Object.freeze([
   {
     name: 'idx_seats_room_display_order',
     table: 'seats',
-    ddl: 'CREATE INDEX idx_seats_room_display_order ON seats (room_id, display_order, id)',
+    ddl: 'CREATE INDEX idx_seats_room_display_order ON seats (room_id, display_order, seat_number, id)',
   },
   {
     name: 'idx_cinemas_status_name_id',
@@ -441,7 +441,12 @@ describe.skipIf(!databaseConfigured)(
       const queries = [
         {
           id: 'Q1_cinemas_active_list',
-          sql: "SELECT * FROM cinemas WHERE status = 'ACTIVE' ORDER BY name ASC, id ASC LIMIT 20 OFFSET 0",
+          sql: `SELECT c.*
+                FROM cinemas c
+                JOIN cinema_clusters cl ON cl.id = c.cluster_id
+                WHERE cl.status = 'ACTIVE' AND c.status = 'ACTIVE'
+                ORDER BY c.name ASC, c.id ASC
+                LIMIT 20 OFFSET 0`,
           bindings: [],
         },
         {
@@ -451,7 +456,11 @@ describe.skipIf(!databaseConfigured)(
         },
         {
           id: 'Q3_seats_by_room_ordered',
-          sql: 'SELECT s.*, st.code AS seat_type_code FROM seats s JOIN seat_types st ON st.id = s.seat_type_id WHERE s.room_id = ? ORDER BY s.display_order ASC, s.id ASC',
+          sql: `SELECT s.*, st.code AS seat_type_code
+                FROM seats s
+                JOIN seat_types st ON st.id = s.seat_type_id
+                WHERE s.room_id = ?
+                ORDER BY s.display_order ASC, s.seat_number ASC, s.id ASC`,
           bindings: [targetRoom.id],
         },
         {
@@ -488,11 +497,55 @@ describe.skipIf(!databaseConfigured)(
       });
       expect(quoteRows.length).toBeGreaterThan(0);
 
+      async function measureWriteCosts() {
+        const seatTypeId = dataset.seatTypes[0].id;
+        const sampleRules = Array.from({ length: 200 }, (_, i) => ({
+          id: deterministicUuid('ba000001', i + 1),
+          name: `Write Bench Rule ${i + 1}`,
+          scope_type: 'CINEMA',
+          scope_id: targetCinema.id,
+          seat_type_id: seatTypeId,
+          format: '2D',
+          price_vnd: 90000,
+          valid_from: null,
+          valid_to: null,
+          priority: i % 10,
+          status: 'ACTIVE',
+        }));
+
+        const insertStart = performance.now();
+        await db
+          .transaction(async (trx) => {
+            await trx('pricing_rules').insert(sampleRules);
+            throw new Error('ROLLBACK_WRITE_BENCH');
+          })
+          .catch((err) => {
+            if (err.message !== 'ROLLBACK_WRITE_BENCH') throw err;
+          });
+        const insertPricingRules200Ms = Number((performance.now() - insertStart).toFixed(3));
+
+        const updateStart = performance.now();
+        await db
+          .transaction(async (trx) => {
+            await trx('seats')
+              .where({ room_id: targetRoom.id })
+              .update({ status: 'INACTIVE', updated_at: trx.fn.now() });
+            throw new Error('ROLLBACK_WRITE_BENCH');
+          })
+          .catch((err) => {
+            if (err.message !== 'ROLLBACK_WRITE_BENCH') throw err;
+          });
+        const updateRoomSeatsMs = Number((performance.now() - updateStart).toFixed(3));
+
+        return { insertPricingRules200Ms, updateRoomSeatsMs };
+      }
+
       const baseline = {};
       for (const q of queries) {
         baseline[q.id] = await explainQuery(db, q.sql, q.bindings);
         expect(baseline[q.id].executionTimeMs).toBeGreaterThanOrEqual(0);
       }
+      const baselineWrites = await measureWriteCosts();
 
       const baselineIndexes = await db.raw(
         `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() ORDER BY indexname`,
@@ -511,6 +564,14 @@ describe.skipIf(!databaseConfigured)(
         indexed[q.id] = await explainQuery(db, q.sql, q.bindings);
         expect(indexed[q.id].executionTimeMs).toBeGreaterThanOrEqual(0);
       }
+      const indexedWrites = await measureWriteCosts();
+
+      const indexSizes = {};
+      for (const idx of TV2_CANDIDATE_INDEXES) {
+        const sizeRes = await db.raw('SELECT pg_relation_size(?::regclass) AS bytes', [idx.name]);
+        indexSizes[idx.name] = Number(sizeRes.rows[0].bytes);
+        expect(indexSizes[idx.name]).toBeGreaterThan(0);
+      }
 
       // Measure rollback safety
       for (const idx of [...TV2_CANDIDATE_INDEXES].reverse()) {
@@ -528,6 +589,8 @@ describe.skipIf(!databaseConfigured)(
           scale: TV2_BENCHMARK_SCALE,
           baseline,
           indexed,
+          indexSizesBytes: indexSizes,
+          writeCosts: { baseline: baselineWrites, indexed: indexedWrites },
         }),
       );
     }, 60_000);

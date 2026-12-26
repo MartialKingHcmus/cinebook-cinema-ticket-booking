@@ -2,10 +2,11 @@
 
 Quản lý **Phòng chiếu (`rooms`)** thuộc từng rạp (`cinemas`), cấu hình `screenType`, `supportedFormats` (`2D`, `3D`, `IMAX`) và `layoutVersion`.
 
-## Endpoints
+## Endpoints (theo runtime hiện tại)
 
-- Public / Scoped Read: `GET /api/v1/cinemas/:cinemaId/rooms`
-- Admin CRUD (chờ TV1 gắn `authenticate`/`authorize('ADMIN')` middleware):
+- Public Read (đã mount tại `app.js` qua `createPublicRoomsRouter`):
+  - `GET /api/v1/cinemas/:cinemaId/rooms`
+- Admin CRUD (factory `createAdminRoomsRouter` trong `rooms.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
   - `POST /api/v1/admin/cinemas/:cinemaId/rooms`
   - `PATCH /api/v1/admin/rooms/:roomId`
 
