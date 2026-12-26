@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
+import { exportPKCS8, exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { REQUEST_ID_HEADER } from '@cinebook/contracts/request-context';
@@ -179,5 +179,52 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
       .set(REQUEST_ID_HEADER, randomUUID())
       .send({ status: 'SUCCEEDED' });
     expect(noGrantRes.status).toBe(401);
+
+    // Demo grant endpoint is wired via #74 demoSecret/apiKey/previousApiKey (reaches DB/404 cleanly)
+    const missingGrantRes = await request(app)
+      .post(`/internal/payments/${randomUUID()}/demo-grant`)
+      .set('X-Api-Key', primaryKey)
+      .set(REQUEST_ID_HEADER, randomUUID())
+      .send({});
+    expect(missingGrantRes.status).not.toBe(401);
+    expect(missingGrantRes.status).not.toBe(403);
+  });
+
+  it('rejects missing/non-dev NODE_ENV and reused demo grant secrets fail-closed', async () => {
+    const k1 = await generateKeyPair('EdDSA', { extractable: true });
+    const spki1 = await exportSPKI(k1.publicKey);
+    const priv1 = await exportPKCS8(k1.privateKey);
+    const primaryKey = 'a'.repeat(32);
+    const prevKey = 'b'.repeat(32);
+    const webhookSecret = 'w'.repeat(32);
+
+    for (const badNodeEnv of [undefined, 'staging', 'production']) {
+      await expect(
+        loadPaymentRuntimeEntrypointOptions({
+          ...(badNodeEnv !== undefined ? { NODE_ENV: badNodeEnv } : {}),
+          ENABLE_PAYMENT_INTERNAL_API: 'true',
+          ENABLE_PAYMENT_DEMO_MODE: 'true',
+          PAYMENT_DEMO_GRANT_SECRET: 'd'.repeat(32),
+          CORE_TO_PAYMENT_API_KEY: primaryKey,
+          S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
+        }),
+      ).rejects.toThrow(/forbidden outside development and test/i);
+    }
+
+    for (const reused of [primaryKey, prevKey, webhookSecret, priv1]) {
+      await expect(
+        loadPaymentRuntimeEntrypointOptions({
+          NODE_ENV: 'test',
+          ENABLE_PAYMENT_INTERNAL_API: 'true',
+          ENABLE_PAYMENT_DEMO_MODE: 'true',
+          PAYMENT_DEMO_GRANT_SECRET: reused,
+          CORE_TO_PAYMENT_API_KEY: primaryKey,
+          CORE_TO_PAYMENT_API_KEY_PREVIOUS: prevKey,
+          PAYMENT_WEBHOOK_SECRET: webhookSecret,
+          S2S_ED25519_PRIVATE_KEY: priv1,
+          S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
+        }),
+      ).rejects.toThrow(/distinct/i);
+    }
   });
 });

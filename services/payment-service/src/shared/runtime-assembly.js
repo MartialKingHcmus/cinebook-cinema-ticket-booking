@@ -2,16 +2,43 @@ import { Router } from 'express';
 import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { loadPaymentS2sConfig, loadPaymentWorkerConfig } from '../config/s2s-env.js';
 import { paymentRoutes } from '../modules/payments/payments.routes.js';
-import { assertDemoGrantAllowed, createDemoGrantVerifier } from '../modules/payments/demo-grant.js';
+import { assertDemoGrantAllowed } from '../modules/payments/demo-grant.js';
 import { createDemoRouter } from '../modules/payments/demo.routes.js';
 import { createWebhookWorker } from '../modules/webhooks/runtime.js';
-import { createRequireApiKeyMiddleware } from './service-auth.js';
 import { createHttpWebhookDispatcher } from './webhook-dispatcher.js';
 
 function isEnvFlagEnabled(value) {
   if (typeof value !== 'string') return false;
   const normalized = value.trim().toLowerCase();
   return normalized === 'true' || normalized === '1';
+}
+
+function collectDisallowedDemoSecretMatches(env = {}, s2s = {}) {
+  const candidates = [
+    s2s.coreToPaymentApiKey,
+    s2s.coreToPaymentApiKeyPrevious,
+    env.CORE_TO_PAYMENT_API_KEY?.trim(),
+    env.CORE_TO_PAYMENT_API_KEY_PREVIOUS?.trim(),
+    env.PAYMENT_WEBHOOK_SECRET,
+    env.PAYMENT_WEBHOOK_SECRET?.trim(),
+    env.PAYMENT_WEBHOOK_SECRET_PREVIOUS,
+    env.PAYMENT_WEBHOOK_SECRET_PREVIOUS?.trim(),
+    env.JWT_ACCESS_PRIVATE_KEY,
+    env.JWT_ACCESS_PUBLIC_KEY,
+    env.S2S_ED25519_PRIVATE_KEY,
+    env.S2S_ED25519_PUBLIC_KEYS_JSON,
+  ];
+  if (typeof env.S2S_ED25519_PUBLIC_KEYS_JSON === 'string') {
+    try {
+      const parsed = JSON.parse(env.S2S_ED25519_PUBLIC_KEYS_JSON);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        candidates.push(...Object.values(parsed));
+      }
+    } catch {
+      // Validated by loadPaymentS2sConfig when verifier is enabled.
+    }
+  }
+  return new Set(candidates.filter((value) => typeof value === 'string' && value.length > 0));
 }
 
 export function assertPaymentEntrypointSecurity(env = process.env) {
@@ -22,8 +49,7 @@ export function assertPaymentEntrypointSecurity(env = process.env) {
   }
   if (
     isEnvFlagEnabled(env.ENABLE_PAYMENT_DEMO_MODE) &&
-    (process.env.NODE_ENV === 'production' ||
-      !['development', 'test'].includes(env.NODE_ENV ?? 'development'))
+    (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(env.NODE_ENV))
   ) {
     throw new Error(
       'Payment startup blocked: ENABLE_PAYMENT_DEMO_MODE is strictly forbidden outside development and test environments',
@@ -49,8 +75,13 @@ export async function loadPaymentRuntimeEntrypointOptions(
       );
     }
     const grantSecret = env.PAYMENT_DEMO_GRANT_SECRET;
-    assertDemoGrantAllowed({ secret: grantSecret, nodeEnv: env.NODE_ENV ?? 'development' });
-    demoConfig = Object.freeze({ enabled: true, grantSecret });
+    assertDemoGrantAllowed({ secret: grantSecret, nodeEnv: env.NODE_ENV });
+    if (collectDisallowedDemoSecretMatches(env).has(grantSecret)) {
+      throw new Error(
+        'Payment startup blocked: PAYMENT_DEMO_GRANT_SECRET must be distinct from API keys, webhook secrets, and signing keys',
+      );
+    }
+    demoConfig = Object.freeze({ enabled: true, grantSecret, nodeEnv: env.NODE_ENV });
   }
 
   let internalConfig;
@@ -59,7 +90,20 @@ export async function loadPaymentRuntimeEntrypointOptions(
       requireApiKey: true,
       requireTokenVerifier: true,
     });
-    internalConfig = demoConfig ? Object.freeze({ ...s2s, demo: demoConfig }) : s2s;
+    if (demoConfig) {
+      if (collectDisallowedDemoSecretMatches(env, s2s).has(demoConfig.grantSecret)) {
+        throw new Error(
+          'Payment startup blocked: PAYMENT_DEMO_GRANT_SECRET must be distinct from API keys, webhook secrets, and signing keys',
+        );
+      }
+      internalConfig = Object.freeze({
+        ...s2s,
+        nodeEnv: demoConfig.nodeEnv,
+        demo: demoConfig,
+      });
+    } else {
+      internalConfig = s2s;
+    }
   }
 
   let workerConfig;
@@ -97,26 +141,15 @@ export function createPaymentInternalRouter({ database, settings, internalConfig
     }),
   );
   if (internalConfig.demo?.enabled === true) {
-    const verifyGrant = createDemoGrantVerifier({
-      secret: internalConfig.demo.grantSecret,
-      nodeEnv: internalConfig.nodeEnv,
-    });
-    const requireCoreForDemo = createRequireApiKeyMiddleware({
-      apiKey: internalConfig.coreToPaymentApiKey,
-      previousApiKey: internalConfig.coreToPaymentApiKeyPrevious,
-      unauthorizedCode: 'INVALID_API_KEY',
-      allowedEndpoints: [
-        { method: 'POST', pattern: /^\/(?:internal\/)?payments\/[^/]+\/mock-result\/?$/ },
-      ],
-    });
     internalRouter.use(
       '/payments',
       createDemoRouter({
         db: database,
         enabled: true,
-        nodeEnv: internalConfig.nodeEnv,
-        verifyGrant,
-        requireCore: requireCoreForDemo,
+        nodeEnv: internalConfig.demo.nodeEnv ?? internalConfig.nodeEnv,
+        demoSecret: internalConfig.demo.grantSecret,
+        apiKey: internalConfig.coreToPaymentApiKey,
+        previousApiKey: internalConfig.coreToPaymentApiKeyPrevious,
       }),
     );
   }
