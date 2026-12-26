@@ -18,8 +18,8 @@ Use a private JSON handoff file outside Git containing:
 - `groups`: explicitly authorized subset of the 17 scenario keys.
 - `candidateKind: "tv2-candidate"` for the isolated PR #71 candidate.
 - `accounts`: disposable `customer`, `admin`, `manager`, `staff` objects with `email` and `password`. Use the Backend handoff; do not infer roles or cluster assignments.
-- `resources.showtimeId`: a real published showtime from the disposable runtime.
-- `expectedHeadings`: arrays keyed by group, in `scenario.paths` order, copied from the reviewed UI. Exact headings prevent a Not Found/error page from passing a route smoke.
+- `resources.showtimeId` and `resources.movieTitle`: a real published showtime and its title from the disposable runtime.
+- `expectedHeadings` is optional: source-derived heading prefixes for all 17 groups are already included. Override only for a reviewed source change; generic Not Found/error headings must never be accepted.
 
 After authorization:
 

@@ -154,3 +154,24 @@ export function resolveScenarioPaths(scenario, resources) {
     }),
   );
 }
+
+// Prefixes taken from the reviewed member/TV1 source, never generic error headings.
+export const headingPrefixes = {
+  'account-profile': ['Hồ sơ cá nhân'],
+  'account-security': ['Đổi mật khẩu'],
+  'customer-bookings': ['Lịch sử đặt vé'],
+  'customer-booking-session': ['{movieTitle}', 'Thanh toán vé'],
+  'admin-users': ['Quản lý người dùng'],
+  'admin-catalog': ['Quản lý phim (Admin)', 'Quản lý thể loại phim'],
+  'admin-cinemas': ['Quản lý Cụm rạp & Rạp chiếu'],
+  'admin-rooms': ['Quản lý Phòng chiếu ('],
+  'admin-pricing': ['Quản lý Bảng giá vé'],
+  'admin-combos': ['Quản lý Combo bắp nước'],
+  'admin-showtimes': ['Quản lý suất chiếu (Manager / Admin)'],
+  'admin-bookings': ['Quản lý đơn đặt vé'],
+  'admin-reports': ['Báo cáo kinh doanh'],
+  'manager-showtimes': ['Quản lý suất chiếu (Manager / Admin)'],
+  'manager-bookings': ['Quản lý đơn đặt vé'],
+  'manager-reports': ['Báo cáo kinh doanh'],
+  'staff-checkin': ['Check-in vé QR', 'Khách tham dự suất chiếu'],
+};

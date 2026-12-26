@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scenarios, resolveScenarioPaths } from './ui8-scenarios.mjs';
+import { scenarios, resolveScenarioPaths, headingPrefixes } from './ui8-scenarios.mjs';
 import { ROUTE_GROUP_READINESS } from '../src/app/route-readiness.js';
 
 const worktree = fileURLToPath(new URL('../../../', import.meta.url));
@@ -84,8 +84,9 @@ if (!groups.length || groups.some((group) => !Object.hasOwn(ROUTE_GROUP_READINES
   throw new Error('Explicit known groups are required.');
 if (groups.some((group) => !['qa-ready', 'accepted'].includes(ROUTE_GROUP_READINESS[group])))
   throw new Error('Requested group is locked. This runner cannot change readiness.');
-if (groups.some((group) => !Array.isArray(config.expectedHeadings?.[group])))
-  throw new Error('Expected feature headings per route must be supplied from the reviewed UI.');
+const expectedHeadings = { ...headingPrefixes, ...config.expectedHeadings };
+if (groups.includes('customer-booking-session') && !config.resources?.movieTitle)
+  throw new Error('The actual published showtime movieTitle is required.');
 const WS = createRequire(import.meta.url)('ws'); // Reuse installed verification tooling; never install dependencies here.
 const output =
   process.env.CINEBOOK_E2E_OUTPUT ??
@@ -263,7 +264,14 @@ for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) 
             pass &&=
               !state.login &&
               !state.forbidden &&
-              state.heading?.trim() === config.expectedHeadings[scenario.group][i];
+              state.heading
+                ?.trim()
+                .startsWith(
+                  expectedHeadings[scenario.group][i].replace(
+                    '{movieTitle}',
+                    config.resources?.movieTitle ?? '',
+                  ),
+                );
           if (
             publicBranch &&
             network
