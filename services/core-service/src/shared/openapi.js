@@ -6,7 +6,17 @@ import {
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { registerAuthAndUsersOpenApi } from '../modules/auth/auth.schemas.js';
-import { registerMockPaymentOpenApi } from '../modules/bookings/schemas.js';
+import { registerAdminBookingsOpenApi } from '../modules/admin-bookings/schemas.js';
+import {
+  registerCustomerBookingTicketsOpenApi,
+  registerPublicBookingTicketsOpenApi,
+  registerStaffBookingTicketsOpenApi,
+} from '../modules/booking-tickets/schemas.js';
+import {
+  registerBookingsOpenApi,
+  registerMockPaymentOpenApi,
+} from '../modules/bookings/schemas.js';
+import { registerSeatReservationsOpenApi } from '../modules/seat-reservations/schemas.js';
 import {
   cinemaDtoSchema,
   cinemaIdParamsSchema,
@@ -19,8 +29,14 @@ import {
   listCombosQuerySchema,
   registerPublicComboOpenApi,
 } from '../modules/combos/combos.schema.js';
-import { registerPublicGenreOpenApi } from '../modules/genres/genres.schema.js';
-import { registerPublicMovieOpenApi } from '../modules/movies/movies.schema.js';
+import {
+  registerAdminGenreOpenApi,
+  registerPublicGenreOpenApi,
+} from '../modules/genres/genres.schema.js';
+import {
+  registerAdminMovieOpenApi,
+  registerPublicMovieOpenApi,
+} from '../modules/movies/movies.schema.js';
 import { registerPublicPricingOpenApi } from '../modules/pricing/pricing.schema.js';
 import {
   listCinemaRoomsQuerySchema,
@@ -29,7 +45,10 @@ import {
 } from '../modules/rooms/rooms.schema.js';
 import { registerReportsDraft } from '../modules/reports/reports.openapi.js';
 import { registerPublicSeatOpenApi } from '../modules/seats/seats.schema.js';
-import { registerPublicShowtimeOpenApi } from '../modules/showtimes/showtimes.schema.js';
+import {
+  registerManagerShowtimeOpenApi,
+  registerPublicShowtimeOpenApi,
+} from '../modules/showtimes/showtimes.schema.js';
 
 export function createOpenApi() {
   const registry = new OpenAPIRegistry();
@@ -66,7 +85,13 @@ export function createOpenApi() {
     },
   });
   registerAuthAndUsersOpenApi(registry);
+  registerSeatReservationsOpenApi(registry);
+  registerBookingsOpenApi(registry);
   registerMockPaymentOpenApi(registry);
+  registerPublicBookingTicketsOpenApi(registry);
+  registerCustomerBookingTicketsOpenApi(registry);
+  registerStaffBookingTicketsOpenApi(registry);
+  registerAdminBookingsOpenApi(registry);
   registerPublicCinemaOpenApi(registry);
   registerPublicRoomOpenApi(registry);
   registry.registerPath({
@@ -223,8 +248,11 @@ export function createOpenApi() {
   registerPublicPricingOpenApi(registry);
   registerPublicComboOpenApi(registry);
   registerPublicGenreOpenApi(registry);
+  registerAdminGenreOpenApi(registry);
   registerPublicMovieOpenApi(registry);
+  registerAdminMovieOpenApi(registry);
   registerPublicShowtimeOpenApi(registry);
+  registerManagerShowtimeOpenApi(registry);
   registerReportsDraft(registry);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
     openapi: '3.1.0',

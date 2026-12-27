@@ -286,8 +286,7 @@ export function computeSeatPovMetrics(seat, maxCol = 10, maxRow = 7, seats = [])
   const scaleFactor = Number((1.06 - yRatio * 0.24).toFixed(2));
 
   const positionLabel = xRatio <= -0.35 ? 'Trái' : xRatio >= 0.35 ? 'Phải' : 'Giữa';
-  const depthLabel =
-    yRatio <= 0.28 ? 'Hàng gần' : yRatio >= 0.72 ? 'Hàng cuối' : 'Hàng trung tâm';
+  const depthLabel = yRatio <= 0.28 ? 'Hàng gần' : yRatio >= 0.72 ? 'Hàng cuối' : 'Hàng trung tâm';
 
   let zoneLabel = 'Tầm nhìn trung tâm';
   if (Math.abs(xRatio) >= 0.55) {
@@ -570,7 +569,17 @@ export function buildPovSceneGeometry({
     }
   }
 
-  const pushSeatBlock = ({ leftX, rightX, seatZ, frontZ, yBot, yTop, seatType, isSelected, rowIndex }) => {
+  const pushSeatBlock = ({
+    leftX,
+    rightX,
+    seatZ,
+    frontZ,
+    yBot,
+    yTop,
+    seatType,
+    isSelected,
+    rowIndex,
+  }) => {
     const isCouple = seatType === 'COUPLE';
     const isVip = seatType === 'VIP';
     const depthRatio = (rowIndex - minY + 1) / Math.max(1, viewerRow - minY);
@@ -710,7 +719,9 @@ export function buildPovSceneGeometry({
           const xs = pair.map((s) => colToWorldX(Number(s.positionX ?? s.seatNumber ?? minX)));
           const leftX = Math.min(...xs) - seatHalfW;
           const rightX = Math.max(...xs) + seatHalfW;
-          const isSelected = pair.some((s) => selectedCoordSet.has(`${s.positionY}-${s.positionX}`));
+          const isSelected = pair.some((s) =>
+            selectedCoordSet.has(`${s.positionY}-${s.positionX}`),
+          );
           blocks.push({
             leftX,
             rightX,

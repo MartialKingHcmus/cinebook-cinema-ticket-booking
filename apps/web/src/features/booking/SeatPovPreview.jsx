@@ -105,7 +105,7 @@ function PovAuditoriumSvg({
               fontWeight="700"
               letterSpacing="3.5"
             >
-              {(movieTitle || 'MÀN HÌNH IMAX').toUpperCase().slice(0, 26)}
+              {(movieTitle || 'MÀN HÌNH CHIẾU').toUpperCase().slice(0, 26)}
             </text>
           )}
         </g>
@@ -286,7 +286,7 @@ export function SeatPovPreview({
             </span>
             <span className="truncate text-xs font-medium text-muted-foreground">
               {seat
-                ? `${seatTypeLabel} · ${formatVnd(resolveSeatDisplayPrice(seat))}`
+                ? `${seatTypeLabel} · ${formatVnd(resolveSeatDisplayPrice(seat))}${seat.seatType === 'COUPLE' ? ' / cặp' : ''}`
                 : metrics.zoneLabel}
             </span>
           </div>

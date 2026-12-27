@@ -8,6 +8,7 @@ import { bookingRoutes } from './index.js';
 import {
   computeSeatSubtotal,
   formatCountdown,
+  getBookingErrorMessage,
   isSeatSelectable,
   resolveSafePaymentPath,
   toggleSeatSelection,
@@ -953,5 +954,9 @@ describe('TV4 Booking UI flow', () => {
     expect(a01.getAttribute('aria-pressed')).toBe('true');
     expect(a01.textContent).toContain('Đã chọn');
     expect(screen.getByRole('alert').textContent).toMatch(/C01, C02.*không còn khả dụng/i);
+  });
+
+  it('maps ORPHAN_SEAT_NOT_ALLOWED to a clear Vietnamese validation message', () => {
+    expect(getBookingErrorMessage({ code: 'ORPHAN_SEAT_NOT_ALLOWED' })).toContain('ghế trống lẻ');
   });
 });

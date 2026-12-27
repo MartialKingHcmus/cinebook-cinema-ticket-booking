@@ -1,3 +1,4 @@
+import { okEnvelope, createdPaymentSchema } from '../src/modules/payments/payments.openapi.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
@@ -119,6 +120,7 @@ describePaymentDatabase('Payment HTTP contract candidate', (getDb) => {
   it('creates, finds, refunds and replays a single payment', async () => {
     const make = () => client().post(base).set(headers).set('Idempotency-Key', key).send(body);
     const created = await make().expect(201);
+    expect(okEnvelope(createdPaymentSchema).parse(created.body)).toEqual(created.body);
     const { paymentId } = created.body.data;
     expect(created.headers['cache-control']).toBe('no-store');
     expect(created.body.meta.requestId).toBe(requestId);

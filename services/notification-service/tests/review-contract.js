@@ -53,6 +53,11 @@ registry.registerPath({
 });
 export const draft = new OpenApiGeneratorV31(registry.definitions).generateDocument({
   openapi: '3.1.0',
-  info: { title: 'Cinebook notification review only', version: '0.1.0-draft' },
+  info: {
+    title: 'Cinebook notification review only',
+    description:
+      'Historical draft. Generated Notification OpenAPI supersedes these operation IDs and schemas.',
+    version: '0.1.0-draft',
+  },
   servers: [{ url: '/' }],
 });

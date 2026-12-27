@@ -239,4 +239,158 @@ describe('EXT-03 Seat POV Preview geometry & accessibility', () => {
     });
     expect(document.activeElement).toBe(trigger);
   });
+
+  it('uses neutral screen fallback title when movieTitle is omitted', () => {
+    const seat = SPARSE_LAYOUT_SEATS[4];
+    const { container } = render(
+      <SeatPovPreview seat={seat} maxCol={5} maxRow={3} seats={SPARSE_LAYOUT_SEATS} />,
+    );
+
+    const screenText = container.querySelector('svg text');
+    expect(screenText?.textContent).toBe('MÀN HÌNH CHIẾU');
+    expect(screenText?.textContent).not.toContain('IMAX');
+  });
+
+  it('appends "/ cặp" for COUPLE seat pricing in the preview header', () => {
+    const coupleSeat = SPARSE_LAYOUT_SEATS[6];
+    render(
+      <SeatPovPreview
+        seat={coupleSeat}
+        maxCol={5}
+        maxRow={3}
+        seats={SPARSE_LAYOUT_SEATS}
+        selectedSeats={[coupleSeat]}
+        movieTitle="Dune 2"
+      />,
+    );
+
+    expect(screen.getByText(/220\.000.*\/\s*cặp/i)).toBeTruthy();
+  });
+
+  it('handles 1x1 room and non-zero offset sparse rows without NaN', () => {
+    const singleSeat = [
+      {
+        seatId: 'single-1',
+        seatCode: 'A01',
+        rowLabel: 'A',
+        positionX: 4,
+        positionY: 2,
+        seatType: 'NORMAL',
+        physicalStatus: 'ACTIVE',
+      },
+    ];
+    const singleScene = buildPovSceneGeometry({ seat: singleSeat[0], seats: singleSeat });
+    expect(singleScene.screenQuad).toBeTruthy();
+    expect(singleScene.screenQuad).not.toContain('NaN');
+    expect(singleScene.fgLines).toHaveLength(0);
+
+    const offsetSparseSeats = [
+      {
+        seatId: 'off-1',
+        seatCode: 'B03',
+        rowLabel: 'B',
+        positionX: 2,
+        positionY: 1,
+        seatType: 'NORMAL',
+        physicalStatus: 'ACTIVE',
+      },
+      {
+        seatId: 'off-2',
+        seatCode: 'B07',
+        rowLabel: 'B',
+        positionX: 6,
+        positionY: 1,
+        seatType: 'VIP',
+        physicalStatus: 'ACTIVE',
+      },
+      // Row y=2 intentionally omitted (cross walkway)
+      {
+        seatId: 'off-3',
+        seatCode: 'D05',
+        rowLabel: 'D',
+        positionX: 4,
+        positionY: 3,
+        seatType: 'NORMAL',
+        physicalStatus: 'ACTIVE',
+      },
+    ];
+    const sparseScene = buildPovSceneGeometry({
+      seat: offsetSparseSeats[2],
+      seats: offsetSparseSeats,
+    });
+    expect(sparseScene.screenQuad).toBeTruthy();
+    expect(sparseScene.screenQuad).not.toContain('NaN');
+    for (const poly of [...sparseScene.roomPolys, ...sparseScene.fgPolys]) {
+      expect(poly.points).not.toContain('NaN');
+    }
+    expect(sparseScene.fgLines).toHaveLength(2);
+  });
+
+  it('snaps camera cleanly under prefers-reduced-motion: reduce without NaN', () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = () => ({ matches: true, addListener() {}, removeListener() {} });
+    try {
+      const { rerender, container } = render(
+        <SeatPovPreview
+          seat={SPARSE_LAYOUT_SEATS[0]}
+          maxCol={5}
+          maxRow={3}
+          seats={SPARSE_LAYOUT_SEATS}
+          movieTitle="Dune 2"
+        />,
+      );
+      const firstPoly = container.querySelector('svg polygon')?.getAttribute('points') ?? '';
+      expect(firstPoly).not.toContain('NaN');
+
+      rerender(
+        <SeatPovPreview
+          seat={SPARSE_LAYOUT_SEATS[6]}
+          maxCol={5}
+          maxRow={3}
+          seats={SPARSE_LAYOUT_SEATS}
+          movieTitle="Dune 2"
+        />,
+      );
+      const updatedPoly = container.querySelector('svg polygon')?.getAttribute('points') ?? '';
+      expect(updatedPoly).not.toContain('NaN');
+      expect(updatedPoly).not.toBe(firstPoly);
+      expect(screen.getByTestId('pov-seat-badge').textContent).toBe('C04');
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('clamps keyboard pan offsets to safe bounds and resets via "0"', () => {
+    const seat = SPARSE_LAYOUT_SEATS[4];
+    render(
+      <SeatPovPreview
+        seat={seat}
+        maxCol={5}
+        maxRow={3}
+        seats={SPARSE_LAYOUT_SEATS}
+        movieTitle="Dune 2"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Phóng to mô phỏng góc nhìn từ ghế/i }));
+    const viewport = screen.getByTestId('pov-modal-viewport');
+
+    for (let i = 0; i < 10; i += 1) {
+      fireEvent.keyDown(viewport, { key: 'ArrowRight' });
+      fireEvent.keyDown(viewport, { key: 'ArrowUp' });
+    }
+    expect(Number(viewport.dataset.lookX)).toBe(1.4);
+    expect(Number(viewport.dataset.lookY)).toBe(0.7);
+
+    for (let i = 0; i < 20; i += 1) {
+      fireEvent.keyDown(viewport, { key: 'ArrowLeft' });
+      fireEvent.keyDown(viewport, { key: 'ArrowDown' });
+    }
+    expect(Number(viewport.dataset.lookX)).toBe(-1.4);
+    expect(Number(viewport.dataset.lookY)).toBe(-0.7);
+
+    fireEvent.keyDown(viewport, { key: '0' });
+    expect(Number(viewport.dataset.lookX)).toBe(0);
+    expect(Number(viewport.dataset.lookY)).toBe(0);
+  });
 });
