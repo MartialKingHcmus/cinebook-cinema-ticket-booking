@@ -1,12 +1,15 @@
-# Experimental Medi-Cine visual integration
+# Cinebook UI refactor — integration candidate
 
-This is a local experimental frontend branch, not a merge-ready or approved replacement for the Cinebook shared UI. Based on the Cinebook VNPay development branch. Reference: Youmei295/Medi-Cine, its design specification, visual code and demo catalogue. The reference illustrations and poster URLs are included for this course demo; the Milky Way image is credited to ESO/S. Brunier (CC BY 4.0). No reference music/audio files or audio playback code are included.
+This branch proposes a visual redesign based on Medi-Cine. It is not an approved replacement of DESIGN.md or a merge-ready shared UI. TV1 and affected feature owners must review shared UI/token/router and demo seed changes. No reference music/audio assets or playback code are included. Sky artwork: ESO/S. Brunier (CC BY 4.0); other source illustrations/poster URLs require owner/licence review before release.
 
-## Local preview
-- Frontend: 127.0.0.1:15175, Core: 127.0.0.1:15011, PostgreSQL isolated preview: 127.0.0.1:15441, database cinebook_medicine_ui_test. The user's original VNPay/Core databases remain separate.
-- `apps/web/src/routes/reference-catalogue.json` has 40 source demo films. The isolated seed script imports these and creates 22 demo showtimes; unknown upcoming durations use a technical placeholder only in the isolated schema and display as unpublished.
-- `scripts/seed-medicine-preview.mjs` refuses any database other than the dedicated localhost fixture. `scripts/start-medicine-preview.mjs` binds Core to loopback. Private local environment configuration is gitignored; never reuse or commit credentials.
-- Vite optional `CINEBOOK_PREVIEW_API_TARGET` and `VITE_API_BASE_URL=/api/v1` route the browser to the isolated Core during the local demo. `VITE_MEDICINE_DEMO_CATALOGUE=true` enables reference catalogue artwork/duration presentation.
+## Standard local demo data
 
-## Validation and scope
-The frontend production build passed before the final visual sleigh port. Browser checks verified the live 40-film catalogue, routes, filters, mobile fit, and visual sleigh fly/replay. The prior full frontend suite had 233/236 tests passing; further focused tests were run during revisions. Do not treat this as full business-flow acceptance. Isolated preview has catalogue, showtimes, and seat inventory; checkout/payment and integration with the latest team frontend must be separately validated. No production or shared database changes, no merge, no deployment.
+Use the repository's normal Core migrations and seed (`npm run migrate:latest -w @cinebook/core-service`, `npm run seed:run -w @cinebook/core-service`) with your local development database and existing `CORE_SEED_DEMO_PASSWORD`. See [database setup](database/README.md) and the root README for the Compose commands. No special Vite catalogue flag or preview API is required; the frontend uses server responses. Old Docker volumes retain their data; only reset a dedicated disposable local database when you want a clean fixture.
+
+- `08_tv3_ui_demo_catalogue.js` adds 40 demo films (22 now showing, 18 coming soon) and 22 scheduled demo showtimes on 28–30 December 2026 with the existing 2D/3D/IMAX room fixtures. The 12 original TV3 movie fixtures and existing showtimes remain for contract and booking/report tests. A fresh standard seed therefore has 52 movies, 50 public. No existing booking/seat state is overwritten.
+- UUIDs and dates are fixed, and the original TV1–TV4 demo seed order is preserved. Nine upcoming films with no published runtime use a positive technical placeholder required by the existing schema; those IDs display 'Chưa công bố' and are not scheduled.
+- The standard seed is demo-tier only. No changes to migrations or API DTOs. The former local preview script is a guarded compatibility wrapper invoking the same seeds. Third-party image URLs require connectivity; the bundled backdrop metadata is visual only.
+
+## Validation scope
+
+This branch needs TV1/TV3/TV4 review and full functional acceptance, including authentication flows, reserved seat/checkout/payment, reports, accessibility and canonical design-system compliance. The visual redesign alone is not evidence of those gates. Do not merge on the basis of a successful seed or frontend build.

@@ -1751,6 +1751,7 @@ export const SERVICE_SEED_TIERS = Object.freeze({
       '05_tv3_movie_genre.js',
       '06_tv3_showtime.js',
       '07_tv4_showtime_seats.js',
+      '08_tv3_ui_demo_catalogue.js',
     ]),
   }),
   payment: Object.freeze({

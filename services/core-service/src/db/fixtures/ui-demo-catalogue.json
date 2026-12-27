@@ -10,9 +10,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ae951f810b58098257638.webp",
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=m-Oafl9RRa8",
-    "directors": [
-      "Robert Eggers"
-    ],
+    "directors": ["Robert Eggers"],
     "castNames": [
       "Aaron Taylor-Johnson",
       "Lily-Rose Depp",
@@ -38,9 +36,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ad0569eda771824955256.webp",
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=1sXJVSPi88A",
-    "directors": [
-      "Greta Gerwig"
-    ],
+    "directors": ["Greta Gerwig"],
     "castNames": [
       "David McKenna",
       "Beatrice Campbell",
@@ -74,16 +70,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6af95affeb5dc185413726.webp",
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=oNyw3VEjPN0",
-    "directors": [
-      "Victor Vũ"
-    ],
-    "castNames": [
-      "Quốc Huy",
-      "Ngọc Diệp",
-      "Quách Ngọc Ngoan",
-      "Rima Thanh Vy",
-      "Vĩnh Đam"
-    ],
+    "directors": ["Victor Vũ"],
+    "castNames": ["Quốc Huy", "Ngọc Diệp", "Quách Ngọc Ngoan", "Rima Thanh Vy", "Vĩnh Đam"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -102,16 +90,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ae95241300d6350938172.webp",
     "backdropUrl": null,
     "trailerUrl": null,
-    "directors": [
-      "John Donkin"
-    ],
-    "castNames": [
-      "Ray Romano",
-      "John Leguizamo",
-      "Denis Leary",
-      "Simon Pegg",
-      "Queen Latifah"
-    ],
+    "directors": ["John Donkin"],
+    "castNames": ["Ray Romano", "John Leguizamo", "Denis Leary", "Simon Pegg", "Queen Latifah"],
     "genres": [
       {
         "id": "Hài",
@@ -190,9 +170,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b1f87264358f504713562.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b1f86f9147dd333814800.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=syw1FVYfnBM",
-    "directors": [
-      "Timo Tjahjanto"
-    ],
+    "directors": ["Timo Tjahjanto"],
     "castNames": [
       "Jason Statham",
       "Jeremy Irons",
@@ -226,12 +204,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b22322783f76881991793.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6afa82408464f288245726.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=PkV8LHT1acU",
-    "directors": [
-      "Đinh Tuấn Vũ"
-    ],
-    "castNames": [
-      "Nhan Phúc Vinh"
-    ],
+    "directors": ["Đinh Tuấn Vũ"],
+    "castNames": ["Nhan Phúc Vinh"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -250,9 +224,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b2370e61d7e6849242830.webp",
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=VHAhsqy89ic",
-    "directors": [
-      "Nobuharu Kamanaka"
-    ],
+    "directors": ["Nobuharu Kamanaka"],
     "castNames": [
       "Minami Takayama",
       "Akemi Okamura",
@@ -290,13 +262,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b1780b68d17a205166647.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b1780b6a9592994936487.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=Lj66_0E_leE",
-    "directors": [
-      "Lý Chí Vỹ (Irving Ly)"
-    ],
-    "castNames": [
-      "Anh Thư",
-      "Lâm Thanh Mỹ"
-    ],
+    "directors": ["Lý Chí Vỹ (Irving Ly)"],
+    "castNames": ["Anh Thư", "Lâm Thanh Mỹ"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -319,16 +286,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6af68420d6e7e382389846.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6af68420bd29f330752542.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=VeVXMYq2OLs",
-    "directors": [
-      "Quản Phương Thanh"
-    ],
-    "castNames": [
-      "Đỗ Nhật Hoàng",
-      "Steven Nguyễn",
-      "LAMOON",
-      "Tạ Lâm",
-      "Hứa Minh Đạt"
-    ],
+    "directors": ["Quản Phương Thanh"],
+    "castNames": ["Đỗ Nhật Hoàng", "Steven Nguyễn", "LAMOON", "Tạ Lâm", "Hứa Minh Đạt"],
     "genres": [
       {
         "id": "Lãng mạn",
@@ -351,16 +310,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0cfa4d89543384139215.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6a5dc145331fa663259122.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=gOQeu1NoJKE",
-    "directors": [
-      "John Rice"
-    ],
-    "castNames": [
-      "Jason Sudeikis",
-      "Josh Gad",
-      "Rachel Bloom",
-      "Danny McBride",
-      "Emma Myers"
-    ],
+    "directors": ["John Rice"],
+    "castNames": ["Jason Sudeikis", "Josh Gad", "Rachel Bloom", "Danny McBride", "Emma Myers"],
     "genres": [
       {
         "id": "Hài",
@@ -387,15 +338,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b1f779d480eb326303102.webp",
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=fJ567WYmFsM",
-    "directors": [
-      "Trần Bảo Sơn"
-    ],
-    "castNames": [
-      "Trần Bảo Sơn",
-      "Juliet Bảo Ngọc",
-      "Doãn Quốc Đam",
-      "Huỳnh Kiến An"
-    ],
+    "directors": ["Trần Bảo Sơn"],
+    "castNames": ["Trần Bảo Sơn", "Juliet Bảo Ngọc", "Doãn Quốc Đam", "Huỳnh Kiến An"],
     "genres": [
       {
         "id": "Lãng mạn",
@@ -418,9 +362,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b22320f695db173288401.webp",
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=sejNoY-1BWc",
-    "directors": [
-      "Banjong Pisanthanakun"
-    ],
+    "directors": ["Banjong Pisanthanakun"],
     "castNames": [
       "Davika Hoorne",
       "Thitiya Jirapornsilp",
@@ -450,14 +392,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0fa21451449749700835.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6af554481c6a0618700258.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=1lNjAEVh1eQ",
-    "directors": [
-      "Hoàng Tuấn Cường"
-    ],
-    "castNames": [
-      "Hồng Đào",
-      "Steven Nguyễn",
-      "Doãn Quốc Đam"
-    ],
+    "directors": ["Hoàng Tuấn Cường"],
+    "castNames": ["Hồng Đào", "Steven Nguyễn", "Doãn Quốc Đam"],
     "genres": [
       {
         "id": "Hành động",
@@ -481,10 +417,7 @@
     "backdropUrl": null,
     "trailerUrl": "https://www.youtube.com/watch?v=3rz2sO8NRv0",
     "directors": [],
-    "castNames": [
-      "Quang Tuấn",
-      "Quách Ngọc Ngoan"
-    ],
+    "castNames": ["Quang Tuấn", "Quách Ngọc Ngoan"],
     "genres": [
       {
         "id": "Kinh dị",
@@ -503,16 +436,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ad7217f60ace863993305.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6ad721541769a250956944.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=lfj8XztkIXA",
-    "directors": [
-      "Jake Kasdan"
-    ],
-    "castNames": [
-      "Dwayne Johnson",
-      "Kevin Hart",
-      "Jack Black",
-      "Karen Gillan",
-      "Awkwafina"
-    ],
+    "directors": ["Jake Kasdan"],
+    "castNames": ["Dwayne Johnson", "Kevin Hart", "Jack Black", "Karen Gillan", "Awkwafina"],
     "genres": [
       {
         "id": "Hài",
@@ -539,9 +464,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b1a72fdc8702137999117.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b0e42f3aa7f6199685820.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=CH0tZDBExcw",
-    "directors": [
-      "Hitoshi Takekiyo"
-    ],
+    "directors": ["Hitoshi Takekiyo"],
     "castNames": [
       "Genta Matsuda",
       "Kenshi Okada",
@@ -567,9 +490,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0cfab958e91251806298.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large/686f5156b798c522310613.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=CrDDatdCtUk",
-    "directors": [
-      "Denis Villeneuve"
-    ],
+    "directors": ["Denis Villeneuve"],
     "castNames": [
       "Timothée Chalamet",
       "Zendaya",
@@ -599,10 +520,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0d006955c37029794907.webp",
     "backdropUrl": "/reference-medi-cine/backdrops/avengers.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=tDqojSXzM8s",
-    "directors": [
-      "Joe Russo",
-      "Anthony Russo"
-    ],
+    "directors": ["Joe Russo", "Anthony Russo"],
     "castNames": [
       "Robert Downey Jr.",
       "Chris Evans",
@@ -636,16 +554,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0cff8e2f0ad354250410.webp",
     "backdropUrl": "/reference-medi-cine/backdrops/don-hang-ma-am.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=WSAtpsP7DFg",
-    "directors": [
-      "Dinna Jasanti"
-    ],
-    "castNames": [
-      "Fatih Unru",
-      "Yasamin Jasem",
-      "Gabriella Ekaputri",
-      "Fadly Faisal",
-      "Fiki Naki"
-    ],
+    "directors": ["Dinna Jasanti"],
+    "castNames": ["Fatih Unru", "Yasamin Jasem", "Gabriella Ekaputri", "Fadly Faisal", "Fiki Naki"],
     "genres": [
       {
         "id": "Bí ẩn",
@@ -672,16 +582,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0ce3ca8ea07492712665.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b0ce35a39e62158270703.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=rbzghQ97J9U",
-    "directors": [
-      "Alejandro Monteverde"
-    ],
-    "castNames": [
-      "Deva Cassel",
-      "Jamie Ward",
-      "Jim Caviezel",
-      "Sam Worthington",
-      "Ben Mendelsohn"
-    ],
+    "directors": ["Alejandro Monteverde"],
+    "castNames": ["Deva Cassel", "Jamie Ward", "Jim Caviezel", "Sam Worthington", "Ben Mendelsohn"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -704,16 +606,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0ce9808dd26519264215.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b0ce66a79003190630514.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=q_BVzkiv7Wg",
-    "directors": [
-      "Cheon Yu-rim"
-    ],
-    "castNames": [
-      "Lee Sun",
-      "Lee Mi-ja",
-      "Kim Hyeon-ji",
-      "Hong So-young",
-      "Jung Mi-sook"
-    ],
+    "directors": ["Cheon Yu-rim"],
+    "castNames": ["Lee Sun", "Lee Mi-ja", "Kim Hyeon-ji", "Hong So-young", "Jung Mi-sook"],
     "genres": [
       {
         "id": "Phiêu lưu",
@@ -744,14 +638,8 @@
     "posterUrl": "https://image.tmdb.org/t/p/w780/oQffRNjK8e19rF7xVYEN8ew0j7b.jpg",
     "backdropUrl": "https://image.tmdb.org/t/p/w1920_and_h1080_bestv2/xWT5F1DNxciNLEMXRl49iq8zvN7.jpg",
     "trailerUrl": "https://www.youtube.com/watch?v=wr6N_hZyBCk",
-    "directors": [
-      "Henry Selick"
-    ],
-    "castNames": [
-      "Danny Elfman",
-      "Chris Sarandon",
-      "Catherine O'Hara"
-    ],
+    "directors": ["Henry Selick"],
+    "castNames": ["Danny Elfman", "Chris Sarandon", "Catherine O'Hara"],
     "genres": [
       {
         "id": "Hoạt hình",
@@ -778,16 +666,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6afa849aec5d6482335432.webp",
     "backdropUrl": "https://image.tmdb.org/t/p/w1920_and_h1080_multi_faces/bJZIsxMa3Bk5RvkseyKrvjrQYxr.jpg",
     "trailerUrl": "https://www.youtube.com/watch?v=HFHxucHJMWg",
-    "directors": [
-      "Lee Ji-Won"
-    ],
-    "castNames": [
-      "Ryu Seung-ryong",
-      "Ha Ji-Won",
-      "Kim Si-a",
-      "Kim Hae-sook",
-      "Kim Sun-young"
-    ],
+    "directors": ["Lee Ji-Won"],
+    "castNames": ["Ryu Seung-ryong", "Ha Ji-Won", "Kim Si-a", "Kim Hae-sook", "Kim Sun-young"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -810,16 +690,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6af6953361f47629876283.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6af695333f173560851495.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=Fuwmb0aSQpQ",
-    "directors": [
-      "Hàm Trần"
-    ],
-    "castNames": [
-      "Quang Tuấn",
-      "Minh Anh",
-      "Ngọc Phước",
-      "Trần Nghĩa",
-      "Ba Tây"
-    ],
+    "directors": ["Hàm Trần"],
+    "castNames": ["Quang Tuấn", "Minh Anh", "Ngọc Phước", "Trần Nghĩa", "Ba Tây"],
     "genres": [
       {
         "id": "Kinh dị",
@@ -838,16 +710,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0cfbe1b5495225279426.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6af6946893bc8184438338.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=CxpE_uD2JfE",
-    "directors": [
-      "Như Trang"
-    ],
-    "castNames": [
-      "Steven Nguyễn",
-      "Ngô Kiến Huy",
-      "Thúy Ngân",
-      "Otis",
-      "Nhật Trung (Trung Lùn)"
-    ],
+    "directors": ["Như Trang"],
+    "castNames": ["Steven Nguyễn", "Ngô Kiến Huy", "Thúy Ngân", "Otis", "Nhật Trung (Trung Lùn)"],
     "genres": [
       {
         "id": "Lãng mạn",
@@ -870,16 +734,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b01944421ee3522817115.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b01934ed00b2460755915.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=0qQr5-w7KsI",
-    "directors": [
-      "Hirokazu Kore-eda"
-    ],
-    "castNames": [
-      "Natsuki Deguchi",
-      "Aju Makita",
-      "Fuuri Nanase",
-      "Rokka Okada",
-      "Masaki Suda"
-    ],
+    "directors": ["Hirokazu Kore-eda"],
+    "castNames": ["Natsuki Deguchi", "Aju Makita", "Fuuri Nanase", "Rokka Okada", "Masaki Suda"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -898,9 +754,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0cff597dba3149751122.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b0cfec83e7d7036164442.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=lWmsmtTJdls",
-    "directors": [
-      "Travis Knight"
-    ],
+    "directors": ["Travis Knight"],
     "castNames": [
       "Peyton Elizabeth Lee",
       "Jacob Tremblay",
@@ -934,16 +788,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b0ce2ebc76d1606601122.webp",
     "backdropUrl": "/reference-medi-cine/backdrops/me-min.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=XBKp2AWzqNY",
-    "directors": [
-      "Jack Carry On"
-    ],
-    "castNames": [
-      "Minh Hằng",
-      "Nhật Kim Anh",
-      "Rima Thanh Vy",
-      "Khương Lê",
-      "Phát La"
-    ],
+    "directors": ["Jack Carry On"],
+    "castNames": ["Minh Hằng", "Nhật Kim Anh", "Rima Thanh Vy", "Khương Lê", "Phát La"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -966,10 +812,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6afd46c600219800222542.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6ad57e5b1c060778114777.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=WtnehWPlR-I",
-    "directors": [
-      "Jason Hand",
-      "Fawn Veerasunthorn"
-    ],
+    "directors": ["Jason Hand", "Fawn Veerasunthorn"],
     "castNames": [
       "Hailee Steinfeld",
       "Rashida Jones",
@@ -1011,9 +854,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6af68947de46e227940408.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6ae8c555da365877723687.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=wmWxobzatPw",
-    "directors": [
-      "Alexander Voitinsky"
-    ],
+    "directors": ["Alexander Voitinsky"],
     "castNames": [
       "Vadim Galygin",
       "Pelageya Khanova",
@@ -1047,16 +888,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ad8c22a41845876026638.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6ad8c22a586da274285460.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=Eo4L4HKKHKU",
-    "directors": [
-      "Francis Lawrence"
-    ],
-    "castNames": [
-      "Joseph Zada",
-      "Ralph Fiennes",
-      "Jesse Plemons",
-      "Mckenna Grace",
-      "Whitney Peak"
-    ],
+    "directors": ["Francis Lawrence"],
+    "castNames": ["Joseph Zada", "Ralph Fiennes", "Jesse Plemons", "Mckenna Grace", "Whitney Peak"],
     "genres": [
       {
         "id": "Hành động",
@@ -1083,16 +916,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ae026a107a35012820940.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6a3cadd2a7e90538037741.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=4ijqx0q6aLY",
-    "directors": [
-      "Nhật Trung (Trung Lùn)"
-    ],
-    "castNames": [
-      "Tuấn Trần",
-      "Ma Ran Đô",
-      "Lương Thế Thành",
-      "Khuyến Dương",
-      "Sally Hồng Anh"
-    ],
+    "directors": ["Nhật Trung (Trung Lùn)"],
+    "castNames": ["Tuấn Trần", "Ma Ran Đô", "Lương Thế Thành", "Khuyến Dương", "Sally Hồng Anh"],
     "genres": [
       {
         "id": "Hài",
@@ -1119,9 +944,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ad5787b94836043712512.webp",
     "backdropUrl": "/reference-medi-cine/backdrops/mv-005.jpg",
     "trailerUrl": "https://www.youtube.com/watch?v=PiaHewTuzSk",
-    "directors": [
-      "Ti West"
-    ],
+    "directors": ["Ti West"],
     "castNames": [
       "Johnny Depp",
       "Rupert Grint",
@@ -1151,16 +974,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6aeeb17430a81693272376.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6ae9538659dcd348995400.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=f3cerkvG0-A",
-    "directors": [
-      "Liao Shih-han"
-    ],
-    "castNames": [
-      "Bor Jeng Chen",
-      "Hsu An-chih",
-      "Vera Chen",
-      "Hangee Liu",
-      "Hu Yu-heng"
-    ],
+    "directors": ["Liao Shih-han"],
+    "castNames": ["Bor Jeng Chen", "Hsu An-chih", "Vera Chen", "Hangee Liu", "Hu Yu-heng"],
     "genres": [
       {
         "id": "Bí ẩn",
@@ -1187,16 +1002,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ab5e93658a27029094751.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6af96292dedd6817696130.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=gihuep9BNSg",
-    "directors": [
-      "Vũ Ngọc Đãng"
-    ],
-    "castNames": [
-      "Phương Anh Đào",
-      "Hồng Đào",
-      "Ma Ran Đô",
-      "Nguyên Thảo",
-      "Trần Huy Anh"
-    ],
+    "directors": ["Vũ Ngọc Đãng"],
+    "castNames": ["Phương Anh Đào", "Hồng Đào", "Ma Ran Đô", "Nguyên Thảo", "Trần Huy Anh"],
     "genres": [
       {
         "id": "Chính kịch",
@@ -1219,16 +1026,8 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6a02aa526fec2473705639.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/69f8681af3030272146599.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=RanFyuYyxdQ",
-    "directors": [
-      "Nguyễn Phạm Thành Đạt"
-    ],
-    "castNames": [
-      "Nguyễn Hùng",
-      "Tiểu Vy",
-      "Ngọc Xuân",
-      "Võ Điền Gia Huy",
-      "Lãnh Thanh"
-    ],
+    "directors": ["Nguyễn Phạm Thành Đạt"],
+    "castNames": ["Nguyễn Hùng", "Tiểu Vy", "Ngọc Xuân", "Võ Điền Gia Huy", "Lãnh Thanh"],
     "genres": [
       {
         "id": "Hài",
@@ -1255,9 +1054,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6ae01274eb942641793330.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6aab897d5dfb4137959568.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=-HhqsE1gK38",
-    "directors": [
-      "Takashi Yamazaki"
-    ],
+    "directors": ["Takashi Yamazaki"],
     "castNames": [
       "Ryûnosuke Kamiki",
       "Minami Hamabe",
@@ -1291,9 +1088,7 @@
     "posterUrl": "https://cdn.moveek.com/storage/media/cache/hero_poster_2x/6b163fbb9dd97291968284.webp",
     "backdropUrl": "https://cdn.moveek.com/storage/media/cache/large_2x/6b163f797ece3536776016.webp",
     "trailerUrl": "https://www.youtube.com/watch?v=r7rHvrgrNkk",
-    "directors": [
-      "Bente Lohne"
-    ],
+    "directors": ["Bente Lohne"],
     "castNames": [
       "Mads Mikkelsen",
       "Reyna Amaya",
