@@ -216,14 +216,18 @@ export function MyBookingsPage() {
                           <div className="flex flex-wrap gap-2">
                             {safePaymentUrl && (
                               <Button asChild variant="primary">
-                                <a
-                                  href={safePaymentUrl}
+                                <Link
+                                  to={
+                                    safePaymentUrl +
+                                    '&bookingCode=' +
+                                    encodeURIComponent(booking.bookingCode)
+                                  }
                                   rel="noopener noreferrer"
                                   referrerPolicy="no-referrer"
                                 >
                                   Thanh toán tiếp
                                   <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                                </a>
+                                </Link>
                               </Button>
                             )}
                             <Button asChild variant="outline">

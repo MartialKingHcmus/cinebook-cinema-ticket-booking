@@ -70,12 +70,14 @@ export function CombosAdminPage({ accessToken } = {}) {
   const [confirmTarget, setConfirmTarget] = useState(null);
 
   const combosQuery = useQuery({
-    queryKey: comboQueryKeys.list(
+    queryKey: comboQueryKeys.adminList(
       { page, pageSize: 50, status: statusFilter || undefined },
       accessToken,
     ),
-    queryFn: () =>
-      listAdminCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken),
+    queryFn: ({ signal }) =>
+      listAdminCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken, {
+        signal,
+      }),
   });
 
   const form = useForm({
