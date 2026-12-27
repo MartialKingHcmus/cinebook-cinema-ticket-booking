@@ -281,7 +281,7 @@ Limit  (cost=0.28..8.29 rows=1 width=16) (actual time=0.021..0.022 rows=1 loops=
 Execution Time: 0.029 ms
 ```
 
-> **Ý nghĩa kỹ thuật:** Chỉ cần sửa điều kiện `WHERE` trong `findOverlappingShowtime` (`showtimes.repository.js`) sang toán tử giao khoảng `tstzrange(start_at, occupied_until_at, '[)') && tstzrange($2, $3, '[)')` là tận dụng ngay chỉ mục GiST `ex_showtimes_room_occupied` có sẵn ở `C11` — giảm từ `206 → 4` buffers (**-98.1%**) và nhanh hơn **31.5×** mà **không tốn thêm 1 byte dung lượng hay chi phí ghi nào**. Đề xuất thực hiện trong một PR code nhỏ riêng (không sửa production code trong PR `docs/` này).
+> **Ý nghĩa kỹ thuật:** Chỉ cần sửa điều kiện `WHERE` trong `findOverlappingShowtime` (`showtimes.repository.js`) sang toán tử giao khoảng `tstzrange(start_at, occupied_until_at, '[)') && tstzrange($2, $3, '[)')` là tận dụng ngay chỉ mục GiST `ex_showtimes_room_occupied` có sẵn ở `C11` — giảm từ `206 → 4` buffers (**-98.1%**) và nhanh hơn **31.5×** mà **không tốn thêm 1 byte dung lượng hay chi phí ghi nào**. **Trạng thái cập nhật:** Đã triển khai và merge vào `develop` qua **PR #76 (`edc804c`)** kèm PG17 regression test (92/92 PASS).
 
 ### 5.3. Đánh giá chi phí ghi (`INSERT`, `UPDATE`, `DELETE` trong transaction rollback)
 
@@ -329,7 +329,7 @@ Dựa trên kết quả thực nghiệm mục §5 (giảm 68%–98% shared buffe
    - `up(knex)`: tạo 6 chỉ mục ở mục §4.1 (`idx_movies_status_release_id`, `idx_movie_genres_genre_movie`, `idx_showtimes_movie_start_id`, `idx_showtimes_cinema_start_id`, `idx_showtimes_status_start_id`, `idx_showtimes_active_lifecycle_end`).
    - `down(knex)`: `DROP INDEX IF EXISTS` theo thứ tự đảo ngược cho đúng 6 chỉ mục này.
    - Đính kèm test up/down trên PostgreSQL 17 theo bước 5 của `DB-PERF-01`.
-2. **PR tối ưu nhỏ trên `showtimes.repository.js` (tùy chọn):** đổi `findOverlappingShowtime` sang toán tử `tstzrange(start_at, occupied_until_at, '[)') && tstzrange(?, ?, '[)')` để tận dụng trực tiếp GiST `ex_showtimes_room_occupied` (**31.5× nhanh hơn, -98.1% buffers** ở `Q7e`).
+2. **PR tối ưu nhỏ trên `showtimes.repository.js` — ĐÃ HOÀN THÀNH (PR #76, `edc804c`):** đã chuyển `findOverlappingShowtime` sang toán tử `tstzrange(start_at, occupied_until_at, '[)') && tstzrange(?, ?, '[)')` để tận dụng trực tiếp GiST `ex_showtimes_room_occupied` (**31.5× nhanh hơn, -98.1% buffers** ở `Q7e`).
 
 ### 6.2. Những hạng mục đã kiểm chứng và chưa kiểm chứng trong PR này
 
