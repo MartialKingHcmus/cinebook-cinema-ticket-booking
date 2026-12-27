@@ -1,3 +1,7 @@
+import {
+  okEnvelope,
+  notificationEnqueueDataSchema,
+} from '../src/modules/notifications/notifications.openapi.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import express from 'express';
@@ -122,6 +126,7 @@ export function httpCases(getDb) {
     await seed(getDb());
     const token = await sign(send);
     const res = await post(token).send(body).expect(202);
+    expect(okEnvelope(notificationEnqueueDataSchema).parse(res.body)).toEqual(res.body);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body.meta.requestId).toBe(requestId);
     expect(res.headers['x-request-id']).toBe(requestId);

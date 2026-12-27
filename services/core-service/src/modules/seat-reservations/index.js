@@ -4,6 +4,8 @@ import { createSeatReservationsService } from './service.js';
 
 export { DomainError, formatZodValidationDetails } from './errors.js';
 export { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
+export { findOrphanSeats, validateNoOrphanSeats } from './orphan-seats.js';
+export { registerSeatReservationsOpenApi } from './schemas.js';
 export { createTv2PricingProvider } from './pricing-adapter.js';
 export { createPostgresSeatReservationStore } from './repository.js';
 export { createSeatReservationsRouter } from './router.js';

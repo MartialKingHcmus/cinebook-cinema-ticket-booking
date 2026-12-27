@@ -219,7 +219,10 @@ export function registerPublicBookingTicketsOpenApi(registry) {
     summary: 'Access guest ticket and QR token using bookingCode and booking email in body',
     request: {
       params: ticketCodeParamSchema,
-      body: { content: { 'application/json': { schema: guestTicketAccessBodySchema } } },
+      body: {
+        required: true,
+        content: { 'application/json': { schema: guestTicketAccessBodySchema } },
+      },
     },
     responses: {
       200: {
@@ -375,7 +378,10 @@ export function registerStaffBookingTicketsOpenApi(registry) {
     security: [{ bearerAuth: [] }],
     summary: 'Verify QR token and atomically check in ticket',
     request: {
-      body: { content: { 'application/json': { schema: staffCheckInBodySchema } } },
+      body: {
+        required: true,
+        content: { 'application/json': { schema: staffCheckInBodySchema } },
+      },
     },
     responses: {
       200: {

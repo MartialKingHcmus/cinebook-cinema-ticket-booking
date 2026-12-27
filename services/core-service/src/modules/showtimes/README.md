@@ -6,17 +6,26 @@ Quản lý lịch chiếu (`showtimes`), lọc lịch chiếu công khai theo ph
 
 ## Endpoints (`/api/v1`)
 
-| Method  | Path                                     | Quyền                     | Trạng thái tích hợp                                                                   |
-| ------- | ---------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------- |
-| `GET`   | `/showtimes`                             | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                          |
-| `GET`   | `/movies/:movieId/showtimes`             | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                          |
-| `GET`   | `/cinemas/:cinemaId/showtimes`           | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                          |
-| `GET`   | `/showtimes/:showtimeId`                 | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                          |
-| `GET`   | `/manager/showtimes`                     | Manager (cluster) / Admin | Sẵn sàng qua `createManagerShowtimesRouter` chờ TV1 Auth/RBAC/`scopeToCinema` runtime |
-| `POST`  | `/manager/showtimes`                     | Manager (cluster) / Admin | Sẵn sàng qua `createManagerShowtimesRouter`                                           |
-| `GET`   | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Sẵn sàng qua `createManagerShowtimesRouter`                                           |
-| `PATCH` | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Sẵn sàng qua `createManagerShowtimesRouter`                                           |
-| `POST`  | `/manager/showtimes/:showtimeId/publish` | Manager (cluster) / Admin | Sẵn sàng qua `createManagerShowtimesRouter`                                           |
+| Method  | Path                                     | Quyền                     | Trạng thái tích hợp                                                                                      |
+| ------- | ---------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `GET`   | `/showtimes`                             | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
+| `GET`   | `/movies/:movieId/showtimes`             | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
+| `GET`   | `/cinemas/:cinemaId/showtimes`           | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
+| `GET`   | `/showtimes/:showtimeId`                 | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
+| `GET`   | `/manager/showtimes`                     | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC + `scopeToCinema`, PR #73/#84)         |
+| `POST`  | `/manager/showtimes`                     | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (chống overlap GiST `tstzrange &&` PR #76, Auth/RBAC + cluster scope)   |
+| `GET`   | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC + `scopeToCinema`, PR #73/#84)         |
+| `PATCH` | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (kèm `bookingReferenceAdapter` đọc `bookings`/`seat_holds`, PR #73/#84) |
+| `POST`  | `/manager/showtimes/:showtimeId/publish` | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (kèm `seatSetAdapter` của TV4 khởi tạo `showtime_seats`, PR #73/#84)    |
+
+> **Endpoint hỗ trợ chọn rạp/phòng cho Manager UI:** TV1 đã mount `GET /api/v1/manager/cinemas` và `GET /api/v1/manager/cinemas/:cinemaId/rooms` trong `runtime-assembly.js` (PR #84); client FE TV3 cung cấp `fetchManagerCinemas` / `fetchManagerRooms` tương ứng.
+
+## Hiệu năng, Tối ưu GiST & Không N+1
+
+- `listShowtimes` thực hiện hằng số **2 truy vấn SQL ($O(1)$, 0 N+1 theo `pageSize`)**: (1) `COUNT(*)`, (2) 1 truy vấn JOIN trực tiếp `showtimes` + `movies` + `cinemas` (+ `rooms` nếu cần).
+- `findOverlappingShowtime` đã chuyển sang toán tử `tstzrange(start_at, occupied_until_at, '[)') && tstzrange(?, ?, '[)')` (PR #76, `edc804c`) để tận dụng trực tiếp chỉ mục GiST `ex_showtimes_room_occupied` của `C11` (**nhanh hơn 31.5×, giảm 98.1% shared buffers** so với điều kiện vô hướng trước đó).
+- Seed `06_tv3_showtime.js` tạo 6 suất `on_sale`, 1 suất `draft` và 1 suất `completed`, đồng bộ trực tiếp với `07_tv4_showtime_seats.js` (PR #78/#84).
+- Xem đầy đủ `EXPLAIN (ANALYZE, BUFFERS)` tại `docs/reports/tv3-performance-benchmark.md`.
 
 ## Bảng dữ liệu và protocol khóa
 
@@ -39,8 +48,7 @@ Hai adapter bắt buộc được inject qua `createShowtimesService` khi thực
 - `seatSetAdapter.initializeShowtimeSeats(trx, { showtime, activeSeats })` tạo snapshot TV4 và trả `sellableSeatCount` trong chính transaction đó. Thiếu adapter trả `503`, không mặc định chỉ trả số ghế.
 - `publishShowtime` kiểm tra invariant sức chứa: `sellableSeatCount` phải bằng chính xác số ghế `ACTIVE` đủ điều kiện bán (`activeSeats.length`, gồm cả các vị trí vật lý của ghế `COUPLE`; ghế `INACTIVE` được khởi tạo `BLOCKED`). Nếu lệch sẽ trả `409 SHOWTIME_NOT_SELLABLE` và rollback toàn bộ transaction.
 - Create draft chưa cần hai adapter. PATCH cần reference adapter; lần publish đầu cần seat initializer. Repeat publish `on_sale` hợp lệ là no-op, giữ snapshot cũ và không gọi initializer lại.
-- Production TV4 adapter sẽ được nối ở bước wiring runtime sau khi PR #22 và PR #23 cùng merge. Fixture adapter trong test ghi C12 thật để xác minh atomic rollback, capacity invariant và idempotency. Không triển khai Booking/Seat Hold API thay TV4.
-- Năm manager routes vẫn chưa mount, chờ TV1 Auth/RBAC và integration gate. Chỉ public Movie/Genre/Cinema/Room/Seat/Showtime routers được bảo toàn khi merge.
+- Production TV4 adapter (`seatSetAdapter` & `bookingReferenceAdapter`) và 5 manager routes đã được TV1 nối chính thức trong `services/core-service/src/shared/runtime-assembly.js` (PR #73/#84). Fixture adapter trong test vẫn ghi C12 thật để xác minh atomic rollback, capacity invariant và idempotency độc lập.
 - Lifecycle sync dùng giờ PostgreSQL, không mở endpoint ghi status tùy ý.
 
 ## Regression và giới hạn xác nhận

@@ -11,6 +11,8 @@ export {
   UNAVAILABLE_REASON_LABELS,
   createManagerShowtime,
   fetchCinemaShowtimes,
+  fetchManagerCinemas,
+  fetchManagerRooms,
   fetchManagerShowtimes,
   fetchMovieShowtimes,
   fetchPublicCinemasForFilter,

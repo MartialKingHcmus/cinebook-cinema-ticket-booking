@@ -1295,4 +1295,211 @@ describe('seat-reservations API & concurrency scenarios', () => {
       expect(res200.body?.meta?.requestId).toBeTruthy();
     }
   });
+
+  it('rejects HTTP seat holds that isolate a single empty seat (422 ORPHAN_SEAT_NOT_ALLOWED) and preserves 409 SEAT_CONFLICT precedence', async () => {
+    const store = createInMemoryStore();
+    const rowE = [1, 2, 3, 4].map((n) => ({
+      seatId: `01937640-4444-7000-8000-00000000040${n}`,
+      seatCode: `E0${n}`,
+      rowLabel: 'E',
+      seatNumber: n,
+      displayOrder: 10 + n,
+      positionX: n,
+      positionY: 5,
+      seatType: 'NORMAL',
+      seatGroupId: null,
+      physicalStatus: 'ACTIVE',
+    }));
+    for (const s of rowE) {
+      store.state.roomSeats.push(s);
+      store.state.showtimeSeats.set(s.seatId, {
+        id: randomUUID(),
+        showtimeId: SHOWTIME_ID,
+        ...s,
+        status: 'AVAILABLE',
+        currentHoldId: null,
+        holdExpiresAt: null,
+        currentBookingId: null,
+      });
+    }
+    const { app } = createTestApp(store);
+
+    // Holding [E01, E03] leaves E02 isolated -> 422 ORPHAN_SEAT_NOT_ALLOWED.
+    const orphanPair = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[0].seatId, rowE[2].seatId] });
+    expect(orphanPair.status).toBe(422);
+    expect(orphanPair.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+    expect(orphanPair.body.error.details.orphanSeatCodes).toEqual(['E02']);
+
+    // Customer 1 holds E01 legitimately.
+    const holdE1 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[0].seatId] });
+    expect(holdE1.status).toBe(201);
+
+    // Customer 2 holding E03 alone would trap E02 between E01 (HELD) and E03 (SELECTED) -> 422.
+    const orphanAgainstHold = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_2}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[2].seatId] });
+    expect(orphanAgainstHold.status).toBe(422);
+    expect(orphanAgainstHold.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+
+    // Sending [E01, E03] while E01 is already HELD must fail with 409 SEAT_CONFLICT (not 422).
+    const conflictFirst = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_2}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[0].seatId, rowE[2].seatId] });
+    expect(conflictFirst.status).toBe(409);
+    expect(conflictFirst.body.error.code).toBe('SEAT_CONFLICT');
+
+    // Customer 2 holding adjacent E02 succeeds cleanly.
+    const holdE2 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_2}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[1].seatId] });
+    expect(holdE2.status).toBe(201);
+  });
+
+  it('rejects hold replacement that releases an old-hold seat into an isolated gap while preserving the old hold on 422/409', async () => {
+    const store = createInMemoryStore();
+    const mkSeat = (prefix, n) => ({
+      seatId: `01937640-4444-7000-8000-000000000${prefix}${n}`,
+      seatCode: `${prefix === '50' ? 'G' : 'H'}0${n}`,
+      rowLabel: prefix === '50' ? 'G' : 'H',
+      seatNumber: n,
+      displayOrder: (prefix === '50' ? 20 : 30) + n,
+      positionX: n,
+      positionY: prefix === '50' ? 7 : 8,
+      seatType: 'NORMAL',
+      seatGroupId: null,
+      physicalStatus: 'ACTIVE',
+    });
+    const rowG = [1, 2, 3].map((n) => mkSeat('50', n));
+    const rowH = [1, 2].map((n) => mkSeat('60', n));
+    for (const seat of [...rowG, ...rowH]) {
+      store.state.roomSeats.push(seat);
+      store.state.showtimeSeats.set(seat.seatId, {
+        id: randomUUID(),
+        showtimeId: SHOWTIME_ID,
+        ...seat,
+        status: 'AVAILABLE',
+        currentHoldId: null,
+        holdExpiresAt: null,
+        currentBookingId: null,
+      });
+    }
+    // G01 and G03 are already BOOKED (occupied, never requested by this customer).
+    for (const seat of [rowG[0], rowG[2]]) {
+      const showtimeSeat = store.state.showtimeSeats.get(seat.seatId);
+      showtimeSeat.status = 'BOOKED';
+      showtimeSeat.currentBookingId = randomUUID();
+    }
+    const { app } = createTestApp(store);
+
+    // Customer 1 holds the middle seat G02 between two BOOKED seats.
+    const initialHold = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowG[1].seatId] });
+    expect(initialHold.status).toBe(201);
+    const oldHoldId = initialHold.body.data.holdId;
+    const baselineIdempotencySize = store.state.idempotency.size;
+    const baselineEventCount = store.state.events.length;
+
+    // Replacing with H01 releases G02, which would become a lone empty seat between G01 and G03.
+    const failedKey = randomUUID();
+    const failedReplace = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', failedKey)
+      .send({ seatIds: [rowH[0].seatId] });
+    expect(failedReplace.status).toBe(422);
+    expect(failedReplace.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+    expect(failedReplace.body.error.details).toEqual({
+      orphanSeatIds: [rowG[1].seatId],
+      orphanSeatCodes: ['G02'],
+    });
+
+    // Rejected replace must not release the old hold or mutate seats/idempotency/events.
+    expect(store.state.seatHolds.get(oldHoldId)).toMatchObject({
+      status: 'ACTIVE',
+      seatIds: [rowG[1].seatId],
+    });
+    expect(store.state.showtimeSeats.get(rowG[1].seatId)).toMatchObject({
+      status: 'HELD',
+      currentHoldId: oldHoldId,
+    });
+    expect(store.state.showtimeSeats.get(rowH[0].seatId)).toMatchObject({
+      status: 'AVAILABLE',
+      currentHoldId: null,
+    });
+    expect(store.state.showtimeSeats.get(rowH[1].seatId)).toMatchObject({
+      status: 'AVAILABLE',
+      currentHoldId: null,
+    });
+    expect(store.state.idempotency.size).toBe(baselineIdempotencySize);
+    expect(store.state.events.length).toBe(baselineEventCount);
+    expect(
+      [...store.state.seatHolds.values()].filter(
+        (hold) =>
+          hold.actorType === 'CUSTOMER' &&
+          hold.userId === USER_1 &&
+          hold.showtimeId === SHOWTIME_ID &&
+          hold.status === 'ACTIVE',
+      ),
+    ).toHaveLength(1);
+
+    // 409 SEAT_CONFLICT precedence: selecting a BOOKED seat fails before orphan checks and rolls back.
+    const conflictKey = randomUUID();
+    const conflictReplace = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', conflictKey)
+      .send({ seatIds: [rowG[0].seatId, rowH[0].seatId] });
+    expect(conflictReplace.status).toBe(409);
+    expect(conflictReplace.body.error.code).toBe('SEAT_CONFLICT');
+    expect(conflictReplace.body.error.details.conflictSeatIds).toEqual([rowG[0].seatId]);
+    expect(store.state.seatHolds.get(oldHoldId).status).toBe('ACTIVE');
+    expect(store.state.showtimeSeats.get(rowG[1].seatId)).toMatchObject({
+      status: 'HELD',
+      currentHoldId: oldHoldId,
+    });
+    expect(store.state.showtimeSeats.get(rowH[0].seatId).status).toBe('AVAILABLE');
+    expect(store.state.idempotency.size).toBe(baselineIdempotencySize);
+    expect(store.state.events.length).toBe(baselineEventCount);
+
+    // A valid replace retaining G02 and adding H01 succeeds and releases only the old hold row.
+    const validReplace = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowG[1].seatId, rowH[0].seatId] });
+    expect(validReplace.status).toBe(201);
+    const newHoldId = validReplace.body.data.holdId;
+    expect(newHoldId).not.toBe(oldHoldId);
+    expect(validReplace.body.data.seatIds).toEqual([rowG[1].seatId, rowH[0].seatId]);
+    expect(store.state.seatHolds.get(oldHoldId).status).toBe('RELEASED');
+    expect(store.state.seatHolds.get(newHoldId)).toMatchObject({
+      status: 'ACTIVE',
+      seatIds: [rowG[1].seatId, rowH[0].seatId],
+    });
+    expect(store.state.showtimeSeats.get(rowG[1].seatId)).toMatchObject({
+      status: 'HELD',
+      currentHoldId: newHoldId,
+    });
+    expect(store.state.showtimeSeats.get(rowH[0].seatId)).toMatchObject({
+      status: 'HELD',
+      currentHoldId: newHoldId,
+    });
+  });
 });
