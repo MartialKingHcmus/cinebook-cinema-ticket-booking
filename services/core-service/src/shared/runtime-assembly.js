@@ -154,6 +154,7 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
   const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
+  const enableShowtimeLifecycleWorker = isEnvFlagEnabled(env.ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER);
   const enableMockPaymentProxy = isEnvFlagEnabled(env.ENABLE_CORE_MOCK_PAYMENT_PROXY);
 
   if (enableBookingSweeper && !enableBookings) {
@@ -310,7 +311,7 @@ export async function loadCoreRuntimeEntrypointOptions(
     };
   }
 
-  let workerConfig;
+  const workerConfigFields = {};
   if (enableBookingSweeper) {
     const parsedSweeper = z
       .object({
@@ -325,11 +326,31 @@ export async function loadCoreRuntimeEntrypointOptions(
     if (!parsedSweeper.success) {
       throw new Error('Core Sweeper config invalid at CORE_SWEEPER_POLL_INTERVAL_MS');
     }
-    workerConfig = Object.freeze({
-      enableBookingSweeper: true,
-      pollIntervalMs: parsedSweeper.data.CORE_SWEEPER_POLL_INTERVAL_MS,
-    });
+    workerConfigFields.enableBookingSweeper = true;
+    workerConfigFields.pollIntervalMs = parsedSweeper.data.CORE_SWEEPER_POLL_INTERVAL_MS;
   }
+  if (enableShowtimeLifecycleWorker) {
+    const parsedShowtimeLifecycle = z
+      .object({
+        CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS: z.coerce
+          .number()
+          .int()
+          .min(100)
+          .max(3_600_000)
+          .default(30_000),
+      })
+      .safeParse(env);
+    if (!parsedShowtimeLifecycle.success) {
+      throw new Error(
+        'Core Showtime Lifecycle Worker config invalid at CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS',
+      );
+    }
+    workerConfigFields.enableShowtimeLifecycleWorker = true;
+    workerConfigFields.showtimeLifecyclePollIntervalMs =
+      parsedShowtimeLifecycle.data.CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS;
+  }
+  const workerConfig =
+    Object.keys(workerConfigFields).length > 0 ? Object.freeze(workerConfigFields) : undefined;
 
   return Object.freeze({
     authConfig,
@@ -337,6 +358,30 @@ export async function loadCoreRuntimeEntrypointOptions(
     notificationClient,
     workerConfig,
   });
+}
+
+export function attachCoreShowtimeLifecycleWorker({
+  lifecycle,
+  worker,
+  pollIntervalMs = 30_000,
+  logger,
+} = {}) {
+  if (!lifecycle || !worker || typeof worker.runCycle !== 'function') {
+    throw new TypeError(
+      'attachCoreShowtimeLifecycleWorker requires lifecycle and showtimeLifecycleWorker',
+    );
+  }
+  const loop = createPollingWorkerLoop({
+    name: 'core-showtime-lifecycle-worker',
+    tick: () => worker.runCycle(),
+    pollIntervalMs,
+    maxBurstIterations: 1,
+    isBusyResult: () => false,
+    logger,
+    isShuttingDown: () => lifecycle.isShuttingDown(),
+  });
+  lifecycle.registerCleanupHook('core-showtime-lifecycle-worker', () => loop.stop());
+  return loop;
 }
 
 export function attachCoreBookingSweeper({

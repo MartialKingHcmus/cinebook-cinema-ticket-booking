@@ -4,9 +4,11 @@ import { startServiceServer } from '@cinebook/contracts/lifecycle';
 import { createApp } from './app.js';
 import { loadConfig } from './config/env.js';
 import { createDbClient } from './db/client.js';
+import { createShowtimeLifecycleWorker } from './modules/showtimes/showtimes.lifecycle-worker.js';
 import { logger } from './shared/logger.js';
 import {
   attachCoreBookingSweeper,
+  attachCoreShowtimeLifecycleWorker,
   loadCoreRuntimeEntrypointOptions,
 } from './shared/runtime-assembly.js';
 
@@ -24,6 +26,7 @@ export async function startServer({
 } = {}) {
   const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
   let sweeperLoop = null;
+  let showtimeLifecycleLoop = null;
 
   const started = await startServiceServer({
     service: 'core',
@@ -55,6 +58,18 @@ export async function startServer({
           logger: appLog,
         });
       }
+      if (runtimeOptions.workerConfig?.enableShowtimeLifecycleWorker) {
+        const showtimeLifecycleWorker = createShowtimeLifecycleWorker({
+          database,
+          logger: appLog,
+        });
+        showtimeLifecycleLoop = attachCoreShowtimeLifecycleWorker({
+          lifecycle,
+          worker: showtimeLifecycleWorker,
+          pollIntervalMs: runtimeOptions.workerConfig.showtimeLifecyclePollIntervalMs,
+          logger: appLog,
+        });
+      }
       return app;
     },
     logger: appLogger,
@@ -65,6 +80,7 @@ export async function startServer({
   });
 
   sweeperLoop?.start();
+  showtimeLifecycleLoop?.start({ immediate: true });
   return started;
 }
 

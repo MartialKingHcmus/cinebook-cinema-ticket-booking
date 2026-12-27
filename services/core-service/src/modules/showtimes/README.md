@@ -49,7 +49,10 @@ Hai adapter bắt buộc được inject qua `createShowtimesService` khi thực
 - `publishShowtime` kiểm tra invariant sức chứa: `sellableSeatCount` phải bằng chính xác số ghế `ACTIVE` đủ điều kiện bán (`activeSeats.length`, gồm cả các vị trí vật lý của ghế `COUPLE`; ghế `INACTIVE` được khởi tạo `BLOCKED`). Nếu lệch sẽ trả `409 SHOWTIME_NOT_SELLABLE` và rollback toàn bộ transaction.
 - Create draft chưa cần hai adapter. PATCH cần reference adapter; lần publish đầu cần seat initializer. Repeat publish `on_sale` hợp lệ là no-op, giữ snapshot cũ và không gọi initializer lại.
 - Production TV4 adapter (`seatSetAdapter` & `bookingReferenceAdapter`) và 5 manager routes đã được TV1 nối chính thức trong `services/core-service/src/shared/runtime-assembly.js` (PR #73/#84). Fixture adapter trong test vẫn ghi C12 thật để xác minh atomic rollback, capacity invariant và idempotency độc lập.
-- Lifecycle sync dùng giờ PostgreSQL, không mở endpoint ghi status tùy ý.
+- Lifecycle sync dùng giờ PostgreSQL (`clock_timestamp()`), không mở endpoint ghi status tùy ý.
+- **Runtime Lifecycle Worker (`showtimes.lifecycle-worker.js`):**
+  - `createShowtimeLifecycleWorker({ database, logger })` gọi `syncShowtimeLifecycle(database)` để tự động đồng bộ `on_sale → started` (`start_at <= now < end_at`) và `on_sale|started → completed` (`end_at <= now`), giữ nguyên `draft`.
+  - Được nối vào `services/core-service/src/shared/runtime-assembly.js` (`attachCoreShowtimeLifecycleWorker` dùng `createPollingWorkerLoop` với `maxBurstIterations: 1`, `isBusyResult: () => false` và cleanup hook dừng sạch trước `db.destroy`) và khởi chạy trong `services/core-service/src/server.js` (`start({ immediate: true })`) khi `ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER=true` (mặc định `false` trong `.env.example`, bật `true` trong `scripts/generate-local-env.mjs` và truyền qua `compose.yaml`; chu kỳ mặc định `CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS=30000`).
 
 ## Regression và giới hạn xác nhận
 
