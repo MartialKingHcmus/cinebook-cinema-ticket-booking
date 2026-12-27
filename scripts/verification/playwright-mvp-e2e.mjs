@@ -924,17 +924,28 @@ async function run() {
       recordTraceReq('readGenres', genresRead.status, genresRead.payload);
 
       await page.goto(`${BASE_URL}/admin/movies`, { waitUntil: 'networkidle' });
-      await page.getByLabel('Tên phim').fill(b43Ids.movieTitle);
-      await page.getByLabel('Slug').fill(b43Ids.movieSlug);
-      await page.getByLabel('Thời lượng (phút)').fill('105');
-      await page.getByLabel('Trạng thái').selectOption('now_showing');
-      await page.getByLabel('Ngày khởi chiếu').fill(b43Ids.releaseDate);
-      await page.getByLabel(b43Ids.genreName).check();
+      const createMovieForm = page.locator('form', {
+        has: page.getByRole('heading', { name: 'Thêm phim mới', exact: true }),
+      });
+      await createMovieForm
+        .getByRole('textbox', { name: 'Tên phim', exact: true })
+        .fill(b43Ids.movieTitle);
+      await createMovieForm
+        .getByRole('textbox', { name: 'Slug', exact: true })
+        .fill(b43Ids.movieSlug);
+      await createMovieForm
+        .getByRole('spinbutton', { name: 'Thời lượng (phút)', exact: true })
+        .fill('105');
+      await createMovieForm
+        .getByRole('combobox', { name: 'Trạng thái', exact: true })
+        .selectOption('now_showing');
+      await createMovieForm.getByLabel('Ngày khởi chiếu', { exact: true }).fill(b43Ids.releaseDate);
+      await createMovieForm.getByRole('checkbox', { name: b43Ids.genreName, exact: true }).check();
       const [movieRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/movies'),
         ),
-        page.getByRole('button', { name: 'Tạo phim', exact: true }).click(),
+        createMovieForm.getByRole('button', { name: 'Tạo phim', exact: true }).click(),
       ]);
       assert.equal(movieRes.status(), 201, 'Create movie must return HTTP 201');
       const moviePayload = await movieRes.json();
@@ -955,32 +966,45 @@ async function run() {
       // Step 6: Create & publish future showtime via /admin/showtimes UI
       currentStage = 'b43-showtime-publish-discovery';
       await page.goto(`${BASE_URL}/admin/showtimes`, { waitUntil: 'networkidle' });
-      const movieSelect = page.getByLabel('Phim');
+      const createShowtimeForm = page.locator('form', {
+        has: page.getByRole('heading', { name: 'Tạo suất chiếu nháp mới', exact: true }),
+      });
+      const movieSelect = createShowtimeForm.getByRole('combobox', { name: 'Phim', exact: true });
       await movieSelect
         .locator(`option[value="${b43Trace.movieId}"]`)
         .waitFor({ state: 'attached' });
       await movieSelect.selectOption(b43Trace.movieId);
 
-      const showtimeCinemaSelect = page.getByLabel('Rạp chiếu');
+      const showtimeCinemaSelect = createShowtimeForm.getByRole('combobox', {
+        name: 'Rạp chiếu',
+        exact: true,
+      });
       await showtimeCinemaSelect
         .locator(`option[value="${b43Trace.cinemaId}"]`)
         .waitFor({ state: 'attached' });
       await showtimeCinemaSelect.selectOption(b43Trace.cinemaId);
 
-      const showtimeRoomSelect = page.getByLabel('Phòng chiếu');
+      const showtimeRoomSelect = createShowtimeForm.getByRole('combobox', {
+        name: 'Phòng chiếu',
+        exact: true,
+      });
       await showtimeRoomSelect
         .locator(`option[value="${b43Trace.roomId}"]`)
         .waitFor({ state: 'attached' });
       await showtimeRoomSelect.selectOption(b43Trace.roomId);
 
-      await page.getByLabel('Định dạng').selectOption('2D');
-      await page.getByLabel('Giờ bắt đầu (UTC+7)').fill(futureStartLocal);
+      await createShowtimeForm
+        .getByRole('combobox', { name: 'Định dạng', exact: true })
+        .selectOption('2D');
+      await createShowtimeForm
+        .getByLabel('Giờ bắt đầu (UTC+7)', { exact: true })
+        .fill(futureStartLocal);
 
       const [createShowRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().endsWith('/manager/showtimes'),
         ),
-        page.getByRole('button', { name: 'Tạo suất nháp', exact: true }).click(),
+        createShowtimeForm.getByRole('button', { name: 'Tạo suất nháp', exact: true }).click(),
       ]);
       assert.equal(createShowRes.status(), 201, 'Create showtime draft must return HTTP 201');
       const createShowPayload = await createShowRes.json();
@@ -1017,7 +1041,7 @@ async function run() {
       // Step 7: Public discovery verification (/movies, /movies/:movieId, public showtimes API)
       await page.goto(`${BASE_URL}/movies`, { waitUntil: 'networkidle' });
       await page.goto(`${BASE_URL}/movies/${b43Trace.movieId}`, { waitUntil: 'networkidle' });
-      await page.getByText(b43Ids.movieTitle).first().waitFor();
+      await page.getByRole('heading', { level: 1, name: b43Ids.movieTitle, exact: true }).waitFor();
       const publicShowtimesRead = await apiJson(`/movies/${b43Trace.movieId}/showtimes`);
       assert.equal(publicShowtimesRead.status, 200);
       const matchedPublicShowtime = (publicShowtimesRead.payload.data || []).find(
@@ -1143,7 +1167,7 @@ async function run() {
       await page.getByRole('button', { name: 'Giữ ghế (7 phút)', exact: true }).click();
       await page.getByRole('button', { name: 'Tiếp tục thanh toán', exact: true }).click();
       await page.waitForURL('**/checkout');
-      await page.locator('button[aria-label^="Tăng "]').first().click();
+      await page.getByRole('button', { name: `Tăng ${b43Ids.comboName}`, exact: true }).click();
       await page.getByRole('button', { name: 'Tạo đơn & Thanh toán', exact: true }).click();
       await page
         .getByRole('button', { name: 'Giả lập thanh toán thành công', exact: true })
@@ -1283,8 +1307,12 @@ async function run() {
       await freshPage.goto(`${BASE_URL}/tickets/${guestTicketCode}`, {
         waitUntil: 'networkidle',
       });
-      await freshPage.getByLabel('Mã đơn đặt vé').fill(guestSuccessBookingCode);
-      await freshPage.getByLabel('Email đặt vé').fill(`wrong-${b43Ids.guestSuccessEmail}`);
+      await freshPage
+        .getByRole('textbox', { name: 'Mã đơn đặt vé', exact: true })
+        .fill(guestSuccessBookingCode);
+      await freshPage
+        .getByRole('textbox', { name: 'Email đặt vé', exact: true })
+        .fill(`wrong-${b43Ids.guestSuccessEmail}`);
       const [negAccessRes] = await Promise.all([
         freshPage.waitForResponse(
           (r) =>
@@ -1299,7 +1327,9 @@ async function run() {
       );
       assert.equal(await freshPage.getByTestId('ticket-qr-token').count(), 0);
 
-      await freshPage.getByLabel('Email đặt vé').fill(b43Ids.guestSuccessEmail);
+      await freshPage
+        .getByRole('textbox', { name: 'Email đặt vé', exact: true })
+        .fill(b43Ids.guestSuccessEmail);
       const [okAccessRes] = await Promise.all([
         freshPage.waitForResponse(
           (r) =>

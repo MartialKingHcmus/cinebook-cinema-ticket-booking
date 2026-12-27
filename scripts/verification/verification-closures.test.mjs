@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { resolveComposeAutoDemoSeedConfig } from '../../infra/postgres/governance/compose-bootstrap.js';
 import {
   buildAdminPricingRulesReadbackPath,
@@ -284,5 +286,50 @@ describe('B43/B46 verification runner pure helpers', () => {
     assert.equal(out.failure.message.includes('qa-user@example.test'), false);
     assert.ok(out.failure.message.includes('[REDACTED]'));
     assert.ok(out.failure.message.includes('[EMAIL_REDACTED]'));
+  });
+});
+
+describe('E2E-B43-02/03 disambiguated semantic locator contracts', () => {
+  const runnerSource = readFileSync(
+    fileURLToPath(new URL('./playwright-mvp-e2e.mjs', import.meta.url)),
+    'utf8',
+  );
+
+  it('removes ambiguous unscoped Admin Movie labels (Tên phim and Trạng thái)', () => {
+    assert.equal(runnerSource.includes("page.getByLabel('Tên phim')"), false);
+    assert.equal(runnerSource.includes("page.getByLabel('Trạng thái')"), false);
+  });
+
+  it('scopes Admin Movie creation form and uses exact semantic roles', () => {
+    assert.ok(
+      runnerSource.includes(
+        "page.locator('form', {\n        has: page.getByRole('heading', { name: 'Thêm phim mới', exact: true }),\n      })",
+      ),
+    );
+    assert.ok(runnerSource.includes("getByRole('textbox', { name: 'Tên phim', exact: true })"));
+    assert.ok(runnerSource.includes("getByRole('combobox', { name: 'Trạng thái', exact: true })"));
+  });
+
+  it('scopes Admin Showtime creation form and tightens MovieDetailPage/Checkout/Ticket locators', () => {
+    assert.ok(
+      runnerSource.includes(
+        "page.locator('form', {\n        has: page.getByRole('heading', { name: 'Tạo suất chiếu nháp mới', exact: true }),\n      })",
+      ),
+    );
+    assert.ok(runnerSource.includes("getByRole('combobox', { name: 'Phim', exact: true })"));
+    assert.ok(
+      runnerSource.includes(
+        "getByRole('heading', { level: 1, name: b43Ids.movieTitle, exact: true })",
+      ),
+    );
+    assert.ok(
+      runnerSource.includes(
+        "getByRole('button', { name: `Tăng ${b43Ids.comboName}`, exact: true })",
+      ),
+    );
+    assert.ok(
+      runnerSource.includes("getByRole('textbox', { name: 'Mã đơn đặt vé', exact: true })"),
+    );
+    assert.ok(runnerSource.includes("getByRole('textbox', { name: 'Email đặt vé', exact: true })"));
   });
 });
