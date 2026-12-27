@@ -24,6 +24,8 @@ import {
   SHOWTIME_FORMATS,
   SHOWTIME_STATUS_LABELS,
   createManagerShowtime,
+  fetchManagerCinemas,
+  fetchManagerRooms,
   fetchManagerShowtimes,
   hasValidShowtimeAuthContext,
   normalizeAuthCacheScope,
@@ -99,22 +101,27 @@ const EMPTY_FORM = {
   startLocal: '',
 };
 
+const defaultListManagerCinemas = ({ accessToken }) => fetchManagerCinemas(accessToken);
+const defaultListManagerRooms = (cinemaId, { accessToken }) =>
+  fetchManagerRooms(cinemaId, accessToken);
+
 /**
- * Manager Showtimes management screen (feature-owned UI, DEFERRED UI.5/UI.6 wiring).
+ * Manager Showtimes management screen (feature-owned UI, wired to PR #84 role-scoped
+ * /api/v1/manager/cinemas and /api/v1/manager/cinemas/:cinemaId/rooms endpoints by default).
  *
  * Integration contract — provider & authorization transition invariant:
  * - `listManagerCinemas` / `listManagerRooms` function identity is NOT authorization identity.
  * - Whenever assigned-cluster or authorization scope changes, the caller MUST advance `cacheScope`
  *   (or include a scope revision in `cacheScope`) so the session-keyed wrapper remounts, isolates
  *   React Query cache, and clears all stale scoped options/edit/publish state.
- * - Removing or swapping a provider within the same session clears local edit/publish/room state
- *   and fails closed without falling back to unscoped public endpoints.
+ * - Explicitly removing/nulling or swapping a provider within the same session clears local
+ *   edit/publish/room state and fails closed without falling back to unscoped public endpoints.
  */
 export function ShowtimesManagerPage({
   accessToken,
   cacheScope,
-  listManagerCinemas,
-  listManagerRooms,
+  listManagerCinemas = defaultListManagerCinemas,
+  listManagerRooms = defaultListManagerRooms,
 } = {}) {
   const hasAuthContext = hasValidShowtimeAuthContext(accessToken, cacheScope);
   const sessionKey = hasAuthContext ? normalizeAuthCacheScope(cacheScope) : 'unauthenticated';
@@ -202,9 +209,8 @@ function ShowtimesManagerPageContent({
     staleTime: 60_000,
   });
 
-  // DEFERRED (UI.5 Auth & TV2 scope handoff): require injected authenticated cluster-scoped
-  // listManagerCinemas/listManagerRooms once TV1/TV2 expose them. Never fall back to
-  // unscoped public lists in Manager selectors.
+  // Uses role-scoped /api/v1/manager/cinemas and /api/v1/manager/cinemas/:cinemaId/rooms
+  // by default (PR #84). Never falls back to unscoped public lists in Manager selectors.
   const cinemasQuery = useQuery({
     queryKey: showtimeQueryKeys.managerCinemas(cacheScope),
     queryFn: () => listManagerCinemas({ accessToken }),

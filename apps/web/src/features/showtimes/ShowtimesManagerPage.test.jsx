@@ -129,7 +129,14 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       );
     });
 
-    renderWithQuery(<ShowtimesManagerPage accessToken="manager-jwt" cacheScope="mgr-1" />);
+    renderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="manager-jwt"
+        cacheScope="mgr-1"
+        listManagerCinemas={null}
+        listManagerRooms={null}
+      />,
+    );
     expect(await screen.findByText(/Tích hợp phạm vi rạp\/phòng theo cụm quản lý/)).toBeTruthy();
 
     expect(screen.getByLabelText('Rạp chiếu').disabled).toBe(true);
@@ -138,6 +145,118 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     expect(screen.getByRole('button', { name: 'Tạo suất nháp' }).disabled).toBe(true);
 
     expect(requestedUrls.some((url) => url.includes('/cinemas'))).toBe(false);
+  });
+
+  it('wires ShowtimesManagerPage by default to role-scoped /manager/cinemas and /manager/cinemas/:cinemaId/rooms endpoints (PR #84)', async () => {
+    const calls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      calls.push({ url: urlStr, method: init?.method || 'GET', headers: init?.headers });
+
+      if (urlStr.includes('/movies')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: MOVIE_ID, title: 'Dune 2', durationMinutes: 166, status: 'now_showing' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes(`/manager/cinemas/${CINEMA_ID}/rooms`)) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: ROOM_ID,
+                cinemaId: CINEMA_ID,
+                name: 'Phòng IMAX 01',
+                supportedFormats: ['2D', 'IMAX'],
+                status: 'ACTIVE',
+              },
+            ],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-mr' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/manager/cinemas')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: CINEMA_ID, name: 'Cinebook Nguyễn Trãi', status: 'ACTIVE' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-mc' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (urlStr.includes('/manager/showtimes') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: SHOWTIME_ID,
+              movieId: MOVIE_ID,
+              cinemaId: CINEMA_ID,
+              roomId: ROOM_ID,
+              format: 'IMAX',
+              startAt: '2029-06-15T12:00:00.000Z',
+              endAt: '2029-06-15T14:46:00.000Z',
+              status: 'draft',
+            },
+            meta: { requestId: 'r-create' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [],
+          meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0, requestId: 'r-list' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    // Render without passing custom listManagerCinemas / listManagerRooms props
+    renderWithQuery(<ShowtimesManagerPage accessToken="mgr-default-jwt" cacheScope="mgr-nt-1" />);
+
+    const cinemaSelect = screen.getByLabelText('Rạp chiếu');
+    await waitFor(() => {
+      expect(cinemaSelect.disabled).toBe(false);
+      expect(
+        screen.getAllByRole('option', { name: 'Cinebook Nguyễn Trãi' }).length,
+      ).toBeGreaterThan(0);
+    });
+
+    fireEvent.change(screen.getByLabelText('Phim'), { target: { value: MOVIE_ID } });
+    fireEvent.change(cinemaSelect, { target: { value: CINEMA_ID } });
+
+    const roomSelect = screen.getByLabelText('Phòng chiếu');
+    await waitFor(() => {
+      expect(roomSelect.disabled).toBe(false);
+      expect(screen.getByRole('option', { name: /Phòng IMAX 01/ })).toBeTruthy();
+    });
+
+    fireEvent.change(roomSelect, { target: { value: ROOM_ID } });
+    fireEvent.change(screen.getByLabelText('Định dạng'), { target: { value: 'IMAX' } });
+    fireEvent.change(screen.getByLabelText('Giờ bắt đầu (UTC+7)'), {
+      target: { value: '2029-06-15T19:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo suất nháp' }));
+
+    expect(await screen.findByText('Đã tạo suất chiếu nháp.')).toBeTruthy();
+
+    const managerCinemaCall = calls.find(
+      (c) => c.url.includes('/manager/cinemas') && !c.url.includes('/rooms'),
+    );
+    const managerRoomCall = calls.find((c) =>
+      c.url.includes(`/manager/cinemas/${CINEMA_ID}/rooms`),
+    );
+    expect(managerCinemaCall).toBeDefined();
+    expect(managerCinemaCall.headers.Authorization).toBe('Bearer mgr-default-jwt');
+    expect(managerCinemaCall.url).not.toContain('clusterIds');
+    expect(managerRoomCall).toBeDefined();
+    expect(managerRoomCall.headers.Authorization).toBe('Bearer mgr-default-jwt');
+    // Must never call unscoped public /api/v1/cinemas or /api/v1/cinemas/:id/rooms
+    expect(calls.some((c) => /\/api\/v1\/cinemas(\?|$|\/)/.test(c.url))).toBe(false);
   });
 
   it('isolates cached manager showtimes across session scopes and clears rendered data on logout (R47-F03-R01/R03)', async () => {
@@ -543,7 +662,14 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     expect(screen.queryByRole('button', { name: 'Xác nhận mở bán' })).toBeNull();
 
     // Drop scoped providers completely -> must reset & never call public fallback
-    rerenderWithQuery(<ShowtimesManagerPage accessToken="jwt-d" cacheScope="mgr-d" />);
+    rerenderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="jwt-d"
+        cacheScope="mgr-d"
+        listManagerCinemas={null}
+        listManagerRooms={null}
+      />,
+    );
     expect(await screen.findByText(/Tích hợp phạm vi rạp\/phòng theo cụm quản lý/)).toBeTruthy();
     expect(screen.getByLabelText('Rạp chiếu').disabled).toBe(true);
     expect(screen.getByLabelText('Phòng chiếu').disabled).toBe(true);
