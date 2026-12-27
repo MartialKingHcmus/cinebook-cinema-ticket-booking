@@ -96,7 +96,7 @@ export async function refundPayment(db, input, key, { simulateRejection = false 
       payment.status !== 'SUCCEEDED'
     )
       return conflict;
-    if (payment.provider === 'VNPAY') return { status: 409, code: 'REFUND_REJECTED' };
+    if (payment.provider === 'VNPAY') return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
     return {
       insert: {
         id: randomUUID(),

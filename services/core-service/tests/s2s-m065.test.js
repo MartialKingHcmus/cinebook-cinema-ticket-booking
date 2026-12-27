@@ -607,6 +607,18 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
       fetchImpl: fetchMock,
     });
 
+    nextResp = {
+      status: 409,
+      body: JSON.stringify({ error: { code: 'REFUND_MANUAL_REVIEW', message: 'raw' } }),
+    };
+    await expect(
+      payClient.refundPayment(payId, { amountVnd: 1000 }, { idempotencyKey: 'ref:manual' }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'REFUND_MANUAL_REVIEW',
+      message: 'Provider refund requires manual reconciliation',
+    });
+
     // Refund: 409 + REFUND_REJECTED allowed; 422 / 500 + REFUND_REJECTED fail closed -> 503
     nextResp = {
       status: 409,

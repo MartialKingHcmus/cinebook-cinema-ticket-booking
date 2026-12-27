@@ -7,6 +7,13 @@ export function withLockedPayment(db, id, decide) {
       rows: [{ now }],
     } = await trx.raw('select clock_timestamp() as now');
     const result = decide(payment, now);
+    if (result.reconciliationCode) {
+      await trx('payment_transactions').where({ id }).update({
+        reconciliation_code: result.reconciliationCode,
+        provider_reference: result.providerReference,
+        updated_at: now,
+      });
+    }
     if (!result.event) return result;
 
     const { event } = result;
@@ -15,6 +22,7 @@ export function withLockedPayment(db, id, decide) {
       .where({ id })
       .update({
         status: event.status,
+        reconciliation_code: null,
         provider_reference: event.providerReference,
         captured_at: event.status === 'SUCCEEDED' ? occurredAt : null,
         updated_at: now,

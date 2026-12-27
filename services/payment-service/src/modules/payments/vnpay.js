@@ -91,6 +91,11 @@ export function verifyVnpayIpn(config, query) {
     !['00', '07'].includes(fields.vnp_ResponseCode) && fields.vnp_TransactionStatus === '02';
   return {
     paymentId: id.data,
+    reconciliationCode:
+      ['01', '04', '05', '06', '07', '09'].includes(fields.vnp_TransactionStatus) ||
+      fields.vnp_ResponseCode === '07'
+        ? fields.vnp_ResponseCode + '/' + fields.vnp_TransactionStatus
+        : null,
     amount: Number(fields.vnp_Amount),
     providerReference: fields.vnp_TransactionNo,
     status: success && capturedAt ? 'SUCCEEDED' : failed ? 'FAILED' : null,

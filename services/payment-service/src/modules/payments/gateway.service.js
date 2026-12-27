@@ -60,6 +60,13 @@ export async function recordVnpayPayment(db, notification) {
     if (payment.provider !== 'VNPAY') return { outcome: '01' };
     if (payment.amount_vnd * 100 !== amount) return { outcome: '04' };
     if (payment.status !== 'PENDING') return { outcome: '02' };
+    if (notification.reconciliationCode) {
+      return {
+        outcome: '00',
+        reconciliationCode: notification.reconciliationCode,
+        providerReference,
+      };
+    }
     if (!status) return { outcome: '99' };
     if (status === 'SUCCEEDED') {
       const createdSecond = Math.floor(payment.created_at.getTime() / 1000) * 1000;

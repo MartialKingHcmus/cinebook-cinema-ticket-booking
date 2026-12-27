@@ -235,7 +235,10 @@ describePaymentDatabase('VNPAY internal API and IPN against PostgreSQL 17', (get
       [sign({ ...fields, vnp_PayDate: '20000101000000' }), '99'],
       [sign({ ...fields, vnp_PayDate: '20990101000000' }), '99'],
       [sign({ ...fields, vnp_TxnRef: randomUUID().replaceAll('-', '') }), '01'],
-      [sign({ ...fields, vnp_ResponseCode: '07', vnp_TransactionStatus: '07' }), '99'],
+      ...['01', '04', '05', '06', '09', '07'].map((status) => [
+        sign({ ...fields, vnp_ResponseCode: status, vnp_TransactionStatus: status }),
+        '00',
+      ]),
     ]) {
       const res = await api.get(ipn + '?' + query).expect(200);
       expect(res.body.RspCode).toBe(code);
@@ -246,9 +249,15 @@ describePaymentDatabase('VNPAY internal API and IPN against PostgreSQL 17', (get
     expect(await issueDemoGrant(db, id, { secret: config.hashSecret, nodeEnv: 'test' })).toEqual({
       outcome: 'NOT_FOUND',
     });
-    expect((await db('payment_transactions').where({ id }).first()).status).toBe('PENDING');
+    expect(await db('payment_transactions').where({ id }).first()).toMatchObject({
+      status: 'PENDING',
+      reconciliation_code: '07/07',
+      captured_at: null,
+    });
+    expect(await db('payment_events').where({ transaction_id: id })).toHaveLength(0);
     const saved = await api.get(ipn + '?' + sign(fields)).expect(200);
     expect(saved.body.RspCode).toBe('00');
+    expect((await db('payment_transactions').where({ id }).first()).reconciliation_code).toBeNull();
     expect(saved.headers['cache-control']).toBe('no-store');
     expect((await api.get(ipn + '?' + sign(fields)).expect(200)).body.RspCode).toBe('02');
 
@@ -281,7 +290,7 @@ describePaymentDatabase('VNPAY internal API and IPN against PostgreSQL 17', (get
         reason: 'LATE_PAYMENT_AFTER_HOLD_EXPIRY',
       })
       .expect(409);
-    expect(refund.body.error.code).toBe('REFUND_REJECTED');
+    expect(refund.body.error.code).toBe('REFUND_MANUAL_REVIEW');
     expect(await db('payment_refunds').where({ payment_id: id })).toHaveLength(0);
   });
 

@@ -10,6 +10,7 @@ const DEFAULT_ERROR_MESSAGES = Object.freeze({
   PAYMENT_EXPIRED: 'Payment window has expired',
   PAYMENT_NOT_FOUND: 'Payment not found',
   IDEMPOTENCY_CONFLICT: 'Idempotency key already used with different payload',
+  REFUND_MANUAL_REVIEW: 'Provider refund requires manual reconciliation',
   REFUND_REJECTED: 'Payment cannot be refunded in current state',
   REFUND_IN_PROGRESS: 'Refund is currently in progress',
   SERVICE_UNAVAILABLE: 'Service temporarily unavailable',
