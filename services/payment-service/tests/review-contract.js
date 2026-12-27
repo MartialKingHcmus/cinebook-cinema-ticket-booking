@@ -1,4 +1,7 @@
-import { paymentCreationContract, registerVnpayIpnOpenApi } from '../src/shared/openapi.js';
+import {
+  paymentCreationContract,
+  registerVnpayIpnOpenApi,
+} from '../src/modules/payments/payments.openapi.js';
 import {
   demoParams,
   demoBody,
@@ -228,6 +231,11 @@ registry.registerPath({
 registerVnpayIpnOpenApi(registry, errorResponseSchema);
 export const draft = new OpenApiGeneratorV31(registry.definitions).generateDocument({
   openapi: '3.1.0',
-  info: { title: 'Cinebook payment review only', version: '0.1.0-draft' },
+  info: {
+    title: 'Cinebook payment review only',
+    description:
+      'Historical draft. Use generated Payment OpenAPI for operation IDs and schemas, including lookupPaymentByBookingReference and submitDemoPaymentResult.',
+    version: '0.1.0-draft',
+  },
   servers: [{ url: '/' }],
 });

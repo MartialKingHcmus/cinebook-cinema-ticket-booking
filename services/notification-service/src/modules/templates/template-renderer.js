@@ -23,7 +23,7 @@ const isoUtcSchema = z.iso
   .datetime()
   .regex(ISO_UTC_PATTERN, 'Must be an ISO-8601 UTC timestamp ending in Z');
 
-const actionUrlSchema = z
+export const actionUrlSchema = z
   .string()
   // Reject raw whitespace and controls before URL parsing can silently remove them.
   .refine((value) => !/\s/.test(value) && stripControlCharacters(value) === value)
@@ -74,6 +74,12 @@ const bookingTicketsPayloadSchema = z
 export const qrTokenSchema = z.string().regex(/^CBK\.[A-Za-z0-9_-]+$/);
 
 // Structural checks must not depend on the current template state or the clock.
+export function hasSafeActionUrl(value) {
+  if (!URL.canParse(value)) return false;
+  const link = new URL(value);
+  return !link.username && !link.password && !value.includes('\\');
+}
+
 export function isValidEmailStructure({ templateCode, recipientName, payload }) {
   const schema =
     templateCode === 'BOOKING_TICKETS_QR' ? bookingTicketsPayloadSchema : authPayloadSchema;
@@ -81,8 +87,7 @@ export function isValidEmailStructure({ templateCode, recipientName, payload }) 
     return false;
   if (templateCode === 'BOOKING_TICKETS_QR')
     return payload.tickets.every((ticket) => qrTokenSchema.safeParse(ticket.qrToken).success);
-  const link = new URL(payload.actionUrl);
-  return !link.username && !link.password && !payload.actionUrl.includes('\\');
+  return hasSafeActionUrl(payload.actionUrl);
 }
 
 const templateDefinitionSchema = z.object({

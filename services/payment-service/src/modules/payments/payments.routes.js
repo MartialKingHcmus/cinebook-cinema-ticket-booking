@@ -14,16 +14,19 @@ import {
   readSingleHeader,
 } from './payments.controller.js';
 import { createPayment, lookupPayment, refundPayment, paymentFacts } from './ledger.service.js';
-import { attemptKey, batch, creation, refund } from './ledger.schema.js';
+import {
+  attemptKey,
+  batch,
+  creation,
+  refund,
+  reference,
+  createIdempotencyKeySchema,
+} from './ledger.schema.js';
 
 const paymentIdParamSchema = z.strictObject({ paymentId: z.uuid().toLowerCase() });
 const bookingReferenceQuerySchema = z.strictObject({
-  bookingReference: z.string().min(1).max(16).regex(/^\S+$/),
+  bookingReference: reference,
 });
-const createIdempotencyKeySchema = z
-  .string()
-  .regex(/^payment:booking:[a-f0-9-]{36}$/)
-  .refine((value) => z.uuid().safeParse(value.slice('payment:booking:'.length)).success);
 const refundBodySchema = refund.omit({ paymentId: true });
 
 function badRequest(path, issue) {
