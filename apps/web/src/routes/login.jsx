@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LockKeyhole } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Ticket } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { navigationFor } from '../app/navigation.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
@@ -11,8 +11,10 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
@@ -27,47 +29,121 @@ export function LoginPage() {
       setBusy(false);
     }
   }
+
   return (
     <LoginScene>
       <div className="cine-login-form">
-        <LockKeyhole size={30} className="text-primary" aria-hidden="true" />
-        <h1 className="display-wide text-3xl font-extrabold">Đăng nhập</h1>
-        <p className="text-muted-foreground">Chào mừng bạn trở lại với Cinebook.</p>
-        <form onSubmit={submit} className="grid gap-4">
-          <label className="grid gap-2 font-semibold">
-            Email
-            <input
-              required
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              className="cine-form-input"
-            />
-          </label>
-          <label className="grid gap-2 font-semibold">
-            Mật khẩu
-            <input
-              required
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className="cine-form-input"
-            />
-          </label>
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-primary shadow-sm">
+            <LockKeyhole size={22} aria-hidden="true" />
+          </span>
+          <div>
+            <h1 className="font-display text-3xl font-bold leading-tight text-foreground">
+              Đăng nhập
+            </h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              Chào mừng bạn trở lại với Cinebook.
             </p>
+          </div>
+        </div>
+
+        <form onSubmit={submit} className="grid gap-4">
+          <label className="grid gap-1.5 text-sm font-semibold text-foreground">
+            Email
+            <div className="relative">
+              <Mail
+                size={17}
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <input
+                required
+                type="email"
+                autoComplete="email"
+                placeholder="ban@example.com"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                className="cine-form-input w-full"
+                style={{ paddingLeft: '2.75rem' }}
+              />
+            </div>
+          </label>
+
+          <div className="grid gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="cine-login-password" className="text-sm font-semibold text-foreground">
+                Mật khẩu
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-xs font-medium text-primary/90 hover:text-primary hover:underline"
+              >
+                Quên mật khẩu?
+              </Link>
+            </div>
+            <div className={`relative transition-all ${showPassword ? 'tet-pass-lit' : ''}`}>
+              <LockKeyhole
+                size={17}
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <input
+                id="cine-login-password"
+                required
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="cine-form-input w-full"
+                style={{ paddingLeft: '2.75rem', paddingRight: '2.9rem' }}
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+              >
+                {showPassword ? (
+                  <EyeOff size={17} aria-hidden="true" />
+                ) : (
+                  <Eye size={17} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/60 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive"
+            >
+              {error}
+            </div>
           )}
-          <Button className="sweep" disabled={busy} type="submit">
-            {busy ? 'Đang đăng nhập...' : 'Đăng nhập'}
+
+          <Button className="sweep mt-1 w-full justify-center" disabled={busy} type="submit">
+            <span>{busy ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
+            {!busy && <ArrowRight size={17} className="ml-1.5" aria-hidden="true" />}
           </Button>
         </form>
-        <Link to="/bookings" className="cine-inline-link">
-          Tra cứu đặt vé không cần tài khoản
-        </Link>
+
+        <div className="space-y-3 border-t border-border/70 pt-4 text-sm">
+          <p className="text-muted-foreground">
+            Chưa có tài khoản?{' '}
+            <Link to="/register" className="font-semibold text-primary hover:underline">
+              Tạo tài khoản mới
+            </Link>
+          </p>
+          <Link
+            to="/bookings"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Ticket size={15} className="text-primary" aria-hidden="true" />
+            Tra cứu đặt vé không cần tài khoản
+          </Link>
+        </div>
       </div>
     </LoginScene>
   );

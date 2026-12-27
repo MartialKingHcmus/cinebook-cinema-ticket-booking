@@ -1,13 +1,12 @@
 import { useRef, useState } from 'react';
 import { isCinemaSeason } from '../app/cinema-season.js';
-
 import { FestivalScene } from './festival-scene.jsx';
 
 export function SeasonalHero({ stopped }) {
   return <FestivalScene stopped={stopped} />;
 }
 
-function LuckyEnvelope({ onPull }) {
+function LuckyEnvelope({ onPull, pulled }) {
   const start = useRef(null);
   const [offset, setOffset] = useState(0);
   function reset() {
@@ -33,6 +32,7 @@ function LuckyEnvelope({ onPull }) {
       onClick={onPull}
     >
       <span aria-hidden="true">✿</span>
+      {!pulled && <em className="tet-envelope-hint">Kéo lì xì</em>}
     </button>
   );
 }
@@ -55,9 +55,9 @@ export function LoginScene({ children }) {
           <img src="/tet-carp.webp" alt="" width="1080" height="540" />
           <span className="tet-mouth" aria-hidden="true" />
         </div>
-        <LuckyEnvelope onPull={() => setBurst((value) => value + 1)} />
+        <LuckyEnvelope pulled={burst > 0} onPull={() => setBurst((value) => value + 1)} />
       </div>
-      <div className="login-card rounded-control p-5 sm:p-8">{children}</div>
+      <div className="login-card rounded-2xl p-6 sm:p-8">{children}</div>
     </div>
   );
 }

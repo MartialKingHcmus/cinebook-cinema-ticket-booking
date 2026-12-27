@@ -46,7 +46,7 @@ function Featured({movies,showtimes,stopped,setStopped}) {
   const films=[...selected,...pool.filter(m=>!selected.includes(m))].slice(0,4).map(movie=>({kind:'film',id:movie.id,movie}));
   const thisMonth=[...movies].sort((a,b)=>(b.releaseDate||'').localeCompare(a.releaseDate||'')||a.title.localeCompare(b.title,'vi')).filter(m=>m.releaseDate?.startsWith(nowKey.slice(0,7)) && m.posterUrl).slice(0,8);
   const hot=season&&thisMonth.length>=4 ? [{kind:'hot',id:'monthly',month,movies:thisMonth,total:movies.filter(m=>m.releaseDate?.startsWith(nowKey.slice(0,7))).length}] : [];
-  const slides=[...films,...hot];
+  const slides=[...hot,...films];
   const slide=slides[index%Math.max(slides.length,1)];
   const movie=slide?.movie;
 
@@ -72,7 +72,7 @@ function Featured({movies,showtimes,stopped,setStopped}) {
       <div key={slide.id} className="cine-hero-panel">
         {slide.kind==='hot'?<div className="cine-hot-grid">
           <div className="cine-hot-intro">
-            <h1 className="display-wide"><span className="neon">Phim hot</span><span className="neon neon-teal">tháng {slide.month}</span></h1>
+            <h1 className="display-wide"><span className="neon">Phim hot</span><span className="neon">tháng {slide.month}</span></h1>
             <p className="cine-enter">{slide.total} phim đang chiếu ra mắt trong tháng này. Chọn một áp phích để xem lịch và đặt vé.</p>
             <Button className="sweep cine-enter" asChild><Link to="/movies?status=now_showing"><Ticket size={19}/> Chọn phim</Link></Button>
           </div>

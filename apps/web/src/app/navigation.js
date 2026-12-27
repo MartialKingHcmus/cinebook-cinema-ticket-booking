@@ -24,20 +24,62 @@ export function navigationFor(user) {
     const operations =
       role === 'staff'
         ? [lookup, checkIn]
-        : [...management, ['/manager/bookings', 'Quản lý đơn'], lookup, checkIn];
+        : [...management, ['/manager/bookings', 'Quản lý đơn'], lookup];
     return {
       home: operations[0][0],
       workOnly: true,
       personal: false,
       links: operations,
       operations,
+      sections: [
+        {
+          id: 'ops',
+          title: role === 'staff' ? 'Soát vé & Tra cứu' : 'Vận hành rạp',
+          items: operations,
+        },
+      ],
     };
   }
   const personal = !user || roles.includes('customer');
   const links = [['/', 'Trang chủ'], ['/movies', 'Phim'], ['/showtimes', 'Lịch chiếu'], lookup];
   if (personal) links.push(['/account/bookings', 'Vé của tôi']);
-  const operations = role === 'admin' ? [...administration, ...management, checkIn] : [];
-  return { home: '/', workOnly: false, personal, links: [...links, ...operations], operations };
+  const operations = role === 'admin' ? [...administration, ...management] : [];
+  const sections = [{ id: 'discover', title: 'Khám phá', items: links }];
+  if (operations.length > 0) {
+    sections.push({ id: 'admin', title: 'Quản trị hệ thống', items: operations });
+  }
+  return {
+    home: '/',
+    workOnly: false,
+    personal,
+    links: [...links, ...operations],
+    operations,
+    sections,
+  };
+}
+
+const ROUTE_ICON_KEYS = {
+  '/': 'home',
+  '/movies': 'movies',
+  '/showtimes': 'showtimes',
+  '/bookings': 'lookup',
+  '/account/bookings': 'my-bookings',
+  '/staff/check-ins': 'check-in',
+  '/manager/reports': 'reports',
+  '/manager/showtimes': 'manager-showtimes',
+  '/manager/bookings': 'bookings',
+  '/admin/movies': 'movies',
+  '/admin/genres': 'genres',
+  '/admin/cinemas': 'cinemas',
+  '/admin/rooms': 'rooms',
+  '/admin/combos': 'combos',
+  '/admin/pricing': 'pricing',
+  '/admin/bookings': 'bookings',
+  '/admin/users': 'users',
+};
+
+export function iconKeyForPath(pathname) {
+  return ROUTE_ICON_KEYS[pathname] ?? 'movies';
 }
 
 export function canOpen(navigation, pathname) {

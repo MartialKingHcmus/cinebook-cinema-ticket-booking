@@ -1,9 +1,6 @@
+import { Sparkles } from 'lucide-react';
 import { useContext, useEffect, useRef } from 'react';
 import { TetMotionContext } from '../app/tet-motion-context.js';
-import { lionPath } from './lion-path.js';
-
-const rideDuration = 4700;
-let hasPlayed = false;
 
 function flower(ctx, size, lit) {
   ctx.fillStyle = lit ? '#fff3a5' : '#ffc442';
@@ -17,6 +14,56 @@ function flower(ctx, size, lit) {
   ctx.beginPath();
   ctx.arc(0, 0, size * 0.24, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawSkyLantern(ctx, lantern, now) {
+  const flicker = 0.88 + 0.12 * Math.sin(now / 260 + lantern.phase * 3);
+  const w = lantern.size;
+  const h = w * 1.32;
+
+  ctx.save();
+  ctx.translate(lantern.x, lantern.y);
+  ctx.rotate(Math.sin(now / 1500 + lantern.phase) * 0.08);
+  ctx.globalAlpha = lantern.alpha;
+
+  // Soft outer warm halo
+  const halo = ctx.createRadialGradient(0, h * 0.1, w * 0.1, 0, h * 0.1, w * 1.9);
+  halo.addColorStop(0, `rgba(255, 206, 112, ${0.34 * flicker})`);
+  halo.addColorStop(0.5, `rgba(240, 96, 36, ${0.12 * flicker})`);
+  halo.addColorStop(1, 'rgba(240, 96, 36, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, h * 0.1, w * 1.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Paper lantern dome body
+  const bodyGrad = ctx.createRadialGradient(0, h * 0.2, w * 0.08, 0, -h * 0.05, h * 0.72);
+  bodyGrad.addColorStop(0, '#fff7c8');
+  bodyGrad.addColorStop(0.38, '#ffb74a');
+  bodyGrad.addColorStop(0.78, '#df4822');
+  bodyGrad.addColorStop(1, '#8c1a1d');
+
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.34, h * 0.48);
+  ctx.bezierCurveTo(-w * 0.58, h * 0.05, -w * 0.56, -h * 0.42, 0, -h * 0.5);
+  ctx.bezierCurveTo(w * 0.56, -h * 0.42, w * 0.58, h * 0.05, w * 0.34, h * 0.48);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle bottom wire rim + inner flame
+  ctx.strokeStyle = 'rgba(255, 224, 150, 0.55)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.ellipse(0, h * 0.48, w * 0.34, w * 0.1, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = `rgba(255, 248, 200, ${0.9 * flicker})`;
+  ctx.beginPath();
+  ctx.arc(0, h * 0.34, w * 0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
 }
 
 function measureBeam(host, canvas, mouth, card) {
@@ -37,10 +84,10 @@ function measureBeam(host, canvas, mouth, card) {
   host.style.setProperty(
     '--fan',
     [
-      point(from, center - 7),
-      point(edge + 2, start + 8),
-      point(edge + 2, end - 8),
-      point(from, center + 7),
+      point(from, center - 8),
+      point(edge + 4, start + 6),
+      point(edge + 4, end - 6),
+      point(from, center + 8),
     ].join(','),
   );
   return (px, py) => {
@@ -55,46 +102,10 @@ function measureBeam(host, canvas, mouth, card) {
   };
 }
 
-function drawTeam(ctx, path, size, elapsed, hover) {
-  const progress = Math.min(elapsed / rideDuration, 1);
-  const distance = path.total * (progress + 0.12 * Math.sin(progress * Math.PI));
-  const moving = progress < 1;
-  const poses = [0, 1].map((index) => {
-    const [x, y, angle] = path.at(distance - index * size * 0.88);
-    const phase = elapsed / 93 - index * 1.5;
-    const hop = moving ? Math.abs(Math.sin(phase)) * size * 0.13 : hover ? 6 : 0;
-    return {
-      x,
-      y: y - hop + index * size * 0.055,
-      angle: angle + (moving ? 0.08 * Math.cos(phase) : 0),
-    };
-  });
-  for (let i = 1; i <= 7; i++) {
-    const age = progress - i * 0.103;
-    if (age < 0 || age > 0.23) continue;
-    const [x, y] = path.at(
-      path.total * (progress - age + 0.12 * Math.sin((progress - age) * Math.PI)),
-    );
-    ctx.save();
-    ctx.translate(x + age * 75, y + age * age * 3400);
-    ctx.rotate(age * 10);
-    ctx.globalAlpha = 1 - age / 0.23;
-    if (i % 2) {
-      ctx.fillStyle = '#c7211a';
-      ctx.fillRect(-8, -12, 16, 24);
-      ctx.strokeStyle = '#ffca60';
-      ctx.strokeRect(-8, -12, 16, 24);
-    }
-    flower(ctx, i % 2 ? 5 : 9, true);
-    ctx.restore();
-  }
-  return poses;
-}
-
 export function FestivalScene({ login = false, stopped = false, burst = 0, ambient = false }) {
   const enabled = useContext(TetMotionContext);
   const canvas = useRef(null);
-  const replay = useRef(null);
+  const sparkButton = useRef(null);
   const paused = useRef(stopped);
   useEffect(() => {
     paused.current = stopped;
@@ -102,47 +113,114 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
 
   useEffect(() => {
     const layer = canvas.current;
+    if (!layer) return;
     const ctx = layer.getContext('2d');
     if (!ctx) return;
     const host = layer.parentElement;
-    const button = replay.current;
-    const lions = button?.querySelectorAll('img');
+    const triggerBtn = sparkButton.current;
     const scope = ambient ? host.closest('.cine-app') : host;
-    const mouth = scope.querySelector('.tet-mouth');
-    const card = scope.querySelector('.login-card');
+    const mouth = scope?.querySelector('.tet-mouth');
+    const card = scope?.querySelector('.login-card');
     const reduced = () => !enabled;
     host.dataset.motion = reduced() ? 'off' : 'on';
-    let elapsed = hasPlayed || reduced() ? rideDuration : 0;
-    let width, height, size, path, inBeam, particles;
-    let frame,
-      last = 0,
-      visible = true;
+
+    let width = 0;
+    let height = 0;
+    let inBeam = null;
+    let particles = [];
+    let lanterns = [];
+    let sparks = [];
+    let frame;
+    let last = 0;
+    let visible = true;
     const pointer = { x: 0, y: 0, at: -Infinity };
+
+    function spawnFireworkCluster(cx, cy, hueShift = 0) {
+      const count = 26;
+      const palette =
+        hueShift === 0
+          ? ['#fff3b0', '#ffca69', '#ff9038', '#f24329']
+          : ['#ffe8a3', '#ffb94d', '#ff6d4a', '#ffd580'];
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.16;
+        const speed = 52 + Math.random() * 115;
+        sparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 22,
+          life: 0,
+          maxLife: 1.05 + Math.random() * 0.55,
+          size: 1.8 + Math.random() * 2.2,
+          color: palette[i % palette.length],
+        });
+      }
+    }
+
+    function createLantern(initial = false) {
+      const depth = Math.random(); // 0 = far, 1 = near
+      const minX = width > 768 ? width * 0.42 : width * 0.12;
+      const x = minX + Math.random() * (width - minX - 24);
+      const y = initial ? Math.random() * (height * 0.92) : height + 24 + Math.random() * 60;
+      return {
+        x,
+        y,
+        size: 10 + depth * 14,
+        speedY: 11 + depth * 15,
+        driftX: (Math.random() - 0.35) * 8,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.32 + depth * 0.56,
+      };
+    }
 
     function paint(now, dt) {
       ctx.clearRect(0, 0, width, height);
-      if (button) {
-        const poses = drawTeam(ctx, path, size, elapsed, button.matches(':hover'));
-        const parked = path.at(path.total);
-        const left = parked[0] - size * 1.3;
-        const top = parked[1] - size * 0.34;
-        poses.forEach(({ x, y, angle }, i) => {
-          lions[i].style.transform =
-            'translate(' +
-            (x - left) +
-            'px,' +
-            (y - top) +
-            'px) translate(-50%,-50%) rotate(' +
-            angle +
-            'rad)';
-        });
-        button.disabled = elapsed < rideDuration || reduced() || paused.current;
+
+      if (!ambient && !login) {
+        // Hero scene: floating Hội An sky lanterns + interactive fireworks
+        for (const l of lanterns) {
+          if (!reduced() && !paused.current) {
+            l.y -= l.speedY * dt;
+            l.x += (l.driftX + Math.sin(now / 2100 + l.phase) * 7) * dt;
+            if (l.y < -l.size * 2.5 || l.x < -40 || l.x > width + 40) {
+              Object.assign(l, createLantern(false));
+            }
+          }
+          drawSkyLantern(ctx, l, now);
+        }
+
+        if (sparks.length > 0) {
+          const nextSparks = [];
+          for (const s of sparks) {
+            s.life += dt;
+            if (s.life >= s.maxLife) continue;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.vx *= Math.exp(-1.8 * dt);
+            s.vy = s.vy * Math.exp(-1.5 * dt) + 88 * dt;
+            const remain = 1 - s.life / s.maxLife;
+            ctx.save();
+            ctx.globalAlpha = remain * remain;
+            ctx.fillStyle = s.color;
+            ctx.shadowColor = s.color;
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.size * (0.45 + 0.55 * remain), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+            nextSparks.push(s);
+          }
+          sparks = nextSparks;
+        }
+        return;
       }
+
       if (reduced()) return;
       if (!ambient) return;
+
       for (const p of particles) {
-        const dx = p.x - pointer.x,
-          dy = p.y - pointer.y;
+        const dx = p.x - pointer.x;
+        const dy = p.y - pointer.y;
         const distance = Math.hypot(dx, dy);
         if (now - pointer.at < 120 && distance < 85) {
           p.vx = dx * 3;
@@ -162,11 +240,12 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(p.phase + (now * p.speed) / 65000);
-        ctx.globalAlpha = lit ? 0.98 : 0.36 + p.size * 0.055;
+        ctx.globalAlpha = lit ? 0.98 : 0.34 + p.size * 0.05;
         flower(ctx, p.size, lit);
         ctx.restore();
       }
     }
+
     function resize() {
       width = layer.clientWidth;
       height = layer.clientHeight;
@@ -174,20 +253,17 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
       layer.width = Math.round(width * scale);
       layer.height = Math.round(height * scale);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      if (login || (ambient && mouth && card)) inBeam = measureBeam(host, layer, mouth, card);
-      else if (!ambient) {
-        size = Math.max(72, Math.min(width * 0.108, 148));
-        path = lionPath(width, height, size);
-        host.style.setProperty('--lion-size', size + 'px');
-        const [x, y] = path.at(path.total);
-        button.style.left = x - size * 1.3 + 'px';
-        button.style.top = y - size * 0.34 + 'px';
+      if (login || (ambient && mouth && card)) {
+        inBeam = measureBeam(host, layer, mouth, card);
+      } else if (!ambient) {
+        const count = width < 640 ? 8 : 15;
+        lanterns = Array.from({ length: count }, () => createLantern(true));
       }
-      particles = Array.from({ length: Math.min(100, Math.round(width / 13)) }, () => ({
+      particles = Array.from({ length: Math.min(88, Math.round(width / 15)) }, () => ({
         x: Math.random() * width,
         y: Math.random() * height,
-        size: 2 + Math.random() * 5,
-        speed: 25 + Math.random() * 46,
+        size: 2 + Math.random() * 4.8,
+        speed: 24 + Math.random() * 42,
         phase: Math.random() * Math.PI * 2,
         vx: 0,
         vy: 0,
@@ -195,34 +271,40 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
       }));
       paint(performance.now(), 0);
     }
+
     function tick(now) {
       const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
       last = now;
-      if (paused.current && button) button.disabled = true;
-      if (!paused.current) {
-        elapsed += dt * 1000;
-        if (button && elapsed >= rideDuration) hasPlayed = true;
+      if (!paused.current || sparks.length > 0) {
         paint(now, dt);
       }
       frame = requestAnimationFrame(tick);
     }
+
     function sync() {
       cancelAnimationFrame(frame);
       last = 0;
       host.dataset.motion = reduced() ? 'off' : 'on';
-      if (reduced()) elapsed = rideDuration;
       paint(performance.now(), 0);
-      if (!document.hidden && visible && !reduced()) frame = requestAnimationFrame(tick);
+      if (!document.hidden && visible && !reduced()) {
+        frame = requestAnimationFrame(tick);
+      }
     }
+
     function move(event) {
       const rect = layer.getBoundingClientRect();
       pointer.x = event.clientX - rect.left;
       pointer.y = event.clientY - rect.top;
       pointer.at = performance.now();
     }
-    function restart() {
-      if (!paused.current) elapsed = 0;
+
+    function launchCelebration() {
+      if (reduced()) return;
+      spawnFireworkCluster(width * 0.72, height * 0.34, 0);
+      window.setTimeout(() => spawnFireworkCluster(width * 0.58, height * 0.25, 1), 220);
+      window.setTimeout(() => spawnFireworkCluster(width * 0.82, height * 0.44, 0), 420);
     }
+
     const observer = new ResizeObserver(resize);
     observer.observe(layer);
     if (card) observer.observe(card);
@@ -235,34 +317,43 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
     sync();
     window.addEventListener('pointermove', move, { passive: true });
     document.addEventListener('visibilitychange', sync);
-    button?.addEventListener('click', restart);
+    triggerBtn?.addEventListener('click', launchCelebration);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       visibility.disconnect();
       window.removeEventListener('pointermove', move);
       document.removeEventListener('visibilitychange', sync);
-      button?.removeEventListener('click', restart);
+      triggerBtn?.removeEventListener('click', launchCelebration);
     };
   }, [login, ambient, enabled]);
 
-  const flowers = <canvas className="tet-petals" ref={canvas} aria-hidden="true" />;
-  if (ambient) return flowers;
-  if (login)
+  const canvasEl = <canvas className="tet-petals" ref={canvas} aria-hidden="true" />;
+  if (ambient) return canvasEl;
+  if (login) {
     return (
       <>
         <div key={burst} className="tet-beam" aria-hidden="true" />
-        {flowers}
+        {canvasEl}
       </>
     );
+  }
   return (
     <div className="tet-parade" data-paused={stopped || undefined}>
       <div className="tet-roofs" aria-hidden="true" />
-      {flowers}
-      <button ref={replay} className="tet-dance" type="button" aria-label="Xem lại múa lân">
-        <img src="/tet-lion.webp" alt="" />
-        <img src="/tet-lion.webp" alt="" />
-      </button>
+      {canvasEl}
+      {enabled && (
+        <button
+          ref={sparkButton}
+          className="tet-spark-trigger"
+          type="button"
+          title="Bắn pháo hoa chúc xuân"
+          aria-label="Bắn pháo hoa chúc xuân"
+        >
+          <Sparkles className="h-4 w-4" aria-hidden="true" />
+          <span>Pháo hoa xuân</span>
+        </button>
+      )}
     </div>
   );
 }
