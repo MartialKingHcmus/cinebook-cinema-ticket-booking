@@ -137,11 +137,11 @@ export function buildShowcaseSeatsForRoom({ roomId, roomPrefix, totalRows, total
         isBackRow && (colIdx === 1 || colIdx === 3 || colIdx === 6 || colIdx === 8);
       const isCouple = isCoupleLeft || isCoupleRight;
 
-      let coupleGroupId = null;
+      let seatGroupId = null;
       if (isCouple) {
         const pairIndex =
           colIdx < aisleCol ? Math.floor(colIdx / 2) + 1 : Math.floor((colIdx - 1) / 2) + 1;
-        coupleGroupId = `52${roomPrefix}0000-0000-4000-8000-0000000000${String(pairIndex).padStart(2, '0')}`;
+        seatGroupId = `52${roomPrefix}0000-0000-4000-8000-0000000000${String(pairIndex).padStart(2, '0')}`;
       }
 
       const seatTypeId = isCouple
@@ -157,7 +157,7 @@ export function buildShowcaseSeatsForRoom({ roomId, roomPrefix, totalRows, total
         row_label: rowLabel,
         seat_number: seatNum,
         seat_code: `${rowLabel}${String(seatNum).padStart(2, '0')}`,
-        couple_group_id: coupleGroupId,
+        seat_group_id: seatGroupId,
         display_order: seq,
         position_x: colIdx,
         position_y: rowIdx,
@@ -387,11 +387,13 @@ export const showcaseComboItems = [
 ];
 
 export async function seed(knex) {
-  await knex('cinema_clusters').insert(showcaseClusters).onConflict('id').merge();
-  await knex('cinemas').insert(showcaseCinemas).onConflict('id').merge();
-  await knex('rooms').insert(showcaseRooms).onConflict('id').merge();
-  await knex('seats').insert(showcaseSeats).onConflict('id').merge();
-  await knex('pricing_rules').insert(showcasePricingRules).onConflict('id').merge();
-  await knex('combos').insert(showcaseCombos).onConflict('id').merge();
-  await knex('combo_items').insert(showcaseComboItems).onConflict('id').merge();
+  await knex.transaction(async (trx) => {
+    await trx('cinema_clusters').insert(showcaseClusters).onConflict('id').merge();
+    await trx('cinemas').insert(showcaseCinemas).onConflict('id').merge();
+    await trx('rooms').insert(showcaseRooms).onConflict('id').merge();
+    await trx('seats').insert(showcaseSeats).onConflict('id').merge();
+    await trx('pricing_rules').insert(showcasePricingRules).onConflict('id').merge();
+    await trx('combos').insert(showcaseCombos).onConflict('id').merge();
+    await trx('combo_items').insert(showcaseComboItems).onConflict('id').merge();
+  });
 }

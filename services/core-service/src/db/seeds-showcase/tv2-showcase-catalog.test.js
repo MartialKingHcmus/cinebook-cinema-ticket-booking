@@ -69,10 +69,10 @@ describe('TV2 G3 Showcase catalog seed invariants', () => {
       expect(coupleSeats.length).toBeGreaterThanOrEqual(2);
       const byGroup = new Map();
       for (const seat of coupleSeats) {
-        expect(seat.couple_group_id).toBeTruthy();
-        const list = byGroup.get(seat.couple_group_id) ?? [];
+        expect(seat.seat_group_id).toBeTruthy();
+        const list = byGroup.get(seat.seat_group_id) ?? [];
         list.push(seat);
-        byGroup.set(seat.couple_group_id, list);
+        byGroup.set(seat.seat_group_id, list);
       }
       for (const pair of byGroup.values()) {
         expect(pair).toHaveLength(2);
