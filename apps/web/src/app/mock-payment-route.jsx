@@ -2,17 +2,12 @@ import { useRef, useState } from 'react';
 import { apiRequest } from '../lib/api-client.js';
 import { Input } from '../components/ui/fields.jsx';
 import { isRouteGroupReady } from './route-readiness.js';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useLoaderData } from 'react-router';
 import { Button } from '../components/ui/button.jsx';
 import { EmptyState } from '../components/async-state.jsx';
-import {
-  parseMockPaymentEntry,
-  bookingCodeSchema,
-  paymentTransport,
-} from './mock-payment-entry.js';
+import { bookingCodeSchema, paymentTransport } from './mock-payment-entry.js';
 import { PaymentMock } from '../features/payment-result/payment-mock.jsx';
 import { useAuth } from './auth-context.js';
-
 import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
 
 export function MockPaymentRoute() {
@@ -24,12 +19,11 @@ export function MockPaymentRoute() {
 }
 
 function PaymentContinuation() {
-  const [params] = useSearchParams();
-  const entry = parseMockPaymentEntry(params);
+  const { entry } = useLoaderData();
   const auth = useAuth();
-  const location = useLocation();
-  const stateCode = bookingCodeSchema.safeParse(location.state?.bookingCode).data;
+  const stateCode = bookingCodeSchema.safeParse(useLocation().state?.bookingCode).data;
   const code = entry?.bookingCode ?? stateCode;
+  const paymentId = entry?.paymentId;
   if (entry) {
     if (
       !code ||
@@ -40,9 +34,9 @@ function PaymentContinuation() {
       return <PaymentMock scopeKey={auth.sessionScope} />;
     return (
       <VerifiedContinuation
-        key={JSON.stringify([auth.sessionScope, code, entry.paymentId])}
+        key={JSON.stringify([auth.sessionScope, code, paymentId])}
         bookingCode={code}
-        paymentId={entry.paymentId}
+        paymentId={paymentId}
         auth={auth}
       />
     );

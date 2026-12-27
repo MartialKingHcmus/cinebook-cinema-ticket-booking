@@ -27,6 +27,7 @@ import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
 import { createPublicCombosRouter } from './modules/combos/combos.routes.js';
 import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
 import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
+import { createPublicShareMoviesRouter } from './modules/movies/movies-share.routes.js';
 import { createPublicPricingRouter } from './modules/pricing/pricing.routes.js';
 import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
@@ -148,6 +149,13 @@ export function createApp({
   app.use(
     '/api/v1/movies',
     ...withRouteBase('/api/v1/movies', createPublicMoviesRouter({ database })),
+  );
+  app.use(
+    '/share/movies',
+    ...withRouteBase(
+      '/share/movies',
+      createPublicShareMoviesRouter({ database, webOrigin: settings.webOrigin }),
+    ),
   );
   app.use(
     '/api/v1/genres',

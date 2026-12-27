@@ -19,6 +19,7 @@ export const authCustomerRoutes = [
   },
   {
     path: 'forgot-password',
+    action: async (args) => (await import('./auth-route-actions.js')).forgotPasswordAction(args),
     lazy: async () => ({ Component: (await import('./auth-pages.jsx')).ForgotPasswordPage }),
   },
   {

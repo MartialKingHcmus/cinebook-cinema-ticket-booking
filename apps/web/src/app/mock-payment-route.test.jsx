@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MockPaymentRoute } from './mock-payment-route.jsx';
+import { waitFor, fireEvent, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { customerRoutes } from './route-config.jsx';
 import { paymentTransport, parseMockPaymentEntry } from './mock-payment-entry.js';
 import { AuthContext } from './auth-context.js';
+
+import { mockPaymentLoader } from './mock-payment-loader.js';
 
 const id = '123e4567-e89b-42d3-a456-426614174000';
 function response(status, body) {
@@ -43,17 +44,42 @@ it.each([
 ])('rejects invalid or credential-bearing entry %s', (search) => {
   expect(parseMockPaymentEntry(search)).toBeNull();
 });
-it('keeps the route usable but makes zero network calls or payment actions without booking continuation', () => {
+function paymentRouter(entry) {
+  return createMemoryRouter(
+    [
+      { ...customerRoutes.find((r) => r.path === 'payment/mock'), HydrateFallback: () => null },
+      { path: '/payment/result', element: <p>Payment result</p> },
+    ],
+    { initialEntries: [entry] },
+  );
+}
+it('supports legacy navigation with state and rejects invalid URL codes even with state', async () => {
+  const entry = {
+    pathname: '/payment/mock',
+    search: '?paymentId=' + id,
+    state: { bookingCode: 'CBK12345' },
+  };
+  const router = paymentRouter(entry);
+  render(
+    <AuthContext.Provider value={{ sessionScope: null }}>
+      <RouterProvider router={router} />
+    </AuthContext.Provider>,
+  );
+  expect(await screen.findByRole('textbox')).toBeTruthy();
+  await router.navigate(entry.pathname + entry.search + '&bookingCode=bad', { state: entry.state });
+  expect(router.state.loaderData).toEqual({ 0: { entry: null } });
+  await screen.findByText(/Đường dẫn thanh toán không hợp lệ/);
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+it('keeps the route usable but makes zero network calls or payment actions without booking continuation', async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   render(
     <AuthContext.Provider value={{ sessionScope: null }}>
-      <MemoryRouter initialEntries={['/payment/mock?paymentId=' + id]}>
-        <MockPaymentRoute />
-      </MemoryRouter>
+      <RouterProvider router={paymentRouter('/payment/mock?paymentId=' + id)} />
     </AuthContext.Provider>,
   );
-  expect(screen.getByText('Thanh toán giả lập chưa được bật')).toBeTruthy();
+  expect(await screen.findByText('Thanh toán giả lập chưa được bật')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
   expect(screen.queryByRole('button')).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
@@ -115,12 +141,9 @@ it.each([
     render(
       <QueryClientProvider client={queryClient}>
         <AuthContext.Provider value={auth}>
-          <MemoryRouter initialEntries={[`/payment/mock?paymentId=${id}&bookingCode=CBK12345`]}>
-            <Routes>
-              <Route path="/payment/mock" element={<MockPaymentRoute />} />
-              <Route path="/payment/result" element={<p>Payment result</p>} />
-            </Routes>
-          </MemoryRouter>
+          <RouterProvider
+            router={paymentRouter('/payment/mock?paymentId=' + id + '&bookingCode=CBK12345')}
+          />
         </AuthContext.Provider>
       </QueryClientProvider>,
     );
@@ -226,4 +249,19 @@ it.each([
     cache: 'no-store',
     body: { status: 'FAILED', email: 'guest@example.test' },
   });
+});
+
+it('uses a real loader on direct navigation and rejects credential-bearing payment URLs', async () => {
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  const router = createMemoryRouter(
+    [{ path: '/payment/mock', loader: mockPaymentLoader, element: <p>Payment</p> }],
+    {
+      initialEntries: ['/payment/mock?paymentId=' + id],
+    },
+  );
+  await waitFor(() => expect(router.state.initialized).toBe(true));
+  expect(Object.values(router.state.loaderData)).toContainEqual({ entry: { paymentId: id } });
+  await router.navigate('/payment/mock?paymentId=' + id + '&demoGrant=untrusted');
+  expect(Object.values(router.state.loaderData)).toContainEqual({ entry: null });
+  router.dispose();
 });

@@ -1,0 +1,149 @@
+name: Compose E2E & Verification
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  compose-e2e:
+    name: Compose 5-Flow Playwright, SSR & CSR/SSR Verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: cinebook-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Generate ephemeral Compose demo environment
+        run: |
+          if [ ! -e .env ]; then
+            touch "${{ runner.temp }}/ci-created-compose-env"
+          fi
+          SEED_PW=$(node -e "console.log('CiDemo!' + require('node:crypto').randomBytes(12).toString('hex'))")
+          CORE_DB_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          PAY_DB_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          NOTIF_DB_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_CORE_APP_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_CORE_MIG_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_PAY_APP_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_PAY_MIG_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_NOTIF_APP_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_NOTIF_MIG_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          CB_NOTIF_RET_PW=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          for secret_val in "$SEED_PW" "$CORE_DB_PW" "$PAY_DB_PW" "$NOTIF_DB_PW" \
+            "$CB_CORE_APP_PW" "$CB_CORE_MIG_PW" "$CB_PAY_APP_PW" "$CB_PAY_MIG_PW" \
+            "$CB_NOTIF_APP_PW" "$CB_NOTIF_MIG_PW" "$CB_NOTIF_RET_PW"; do
+            echo "::add-mask::$secret_val"
+          done
+          cat > .env <<EOF
+          NODE_ENV=development
+          WEB_PORT=5173
+          CORE_PORT=3001
+          PAYMENT_PORT=3002
+          NOTIFICATION_PORT=3003
+          DB_GOVERNANCE_MODE=governed
+          DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE=1
+          DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT=1
+          DB_SSL_MODE=disable
+          CORE_DB_PASSWORD=$CORE_DB_PW
+          PAYMENT_DB_PASSWORD=$PAY_DB_PW
+          NOTIFICATION_DB_PASSWORD=$NOTIF_DB_PW
+          CB_CORE_APP_PASSWORD=$CB_CORE_APP_PW
+          CB_CORE_MIGRATOR_PASSWORD=$CB_CORE_MIG_PW
+          CB_PAYMENT_APP_PASSWORD=$CB_PAY_APP_PW
+          CB_PAYMENT_MIGRATOR_PASSWORD=$CB_PAY_MIG_PW
+          CB_NOTIFICATION_APP_PASSWORD=$CB_NOTIF_APP_PW
+          CB_NOTIFICATION_MIGRATOR_PASSWORD=$CB_NOTIF_MIG_PW
+          CB_NOTIFICATION_RETENTION_PASSWORD=$CB_NOTIF_RET_PW
+          CORE_DATABASE_URL=postgresql://cb_core_app:$CB_CORE_APP_PW@core-db:5432/core_db
+          PAYMENT_DATABASE_URL=postgresql://cb_payment_app:$CB_PAY_APP_PW@payment-db:5432/payment_db
+          NOTIFICATION_DATABASE_URL=postgresql://cb_notification_app:$CB_NOTIF_APP_PW@notification-db:5432/notification_db
+          WEB_ORIGIN=http://localhost:5173
+          VITE_API_BASE_URL=http://localhost:3001/api/v1
+          SMTP_HOST=mailpit
+          SMTP_PORT=1025
+          CORE_SERVICE_URL=http://core-service:3001
+          PAYMENT_SERVICE_URL=http://payment-service:3002
+          NOTIFICATION_SERVICE_URL=http://notification-service:3003
+          MAIL_FROM=no-reply@cinebook.local
+          ENABLE_COMPOSE_AUTO_DEMO_SEED=true
+          CORE_SEED_DEMO_PASSWORD=$SEED_PW
+          EOF
+          node -e "import('./scripts/generate-local-env.mjs').then(async (m) => { const fs = await import('node:fs'); const s = await m.buildLocalDemoSecretsEnv(); const patched = s.replace('ENABLE_PAYMENT_DEMO_MODE=false','ENABLE_PAYMENT_DEMO_MODE=true').replace('ENABLE_CORE_MOCK_PAYMENT_PROXY=false','ENABLE_CORE_MOCK_PAYMENT_PROXY=true'); fs.appendFileSync('.env', '\n' + patched + '\n'); });"
+          echo "CORE_SEED_DEMO_PASSWORD=$SEED_PW" >> "$GITHUB_ENV"
+      - name: Start Compose full stack
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Seed demo fixtures (01-07)
+        run: |
+          set -a
+          source .env
+          set +a
+          docker compose run --rm --no-deps \
+            -e NODE_ENV=development \
+            -e DB_GOVERNANCE_MODE=governed \
+            -e DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE=1 \
+            -e DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT=1 \
+            -e DB_SSL_MODE=disable \
+            -e CORE_SEED_DEMO_PASSWORD="$CORE_SEED_DEMO_PASSWORD" \
+            -e CORE_MIGRATION_DATABASE_URL="postgresql://cb_core_migrator:${CB_CORE_MIGRATOR_PASSWORD}@core-db:5432/core_db" \
+            core-service node infra/postgres/governance/seed-cli.js --service core --tier demo --database core_db
+      - name: Measure initial bundle & SSR vs CSR
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ runner.temp }}/artifacts"
+          node scripts/verification/measure-csr-ssr-and-assets.mjs | tee "${{ runner.temp }}/artifacts/csr-ssr-assets.json"
+      - name: Run 5-flow Playwright E2E on Compose
+        run: |
+          set -euo pipefail
+          PW_DIR="${{ runner.temp }}/pw-runner"
+          mkdir -p "$PW_DIR" "${{ runner.temp }}/artifacts"
+          npm install --prefix "$PW_DIR" --no-save playwright@1.66.1
+          node -e "const pkg = require(process.argv[1]); if (pkg.version !== '1.66.1') throw new Error('Playwright version mismatch: ' + pkg.version);" "$PW_DIR/node_modules/playwright/package.json"
+          if [ -x /usr/bin/google-chrome ]; then
+            export CHROME_EXECUTABLE_PATH=/usr/bin/google-chrome
+          else
+            export PLAYWRIGHT_USE_BUNDLED_CHROMIUM=1
+            "$PW_DIR/node_modules/.bin/playwright" install --with-deps chromium
+          fi
+          PLAYWRIGHT_PACKAGE_PATH="$PW_DIR/node_modules/playwright/index.mjs" \
+            node scripts/verification/playwright-mvp-e2e.mjs | tee "${{ runner.temp }}/artifacts/playwright-5flows.json"
+      - name: Run isolated GOV-D10 backup/restore drill (dispatch/push)
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          set -a
+          source .env
+          set +a
+          docker compose run --rm --no-deps \
+            -e GIT_SHA="${{ github.sha }}" \
+            db-governed-init node scripts/verification/gov-d10-backup-restore-drill.mjs | tee "${{ runner.temp }}/artifacts/gov-d10-drill.json"
+      - name: Upload sanitized verification outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-e2e-artifacts
+          path: ${{ runner.temp }}/artifacts/*.json
+          if-no-files-found: ignore
+      - name: Collect Compose logs on failure
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --tail=80
+      - name: Cleanup Compose stack
+        if: always()
+        run: |
+          docker compose down --volumes --remove-orphans
+          if [ -f "${{ runner.temp }}/ci-created-compose-env" ]; then
+            rm -f .env "${{ runner.temp }}/ci-created-compose-env"
+          fi

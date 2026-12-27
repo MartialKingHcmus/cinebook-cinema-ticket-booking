@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useFetcher } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/ui/button.jsx';
 import { LoadingState } from '../../components/async-state.jsx';
@@ -298,13 +298,43 @@ export function ResendVerificationPage() {
 }
 
 export function ForgotPasswordPage() {
+  const fetcher = useFetcher();
+  const submitting = useRef(false);
+  const pending = fetcher.state !== 'idle';
+  const form = useForm({ resolver: zodResolver(emailOnlySchema), defaultValues: { email: '' } });
+  const onSubmit = form.handleSubmit(async (values) => {
+    if (pending || submitting.current) return;
+    submitting.current = true;
+    try {
+      await fetcher.submit(values, { method: 'post' });
+    } finally {
+      submitting.current = false;
+    }
+  });
   return (
-    <EmailRequestPage
+    <AuthCard
       title="Quên mật khẩu"
-      description="Nếu email có tài khoản hợp lệ, hướng dẫn đặt lại mật khẩu sẽ được gửi đến email đó."
-      submitLabel="Gửi hướng dẫn"
-      action={authApi.forgotPassword}
-    />
+      intro="Nếu email có tài khoản hợp lệ, hướng dẫn đặt lại mật khẩu sẽ được gửi đến email đó."
+    >
+      {fetcher.data?.submitted ? (
+        <FormStatus>Nếu yêu cầu hợp lệ, bạn sẽ nhận được email hướng dẫn.</FormStatus>
+      ) : (
+        <form className="grid gap-4" onSubmit={onSubmit} noValidate aria-busy={pending}>
+          <Field
+            id="auth-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            {...form.register('email')}
+            error={form.formState.errors.email?.message}
+          />
+          <FormError error={fetcher.data?.error} />
+          <Button type="submit" disabled={pending}>
+            {pending ? 'Đang gửi…' : 'Gửi hướng dẫn'}
+          </Button>
+        </form>
+      )}
+    </AuthCard>
   );
 }
 

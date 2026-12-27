@@ -7,6 +7,7 @@ import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
 import {
   attachCoreBookingSweeper,
+  attachShowtimeLifecycleWorker,
   loadCoreRuntimeEntrypointOptions,
 } from './shared/runtime-assembly.js';
 
@@ -24,6 +25,7 @@ export async function startServer({
 } = {}) {
   const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
   let sweeperLoop = null;
+  let showtimeLifecycleLoop = null;
 
   const started = await startServiceServer({
     service: 'core',
@@ -55,6 +57,19 @@ export async function startServer({
           logger: appLog,
         });
       }
+      if (runtimeOptions.showtimeLifecycleWorkerConfig?.enableShowtimeLifecycleWorker) {
+        if (!database) {
+          throw new Error(
+            'Core startup blocked: ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER requires database client',
+          );
+        }
+        showtimeLifecycleLoop = attachShowtimeLifecycleWorker({
+          lifecycle,
+          database,
+          pollIntervalMs: runtimeOptions.showtimeLifecycleWorkerConfig.pollIntervalMs,
+          logger: appLog,
+        });
+      }
       return app;
     },
     logger: appLogger,
@@ -65,6 +80,7 @@ export async function startServer({
   });
 
   sweeperLoop?.start();
+  showtimeLifecycleLoop?.start({ immediate: true });
   return started;
 }
 

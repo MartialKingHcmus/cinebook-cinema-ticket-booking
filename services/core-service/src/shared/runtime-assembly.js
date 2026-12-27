@@ -154,6 +154,7 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
   const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
+  const enableShowtimeLifecycleWorker = isEnvFlagEnabled(env.ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER);
   const enableMockPaymentProxy = isEnvFlagEnabled(env.ENABLE_CORE_MOCK_PAYMENT_PROXY);
 
   if (enableBookingSweeper && !enableBookings) {
@@ -331,12 +332,84 @@ export async function loadCoreRuntimeEntrypointOptions(
     });
   }
 
+  let showtimeLifecycleWorkerConfig;
+  if (enableShowtimeLifecycleWorker) {
+    const parsedShowtimeLifecycle = z
+      .object({
+        CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS: z.coerce
+          .number()
+          .int()
+          .min(100)
+          .max(3_600_000)
+          .default(15_000),
+      })
+      .safeParse(env);
+    if (!parsedShowtimeLifecycle.success) {
+      throw new Error(
+        'Core Showtime Lifecycle Worker config invalid at CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS',
+      );
+    }
+    showtimeLifecycleWorkerConfig = Object.freeze({
+      enableShowtimeLifecycleWorker: true,
+      pollIntervalMs: parsedShowtimeLifecycle.data.CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS,
+    });
+  }
+
   return Object.freeze({
     authConfig,
     featureConfig,
     notificationClient,
     workerConfig,
+    showtimeLifecycleWorkerConfig,
   });
+}
+
+export function attachShowtimeLifecycleWorker({
+  lifecycle,
+  syncLifecycle,
+  database,
+  pollIntervalMs = 15_000,
+  logger,
+} = {}) {
+  const runSync =
+    typeof syncLifecycle === 'function'
+      ? syncLifecycle
+      : database
+        ? (() => {
+            const showtimesService = createShowtimesService({ database });
+            return () => showtimesService.syncLifecycle();
+          })()
+        : null;
+  if (!lifecycle || !runSync) {
+    throw new TypeError(
+      'attachShowtimeLifecycleWorker requires lifecycle and either syncLifecycle or database',
+    );
+  }
+  const loop = createPollingWorkerLoop({
+    name: 'core-showtime-lifecycle-worker',
+    tick: async () => {
+      const result = await runSync();
+      if (result && (result.startedCount > 0 || result.completedCount > 0)) {
+        logger?.info?.(
+          {
+            worker: 'core-showtime-lifecycle-worker',
+            startedCount: result.startedCount,
+            completedCount: result.completedCount,
+            at: result.at,
+          },
+          'showtime lifecycle synchronized',
+        );
+      }
+      return result;
+    },
+    pollIntervalMs,
+    // Run exactly one idempotent DB sync per interval rather than bursting.
+    isBusyResult: () => false,
+    logger,
+    isShuttingDown: () => lifecycle.isShuttingDown(),
+  });
+  lifecycle.registerCleanupHook('core-showtime-lifecycle-worker', () => loop.stop());
+  return loop;
 }
 
 export function attachCoreBookingSweeper({
