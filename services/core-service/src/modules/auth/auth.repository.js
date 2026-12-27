@@ -582,6 +582,13 @@ export function createAuthRepository(database) {
     },
 
     async replaceUserRoles({ userId, roles, now = new Date() }) {
+      if (!Array.isArray(roles) || roles.length === 0 || new Set(roles).size !== roles.length) {
+        throw new AppError(
+          422,
+          'VALIDATION_ERROR',
+          'Roles must be a non-empty list of unique roles',
+        );
+      }
       return database.transaction(async (trx) => {
         await lockAdminRoleGuard(trx);
         const userRow = await trx('users').where({ id: userId }).forUpdate().first('id', 'status');
@@ -635,6 +642,17 @@ export function createAuthRepository(database) {
     },
 
     async replaceUserClusterAssignments({ userId, assignments, now = new Date() }) {
+      if (!Array.isArray(assignments)) {
+        throw new AppError(422, 'VALIDATION_ERROR', 'Assignments must be an array');
+      }
+      const seenAssignmentKeys = new Set();
+      for (const item of assignments) {
+        const pairKey = `${item?.clusterId}:${item?.assignmentRole}`;
+        if (seenAssignmentKeys.has(pairKey)) {
+          throw new AppError(422, 'VALIDATION_ERROR', 'Duplicate cluster and role assignment');
+        }
+        seenAssignmentKeys.add(pairKey);
+      }
       return database.transaction(async (trx) => {
         const userRow = await trx('users').where({ id: userId }).forUpdate().first('id');
         if (!userRow) {

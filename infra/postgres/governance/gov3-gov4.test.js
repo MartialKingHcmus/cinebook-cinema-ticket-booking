@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import {
+  ACL_OBJECT_MANIFESTS,
   applyGovernedObjectAcls,
   discoverLiveCatalogInventory,
   inspectLiveGovernanceState,
@@ -683,5 +684,31 @@ describe('GOV.3 & GOV.4 disposable PostgreSQL 17 integration & security matrix',
       );
       await dba.query(`REVOKE USAGE ON SCHEMA public FROM PUBLIC`);
     });
+  });
+
+  it('grants DELETE on public.seats only for unused layout replacement while denying DELETE on booking/history/parent tables', () => {
+    const coreTables = ACL_OBJECT_MANIFESTS.core.tables;
+    assert.deepEqual(coreTables.seats.runtime, ['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
+    for (const protectedTable of [
+      'users',
+      'cinema_clusters',
+      'cinemas',
+      'rooms',
+      'showtimes',
+      'showtime_seats',
+      'seat_holds',
+      'bookings',
+      'booking_seats',
+      'booking_combos',
+      'tickets',
+      'booking_events',
+      'payment_webhook_events',
+    ]) {
+      assert.equal(
+        coreTables[protectedTable].runtime.includes('DELETE'),
+        false,
+        `runtime must not have DELETE on ${protectedTable}`,
+      );
+    }
   });
 });

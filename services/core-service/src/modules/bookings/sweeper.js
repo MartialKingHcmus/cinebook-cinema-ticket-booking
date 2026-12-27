@@ -26,6 +26,9 @@ export function createBookingSweeper({
   notifyPolicy = 'legacy',
 }) {
   const retryScheduleMs = notifyPolicy === 'gov-d09' ? GOV_D09_RETRY_DELAYS_MS : null;
+  const effectiveMaxRetries = Array.isArray(retryScheduleMs)
+    ? retryScheduleMs.length
+    : maxNotifyRetries;
   async function expirePendingBookings() {
     const candidateIds = await store.findExpiredPendingBookingIds(batchLimit);
     let expiredCount = 0;
@@ -220,7 +223,7 @@ export function createBookingSweeper({
             return { skip: true };
           }
 
-          if (booking.notificationRetryCount >= maxNotifyRetries) {
+          if (booking.notificationRetryCount >= effectiveMaxRetries) {
             await tx.updateBookingNotificationState({
               bookingId: booking.id,
               notificationStatus: 'FAILED',

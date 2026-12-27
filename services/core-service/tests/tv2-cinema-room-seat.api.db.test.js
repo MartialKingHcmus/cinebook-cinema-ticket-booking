@@ -342,9 +342,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
     it('enforces CLUSTER_IN_USE, CINEMA_IN_USE, ROOM_IN_USE, and SEAT_IN_USE against real C11 showtimes', async () => {
       const adminApp = createDbTestApp(db, { roles: ['ADMIN'] });
       const showtimeId = randomUUID();
-      const startAt = new Date(Date.now() + 2 * 3600_000).toISOString();
-      const endAt = new Date(Date.now() + 4 * 3600_000).toISOString();
-      const occupiedUntilAt = new Date(Date.now() + 4 * 3600_000 + 15 * 60_000).toISOString();
+      const now = Date.now();
+      const startAt = new Date(now + 2 * 3600_000).toISOString();
+      const endAt = new Date(now + 4 * 3600_000).toISOString();
+      const occupiedUntilAt = new Date(now + 4 * 3600_000 + 15 * 60_000).toISOString();
 
       await db('showtimes').insert({
         id: showtimeId,
@@ -449,9 +450,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
       // Use a completed past showtime so SEAT_IN_USE is triggered specifically by C12 showtime_seats.
       const completedShowtimeId = randomUUID();
-      const pastStart = new Date(Date.now() - 5 * 3600_000).toISOString();
-      const pastEnd = new Date(Date.now() - 3 * 3600_000).toISOString();
-      const pastOccupied = new Date(Date.now() - 3 * 3600_000 + 15 * 60_000).toISOString();
+      const now = Date.now();
+      const pastStart = new Date(now - 5 * 3600_000).toISOString();
+      const pastEnd = new Date(now - 3 * 3600_000).toISOString();
+      const pastOccupied = new Date(now - 3 * 3600_000 + 15 * 60_000).toISOString();
 
       await db('showtimes').insert({
         id: completedShowtimeId,
@@ -502,9 +504,10 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
     });
 
     it('serializes concurrent showtime creation/publish with updateCinema and replaceRoomSeats', async () => {
-      const startAt = new Date(Date.now() + 6 * 3600_000).toISOString();
-      const endAt = new Date(Date.now() + 8 * 3600_000).toISOString();
-      const occupiedUntilAt = new Date(Date.now() + 8 * 3600_000 + 15 * 60_000).toISOString();
+      const now = Date.now();
+      const startAt = new Date(now + 6 * 3600_000).toISOString();
+      const endAt = new Date(now + 8 * 3600_000).toISOString();
+      const occupiedUntilAt = new Date(now + 8 * 3600_000 + 15 * 60_000).toISOString();
 
       // 1) Concurrent TV3 showtime creation (locks cinema/room FOR UPDATE) vs updateCinema(INACTIVE)
       const createLockAcquired = createDeferred();

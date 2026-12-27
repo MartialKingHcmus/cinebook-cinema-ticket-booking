@@ -130,7 +130,7 @@ export const ACL_OBJECT_MANIFESTS = Object.freeze({
         }),
       }),
       seats: Object.freeze({
-        runtime: ['SELECT', 'INSERT', 'UPDATE'],
+        runtime: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
         devGroups: Object.freeze({
           tv2: [
             'id',

@@ -1,5 +1,6 @@
 import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { withRouteBase } from '@cinebook/contracts/request-context';
+import { Router } from 'express';
 import { z } from 'zod';
 import { loadCoreAuthConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
@@ -11,14 +12,32 @@ import {
   createPostgresBookingStore,
   createRefundService,
 } from '../modules/bookings/index.js';
+import { createCinemasController } from '../modules/cinemas/cinemas.controller.js';
+import { createCinemasRepository } from '../modules/cinemas/cinemas.repository.js';
 import { createAdminCinemasRouter } from '../modules/cinemas/cinemas.routes.js';
+import { listCinemasQuerySchema } from '../modules/cinemas/cinemas.schema.js';
+import { createCinemasService } from '../modules/cinemas/cinemas.service.js';
+import {
+  AppError as Tv2AppError,
+  asyncHandler as tv2AsyncHandler,
+  parseQuery as tv2ParseQuery,
+  resolveActor as tv2ResolveActor,
+  sendPage as tv2SendPage,
+} from '../modules/cinemas/tv2-http.js';
+import { createCombosController } from '../modules/combos/combos.controller.js';
+import { createCombosRepository } from '../modules/combos/combos.repository.js';
 import { createAdminCombosRouter } from '../modules/combos/combos.routes.js';
+import { createCombosService } from '../modules/combos/combos.service.js';
 import { createAdminGenresRouter } from '../modules/genres/genres.routes.js';
 import { createAdminMoviesRouter } from '../modules/movies/movies.routes.js';
+import { asyncHandler as pricingAsyncHandler } from '../modules/pricing/pricing-http.js';
 import { createPricingRepository } from '../modules/pricing/pricing.repository.js';
 import { createAdminPricingRouter } from '../modules/pricing/pricing.routes.js';
 import { createPricingService } from '../modules/pricing/pricing.service.js';
+import { createRoomsController } from '../modules/rooms/rooms.controller.js';
+import { createRoomsRepository } from '../modules/rooms/rooms.repository.js';
 import { createAdminRoomsRouter } from '../modules/rooms/rooms.routes.js';
+import { createRoomsService } from '../modules/rooms/rooms.service.js';
 import {
   createSeatReservationsModule,
   createTv2PricingProvider,
@@ -38,15 +57,15 @@ import { createEd25519ServiceTokenSigner } from './service-auth.js';
 
 export const DEFERRED_INTEGRATION_BLOCKERS = Object.freeze({
   'M065-D09-01':
-    'Core bookings notification-payload GOV-D09 schedule & overflow fix prepared for TV4 owner review; legacy default stays guarded until An/TV4 approval.',
+    'Core bookings notification-payload GOV-D09 schedule & overflow fix enabled in Core runtime; guarded legacy deferred dispatch stays fail-closed.',
   'M065-PAY-01':
-    'Payment webhook delivery structured retryAfterInfo remediation prepared for TV5 owner review; guarded flag stays fail-closed until Hoàng/TV5 approval.',
+    'Payment webhook delivery structured retryAfterInfo remediation active via Payment webhook worker; guarded legacy deferred flag stays fail-closed.',
   'TV5-PAY-HTTP':
-    'Payment HTTP /internal/payments routers merged (#57); M06.5 rotation middleware & canonical sendSuccess alignment prepared for TV5 review.',
+    'Payment HTTP /internal/payments routers & demo-grant/mock-result mounted with M06.5 rotation middleware & canonical sendSuccess.',
   'TV5-NOTIF-HTTP':
-    'Notification HTTP /internal/notifications routers merged (#58); M06.5 rotation middleware & canonical sendSuccess alignment prepared for TV5 review.',
+    'Notification HTTP /internal/notifications routers mounted with M06.5 Ed25519 verification & canonical sendSuccess.',
   'TV5-REPORTS':
-    'Core Reports KPI/service foundation merged (#51/#55); HTTP route mounting into createReportsIntegrationContext awaits TV5 completion.',
+    'Core Reports HTTP /api/v1/reports/* mounted with role-scoped Manager/Admin resolver & Payment Facts S2S client.',
 });
 
 function isEnvFlagEnabled(value) {
@@ -135,11 +154,24 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
   const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
+  const enableMockPaymentProxy = isEnvFlagEnabled(env.ENABLE_CORE_MOCK_PAYMENT_PROXY);
 
   if (enableBookingSweeper && !enableBookings) {
     throw new Error(
       'Core startup blocked: ENABLE_CORE_BOOKING_SWEEPER requires ENABLE_TV4_BOOKINGS',
     );
+  }
+  if (enableMockPaymentProxy) {
+    if (!enableBookings) {
+      throw new Error(
+        'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY requires ENABLE_TV4_BOOKINGS',
+      );
+    }
+    if (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(env.NODE_ENV)) {
+      throw new Error(
+        'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY is strictly forbidden outside development and test environments',
+      );
+    }
   }
 
   const hasFeatureFlags =
@@ -162,14 +194,15 @@ export async function loadCoreRuntimeEntrypointOptions(
   const featureConfig = {};
 
   const needPaymentClient = enableAdminBookings || enableBookings;
-  const needEd25519Signer = enableAuthEmail || enableReportsClient;
+  const needNotificationClient = enableAuthEmail || enableBookings;
+  const needEd25519Signer = needNotificationClient || enableReportsClient;
   const needS2s = needPaymentClient || needEd25519Signer || enableBookings;
 
   const s2s = needS2s
     ? await loadS2sConfigFn(env, {
         requirePaymentClient: needPaymentClient,
         requireEd25519Signer: needEd25519Signer,
-        requireNotificationClient: enableAuthEmail,
+        requireNotificationClient: needNotificationClient,
         requireWebhookVerifier: enableBookings,
       })
     : null;
@@ -184,7 +217,7 @@ export async function loadCoreRuntimeEntrypointOptions(
   }
 
   let notificationClient;
-  if (enableAuthEmail && s2s && sharedSigner) {
+  if (needNotificationClient && s2s && sharedSigner) {
     notificationClient = createNotificationClientFn({
       baseUrl: s2s.notificationServiceUrl,
       signer: sharedSigner,
@@ -235,6 +268,11 @@ export async function loadCoreRuntimeEntrypointOptions(
   }
 
   if (enableBookings && s2s) {
+    if (!notificationClient) {
+      throw new Error(
+        'Core startup blocked: ENABLE_TV4_BOOKINGS requires Notification S2S client configuration',
+      );
+    }
     const holdSecret =
       featureConfig.seatReservations?.holdSecret ??
       resolveHoldSecretFromEnv(env, 'ENABLE_TV4_BOOKINGS');
@@ -243,8 +281,10 @@ export async function loadCoreRuntimeEntrypointOptions(
       webhookSecret: s2s.paymentWebhookSecret,
       qrSecrets,
       paymentClient: sharedPaymentClient,
-      ...(notificationClient ? { notificationClient } : {}),
+      notificationClient,
       notifyPolicy: 'gov-d09',
+      enableMockPaymentProxy,
+      nodeEnv: env.NODE_ENV,
     };
   }
 
@@ -325,6 +365,71 @@ export function attachCoreBookingSweeper({
   });
   lifecycle.registerCleanupHook('core-booking-sweeper-worker', () => loop.stop());
   return loop;
+}
+
+/**
+ * Role-scoped cinema and room options for Manager/Admin dashboards.
+ * Reuses TV2 services/repositories without modifying TV2-owned modules.
+ * Includes cinemas with zero showtimes; rejects client-supplied clusterIds lists.
+ */
+export function createManagerCinemasRouter({ database, authenticate, authorize } = {}) {
+  const cinemasService = createCinemasService({ repository: createCinemasRepository(database) });
+  const roomsService = createRoomsService({ repository: createRoomsRepository(database) });
+  const roomsController = createRoomsController({ service: roomsService });
+  const router = Router();
+  const guards = [authenticate, authorize('manager', 'admin')];
+
+  router.get(
+    '/cinemas',
+    ...guards,
+    tv2AsyncHandler(async (req, res) => {
+      if (
+        Object.hasOwn(req.query ?? {}, 'clusterIds') ||
+        Object.hasOwn(req.query ?? {}, 'allowedClusterIds')
+      ) {
+        throw new Tv2AppError(
+          400,
+          'INVALID_REQUEST',
+          'Client-supplied clusterIds are not allowed',
+          [{ path: 'clusterIds', issue: 'Cluster scope is derived strictly from server auth' }],
+        );
+      }
+      const query = tv2ParseQuery(listCinemasQuerySchema, req.query);
+      const actor = tv2ResolveActor(req);
+      if (actor.isManager && query.clusterId && !actor.clusterIds.includes(query.clusterId)) {
+        throw new Tv2AppError(404, 'RESOURCE_NOT_FOUND', 'Cinema cluster not found');
+      }
+      const pageData = await cinemasService.listCinemas(query, {
+        ...actor,
+        clusterIdsByRole: actor.isManager ? { manager: actor.clusterIds } : {},
+      });
+      return tv2SendPage(res, req, pageData, { noStore: true });
+    }),
+  );
+
+  router.get(
+    '/cinemas/:cinemaId/rooms',
+    ...guards,
+    tv2AsyncHandler(roomsController.listCinemaRooms),
+  );
+  return router;
+}
+
+/**
+ * Protected Admin list endpoints for cinemas and combos (reuses TV2 controllers/services/repositories).
+ * Always requires admin role, sets Cache-Control: no-store, supports pagination and ACTIVE/INACTIVE filter.
+ */
+export function createAdminCatalogReadRouter({ database, authenticate, authorize } = {}) {
+  const cinemasService = createCinemasService({ repository: createCinemasRepository(database) });
+  const cinemasController = createCinemasController({ service: cinemasService });
+  const combosService = createCombosService({ repository: createCombosRepository(database) });
+  const combosController = createCombosController({ service: combosService });
+  const router = Router();
+  const guards = [authenticate, authorize('admin')];
+
+  router.get('/cinemas', ...guards, tv2AsyncHandler(cinemasController.listCinemas));
+  router.get('/combos', ...guards, pricingAsyncHandler(combosController.listCombos));
+  return router;
 }
 
 /**
@@ -430,6 +535,13 @@ export function mountCoreProtectedFeatureRouters({
     const adminBase = '/api/v1/admin';
     app.use(
       adminBase,
+      ...withRouteBase(
+        adminBase,
+        createAdminCatalogReadRouter({ database, authenticate, authorize }),
+      ),
+    );
+    app.use(
+      adminBase,
       ...withRouteBase(adminBase, createAdminCinemasRouter({ database, authenticate, authorize })),
     );
     app.use(
@@ -449,6 +561,17 @@ export function mountCoreProtectedFeatureRouters({
       ...withRouteBase(adminBase, createAdminCombosRouter({ database, authenticate, authorize })),
     );
     mounted.push('tv2-admin');
+  }
+
+  if (featureConfig.enableTv2Manager !== false) {
+    app.use(
+      '/api/v1/manager',
+      ...withRouteBase(
+        '/api/v1/manager',
+        createManagerCinemasRouter({ database, authenticate, authorize }),
+      ),
+    );
+    mounted.push('tv2-manager');
   }
 
   if (featureConfig.enableTv3Protected !== false) {
@@ -540,6 +663,12 @@ export function mountCoreProtectedFeatureRouters({
         `Core startup blocked (M065-D09-01): bookings runtime requires notifyPolicy 'gov-d09', received '${bConfig.notifyPolicy}'`,
       );
     }
+    if (
+      !bConfig.notificationClient ||
+      typeof bConfig.notificationClient.sendBookingTicketsEmail !== 'function'
+    ) {
+      throw new TypeError('bookings configuration requires notificationClient');
+    }
     bookingsModule = createBookingsModule({
       database,
       pricingProvider: bConfig.pricingProvider,
@@ -553,6 +682,8 @@ export function mountCoreProtectedFeatureRouters({
       qrSecret: bConfig.qrSecret,
       qrKeyVersion: bConfig.qrKeyVersion ?? 1,
       notifyPolicy: 'gov-d09',
+      enableMockPaymentProxy: bConfig.enableMockPaymentProxy === true,
+      nodeEnv: bConfig.nodeEnv,
     });
     app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));
     app.use('/internal', ...withRouteBase('/internal', bookingsModule.webhookRouter));
