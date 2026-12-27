@@ -224,6 +224,22 @@ export function createStaffBookingTicketsRouter({ service, authenticate, authori
     }
   });
 
+  router.post('/staff/check-ins/verify', ...guards, async (req, res, next) => {
+    try {
+      const body = parseOrThrow(
+        staffCheckInBodySchema,
+        req.body,
+        422,
+        'VALIDATION_ERROR',
+        'Invalid check-in verification request body',
+      );
+      const data = await service.verifyStaffTicket(req.user, body);
+      return sendSuccessResponse(res, req, data, { status: 200, noStore: true });
+    } catch (error) {
+      return handleRouterError(error, res, req, next);
+    }
+  });
+
   router.post('/staff/check-ins', ...guards, async (req, res, next) => {
     try {
       const body = parseOrThrow(

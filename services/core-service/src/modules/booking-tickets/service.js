@@ -177,6 +177,114 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
       };
     },
 
+    async verifyStaffTicket(actor, { showtimeId, qrToken }) {
+      // 1. Check staff role & cluster scope BEFORE validating/revealing ticket existence.
+      await assertStaffClusterAccess(actor, showtimeId);
+
+      // 2. Validate QR token format & look up by hash.
+      if (!isValidQrTokenFormat(qrToken)) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      const normalizedQrToken = qrToken.trim();
+      const qrTokenHash = hashQrToken(normalizedQrToken);
+      const ticketRecord = await repository.findTicketByQrHash(qrTokenHash);
+      if (!ticketRecord) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      const keyVersion = Number(ticketRecord.qrKeyVersion);
+      if (!Number.isInteger(keyVersion) || keyVersion < 1) {
+        throw new AppError(
+          503,
+          'QR_SIGNING_UNAVAILABLE',
+          'QR signing secret or key version metadata is unavailable',
+        );
+      }
+      const secret = resolveQrSecret(qrSecrets, keyVersion);
+      const expectedQr = deriveQrToken(ticketRecord.ticketId, keyVersion, secret);
+      const actualBuf = Buffer.from(normalizedQrToken, 'utf8');
+      const expectedBuf = Buffer.from(expectedQr, 'utf8');
+      if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+
+      // 3. Check showtime match. Only expose targetShowtimeId when staff has cluster access to it.
+      if (ticketRecord.showtimeId !== showtimeId) {
+        let canAccessTargetShowtime = false;
+        try {
+          await assertStaffClusterAccess(actor, ticketRecord.showtimeId);
+          canAccessTargetShowtime = true;
+        } catch {
+          canAccessTargetShowtime = false;
+        }
+        if (canAccessTargetShowtime) {
+          return {
+            eligible: false,
+            status: 'WRONG_SHOWTIME',
+            reasonCode: 'TICKET_WRONG_SHOWTIME',
+            targetShowtimeId: ticketRecord.showtimeId,
+            showtimeStartAt: ticketRecord.showtimeStartAt,
+            showtimeEndAt: ticketRecord.showtimeEndAt,
+            ticketCode: ticketRecord.ticketCode,
+            bookingCode: ticketRecord.bookingCode,
+            seatCode: ticketRecord.seatCode ?? 'UNKNOWN',
+            customerName: ticketRecord.customerName ?? 'Guest',
+          };
+        }
+        throw new AppError(422, 'TICKET_WRONG_SHOWTIME', 'Ticket does not belong to this showtime');
+      }
+
+      // 4. Server clock check for check-in window [startAt - 60m, endAt].
+      const leadMs =
+        typeof checkInLeadMinutes === 'number' ? checkInLeadMinutes * 60 * 1000 : CHECKIN_LEAD_MS;
+      const serverNowMs = new Date(ticketRecord.serverNow).getTime();
+      const windowStartMs = new Date(ticketRecord.showtimeStartAt).getTime() - leadMs;
+      const windowEndMs = new Date(ticketRecord.showtimeEndAt).getTime();
+      if (serverNowMs < windowStartMs || serverNowMs > windowEndMs) {
+        throw new AppError(
+          422,
+          'CHECKIN_WINDOW_CLOSED',
+          'Check-in is only permitted from 60 minutes before startAt until endAt',
+          {
+            showtimeStartAt: ticketRecord.showtimeStartAt,
+            showtimeEndAt: ticketRecord.showtimeEndAt,
+          },
+        );
+      }
+
+      // 5. Read-only business status checks matching checkInTicketAtomically precedence.
+      if (ticketRecord.bookingStatus === 'CANCELLED' || ticketRecord.ticketStatus === 'CANCELLED') {
+        throw new AppError(409, 'TICKET_CANCELLED', 'Ticket has been cancelled');
+      }
+      if (ticketRecord.bookingStatus && ticketRecord.bookingStatus !== 'CONFIRMED') {
+        throw new AppError(409, 'BOOKING_NOT_CONFIRMED', 'Booking is not confirmed');
+      }
+      if (ticketRecord.refundStatus && !['NONE', 'FAILED'].includes(ticketRecord.refundStatus)) {
+        throw new AppError(
+          409,
+          'REFUND_IN_PROGRESS',
+          'Booking is currently undergoing refund or manual review',
+        );
+      }
+      if (ticketRecord.ticketStatus && ticketRecord.ticketStatus !== 'VALID') {
+        throw new AppError(409, 'TICKET_ALREADY_USED', 'Ticket has already been checked in', {
+          ticketCode: ticketRecord.ticketCode,
+          checkedInAt: ticketRecord.checkedInAt,
+        });
+      }
+
+      return {
+        eligible: true,
+        status: 'PENDING_CONFIRMATION',
+        ticketCode: ticketRecord.ticketCode,
+        bookingCode: ticketRecord.bookingCode,
+        seatCode: ticketRecord.seatCode ?? 'UNKNOWN',
+        customerName: ticketRecord.customerName ?? 'Guest',
+        showtimeId: ticketRecord.showtimeId,
+        showtimeStartAt: ticketRecord.showtimeStartAt,
+        showtimeEndAt: ticketRecord.showtimeEndAt,
+      };
+    },
+
     async checkInStaffTicket(actor, { showtimeId, qrToken }) {
       // 1. Check staff role & cluster scope BEFORE validating/revealing ticket existence.
       await assertStaffClusterAccess(actor, showtimeId);

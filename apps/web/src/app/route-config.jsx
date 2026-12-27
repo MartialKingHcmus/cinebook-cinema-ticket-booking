@@ -85,7 +85,11 @@ export const customerRoutes = [
   },
   ...guestBookingRoutes,
   bookingHistoryRoute,
-  ...authCustomerRoutes,
+  {
+    path: 'login',
+    lazy: async () => ({ Component: (await import('../routes/login.jsx')).LoginPage }),
+  },
+  ...authCustomerRoutes.filter((route) => route.path !== 'login'),
   ...developerShowcaseRoutes,
   {
     path: '*',

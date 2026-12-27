@@ -149,8 +149,13 @@ export function getStaffCheckInErrorInfo(error) {
     case 'TICKET_WRONG_SHOWTIME':
       return {
         title: 'Vé không thuộc suất chiếu này',
-        message:
-          'Mã QR thuộc về một suất chiếu khác. Vui lòng kiểm tra lại suất chiếu đang soát vé.',
+        message: error.details?.targetShowtimeId
+          ? 'Mã QR thuộc về một suất chiếu khác trong cụm rạp của bạn. Nhấn nút bên dưới để chuyển nhanh sang suất chiếu hợp lệ.'
+          : 'Mã QR thuộc về một suất chiếu khác. Vui lòng kiểm tra lại suất chiếu đang soát vé.',
+        targetShowtimeId:
+          typeof error.details?.targetShowtimeId === 'string'
+            ? error.details.targetShowtimeId
+            : null,
       };
     case 'BOOKING_NOT_CONFIRMED':
       return {
@@ -224,6 +229,52 @@ export async function fetchShowtimeAttendees(showtimeId, params, { accessToken, 
   };
 }
 
+export const CHECKIN_LEAD_MINUTES = 60;
+
+export function getShowtimeCheckInWindow(startAt, endAt, nowMs = Date.now()) {
+  const startMs = Date.parse(startAt);
+  const endMs = Date.parse(endAt);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    return null;
+  }
+  const windowStartMs = startMs - CHECKIN_LEAD_MINUTES * 60_000;
+  const fmt = (ms) =>
+    new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(ms));
+
+  let state = 'UPCOMING';
+  let statusLabel = 'Chưa mở soát vé';
+  if (nowMs >= windowStartMs && nowMs <= endMs) {
+    state = 'OPEN';
+    statusLabel = 'Đang mở soát vé';
+  } else if (nowMs > endMs) {
+    state = 'CLOSED';
+    statusLabel = 'Đã đóng soát vé';
+  }
+
+  return {
+    windowStartAt: new Date(windowStartMs).toISOString(),
+    windowEndAt: new Date(endMs).toISOString(),
+    rangeLabel: `${fmt(windowStartMs)} – ${fmt(endMs)}`,
+    state,
+    statusLabel,
+  };
+}
+
+export async function verifyStaffTicket({ showtimeId, qrToken }, { accessToken, signal } = {}) {
+  const payload = await apiRequest('/staff/check-ins/verify', {
+    method: 'POST',
+    accessToken,
+    body: { showtimeId, qrToken },
+    signal,
+  });
+  return payload?.data ?? null;
+}
+
 export async function submitStaffCheckIn({ showtimeId, qrToken }, { accessToken, signal } = {}) {
   const payload = await apiRequest('/staff/check-ins', {
     method: 'POST',
@@ -232,4 +283,67 @@ export async function submitStaffCheckIn({ showtimeId, qrToken }, { accessToken,
     signal,
   });
   return payload?.data ?? null;
+}
+
+export async function fetchStaffShowtimePickerData({ signal } = {}) {
+  const [onSaleRes, startedRes, moviesRes, cinemasRes] = await Promise.all([
+    apiRequest('/showtimes?status=on_sale&page=1&pageSize=50', { signal }),
+    apiRequest('/showtimes?status=started&page=1&pageSize=50', { signal }).catch(() => ({
+      data: [],
+    })),
+    apiRequest('/movies?page=1&pageSize=50', { signal }),
+    apiRequest('/cinemas?page=1&pageSize=50', { signal }),
+  ]);
+
+  const cinemas = Array.isArray(cinemasRes?.data) ? cinemasRes.data : [];
+  const roomEntries = await Promise.all(
+    cinemas.map(async (cinema) => {
+      try {
+        const res = await apiRequest(`/cinemas/${encodeURIComponent(cinema.id)}/rooms`, {
+          signal,
+        });
+        return Array.isArray(res?.data) ? res.data : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+
+  const movieMap = new Map(
+    (Array.isArray(moviesRes?.data) ? moviesRes.data : []).map((m) => [m.id, m]),
+  );
+  const cinemaMap = new Map(cinemas.map((c) => [c.id, c]));
+  const roomMap = new Map(roomEntries.flat().map((r) => [r.id, r]));
+
+  const combined = [
+    ...(Array.isArray(startedRes?.data) ? startedRes.data : []),
+    ...(Array.isArray(onSaleRes?.data) ? onSaleRes.data : []),
+  ];
+  const seen = new Set();
+  const items = [];
+  for (const st of combined) {
+    if (!st?.id || seen.has(st.id)) continue;
+    seen.add(st.id);
+    const movie = movieMap.get(st.movieId);
+    const cinema = cinemaMap.get(st.cinemaId);
+    const room = roomMap.get(st.roomId);
+    items.push({
+      id: st.id,
+      movieId: st.movieId,
+      movieTitle: movie?.title || `Phim ${String(st.movieId).slice(0, 8)}`,
+      moviePosterUrl: movie?.posterUrl || null,
+      movieAgeRating: movie?.ageRating || null,
+      cinemaId: st.cinemaId,
+      cinemaName: cinema?.name || `Rạp ${String(st.cinemaId).slice(0, 8)}`,
+      roomId: st.roomId,
+      roomName: room?.name || `Phòng ${String(st.roomId).slice(0, 8)}`,
+      format: st.format || '2D',
+      startAt: st.startAt,
+      endAt: st.endAt,
+      status: st.status,
+    });
+  }
+
+  items.sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+  return items;
 }
