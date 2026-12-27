@@ -123,6 +123,7 @@ export function createRequireApiKeyMiddleware({
   previousApiKey = undefined,
   allowedEndpoints = PAYMENT_ENDPOINT_ALLOWLIST.API_KEY,
   adoptRequestId = true,
+  unauthorizedCode = 'UNAUTHORIZED',
 } = {}) {
   if (typeof apiKey !== 'string' || apiKey.trim().length < 32) {
     throw new TypeError('createRequireApiKeyMiddleware requires a valid CORE_TO_PAYMENT_API_KEY');
@@ -145,7 +146,7 @@ export function createRequireApiKeyMiddleware({
         res,
         req,
         401,
-        'UNAUTHORIZED',
+        unauthorizedCode,
         'Missing or invalid internal API key',
       );
     }

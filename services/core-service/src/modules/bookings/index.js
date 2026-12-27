@@ -1,4 +1,4 @@
-﻿import { createPricingRepository } from '../pricing/pricing.repository.js';
+import { createPricingRepository } from '../pricing/pricing.repository.js';
 import { createPricingService } from '../pricing/pricing.service.js';
 import { createCheckoutService } from './checkout-service.js';
 import { createDatabasePricingProvider } from './pricing-provider.js';
@@ -41,6 +41,7 @@ export function createBookingsModule({
   qrSecrets,
   qrSecret,
   qrKeyVersion = 1,
+  notifyPolicy = 'legacy',
 }) {
   const store = createPostgresBookingStore(database);
   const resolvedPricingProvider =
@@ -63,6 +64,7 @@ export function createBookingsModule({
     qrSecrets,
     qrSecret,
     qrKeyVersion,
+    notifyPolicy,
     onAsyncRefundNeeded: (job) => refundService.executeRefundAttempt(job),
     onSendBookingTicketsEmail: (emailRequest, { bookingId, idempotencyKey } = {}) =>
       notificationClient?.sendBookingTicketsEmail(emailRequest, {
@@ -76,6 +78,7 @@ export function createBookingsModule({
     qrSecrets,
     qrSecret,
     qrKeyVersion,
+    notifyPolicy,
   });
 
   const router = createBookingsRouter({

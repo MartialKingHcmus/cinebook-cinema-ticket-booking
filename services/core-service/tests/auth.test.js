@@ -420,6 +420,12 @@ describe('M07 Auth configuration, JWT & RBAC middlewares', () => {
           };
           return chain;
         };
+        trx.raw = async (sql) => {
+          lockOrder.push(
+            sql.includes('admin_role_guard') ? 'advisory:admin_role_guard' : `raw:${sql}`,
+          );
+          return { rows: [] };
+        };
         return fn(trx);
       };
       return db;
@@ -449,7 +455,7 @@ describe('M07 Auth configuration, JWT & RBAC middlewares', () => {
       status: 409,
       code: 'LAST_ADMIN_REQUIRED',
     });
-    expect(lockOrder[0]).toBe('roles:{"code":"admin"}');
+    expect(lockOrder[0]).toBe('advisory:admin_role_guard');
 
     const twoAdminRepo = createAuthRepository(
       makeMockDb(

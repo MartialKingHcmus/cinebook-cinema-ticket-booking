@@ -1,9 +1,16 @@
+import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { withRouteBase } from '@cinebook/contracts/request-context';
-import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
+import { z } from 'zod';
 import { loadCoreAuthConfig } from '../config/auth-env.js';
+import { loadCoreS2sConfig } from '../config/s2s-env.js';
+import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
 import { createBookingTicketsModule, resolveQrSecret } from '../modules/booking-tickets/index.js';
-import { createPostgresBookingStore, createRefundService } from '../modules/bookings/index.js';
+import {
+  createBookingsModule,
+  createPostgresBookingStore,
+  createRefundService,
+} from '../modules/bookings/index.js';
 import { createAdminCinemasRouter } from '../modules/cinemas/cinemas.routes.js';
 import { createAdminCombosRouter } from '../modules/combos/combos.routes.js';
 import { createAdminGenresRouter } from '../modules/genres/genres.routes.js';
@@ -18,17 +25,28 @@ import {
 } from '../modules/seat-reservations/index.js';
 import { createAdminSeatsRouter } from '../modules/seats/seats.routes.js';
 import { createManagerShowtimesRouter } from '../modules/showtimes/showtimes.routes.js';
-import { createHttpPaymentClient } from './s2s-clients.js';
+import { createShowtimesService } from '../modules/showtimes/showtimes.service.js';
+import { createM065PaymentFactsReader } from '../modules/reports/payment-facts.client.js';
+import { reportRepository } from '../modules/reports/reports.repository.js';
+import { createReportsRouter } from '../modules/reports/reports.routes.js';
+import {
+  createHttpNotificationClient,
+  createHttpPaymentClient,
+  createHttpPaymentFactsClient,
+} from './s2s-clients.js';
+import { createEd25519ServiceTokenSigner } from './service-auth.js';
 
 export const DEFERRED_INTEGRATION_BLOCKERS = Object.freeze({
   'M065-D09-01':
-    'Core bookings notification-payload retry scheduling uses 31m backoff fallback and lacks fixed 15m deadline; awaiting TV4/TV5/GOV-D09 resolution.',
+    'Core bookings notification-payload GOV-D09 schedule & overflow fix prepared for TV4 owner review; legacy default stays guarded until An/TV4 approval.',
   'M065-PAY-01':
-    'Payment webhook delivery dispatcher reads string Retry-After directly rather than structured retryAfterInfo; awaiting TV5 resolution.',
-  'TV5-PAY-HTTP': 'Payment Service HTTP /internal/payments routers not yet implemented by TV5.',
+    'Payment webhook delivery structured retryAfterInfo remediation prepared for TV5 owner review; guarded flag stays fail-closed until Hoàng/TV5 approval.',
+  'TV5-PAY-HTTP':
+    'Payment HTTP /internal/payments routers merged (#57); M06.5 rotation middleware & canonical sendSuccess alignment prepared for TV5 review.',
   'TV5-NOTIF-HTTP':
-    'Notification Service HTTP /internal/notifications routers not yet implemented by TV5.',
-  'TV5-REPORTS': 'Core Reports module queries and Recharts views not yet implemented by TV5.',
+    'Notification HTTP /internal/notifications routers merged (#58); M06.5 rotation middleware & canonical sendSuccess alignment prepared for TV5 review.',
+  'TV5-REPORTS':
+    'Core Reports KPI/service foundation merged (#51/#55); HTTP route mounting into createReportsIntegrationContext awaits TV5 completion.',
 });
 
 function isEnvFlagEnabled(value) {
@@ -41,15 +59,39 @@ function validateConfiguredQrSecret(qrSecrets, keyVersion, envVarName) {
   const resolved = resolveQrSecret(qrSecrets, keyVersion);
   if (resolved.length < 32) {
     throw new Error(
-      `Core startup blocked: ENABLE_TV4_BOOKING_TICKETS requires ${envVarName} (>= 32 chars)`,
+      `Core startup blocked: booking ticket QR assembly requires ${envVarName} (>= 32 chars)`,
     );
   }
   return resolved;
 }
 
+function resolveQrSecretsFromEnv(env) {
+  const secretV1 =
+    typeof env.TICKET_QR_SECRET_V1 === 'string' ? env.TICKET_QR_SECRET_V1.trim() : '';
+  const qrSecrets = { 1: secretV1 };
+  validateConfiguredQrSecret(qrSecrets, 1, 'TICKET_QR_SECRET_V1');
+
+  if (Object.hasOwn(env, 'TICKET_QR_SECRET_V2') && env.TICKET_QR_SECRET_V2 !== undefined) {
+    const secretV2 =
+      typeof env.TICKET_QR_SECRET_V2 === 'string' ? env.TICKET_QR_SECRET_V2.trim() : '';
+    qrSecrets[2] = secretV2;
+    validateConfiguredQrSecret(qrSecrets, 2, 'TICKET_QR_SECRET_V2');
+  }
+  return qrSecrets;
+}
+
+function resolveHoldSecretFromEnv(env, flagLabel) {
+  const holdSecret = typeof env.SEAT_HOLD_SECRET === 'string' ? env.SEAT_HOLD_SECRET.trim() : '';
+  if (holdSecret.length < 32) {
+    throw new Error(`Core startup blocked: ${flagLabel} requires SEAT_HOLD_SECRET (>= 32 chars)`);
+  }
+  return holdSecret;
+}
+
 function assertNoDeferredBlockersEnabled({
   enableDeferredNotificationDispatch = false,
   enableDeferredPaymentWebhooks = false,
+  enableGovD06PiiRedaction = false,
 } = {}) {
   if (enableDeferredNotificationDispatch) {
     throw new Error(
@@ -61,84 +103,228 @@ function assertNoDeferredBlockersEnabled({
       `Core startup blocked (M065-PAY-01): ${DEFERRED_INTEGRATION_BLOCKERS['M065-PAY-01']}`,
     );
   }
+  if (enableGovD06PiiRedaction) {
+    throw new Error(
+      'Core startup blocked (GOV-D06): Core PII redaction remains disabled until explicit retention maintenance rollout',
+    );
+  }
 }
 
 export async function loadCoreRuntimeEntrypointOptions(
   env = process.env,
   _config = undefined,
-  { loadAuthConfigFn = loadCoreAuthConfig, createPaymentClientFn = createHttpPaymentClient } = {},
+  {
+    loadAuthConfigFn = loadCoreAuthConfig,
+    loadS2sConfigFn = loadCoreS2sConfig,
+    createTokenSignerFn = createEd25519ServiceTokenSigner,
+    createPaymentClientFn = createHttpPaymentClient,
+    createPaymentFactsClientFn = createHttpPaymentFactsClient,
+    createNotificationClientFn = createHttpNotificationClient,
+  } = {},
 ) {
   assertNoDeferredBlockersEnabled({
     enableDeferredNotificationDispatch: isEnvFlagEnabled(env.ENABLE_DEFERRED_NOTIFICATION_DISPATCH),
     enableDeferredPaymentWebhooks: isEnvFlagEnabled(env.ENABLE_DEFERRED_PAYMENT_WEBHOOKS),
+    enableGovD06PiiRedaction: isEnvFlagEnabled(env.ENABLE_GOV_D06_PII_REDACTION),
   });
 
   const enableSeatReservations = isEnvFlagEnabled(env.ENABLE_TV4_SEAT_RESERVATIONS);
   const enableBookingTickets = isEnvFlagEnabled(env.ENABLE_TV4_BOOKING_TICKETS);
   const enableAdminBookings = isEnvFlagEnabled(env.ENABLE_TV4_ADMIN_BOOKINGS);
-  const hasFeatureFlags = enableSeatReservations || enableBookingTickets || enableAdminBookings;
+  const enableBookings = isEnvFlagEnabled(env.ENABLE_TV4_BOOKINGS);
+  const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
+  const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
+  const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
+
+  if (enableBookingSweeper && !enableBookings) {
+    throw new Error(
+      'Core startup blocked: ENABLE_CORE_BOOKING_SWEEPER requires ENABLE_TV4_BOOKINGS',
+    );
+  }
+
+  const hasFeatureFlags =
+    enableSeatReservations ||
+    enableBookingTickets ||
+    enableAdminBookings ||
+    enableBookings ||
+    enableReportsClient;
   const hasPartialJwtEnv = Object.entries(env).some(
     ([key, value]) =>
       key.startsWith('JWT_ACCESS_') && typeof value === 'string' && value.trim().length > 0,
   );
-  const requireAuth = isEnvFlagEnabled(env.ENABLE_CORE_AUTH) || hasPartialJwtEnv || hasFeatureFlags;
+  const requireAuth =
+    isEnvFlagEnabled(env.ENABLE_CORE_AUTH) ||
+    enableAuthEmail ||
+    hasPartialJwtEnv ||
+    hasFeatureFlags;
 
   const authConfig = requireAuth ? await loadAuthConfigFn(env, { requireAuth: true }) : undefined;
   const featureConfig = {};
 
+  const needPaymentClient = enableAdminBookings || enableBookings;
+  const needEd25519Signer = enableAuthEmail || enableReportsClient;
+  const needS2s = needPaymentClient || needEd25519Signer || enableBookings;
+
+  const s2s = needS2s
+    ? await loadS2sConfigFn(env, {
+        requirePaymentClient: needPaymentClient,
+        requireEd25519Signer: needEd25519Signer,
+        requireNotificationClient: enableAuthEmail,
+        requireWebhookVerifier: enableBookings,
+      })
+    : null;
+
+  let sharedSigner = null;
+  if (needEd25519Signer && s2s) {
+    sharedSigner = await createTokenSignerFn({
+      privateKey: s2s.ed25519PrivateKey,
+      keyId: s2s.ed25519KeyId,
+      ttlSeconds: s2s.tokenTtlSeconds,
+    });
+  }
+
+  let notificationClient;
+  if (enableAuthEmail && s2s && sharedSigner) {
+    notificationClient = createNotificationClientFn({
+      baseUrl: s2s.notificationServiceUrl,
+      signer: sharedSigner,
+      timeoutMs: s2s.timeoutMs,
+    });
+  }
+
+  let sharedPaymentClient;
+  if (needPaymentClient && s2s) {
+    sharedPaymentClient = createPaymentClientFn({
+      baseUrl: s2s.paymentServiceUrl,
+      apiKey: s2s.coreToPaymentApiKey,
+      timeoutMs: s2s.timeoutMs,
+    });
+  }
+
   if (enableSeatReservations) {
-    const holdSecret = typeof env.SEAT_HOLD_SECRET === 'string' ? env.SEAT_HOLD_SECRET.trim() : '';
-    if (holdSecret.length < 32) {
-      throw new Error(
-        'Core startup blocked: ENABLE_TV4_SEAT_RESERVATIONS requires SEAT_HOLD_SECRET (>= 32 chars)',
-      );
+    const holdSecret = resolveHoldSecretFromEnv(env, 'ENABLE_TV4_SEAT_RESERVATIONS');
+    const guestSessionSecret =
+      typeof env.SEAT_GUEST_SESSION_SECRET === 'string' ? env.SEAT_GUEST_SESSION_SECRET.trim() : '';
+    const ipHashPepper =
+      typeof env.SEAT_IP_HASH_PEPPER === 'string' ? env.SEAT_IP_HASH_PEPPER.trim() : '';
+    const isProd = env.NODE_ENV === 'production';
+    if (isProd) {
+      if (guestSessionSecret.length < 32 || guestSessionSecret === holdSecret) {
+        throw new Error(
+          'Core startup blocked: production SEAT_GUEST_SESSION_SECRET must be >= 32 chars and distinct from SEAT_HOLD_SECRET',
+        );
+      }
+      if (ipHashPepper.length < 32 || ipHashPepper === holdSecret) {
+        throw new Error(
+          'Core startup blocked: production SEAT_IP_HASH_PEPPER must be >= 32 chars and distinct from SEAT_HOLD_SECRET',
+        );
+      }
     }
     featureConfig.seatReservations = {
       holdSecret,
-      ...(typeof env.SEAT_GUEST_SESSION_SECRET === 'string' && env.SEAT_GUEST_SESSION_SECRET.trim()
-        ? { guestSessionSecret: env.SEAT_GUEST_SESSION_SECRET.trim() }
-        : {}),
-      ...(typeof env.SEAT_IP_HASH_PEPPER === 'string' && env.SEAT_IP_HASH_PEPPER.trim()
-        ? { ipHashPepper: env.SEAT_IP_HASH_PEPPER.trim() }
-        : {}),
+      requireDistinctSecrets: isProd,
+      ...(guestSessionSecret ? { guestSessionSecret } : {}),
+      ...(ipHashPepper ? { ipHashPepper } : {}),
     };
   }
 
+  const qrSecrets =
+    enableBookingTickets || enableBookings ? resolveQrSecretsFromEnv(env) : undefined;
   if (enableBookingTickets) {
-    const secretV1 =
-      typeof env.TICKET_QR_SECRET_V1 === 'string' ? env.TICKET_QR_SECRET_V1.trim() : '';
-    const qrSecrets = { 1: secretV1 };
-    validateConfiguredQrSecret(qrSecrets, 1, 'TICKET_QR_SECRET_V1');
-
-    if (Object.hasOwn(env, 'TICKET_QR_SECRET_V2') && env.TICKET_QR_SECRET_V2 !== undefined) {
-      const secretV2 =
-        typeof env.TICKET_QR_SECRET_V2 === 'string' ? env.TICKET_QR_SECRET_V2.trim() : '';
-      qrSecrets[2] = secretV2;
-      validateConfiguredQrSecret(qrSecrets, 2, 'TICKET_QR_SECRET_V2');
-    }
     featureConfig.bookingTickets = { qrSecrets };
   }
 
-  if (enableAdminBookings) {
-    const baseUrl =
-      typeof env.PAYMENT_SERVICE_URL === 'string' ? env.PAYMENT_SERVICE_URL.trim() : '';
-    const apiKey =
-      typeof env.CORE_TO_PAYMENT_API_KEY === 'string' ? env.CORE_TO_PAYMENT_API_KEY.trim() : '';
-    if (!baseUrl || apiKey.length < 32) {
+  if (enableBookings && s2s) {
+    const holdSecret =
+      featureConfig.seatReservations?.holdSecret ??
+      resolveHoldSecretFromEnv(env, 'ENABLE_TV4_BOOKINGS');
+    featureConfig.bookings = {
+      holdSecret,
+      webhookSecret: s2s.paymentWebhookSecret,
+      qrSecrets,
+      paymentClient: sharedPaymentClient,
+      ...(notificationClient ? { notificationClient } : {}),
+      notifyPolicy: 'gov-d09',
+    };
+  }
+
+  if (enableAdminBookings && sharedPaymentClient) {
+    featureConfig.adminBookings = {
+      paymentClient: sharedPaymentClient,
+    };
+  }
+
+  if (enableReportsClient && s2s && sharedSigner) {
+    if (!s2s.paymentServiceUrl) {
       throw new Error(
-        'Core startup blocked: ENABLE_TV4_ADMIN_BOOKINGS requires valid PAYMENT_SERVICE_URL and CORE_TO_PAYMENT_API_KEY (>= 32 chars)',
+        'Core startup blocked: ENABLE_TV5_REPORTS_CLIENT requires PAYMENT_SERVICE_URL',
       );
     }
-    featureConfig.adminBookings = {
-      paymentClient: createPaymentClientFn({ baseUrl, apiKey }),
+    featureConfig.reportsPaymentFactsClient = createPaymentFactsClientFn({
+      baseUrl: s2s.paymentServiceUrl,
+      signer: sharedSigner,
+      timeoutMs: s2s.timeoutMs,
+    });
+    featureConfig.reports = {
+      timeoutMs: s2s.timeoutMs,
     };
+  }
+
+  let workerConfig;
+  if (enableBookingSweeper) {
+    const parsedSweeper = z
+      .object({
+        CORE_SWEEPER_POLL_INTERVAL_MS: z.coerce
+          .number()
+          .int()
+          .min(100)
+          .max(3_600_000)
+          .default(5000),
+      })
+      .safeParse(env);
+    if (!parsedSweeper.success) {
+      throw new Error('Core Sweeper config invalid at CORE_SWEEPER_POLL_INTERVAL_MS');
+    }
+    workerConfig = Object.freeze({
+      enableBookingSweeper: true,
+      pollIntervalMs: parsedSweeper.data.CORE_SWEEPER_POLL_INTERVAL_MS,
+    });
   }
 
   return Object.freeze({
     authConfig,
     featureConfig,
-    notificationClient: undefined,
+    notificationClient,
+    workerConfig,
   });
+}
+
+export function attachCoreBookingSweeper({
+  lifecycle,
+  sweeper,
+  pollIntervalMs = 5_000,
+  logger,
+} = {}) {
+  if (!lifecycle || !sweeper || typeof sweeper.runCycle !== 'function') {
+    throw new TypeError('attachCoreBookingSweeper requires lifecycle and bookings.sweeper');
+  }
+  const loop = createPollingWorkerLoop({
+    name: 'core-booking-sweeper',
+    tick: () => sweeper.runCycle(),
+    pollIntervalMs,
+    isBusyResult: (res) =>
+      Boolean(
+        res &&
+        (res.expiredBookings > 0 ||
+          res.expiredHolds > 0 ||
+          res.refundRetries > 0 ||
+          res.notifyRetries > 0),
+      ),
+    logger,
+    isShuttingDown: () => lifecycle.isShuttingDown(),
+  });
+  lifecycle.registerCleanupHook('core-booking-sweeper-worker', () => loop.stop());
+  return loop;
 }
 
 /**
@@ -189,10 +375,56 @@ export function mountCoreProtectedFeatureRouters({
   assertNoDeferredBlockersEnabled({
     enableDeferredNotificationDispatch: Boolean(featureConfig.enableDeferredNotificationDispatch),
     enableDeferredPaymentWebhooks: Boolean(featureConfig.enableDeferredPaymentWebhooks),
+    enableGovD06PiiRedaction: Boolean(featureConfig.enableGovD06PiiRedaction),
   });
 
   const { authenticate, optionalAuthenticate, authorize, scopeToCinema } = authModule.middlewares;
   const mounted = [];
+  let bookingsModule = null;
+  let srModule = null;
+
+  if (featureConfig.seatReservations && featureConfig.seatReservations.enabled !== false) {
+    const srConfig = featureConfig.seatReservations;
+    if (typeof srConfig.holdSecret !== 'string' || srConfig.holdSecret.trim().length < 32) {
+      throw new TypeError(
+        'seatReservations configuration requires a holdSecret of at least 32 characters',
+      );
+    }
+    if (srConfig.requireDistinctSecrets) {
+      if (
+        typeof srConfig.guestSessionSecret !== 'string' ||
+        srConfig.guestSessionSecret.trim().length < 32 ||
+        srConfig.guestSessionSecret.trim() === srConfig.holdSecret.trim()
+      ) {
+        throw new TypeError(
+          'seatReservations production configuration requires distinct guestSessionSecret (>= 32 chars)',
+        );
+      }
+      if (
+        typeof srConfig.ipHashPepper !== 'string' ||
+        srConfig.ipHashPepper.trim().length < 32 ||
+        srConfig.ipHashPepper.trim() === srConfig.holdSecret.trim()
+      ) {
+        throw new TypeError(
+          'seatReservations production configuration requires distinct ipHashPepper (>= 32 chars)',
+        );
+      }
+    }
+    srModule = createSeatReservationsModule({
+      database,
+      pricingProvider:
+        srConfig.pricingProvider ??
+        createTv2PricingProvider({
+          pricingService: createPricingService({ repository: createPricingRepository(database) }),
+        }),
+      optionalAuthenticate,
+      holdSecret: srConfig.holdSecret,
+      guestSessionSecret: srConfig.guestSessionSecret ?? srConfig.holdSecret,
+      ipHashPepper: srConfig.ipHashPepper ?? srConfig.holdSecret,
+      holdKeyVersion: srConfig.holdKeyVersion ?? 1,
+      cookieSecure: srConfig.cookieSecure,
+    });
+  }
 
   if (featureConfig.enableTv2Admin !== false) {
     const adminBase = '/api/v1/admin';
@@ -234,37 +466,38 @@ export function mountCoreProtectedFeatureRouters({
         createAdminGenresRouter({ database, authenticate, authorize }),
       ),
     );
+    const showtimesService = srModule
+      ? createShowtimesService({
+          database,
+          seatSetAdapter: srModule.service,
+          bookingReferenceAdapter: {
+            async hasShowtimeReferences(trx, showtimeId) {
+              const [bookingRef, holdRef] = await Promise.all([
+                trx('bookings').where({ showtime_id: showtimeId }).first('id'),
+                trx('seat_holds').where({ showtime_id: showtimeId }).first('id'),
+              ]);
+              return Boolean(bookingRef || holdRef);
+            },
+          },
+        })
+      : undefined;
     app.use(
       '/api/v1/manager/showtimes',
       ...withRouteBase(
         '/api/v1/manager/showtimes',
-        createManagerShowtimesRouter({ database, authenticate, authorize, scopeToCinema }),
+        createManagerShowtimesRouter({
+          database,
+          service: showtimesService,
+          authenticate,
+          authorize,
+          scopeToCinema,
+        }),
       ),
     );
     mounted.push('tv3-protected');
   }
 
-  if (featureConfig.seatReservations && featureConfig.seatReservations.enabled !== false) {
-    const srConfig = featureConfig.seatReservations;
-    if (typeof srConfig.holdSecret !== 'string' || srConfig.holdSecret.trim().length < 32) {
-      throw new TypeError(
-        'seatReservations configuration requires a holdSecret of at least 32 characters',
-      );
-    }
-    const srModule = createSeatReservationsModule({
-      database,
-      pricingProvider:
-        srConfig.pricingProvider ??
-        createTv2PricingProvider({
-          pricingService: createPricingService({ repository: createPricingRepository(database) }),
-        }),
-      optionalAuthenticate,
-      holdSecret: srConfig.holdSecret,
-      guestSessionSecret: srConfig.guestSessionSecret ?? srConfig.holdSecret,
-      ipHashPepper: srConfig.ipHashPepper ?? srConfig.holdSecret,
-      holdKeyVersion: srConfig.holdKeyVersion ?? 1,
-      cookieSecure: srConfig.cookieSecure,
-    });
+  if (srModule) {
     app.use('/api/v1', ...withRouteBase('/api/v1', srModule.router));
     mounted.push('tv4-seat-reservations');
   }
@@ -291,10 +524,46 @@ export function mountCoreProtectedFeatureRouters({
     mounted.push('tv4-booking-tickets');
   }
 
+  if (featureConfig.bookings && featureConfig.bookings.enabled !== false) {
+    const bConfig = featureConfig.bookings;
+    if (typeof bConfig.holdSecret !== 'string' || bConfig.holdSecret.trim().length < 32) {
+      throw new TypeError('bookings configuration requires a holdSecret of at least 32 characters');
+    }
+    if (typeof bConfig.webhookSecret !== 'string' || bConfig.webhookSecret.length < 16) {
+      throw new TypeError('bookings configuration requires webhookSecret');
+    }
+    if (!bConfig.paymentClient) {
+      throw new TypeError('bookings configuration requires paymentClient');
+    }
+    if (bConfig.notifyPolicy !== undefined && bConfig.notifyPolicy !== 'gov-d09') {
+      throw new Error(
+        `Core startup blocked (M065-D09-01): bookings runtime requires notifyPolicy 'gov-d09', received '${bConfig.notifyPolicy}'`,
+      );
+    }
+    bookingsModule = createBookingsModule({
+      database,
+      pricingProvider: bConfig.pricingProvider,
+      paymentClient: bConfig.paymentClient,
+      notificationClient: bConfig.notificationClient,
+      optionalAuthenticate,
+      rateLimitMiddleware: bConfig.rateLimitMiddleware,
+      holdSecret: bConfig.holdSecret,
+      webhookSecret: bConfig.webhookSecret,
+      qrSecrets: bConfig.qrSecrets,
+      qrSecret: bConfig.qrSecret,
+      qrKeyVersion: bConfig.qrKeyVersion ?? 1,
+      notifyPolicy: 'gov-d09',
+    });
+    app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));
+    app.use('/internal', ...withRouteBase('/internal', bookingsModule.webhookRouter));
+    mounted.push('tv4-bookings');
+  }
+
   if (featureConfig.adminBookings && featureConfig.adminBookings.enabled !== false) {
     const abConfig = featureConfig.adminBookings;
     const refundService =
       abConfig.refundService ??
+      bookingsModule?.refundService ??
       (abConfig.paymentClient
         ? createRefundService({
             store: createPostgresBookingStore(database),
@@ -315,8 +584,39 @@ export function mountCoreProtectedFeatureRouters({
     mounted.push('tv4-admin-bookings');
   }
 
+  let reportsContext = null;
+  if (featureConfig.reportsPaymentFactsClient && featureConfig.reports?.enabled !== false) {
+    reportsContext = createReportsIntegrationContext({
+      authMiddlewares: authModule.middlewares,
+      paymentFactsClient: featureConfig.reportsPaymentFactsClient,
+    });
+    const reportsLimits = Object.freeze({
+      maxDays: featureConfig.reports?.maxDays ?? 31,
+      maxBookings: featureConfig.reports?.maxBookings ?? 5000,
+      maxBatches: featureConfig.reports?.maxBatches ?? 50,
+      timeoutMs: featureConfig.reports?.timeoutMs ?? 5000,
+    });
+    const reportsRouter = createReportsRouter({
+      authenticate,
+      authorize,
+      resolveManagerScope: reportsContext.resolveManagerScope,
+      repository: reportRepository(database),
+      limits: reportsLimits,
+      createReader: ({ requestId }) =>
+        createM065PaymentFactsReader({
+          client: reportsContext.paymentFactsClient,
+          requestId,
+          timeoutMs: reportsLimits.timeoutMs,
+        }),
+    });
+    app.use('/api/v1/reports', ...withRouteBase('/api/v1/reports', reportsRouter));
+    mounted.push('tv5-reports');
+  }
+
   return Object.freeze({
     mounted: Object.freeze(mounted),
+    bookingsModule,
+    reportsContext,
     deferredBlockers: DEFERRED_INTEGRATION_BLOCKERS,
   });
 }

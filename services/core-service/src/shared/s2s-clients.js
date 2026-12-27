@@ -97,6 +97,20 @@ export function createHttpPaymentClient({
     endpointLabel: 'Payment service',
   });
 
+  const mapDemoError = createEndpointErrorMapper({
+    allowedStatusCodes: {
+      UNAUTHORIZED: [401],
+      FORBIDDEN: [403],
+      PAYMENT_NOT_FOUND: [404],
+      PAYMENT_EXPIRED: [409],
+      PAYMENT_CONFLICT: [409],
+      VALIDATION_ERROR: [422],
+      INVALID_REQUEST: [400],
+      RATE_LIMITED: [429],
+    },
+    endpointLabel: 'Payment demo service',
+  });
+
   return Object.freeze({
     async createPayment(payload, { idempotencyKey, signal, requestId } = {}) {
       const key = assertIdempotencyKey(idempotencyKey);
@@ -153,6 +167,37 @@ export function createHttpPaymentClient({
         return res.data?.data ?? null;
       } catch (err) {
         return mapRefundError(err);
+      }
+    },
+
+    async submitDemoPaymentResult(
+      paymentId,
+      { status, grantToken } = {},
+      { signal, requestId } = {},
+    ) {
+      const encodedId = assertSafePathSegment(paymentId, 'paymentId', { requireUuid: true });
+      if (!['SUCCEEDED', 'FAILED'].includes(status)) {
+        throw new TypeError('submitDemoPaymentResult requires status SUCCEEDED or FAILED');
+      }
+      if (typeof grantToken !== 'string' || !grantToken.trim() || /\s/.test(grantToken)) {
+        throw new TypeError('submitDemoPaymentResult requires a valid Bearer demo grant token');
+      }
+      try {
+        const res = await http.post(
+          `/internal/payments/${encodedId}/mock-result`,
+          { status },
+          {
+            authHeaders: {
+              'X-Api-Key': apiKey,
+              Authorization: `Bearer ${grantToken}`,
+            },
+            signal,
+            requestId,
+          },
+        );
+        return res.data?.data ?? null;
+      } catch (err) {
+        return mapDemoError(err);
       }
     },
   });

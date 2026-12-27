@@ -124,7 +124,10 @@ export async function loadCoreAuthConfig(env = process.env, { requireAuth = fals
 
   let privateKey;
   try {
-    privateKey = await importPKCS8(keyRes.data.JWT_ACCESS_PRIVATE_KEY, 'EdDSA');
+    privateKey = await importPKCS8(
+      keyRes.data.JWT_ACCESS_PRIVATE_KEY.replace(/\\n/g, '\n'),
+      'EdDSA',
+    );
   } catch {
     throw new Error('Core Auth config invalid at JWT_ACCESS_PRIVATE_KEY: invalid PKCS#8 PEM');
   }
@@ -140,7 +143,7 @@ export async function loadCoreAuthConfig(env = process.env, { requireAuth = fals
       }
       let pub;
       try {
-        pub = await importSPKI(pem, 'EdDSA');
+        pub = await importSPKI(pem.replace(/\\n/g, '\n'), 'EdDSA');
       } catch {
         throw new Error(`Core Auth config invalid at JWT_ACCESS_PUBLIC_KEYS_JSON[${kid}]`);
       }
@@ -152,7 +155,7 @@ export async function loadCoreAuthConfig(env = process.env, { requireAuth = fals
   } else if (keyRes.data.JWT_ACCESS_PUBLIC_KEY) {
     let pub;
     try {
-      pub = await importSPKI(keyRes.data.JWT_ACCESS_PUBLIC_KEY, 'EdDSA');
+      pub = await importSPKI(keyRes.data.JWT_ACCESS_PUBLIC_KEY.replace(/\\n/g, '\n'), 'EdDSA');
     } catch {
       throw new Error('Core Auth config invalid at JWT_ACCESS_PUBLIC_KEY: invalid SPKI PEM');
     }
