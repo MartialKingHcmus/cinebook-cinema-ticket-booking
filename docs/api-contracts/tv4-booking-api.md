@@ -122,7 +122,7 @@
 ### 2.2. `POST /api/v1/showtimes/:showtimeId/seat-holds` — Giữ ghế nguyên tử
 
 - **Auth & Scope:** Guest hoặc Customer (`Authorization: Bearer <JWT>` tùy chọn). Rate limit theo IP (và `userId` nếu đăng nhập).
-- **Guard dưới khóa:** Kiểm lại suất `on_sale`, `start_at` còn ở tương lai và ghế thuộc tập đã publish, còn khả dụng cho actor theo guard hiện tại. Kiểm nguyên cặp COUPLE và áp cùng thứ tự khóa khi replace/reclaim.
+- **Guard dưới khóa:** Kiểm lại suất `on_sale`, `start_at` còn ở tương lai và ghế thuộc tập đã publish, còn khả dụng cho actor theo guard hiện tại. Kiểm nguyên cặp COUPLE, quy tắc không chừa 1 ghế trống lẻ giữa hai ghế đã chọn/giữ/đặt (`422 ORPHAN_SEAT_NOT_ALLOWED`, tách block tại lối đi/`BLOCKED`), và áp cùng thứ tự khóa khi replace/reclaim.
 - **Headers & Cookie:** `Idempotency-Key: <uuidv4>` (bắt buộc). Nếu là Guest (không có `Authorization: Bearer <JWT>`), bắt buộc kèm cookie `cbk_guest_sid` hợp lệ còn hạn (lấy từ `GET /showtimes/:showtimeId/seats`); thiếu/sai/hết hạn trả `401 GUEST_SESSION_REQUIRED`. Quota `guestMaxActiveHolds` và rate limit vẫn tính theo `client_ip_hash`, tách biệt khỏi ownership phiên `cbk_guest_sid`.
 - **Request Body (Zod):**
   - `seatIds`: `array(uuid).min(1).max(8)` (không trùng lặp).
