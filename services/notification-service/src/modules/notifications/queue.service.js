@@ -1,3 +1,4 @@
+import { matchesKey } from './notification-key.js';
 import { randomUUID } from 'node:crypto';
 import { checkActionUrl } from '../../config/web-origin.js';
 import { z } from 'zod';
@@ -13,22 +14,6 @@ const body = z.strictObject({
   payload: z.record(z.string(), z.unknown()),
 });
 const invalid = { status: 422, code: 'VALIDATION_ERROR' };
-function matchesKey(code, key) {
-  if (typeof key !== 'string') return false;
-  const [ns, type, id, ...tail] = key.split(':');
-  if (ns !== 'notify' || !z.uuid().safeParse(id).success) return false;
-  if (type === 'booking-resend')
-    return code === 'BOOKING_TICKETS_QR' && tail.length === 1 && /^[1-9]\d*$/.test(tail[0]);
-  return (
-    !tail.length &&
-    type ===
-      {
-        VERIFY_EMAIL: 'verify-email',
-        PASSWORD_RESET: 'password-reset',
-        BOOKING_TICKETS_QR: 'booking-confirmed',
-      }[code]
-  );
-}
 export async function enqueueEmail({ db, keys, webOrigin }, { message, key, requestId }) {
   const parsed = body.safeParse(message);
   if (!parsed.success) return invalid;

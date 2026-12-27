@@ -1,5 +1,5 @@
 import { z } from 'zod';
-const reference = z.string().min(1).max(16).regex(/^\S+$/);
+export const reference = z.string().min(1).max(16).regex(/^\S+$/);
 const amount = z.int().positive().max(2147483647);
 const id = z.uuid().toLowerCase();
 export const creation = z.strictObject({
@@ -20,6 +20,10 @@ export const refund = z.strictObject({
   amountVnd: amount,
   reason: z.enum(['CUSTOMER_CANCELLED_BEFORE_CUTOFF', 'LATE_PAYMENT_AFTER_HOLD_EXPIRY']),
 });
+export const createIdempotencyKeySchema = z
+  .string()
+  .regex(/^payment:booking:[a-f0-9-]{36}$/)
+  .refine((value) => z.uuid().safeParse(value.slice('payment:booking:'.length)).success);
 export const attemptKey = z
   .string()
   .regex(/^refund:booking:[a-f0-9-]{36}:attempt-[1-9]\d{0,9}$/)
