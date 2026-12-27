@@ -266,7 +266,7 @@ export const showcasePricingRules = [
     scope_id: SHOWCASE_CLUSTER_IDS.DN_CENTRAL,
     seat_type_id: SEAT_TYPE_IDS.COUPLE,
     format: '2D',
-    price_vnd: 185000,
+    price_vnd: 186000,
     valid_from: '2026-01-01T00:00:00.000Z',
     valid_to: null,
     priority: 10,

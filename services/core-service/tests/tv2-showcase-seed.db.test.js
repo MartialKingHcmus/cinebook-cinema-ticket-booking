@@ -91,7 +91,8 @@ describe.skipIf(!databaseConfigured)('TV2 G3 Showcase seed tier PG17 integration
     });
     expect(imaxQuote.pricesBySeatType.NORMAL.priceVnd).toBe(145000);
     expect(imaxQuote.pricesBySeatType.VIP.priceVnd).toBe(175000);
-    expect(imaxQuote.pricesBySeatType.COUPLE.priceVnd).toBe(340000);
+    expect(imaxQuote.pricesBySeatType.COUPLE.priceVnd).toBe(170000);
+    expect(imaxQuote.pricesBySeatType.COUPLE.groupPriceVnd).toBe(340000);
 
     const dnQuote = await pricingService.quoteSeatPrices({
       cinemaId: SHOWCASE_CINEMA_IDS.CAU_RONG,
@@ -99,6 +100,7 @@ describe.skipIf(!databaseConfigured)('TV2 G3 Showcase seed tier PG17 integration
     });
     expect(dnQuote.pricesBySeatType.NORMAL.priceVnd).toBe(75000);
     expect(dnQuote.pricesBySeatType.VIP.priceVnd).toBe(95000);
-    expect(dnQuote.pricesBySeatType.COUPLE.priceVnd).toBe(185000);
+    expect(dnQuote.pricesBySeatType.COUPLE.priceVnd).toBe(93000);
+    expect(dnQuote.pricesBySeatType.COUPLE.groupPriceVnd).toBe(186000);
   });
 });
