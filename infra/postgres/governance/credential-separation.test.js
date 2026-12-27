@@ -1293,7 +1293,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
         capability: legacyCap,
         confirmExplicitTransfer: true,
       });
-      assert.equal(xfer.preservedMigrationCount, 3);
+      assert.equal(xfer.preservedMigrationCount, 4);
       assert.equal(xfer.ownerRole, 'cb_payment_owner');
 
       // Dual/re-transfer rejected.
@@ -2683,7 +2683,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       const { rows } = await c.query(
         'SELECT COUNT(*)::int AS cnt FROM migration_meta.knex_migrations',
       );
-      assert.equal(rows[0].cnt, 3);
+      assert.equal(rows[0].cnt, 4);
     });
   });
 
