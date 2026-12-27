@@ -109,6 +109,7 @@ export function registerAdminBookingsOpenApi(registry) {
   registry.registerPath({
     method: 'get',
     path: '/api/v1/manager/bookings',
+    operationId: 'listManagerBookings',
     tags: ['Operations Bookings'],
     summary: 'List bookings scoped to manager clusters or all clusters for admin',
     security: [{ bearerAuth: [] }],
@@ -144,6 +145,7 @@ export function registerAdminBookingsOpenApi(registry) {
   registry.registerPath({
     method: 'get',
     path: '/api/v1/manager/bookings/{bookingId}',
+    operationId: 'getManagerBookingById',
     tags: ['Operations Bookings'],
     summary: 'Get operations booking detail scoped to manager clusters or admin',
     security: [{ bearerAuth: [] }],
@@ -179,6 +181,7 @@ export function registerAdminBookingsOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/bookings/{bookingId}/cancel',
+    operationId: 'adminCancelBooking',
     tags: ['Operations Bookings'],
     summary: 'Request operational booking cancellation and full refund (Admin only)',
     security: [{ bearerAuth: [] }],

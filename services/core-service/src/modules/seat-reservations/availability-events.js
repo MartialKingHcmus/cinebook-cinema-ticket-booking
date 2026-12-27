@@ -53,7 +53,7 @@ export function createSeatAvailabilityBus({ logger = null } = {}) {
       throw new TypeError('listener must be a function');
     }
 
-    const key = showtimeId.trim();
+    const key = showtimeId.trim().toLowerCase();
     let listeners = subscribersByShowtime.get(key);
     if (!listeners) {
       listeners = new Set();
@@ -82,7 +82,7 @@ export function createSeatAvailabilityBus({ logger = null } = {}) {
       throw new TypeError(`Unsupported seat availability event reason: ${String(reason)}`);
     }
 
-    const key = showtimeId.trim();
+    const key = showtimeId.trim().toLowerCase();
     nextSeq += 1;
     // Strictly whitelist public non-PII fields; never attach holdId, holdToken, bookingCode, or actor info.
     const event = Object.freeze({

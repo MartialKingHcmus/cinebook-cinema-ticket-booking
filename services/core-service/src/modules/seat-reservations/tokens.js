@@ -6,6 +6,7 @@ export const GUEST_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const GUEST_QUOTA_LOCK_NAMESPACE = 40101;
 const CUSTOMER_HOLD_LOCK_NAMESPACE = 40102;
 const GUEST_SESSION_LOCK_NAMESPACE = 40103;
+const SHOWTIME_HOLD_LOCK_NAMESPACE = 40104;
 const GUEST_SESSION_DOMAIN_TAG = 'cinebook:guest-session:v1';
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -64,6 +65,12 @@ export function computeCustomerAdvisoryLockKey(userId, showtimeId) {
   const digest = createHash('sha256').update(`${userId}:${showtimeId}`).digest();
   const key = digest.readInt32BE(0);
   return { namespace: CUSTOMER_HOLD_LOCK_NAMESPACE, key };
+}
+
+export function computeShowtimeHoldAdvisoryLockKey(showtimeId) {
+  const digest = createHash('sha256').update(String(showtimeId).toLowerCase()).digest();
+  const key = digest.readInt32BE(0);
+  return { namespace: SHOWTIME_HOLD_LOCK_NAMESPACE, key };
 }
 
 export function issueGuestSessionCookie({

@@ -83,7 +83,7 @@ function buildSeatMap(seat1Status = 'AVAILABLE', seat2Status = 'AVAILABLE') {
   };
 }
 
-function renderSeatMap() {
+function renderSeatMap(showtimeId = SHOWTIME_A) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -91,7 +91,7 @@ function renderSeatMap() {
     <AuthContext.Provider value={{ accessToken: null, user: null }}>
       <QueryClientProvider client={queryClient}>
         <BookingProvider>
-          <MemoryRouter initialEntries={[`/showtimes/${SHOWTIME_A}/seats`]}>
+          <MemoryRouter initialEntries={[`/showtimes/${showtimeId}/seats`]}>
             <Routes>
               <Route path="/showtimes/:showtimeId/seats" element={<SeatMapPage />} />
             </Routes>
@@ -200,5 +200,47 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
 
   it('retains 5-second polling interval constant as fallback when WebSocket constructor is unavailable', () => {
     expect(SEAT_MAP_POLL_INTERVAL_MS).toBe(5000);
+  });
+
+  it('normalizes uppercase route showtimeId so lowercase server WS events trigger refetch', async () => {
+    const upperShowtimeId = '31000000-0000-4000-8000-00000000000A';
+    const lowerShowtimeId = upperShowtimeId.toLowerCase();
+    const { FakeWebSocket, instances } = createFakeWebSocketRegistry();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+
+    let fetchCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        fetchCount += 1;
+        const base = buildSeatMap(fetchCount >= 2 ? 'BOOKED' : 'AVAILABLE');
+        base.data.showtime.id = lowerShowtimeId;
+        return new Response(JSON.stringify(base), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"u-${fetchCount}"` },
+        });
+      }),
+    );
+
+    renderSeatMap(upperShowtimeId);
+    await screen.findByRole('button', { name: /Ghế A01/i });
+    expect(instances[0].url).toContain(`/ws/v1/showtimes/${lowerShowtimeId}/seats`);
+
+    act(() => {
+      instances[0].emit('open');
+      instances[0].emit('message', {
+        data: JSON.stringify({
+          type: 'seat_availability.changed',
+          version: 1,
+          showtimeId: lowerShowtimeId,
+          reason: 'BOOKING_CONFIRMED',
+          seatIds: [SEAT_1],
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(fetchCount).toBe(2);
+    });
   });
 });

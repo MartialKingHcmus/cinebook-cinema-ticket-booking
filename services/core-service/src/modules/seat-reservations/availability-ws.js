@@ -194,7 +194,7 @@ export function createSeatAvailabilityWsServer({
       rejectUpgrade(socket, 400, 'Invalid showtimeId parameter');
       return true;
     }
-    const showtimeId = parsedParam.data.showtimeId;
+    const showtimeId = parsedParam.data.showtimeId.trim().toLowerCase();
 
     const requestOrigin = normalizeOrigin(req.headers?.origin);
     if (!requestOrigin || !originAllowlist.has(requestOrigin)) {

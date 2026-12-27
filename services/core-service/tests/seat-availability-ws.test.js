@@ -884,4 +884,63 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
       { statusCode: 429 },
     );
   });
+
+  it('normalizes uppercase showtime UUIDs on WS subscribe so lowercase booking events deliver exactly once', async () => {
+    const upperShowtimeId = '31000000-0000-4000-8000-00000000000A';
+    const lowerShowtimeId = upperShowtimeId.toLowerCase();
+
+    const rt = await startTestRuntime({
+      checkShowtimeAccess: async (requestedShowtimeId, srService) => {
+        expect(requestedShowtimeId).toBe(lowerShowtimeId);
+        return srService.checkShowtimeAccessForWs(SHOWTIME_A);
+      },
+    });
+
+    // 1. Direct bus normalization: subscribe with uppercase UUID, publish BOOKING_CONFIRMED with lowercase DB UUID
+    const directEvents = [];
+    const unsubscribeDirect = rt.bus.subscribe(upperShowtimeId, (ev) => directEvents.push(ev));
+    const directOut = rt.bus.publishSeatAvailabilityChanged({
+      showtimeId: lowerShowtimeId,
+      reason: 'BOOKING_CONFIRMED',
+      seatIds: [SEAT_1],
+    });
+    expect(directOut.deliveredCount).toBe(1);
+    expect(directEvents).toHaveLength(1);
+    expect(directEvents[0]).toMatchObject({
+      showtimeId: lowerShowtimeId,
+      reason: 'BOOKING_CONFIRMED',
+      seatIds: [SEAT_1],
+    });
+    unsubscribeDirect();
+
+    // 2. End-to-end WS client subscribed with uppercase UUID receives lowercase BOOKING_CONFIRMED once
+    const upperClient = await connectWs(`${rt.baseUrl}/${upperShowtimeId}/seats`);
+    cleanups.push(async () => upperClient.ws.close());
+    const connectedMsg = await waitForMessage(
+      upperClient.messages,
+      (m) => m.type === 'seat_availability.connected',
+    );
+    expect(connectedMsg.showtimeId).toBe(lowerShowtimeId);
+
+    const publishOut = rt.bus.publishSeatAvailabilityChanged({
+      showtimeId: lowerShowtimeId,
+      reason: 'BOOKING_CONFIRMED',
+      seatIds: [SEAT_2],
+    });
+    expect(publishOut.deliveredCount).toBe(1);
+
+    const evConfirmed = await waitForMessage(
+      upperClient.messages,
+      (m) => m.reason === 'BOOKING_CONFIRMED',
+    );
+    expect(evConfirmed).toMatchObject({
+      type: 'seat_availability.changed',
+      showtimeId: lowerShowtimeId,
+      reason: 'BOOKING_CONFIRMED',
+      seatIds: [SEAT_2],
+    });
+    expect(upperClient.messages.filter((m) => m.type === 'seat_availability.changed')).toHaveLength(
+      1,
+    );
+  });
 });

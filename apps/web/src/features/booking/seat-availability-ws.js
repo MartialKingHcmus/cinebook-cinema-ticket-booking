@@ -12,13 +12,14 @@ export function resolveSeatAvailabilityWsUrl(
   } = {},
 ) {
   if (!isValidUuid(showtimeId)) return null;
+  const normalizedShowtimeId = showtimeId.trim().toLowerCase();
   const originHint =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
   const rawBase = wsBaseUrl?.trim() || apiBaseUrl?.trim() || DEFAULT_API_BASE_URL;
   try {
     const parsed = new URL(rawBase, originHint);
     const protocol = parsed.protocol === 'https:' || parsed.protocol === 'wss:' ? 'wss:' : 'ws:';
-    return `${protocol}//${parsed.host}/ws/v1/showtimes/${encodeURIComponent(showtimeId)}/seats`;
+    return `${protocol}//${parsed.host}/ws/v1/showtimes/${encodeURIComponent(normalizedShowtimeId)}/seats`;
   } catch {
     return null;
   }
@@ -40,11 +41,16 @@ export function useSeatAvailabilitySocket({
     onReconnectedRef.current = onReconnected;
   }, [onChanged, onReconnected]);
 
+  const normalizedShowtimeId =
+    typeof showtimeId === 'string' && isValidUuid(showtimeId)
+      ? showtimeId.trim().toLowerCase()
+      : '';
+
   useEffect(() => {
     const WebSocketCtor =
       wsFactory ?? (typeof globalThis !== 'undefined' ? globalThis.WebSocket : undefined);
 
-    if (!enabled || !isValidUuid(showtimeId)) {
+    if (!enabled || !normalizedShowtimeId) {
       setStatus('idle');
       return undefined;
     }
@@ -54,7 +60,7 @@ export function useSeatAvailabilitySocket({
       return undefined;
     }
 
-    const url = resolveSeatAvailabilityWsUrl(showtimeId);
+    const url = resolveSeatAvailabilityWsUrl(normalizedShowtimeId);
     if (!url) {
       setStatus('unavailable');
       return undefined;
@@ -93,7 +99,7 @@ export function useSeatAvailabilitySocket({
         attempt = 0;
         setStatus('connected');
         if (isReconnect) {
-          onReconnectedRef.current?.({ showtimeId });
+          onReconnectedRef.current?.({ showtimeId: normalizedShowtimeId });
         }
       });
 
@@ -105,7 +111,12 @@ export function useSeatAvailabilitySocket({
         } catch {
           return;
         }
-        if (payload?.type === 'seat_availability.changed' && payload?.showtimeId === showtimeId) {
+        const payloadShowtimeId =
+          typeof payload?.showtimeId === 'string' ? payload.showtimeId.trim().toLowerCase() : '';
+        if (
+          payload?.type === 'seat_availability.changed' &&
+          payloadShowtimeId === normalizedShowtimeId
+        ) {
           onChangedRef.current?.(payload);
         }
       });
@@ -143,7 +154,7 @@ export function useSeatAvailabilitySocket({
         activeSocket = null;
       }
     };
-  }, [enabled, showtimeId, wsFactory]);
+  }, [enabled, normalizedShowtimeId, wsFactory]);
 
   return { status };
 }

@@ -1,5 +1,6 @@
 import { DomainError } from './errors.js';
 import { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
+import { validateNoOrphanSeats } from './orphan-seats.js';
 import {
   GUEST_SESSION_TTL_MS,
   computeSeatMapEtag,
@@ -199,7 +200,8 @@ export function createSeatReservationsService({
   }
 
   async function checkShowtimeAccessForWs(showtimeId) {
-    const seatMap = await store.getSeatMapData(showtimeId);
+    const normalizedShowtimeId = String(showtimeId).trim().toLowerCase();
+    const seatMap = await store.getSeatMapData(normalizedShowtimeId);
     if (!isShowtimePubliclyVisible(seatMap?.showtime)) {
       throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
     }
@@ -207,7 +209,7 @@ export function createSeatReservationsService({
     const startAtMs = new Date(seatMap.showtime.startAt).getTime();
     if (seatMap.showtime.status !== 'on_sale' || startAtMs <= serverNowMs) {
       throw new DomainError(409, 'SHOWTIME_NOT_ON_SALE', 'Showtime is not available for booking', {
-        showtimeId,
+        showtimeId: normalizedShowtimeId,
         status: seatMap.showtime.status,
       });
     }
@@ -325,6 +327,13 @@ export function createSeatReservationsService({
     const requestHash = hashCreateHoldRequest({ showtimeId, seatIds, replaceHoldId });
 
     return store.withTransaction(async (tx) => {
+      // Orphan-seat validation depends on the whole row, not only requested seat rows.
+      // Serialize hold mutations per showtime so each request validates against the prior
+      // transaction's committed seat state before creating another hold.
+      if (typeof tx.acquireShowtimeHoldAdvisoryLock === 'function') {
+        await tx.acquireShowtimeHoldAdvisoryLock(showtimeId);
+      }
+
       if (actorType === 'GUEST') {
         if (typeof tx.acquireGuestSessionAdvisoryLock === 'function') {
           await tx.acquireGuestSessionAdvisoryLock(guestSessionHash);
@@ -469,6 +478,13 @@ export function createSeatReservationsService({
         });
       }
 
+      validateNoOrphanSeats({
+        requestedSeatIds: seatIds,
+        showtimeSeats: allShowtimeSeats,
+        replaceableHoldId,
+        nowMs: now.getTime(),
+      });
+
       let releasedSeatIds = [];
       if (lockedOldHold && lockedOldHold.status === 'ACTIVE') {
         const isExpiredOld = new Date(lockedOldHold.expiresAt).getTime() <= now.getTime();
@@ -527,10 +543,14 @@ export function createSeatReservationsService({
   }
 
   async function createSeatHold(params) {
-    const result = await runWithLockSetRetry(() => runCreateHoldAttempt(params));
+    const normalizedParams = {
+      ...params,
+      showtimeId: params.showtimeId.toLowerCase(),
+    };
+    const result = await runWithLockSetRetry(() => runCreateHoldAttempt(normalizedParams));
     if (!result.replayed) {
       publishAvailability({
-        showtimeId: params.showtimeId,
+        showtimeId: normalizedParams.showtimeId,
         reason: 'HOLD_CREATED',
         seatIds: result.changedSeatIds ?? result.hold?.seatIds ?? [],
         occurredAt: result.occurredAt,

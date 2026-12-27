@@ -680,7 +680,7 @@ export function getBookingErrorMessage(error) {
     case 'INVALID_COUPLE_GROUP':
       return 'Ghế đôi phải được chọn đủ cả cặp.';
     case 'ORPHAN_SEAT_NOT_ALLOWED':
-      return 'Không thể giữ ghế nếu để lại ghế trống lẻ bên cạnh.';
+      return 'Vui lòng không chừa lại 1 ghế trống lẻ giữa hai ghế đã chọn hoặc đã đặt.';
     case 'GUEST_HOLD_LIMIT_REACHED':
       return 'Bạn đang giữ quá nhiều lượt ghế cùng lúc từ địa chỉ mạng này. Vui lòng hoàn tất hoặc hủy lượt giữ cũ.';
     case 'PRICING_UNAVAILABLE':
