@@ -19,7 +19,13 @@ import {
   TableRow,
 } from '../../components/ui/table.jsx';
 import { formatVnd } from '../../lib/format.js';
-import { comboQueryKeys, createCombo, listAdminCombos, updateCombo } from './combos.api.js';
+import {
+  comboQueryKeys,
+  createCombo,
+  isSafeComboImageUrl,
+  listAdminCombos,
+  updateCombo,
+} from './combos.api.js';
 
 const STATUS_FILTER_OPTIONS = [
   { value: '', label: 'Tất cả trạng thái' },
@@ -269,19 +275,16 @@ export function CombosAdminPage({ accessToken } = {}) {
                   <TableRow key={combo.id}>
                     <TableCell>
                       <div className="flex items-center gap-3">
-                        {combo.imageUrl &&
-                          (combo.imageUrl.startsWith('/') ||
-                            combo.imageUrl.startsWith('https://') ||
-                            combo.imageUrl.startsWith('http://')) && (
-                            <img
-                              src={combo.imageUrl}
-                              alt={combo.name}
-                              loading="lazy"
-                              width={44}
-                              height={44}
-                              className="h-11 w-11 shrink-0 rounded-control border border-border object-cover"
-                            />
-                          )}
+                        {isSafeComboImageUrl(combo.imageUrl) && (
+                          <img
+                            src={combo.imageUrl.trim()}
+                            alt={combo.name}
+                            loading="lazy"
+                            width={44}
+                            height={44}
+                            className="h-11 w-11 shrink-0 rounded-control border border-border object-cover"
+                          />
+                        )}
                         <div className="min-w-0">
                           <p className="font-semibold text-foreground">{combo.name}</p>
                           {combo.description && (

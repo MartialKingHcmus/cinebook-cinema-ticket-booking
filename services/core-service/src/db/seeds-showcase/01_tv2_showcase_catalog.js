@@ -388,12 +388,12 @@ export const showcaseComboItems = [
 
 export async function seed(knex) {
   await knex.transaction(async (trx) => {
-    await trx('cinema_clusters').insert(showcaseClusters).onConflict('id').merge();
-    await trx('cinemas').insert(showcaseCinemas).onConflict('id').merge();
-    await trx('rooms').insert(showcaseRooms).onConflict('id').merge();
-    await trx('seats').insert(showcaseSeats).onConflict('id').merge();
-    await trx('pricing_rules').insert(showcasePricingRules).onConflict('id').merge();
-    await trx('combos').insert(showcaseCombos).onConflict('id').merge();
-    await trx('combo_items').insert(showcaseComboItems).onConflict('id').merge();
+    await trx('cinema_clusters').insert(showcaseClusters).onConflict('id').ignore();
+    await trx('cinemas').insert(showcaseCinemas).onConflict('id').ignore();
+    await trx('rooms').insert(showcaseRooms).onConflict('id').ignore();
+    await trx('seats').insert(showcaseSeats).onConflict('id').ignore();
+    await trx('pricing_rules').insert(showcasePricingRules).onConflict('id').ignore();
+    await trx('combos').insert(showcaseCombos).onConflict('id').ignore();
+    await trx('combo_items').insert(showcaseComboItems).onConflict('id').ignore();
   });
 }
