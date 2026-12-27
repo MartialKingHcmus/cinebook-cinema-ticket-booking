@@ -1,0 +1,1230 @@
+{
+  "benchmark": "EXT-05-TV3-HTTP",
+  "mode": "isolated",
+  "generatedAt": "2026-12-27T04:05:12.940Z",
+  "environment": {
+    "nodeVersion": "v24.12.0",
+    "platform": "win32 10.0.19045 (x64)",
+    "cpuModel": "Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz",
+    "cpuCores": 6,
+    "totalMemoryGb": 15.9,
+    "postgresVersion": "PostgreSQL 17.12 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+    "pgPoolMax": 10,
+    "candidateIndexesApplied": false
+  },
+  "dataset": {
+    "clusters": 3,
+    "cinemas": 6,
+    "rooms": 24,
+    "genres": 13,
+    "movies": 2000,
+    "movieGenres": 4000,
+    "showtimes": 12000,
+    "targetVnDate": "2026-12-28"
+  },
+  "parameters": {
+    "connections": [1, 10, 30],
+    "durationSeconds": 15,
+    "runsPerLevel": 3,
+    "warmupSeconds": 5,
+    "targetListLatencyMs": 200,
+    "rateLimitNote": "Isolated harness mounts production TV3 routers + helmet/cors/compression/requestId without altering app.js default 120 req/min limiter; see compose-ratelimit mode for default rate-limit verification."
+  },
+  "results": {
+    "movies_list": {
+      "label": "GET /api/v1/movies (now_showing, page 1, size 12)",
+      "path": "/api/v1/movies?status=now_showing&page=1&pageSize=12&sort=releaseDate&order=desc",
+      "preflight": {
+        "status": 200,
+        "returnedItems": 12,
+        "totalItems": 350
+      },
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 142.5,
+          "medianAvgMs": 6.51,
+          "medianP50Ms": 6,
+          "medianP90Ms": 9,
+          "medianP97_5Ms": 15,
+          "medianP99Ms": 24,
+          "maxErrorRatePct": 0,
+          "total2xx": 6516,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 2138,
+              "reqPerSec": 142.5,
+              "latencyAvgMs": 6.51,
+              "p50Ms": 6,
+              "p90Ms": 9,
+              "p97_5Ms": 15,
+              "p99Ms": 26,
+              "maxMs": 62,
+              "status2xx": 2138,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2138
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2003,
+              "reqPerSec": 133.5,
+              "latencyAvgMs": 7.01,
+              "p50Ms": 6,
+              "p90Ms": 10,
+              "p97_5Ms": 17,
+              "p99Ms": 24,
+              "maxMs": 141,
+              "status2xx": 2003,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2003
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2375,
+              "reqPerSec": 158.3,
+              "latencyAvgMs": 5.81,
+              "p50Ms": 5,
+              "p90Ms": 7,
+              "p97_5Ms": 11,
+              "p99Ms": 16,
+              "maxMs": 152,
+              "status2xx": 2375,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2375
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 546.3,
+          "medianAvgMs": 17.81,
+          "medianP50Ms": 16,
+          "medianP90Ms": 26,
+          "medianP97_5Ms": 37,
+          "medianP99Ms": 49,
+          "maxErrorRatePct": 0,
+          "total2xx": 23163,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 6201,
+              "reqPerSec": 413.4,
+              "latencyAvgMs": 23.72,
+              "p50Ms": 21,
+              "p90Ms": 37,
+              "p97_5Ms": 53,
+              "p99Ms": 76,
+              "maxMs": 169,
+              "status2xx": 6201,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 6201
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 8194,
+              "reqPerSec": 546.3,
+              "latencyAvgMs": 17.81,
+              "p50Ms": 16,
+              "p90Ms": 26,
+              "p97_5Ms": 36,
+              "p99Ms": 46,
+              "maxMs": 113,
+              "status2xx": 8194,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 8194
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 8768,
+              "reqPerSec": 584.5,
+              "latencyAvgMs": 16.61,
+              "p50Ms": 14,
+              "p90Ms": 25,
+              "p97_5Ms": 37,
+              "p99Ms": 49,
+              "maxMs": 145,
+              "status2xx": 8768,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 8768
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 493.9,
+          "medianAvgMs": 59.91,
+          "medianP50Ms": 54,
+          "medianP90Ms": 88,
+          "medianP97_5Ms": 116,
+          "medianP99Ms": 141,
+          "maxErrorRatePct": 0,
+          "total2xx": 20776,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 4733,
+              "reqPerSec": 315.5,
+              "latencyAvgMs": 94.59,
+              "p50Ms": 82,
+              "p90Ms": 140,
+              "p97_5Ms": 218,
+              "p99Ms": 366,
+              "maxMs": 414,
+              "status2xx": 4733,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4733
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 7409,
+              "reqPerSec": 493.9,
+              "latencyAvgMs": 59.91,
+              "p50Ms": 54,
+              "p90Ms": 88,
+              "p97_5Ms": 116,
+              "p99Ms": 141,
+              "maxMs": 216,
+              "status2xx": 7409,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 7409
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 8634,
+              "reqPerSec": 575.6,
+              "latencyAvgMs": 51.58,
+              "p50Ms": 47,
+              "p90Ms": 75,
+              "p97_5Ms": 95,
+              "p99Ms": 115,
+              "maxMs": 182,
+              "status2xx": 8634,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 8634
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    },
+    "movies_by_genre": {
+      "label": "GET /api/v1/movies (now_showing + genreId, page 1, size 12)",
+      "path": "/api/v1/movies?status=now_showing&genreId=b3000005-0000-4000-8000-000000000001&page=1&pageSize=12",
+      "preflight": {
+        "status": 200,
+        "returnedItems": 12,
+        "totalItems": 59
+      },
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 127.8,
+          "medianAvgMs": 7.33,
+          "medianP50Ms": 7,
+          "medianP90Ms": 9,
+          "medianP97_5Ms": 12,
+          "medianP99Ms": 17,
+          "maxErrorRatePct": 0,
+          "total2xx": 5566,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 1641,
+              "reqPerSec": 109.4,
+              "latencyAvgMs": 8.66,
+              "p50Ms": 8,
+              "p90Ms": 11,
+              "p97_5Ms": 16,
+              "p99Ms": 26,
+              "maxMs": 153,
+              "status2xx": 1641,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1641
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2008,
+              "reqPerSec": 133.9,
+              "latencyAvgMs": 6.97,
+              "p50Ms": 7,
+              "p90Ms": 8,
+              "p97_5Ms": 11,
+              "p99Ms": 14,
+              "maxMs": 84,
+              "status2xx": 2008,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2008
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 1917,
+              "reqPerSec": 127.8,
+              "latencyAvgMs": 7.33,
+              "p50Ms": 7,
+              "p90Ms": 9,
+              "p97_5Ms": 12,
+              "p99Ms": 17,
+              "maxMs": 73,
+              "status2xx": 1917,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1917
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 458.3,
+          "medianAvgMs": 21.43,
+          "medianP50Ms": 17,
+          "medianP90Ms": 35,
+          "medianP97_5Ms": 58,
+          "medianP99Ms": 81,
+          "maxErrorRatePct": 0,
+          "total2xx": 19241,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 6875,
+              "reqPerSec": 458.3,
+              "latencyAvgMs": 21.43,
+              "p50Ms": 17,
+              "p90Ms": 35,
+              "p97_5Ms": 58,
+              "p99Ms": 81,
+              "maxMs": 248,
+              "status2xx": 6875,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 6875
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 7742,
+              "reqPerSec": 516.1,
+              "latencyAvgMs": 18.87,
+              "p50Ms": 17,
+              "p90Ms": 27,
+              "p97_5Ms": 36,
+              "p99Ms": 43,
+              "maxMs": 130,
+              "status2xx": 7742,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 7742
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4624,
+              "reqPerSec": 308.3,
+              "latencyAvgMs": 32.02,
+              "p50Ms": 28,
+              "p90Ms": 48,
+              "p97_5Ms": 79,
+              "p99Ms": 115,
+              "maxMs": 193,
+              "status2xx": 4624,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4624
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 376.7,
+          "medianAvgMs": 79.3,
+          "medianP50Ms": 74,
+          "medianP90Ms": 111,
+          "medianP97_5Ms": 160,
+          "medianP99Ms": 186,
+          "maxErrorRatePct": 0,
+          "total2xx": 16694,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 5651,
+              "reqPerSec": 376.7,
+              "latencyAvgMs": 79.09,
+              "p50Ms": 71,
+              "p90Ms": 109,
+              "p97_5Ms": 160,
+              "p99Ms": 206,
+              "maxMs": 439,
+              "status2xx": 5651,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5651
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5393,
+              "reqPerSec": 359.5,
+              "latencyAvgMs": 82.98,
+              "p50Ms": 76,
+              "p90Ms": 126,
+              "p97_5Ms": 164,
+              "p99Ms": 186,
+              "maxMs": 293,
+              "status2xx": 5393,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5393
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5650,
+              "reqPerSec": 376.7,
+              "latencyAvgMs": 79.3,
+              "p50Ms": 74,
+              "p90Ms": 111,
+              "p97_5Ms": 137,
+              "p99Ms": 157,
+              "maxMs": 197,
+              "status2xx": 5650,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5650
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    },
+    "movies_suggestions": {
+      "label": "GET /api/v1/movies/suggestions (q=Cyber, limit=8)",
+      "path": "/api/v1/movies/suggestions?q=Cyber&limit=8",
+      "preflight": {
+        "status": 200,
+        "returnedItems": 8,
+        "totalItems": 8
+      },
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 317,
+          "medianAvgMs": 2.64,
+          "medianP50Ms": 2,
+          "medianP90Ms": 4,
+          "medianP97_5Ms": 6,
+          "medianP99Ms": 9,
+          "maxErrorRatePct": 0,
+          "total2xx": 13917,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 4844,
+              "reqPerSec": 322.9,
+              "latencyAvgMs": 2.6,
+              "p50Ms": 2,
+              "p90Ms": 3,
+              "p97_5Ms": 6,
+              "p99Ms": 9,
+              "maxMs": 139,
+              "status2xx": 4844,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4844
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4318,
+              "reqPerSec": 287.9,
+              "latencyAvgMs": 2.94,
+              "p50Ms": 2,
+              "p90Ms": 4,
+              "p97_5Ms": 7,
+              "p99Ms": 9,
+              "maxMs": 58,
+              "status2xx": 4318,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4318
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4755,
+              "reqPerSec": 317,
+              "latencyAvgMs": 2.64,
+              "p50Ms": 2,
+              "p90Ms": 4,
+              "p97_5Ms": 6,
+              "p99Ms": 8,
+              "maxMs": 69,
+              "status2xx": 4755,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4755
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 1014.6,
+          "medianAvgMs": 9.39,
+          "medianP50Ms": 8,
+          "medianP90Ms": 16,
+          "medianP97_5Ms": 24,
+          "medianP99Ms": 30,
+          "maxErrorRatePct": 0,
+          "total2xx": 47366,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 17133,
+              "reqPerSec": 1142.2,
+              "latencyAvgMs": 8.25,
+              "p50Ms": 7,
+              "p90Ms": 14,
+              "p97_5Ms": 21,
+              "p99Ms": 26,
+              "maxMs": 124,
+              "status2xx": 17133,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 17133
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 15219,
+              "reqPerSec": 1014.6,
+              "latencyAvgMs": 9.39,
+              "p50Ms": 8,
+              "p90Ms": 16,
+              "p97_5Ms": 25,
+              "p99Ms": 33,
+              "maxMs": 141,
+              "status2xx": 15219,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 15219
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 15014,
+              "reqPerSec": 1000.9,
+              "latencyAvgMs": 9.49,
+              "p50Ms": 8,
+              "p90Ms": 16,
+              "p97_5Ms": 24,
+              "p99Ms": 30,
+              "maxMs": 73,
+              "status2xx": 15014,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 15014
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 1158.1,
+          "medianAvgMs": 25.39,
+          "medianP50Ms": 22,
+          "medianP90Ms": 40,
+          "medianP97_5Ms": 54,
+          "medianP99Ms": 66,
+          "maxErrorRatePct": 0,
+          "total2xx": 52727,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 17371,
+              "reqPerSec": 1158.1,
+              "latencyAvgMs": 25.39,
+              "p50Ms": 22,
+              "p90Ms": 40,
+              "p97_5Ms": 59,
+              "p99Ms": 72,
+              "maxMs": 119,
+              "status2xx": 17371,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 17371
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 15541,
+              "reqPerSec": 1036.1,
+              "latencyAvgMs": 28.59,
+              "p50Ms": 26,
+              "p90Ms": 42,
+              "p97_5Ms": 54,
+              "p99Ms": 66,
+              "maxMs": 122,
+              "status2xx": 15541,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 15541
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 19815,
+              "reqPerSec": 1321,
+              "latencyAvgMs": 22.2,
+              "p50Ms": 20,
+              "p90Ms": 32,
+              "p97_5Ms": 41,
+              "p99Ms": 49,
+              "maxMs": 111,
+              "status2xx": 19815,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 19815
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    },
+    "showtimes_list": {
+      "label": "GET /api/v1/showtimes (VN date, on_sale, page 1, size 20)",
+      "path": "/api/v1/showtimes?date=2026-12-28&status=on_sale&page=1&pageSize=20",
+      "preflight": {
+        "status": 200,
+        "returnedItems": 20,
+        "totalItems": 96
+      },
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 97.1,
+          "medianAvgMs": 9.82,
+          "medianP50Ms": 8,
+          "medianP90Ms": 13,
+          "medianP97_5Ms": 21,
+          "medianP99Ms": 35,
+          "maxErrorRatePct": 0,
+          "total2xx": 4441,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 1195,
+              "reqPerSec": 79.7,
+              "latencyAvgMs": 12.07,
+              "p50Ms": 9,
+              "p90Ms": 16,
+              "p97_5Ms": 49,
+              "p99Ms": 81,
+              "maxMs": 177,
+              "status2xx": 1195,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1195
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 1457,
+              "reqPerSec": 97.1,
+              "latencyAvgMs": 9.82,
+              "p50Ms": 8,
+              "p90Ms": 13,
+              "p97_5Ms": 21,
+              "p99Ms": 35,
+              "maxMs": 149,
+              "status2xx": 1457,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1457
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 1789,
+              "reqPerSec": 119.3,
+              "latencyAvgMs": 7.88,
+              "p50Ms": 7,
+              "p90Ms": 10,
+              "p97_5Ms": 12,
+              "p99Ms": 15,
+              "maxMs": 36,
+              "status2xx": 1789,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1789
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 361.9,
+          "medianAvgMs": 27.14,
+          "medianP50Ms": 24,
+          "medianP90Ms": 41,
+          "medianP97_5Ms": 59,
+          "medianP99Ms": 67,
+          "maxErrorRatePct": 0,
+          "total2xx": 16611,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 5200,
+              "reqPerSec": 346.7,
+              "latencyAvgMs": 28.38,
+              "p50Ms": 25,
+              "p90Ms": 43,
+              "p97_5Ms": 62,
+              "p99Ms": 86,
+              "maxMs": 129,
+              "status2xx": 5200,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5200
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5428,
+              "reqPerSec": 361.9,
+              "latencyAvgMs": 27.14,
+              "p50Ms": 24,
+              "p90Ms": 41,
+              "p97_5Ms": 59,
+              "p99Ms": 67,
+              "maxMs": 108,
+              "status2xx": 5428,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5428
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5983,
+              "reqPerSec": 398.9,
+              "latencyAvgMs": 24.6,
+              "p50Ms": 22,
+              "p90Ms": 36,
+              "p97_5Ms": 49,
+              "p99Ms": 58,
+              "maxMs": 127,
+              "status2xx": 5983,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5983
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 331.3,
+          "medianAvgMs": 90.12,
+          "medianP50Ms": 80,
+          "medianP90Ms": 131,
+          "medianP97_5Ms": 168,
+          "medianP99Ms": 198,
+          "maxErrorRatePct": 0,
+          "total2xx": 15190,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 5405,
+              "reqPerSec": 360.3,
+              "latencyAvgMs": 82.64,
+              "p50Ms": 77,
+              "p90Ms": 116,
+              "p97_5Ms": 154,
+              "p99Ms": 180,
+              "maxMs": 260,
+              "status2xx": 5405,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5405
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4816,
+              "reqPerSec": 321.1,
+              "latencyAvgMs": 92.92,
+              "p50Ms": 89,
+              "p90Ms": 131,
+              "p97_5Ms": 168,
+              "p99Ms": 198,
+              "maxMs": 261,
+              "status2xx": 4816,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4816
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4969,
+              "reqPerSec": 331.3,
+              "latencyAvgMs": 90.12,
+              "p50Ms": 80,
+              "p90Ms": 138,
+              "p97_5Ms": 198,
+              "p99Ms": 235,
+              "maxMs": 292,
+              "status2xx": 4969,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4969
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    },
+    "showtimes_by_movie": {
+      "label": "GET /api/v1/movies/:movieId/showtimes (VN date, on_sale, page 1, size 20)",
+      "path": "/api/v1/movies/b3000006-0000-4000-8000-000000000001/showtimes?date=2026-12-28&status=on_sale&page=1&pageSize=20",
+      "preflight": {
+        "status": 200,
+        "returnedItems": 10,
+        "totalItems": 10
+      },
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 98.5,
+          "medianAvgMs": 9.68,
+          "medianP50Ms": 9,
+          "medianP90Ms": 13,
+          "medianP97_5Ms": 18,
+          "medianP99Ms": 27,
+          "maxErrorRatePct": 0,
+          "total2xx": 4409,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 1357,
+              "reqPerSec": 90.5,
+              "latencyAvgMs": 10.58,
+              "p50Ms": 9,
+              "p90Ms": 14,
+              "p97_5Ms": 21,
+              "p99Ms": 35,
+              "maxMs": 122,
+              "status2xx": 1357,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1357
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 1477,
+              "reqPerSec": 98.5,
+              "latencyAvgMs": 9.68,
+              "p50Ms": 9,
+              "p90Ms": 13,
+              "p97_5Ms": 18,
+              "p99Ms": 27,
+              "maxMs": 168,
+              "status2xx": 1477,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1477
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 1575,
+              "reqPerSec": 105,
+              "latencyAvgMs": 9.02,
+              "p50Ms": 8,
+              "p90Ms": 12,
+              "p97_5Ms": 16,
+              "p99Ms": 20,
+              "maxMs": 64,
+              "status2xx": 1575,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 1575
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 331.5,
+          "medianAvgMs": 29.71,
+          "medianP50Ms": 27,
+          "medianP90Ms": 43,
+          "medianP97_5Ms": 54,
+          "medianP99Ms": 69,
+          "maxErrorRatePct": 0,
+          "total2xx": 15654,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 4972,
+              "reqPerSec": 331.5,
+              "latencyAvgMs": 29.71,
+              "p50Ms": 28,
+              "p90Ms": 43,
+              "p97_5Ms": 54,
+              "p99Ms": 69,
+              "maxMs": 132,
+              "status2xx": 4972,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4972
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5721,
+              "reqPerSec": 381.4,
+              "latencyAvgMs": 25.74,
+              "p50Ms": 24,
+              "p90Ms": 38,
+              "p97_5Ms": 49,
+              "p99Ms": 57,
+              "maxMs": 119,
+              "status2xx": 5721,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5721
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4961,
+              "reqPerSec": 330.7,
+              "latencyAvgMs": 29.75,
+              "p50Ms": 27,
+              "p90Ms": 45,
+              "p97_5Ms": 60,
+              "p99Ms": 77,
+              "maxMs": 132,
+              "status2xx": 4961,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4961
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 342.9,
+          "medianAvgMs": 86.96,
+          "medianP50Ms": 79,
+          "medianP90Ms": 123,
+          "medianP97_5Ms": 188,
+          "medianP99Ms": 232,
+          "maxErrorRatePct": 0,
+          "total2xx": 16570,
+          "totalNon2xx": 0,
+          "totalErrors": 0,
+          "meetsSub200MsTarget": true,
+          "runs": [
+            {
+              "requestsTotal": 4974,
+              "reqPerSec": 331.6,
+              "latencyAvgMs": 90.03,
+              "p50Ms": 85,
+              "p90Ms": 128,
+              "p97_5Ms": 188,
+              "p99Ms": 232,
+              "maxMs": 273,
+              "status2xx": 4974,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4974
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 6453,
+              "reqPerSec": 430.2,
+              "latencyAvgMs": 69.21,
+              "p50Ms": 63,
+              "p90Ms": 102,
+              "p97_5Ms": 130,
+              "p99Ms": 142,
+              "maxMs": 179,
+              "status2xx": 6453,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 6453
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5143,
+              "reqPerSec": 342.9,
+              "latencyAvgMs": 86.96,
+              "p50Ms": 79,
+              "p90Ms": 123,
+              "p97_5Ms": 207,
+              "p99Ms": 239,
+              "maxMs": 298,
+              "status2xx": 5143,
+              "statusNon2xx": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 5143
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

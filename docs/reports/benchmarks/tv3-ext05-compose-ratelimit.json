@@ -1,0 +1,30 @@
+{
+  "benchmark": "EXT-05-TV3-COMPOSE-RATELIMIT",
+  "mode": "compose-ratelimit",
+  "generatedAt": "2026-12-27T03:49:20.840Z",
+  "targetUrl": "http://127.0.0.1:3001/api/v1/movies?status=now_showing&page=1&pageSize=12",
+  "expectedRateLimitPerMinute": 120,
+  "observed": {
+    "requestsTotal": 2189,
+    "reqPerSec": 437.8,
+    "latencyAvgMs": 22.38,
+    "p50Ms": 20,
+    "p90Ms": 38,
+    "p97_5Ms": 53,
+    "p99Ms": 63,
+    "maxMs": 87,
+    "status2xx": 0,
+    "statusNon2xx": 2189,
+    "statusCodeStats": {
+      "429": {
+        "count": 2189
+      }
+    },
+    "errors": 0,
+    "timeouts": 0,
+    "errorRatePct": 100,
+    "status429": 2189,
+    "status5xx": 0,
+    "rateLimitEnforcedCleanly": true
+  }
+}
