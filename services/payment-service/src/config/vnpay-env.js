@@ -8,7 +8,7 @@ const credentials = z.object({
 
 export function loadVnpayConfig(env = process.env) {
   if (!['true', '1'].includes(env.ENABLE_PAYMENT_VNPAY?.trim().toLowerCase())) return undefined;
-  if (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(env.NODE_ENV)) {
+  if (!['development', 'test'].includes(env.NODE_ENV)) {
     throw new Error('VNPAY Sandbox requires a development or test environment');
   }
   const result = credentials.safeParse(env);

@@ -43,6 +43,10 @@ function collectDisallowedDemoSecretMatches(env = {}, s2s = {}) {
 }
 
 export function assertPaymentEntrypointSecurity(env = process.env) {
+  // The injected configuration must never enable Sandbox in a production process.
+  if (isEnvFlagEnabled(env.ENABLE_PAYMENT_VNPAY) && process.env.NODE_ENV === 'production') {
+    throw new Error('Payment startup blocked: VNPAY Sandbox is forbidden in production');
+  }
   if (isEnvFlagEnabled(env.ENABLE_DEFERRED_PAYMENT_WEBHOOKS)) {
     throw new Error(
       'Payment startup blocked (M065-PAY-01): deferred payment webhook delivery cannot be enabled before TV5/An review',

@@ -1,12 +1,15 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { loadVnpayConfig } from '../src/config/vnpay-env.js';
 import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway.service.js';
 import { paymentFacts } from '../src/modules/payments/ledger.service.js';
 import { buildVnpayCheckoutUrl } from '../src/modules/payments/vnpay.js';
-import { createPaymentInternalRouter } from '../src/shared/runtime-assembly.js';
+import {
+  createPaymentInternalRouter,
+  loadPaymentRuntimeEntrypointOptions,
+} from '../src/shared/runtime-assembly.js';
 import * as providerMigration from '../src/db/migrations/202612270001_add_payment_provider.js';
 import { createOpenApi } from '../src/shared/openapi.js';
 import { describePaymentDatabase } from './payment-database.js';
@@ -84,6 +87,27 @@ describe('VNPAY configuration and checkout', () => {
     expect(loadVnpayConfig(env)).toEqual(config);
     expect(() => loadVnpayConfig({ ...env, NODE_ENV: 'production' })).toThrow();
     expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_HASH_SECRET: 'invalid' })).toThrow();
+  });
+
+  it('validates the supplied environment and independently blocks production startup', async () => {
+    const env = {
+      ENABLE_PAYMENT_VNPAY: '1',
+      NODE_ENV: 'development',
+      PAYMENT_VNPAY_TMN_CODE: config.tmnCode,
+      PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
+    };
+    for (const nodeEnv of [undefined, 'staging', 'production']) {
+      expect(() => loadVnpayConfig({ ...env, NODE_ENV: nodeEnv })).toThrow(/development or test/);
+    }
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      expect(loadVnpayConfig(env)).toEqual(config);
+      await expect(loadPaymentRuntimeEntrypointOptions(env)).rejects.toThrow(
+        /forbidden in production/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('publishes the paired opt-in fields and case-insensitive hex constraints', () => {
@@ -313,3 +337,60 @@ describePaymentDatabase('P05 rollback on an isolated ledger', (getDb) => {
     ).toBe('VNPAY');
   });
 });
+
+describePaymentDatabase(
+  'Concurrent VNPAY IPN delivery',
+  (getDb) => {
+    it('commits one capture, event and webhook for four duplicate notifications', async () => {
+      const db = getDb();
+      const api = buildApp(db);
+      const body = payload();
+      const {
+        body: { data },
+      } = await create(api, body).expect(201);
+      const url = ipn + '?' + sign(ipnFields(data.paymentUrl));
+      const blocker = await db.transaction();
+      let replies;
+      try {
+        await blocker('payment_transactions').where({ id: data.paymentId }).forUpdate().first();
+        replies = Promise.allSettled(Array.from({ length: 4 }, () => api.get(url).expect(200)));
+        // Hold the row until all four handlers reach SELECT FOR UPDATE in this schema.
+        await expect
+          .poll(
+            async () => {
+              const row = await db('pg_locks')
+                .whereRaw("relation = 'payment_transactions'::regclass")
+                .where({ mode: 'RowShareLock', granted: true })
+                .countDistinct('pid as holders')
+                .first();
+              return Number(row.holders);
+            },
+            { timeout: 5000 },
+          )
+          .toBe(5);
+      } finally {
+        await blocker.rollback();
+        await replies;
+      }
+      const codes = (await replies).map((reply) => {
+        if (reply.status === 'rejected') throw reply.reason;
+        return reply.value.body.RspCode;
+      });
+      expect(codes.sort()).toEqual(['00', '02', '02', '02']);
+      const events = await db('payment_events')
+        .where({ transaction_id: data.paymentId })
+        .select('event_id');
+      expect(events).toHaveLength(1);
+      expect(await db('webhook_deliveries').select('event_id')).toEqual(events);
+      const [entry] = await paymentFacts(db, { bookingReferences: [body.bookingReference] });
+      expect(entry.facts).toEqual([
+        expect.objectContaining({
+          kind: 'CAPTURE',
+          factId: data.paymentId,
+          amountVnd: body.amountVnd,
+        }),
+      ]);
+    }, 15000);
+  },
+  { concurrentConnections: true },
+);

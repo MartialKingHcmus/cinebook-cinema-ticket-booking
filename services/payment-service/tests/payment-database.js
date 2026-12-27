@@ -50,17 +50,21 @@ function safeCode(error) {
     : '';
 }
 
-export function describePaymentDatabase(title, tests) {
+export function describePaymentDatabase(title, tests, { concurrentConnections = false } = {}) {
   describe.skipIf(!connection && !process.env.CI)(title, () => {
     let db;
     let trx;
+    const schema = 'payment_test_' + randomUUID().replaceAll('-', '');
+    let ownsCommittedSchema = false;
 
     beforeAll(async () => {
       const connectionString = validateConnectionUrl(connection);
       db = knex({
         client: 'pg',
         connection: { connectionString, connectionTimeoutMillis: 5000 },
-        pool: { min: 0, max: 2 },
+        // Independent requests need a shared committed schema on separate connections.
+        ...(concurrentConnections ? { searchPath: [schema] } : {}),
+        pool: { min: 0, max: concurrentConnections ? 6 : 2 },
       });
 
       try {
@@ -92,7 +96,6 @@ export function describePaymentDatabase(title, tests) {
       }
 
       trx = await db.transaction();
-      const schema = 'payment_test_' + randomUUID().replaceAll('-', '');
       await trx.schema.createSchema(schema);
       await trx.raw('SET LOCAL search_path TO ??', [schema]);
       for (const migration of migrations) await migration.up(trx);
@@ -101,16 +104,25 @@ export function describePaymentDatabase(title, tests) {
         0,
       );
       for (const migration of migrations) await migration.up(trx);
+      if (concurrentConnections) {
+        await trx.commit();
+        ownsCommittedSchema = true;
+      }
     });
 
     afterAll(async () => {
       try {
-        await trx?.rollback();
+        if (ownsCommittedSchema) {
+          // Only the unique schema created and committed by this suite belongs to us.
+          await db.schema.dropSchema(schema, true);
+        } else {
+          await trx?.rollback();
+        }
       } finally {
         await db?.destroy();
       }
     });
 
-    tests(() => trx);
+    tests(() => (concurrentConnections ? db : trx));
   });
 }
