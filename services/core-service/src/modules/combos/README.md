@@ -5,8 +5,9 @@ Quản lý **Combo bắp nước (`combos`)** và **Thành phần combo (`combo_
 ## Endpoints (theo runtime hiện tại)
 
 - Public Read (đã mount tại `app.js` qua `createPublicCombosRouter`):
-  - `GET /api/v1/combos`
-- Admin CRUD (factory `createAdminCombosRouter` trong `combos.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
+  - `GET /api/v1/combos` (chỉ trả combo `ACTIVE`)
+- Protected Admin CRUD (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, PR #73 & #84):
+  - `GET /api/v1/admin/combos` (hỗ trợ lọc `ACTIVE`/`INACTIVE`, `Cache-Control: no-store`)
   - `POST /api/v1/admin/combos`, `PATCH /api/v1/admin/combos/:comboId`
 
 ## Invariants & Performance
