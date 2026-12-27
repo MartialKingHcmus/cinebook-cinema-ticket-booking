@@ -90,22 +90,22 @@ describe.skipIf(!hasCoreTestDb)('Showtime lifecycle runtime worker PG17 integrat
 
     await db('showtimes').insert([
       makeRow(ids.pastCompleted, {
-        roomId: ROOM_IDS.NT_ROOM_1,
+        roomId: ROOM_IDS.NT_IMAX_01,
         startOffsetMin: -240,
         status: 'on_sale',
       }),
       makeRow(ids.currentlyStarted, {
-        roomId: ROOM_IDS.NT_ROOM_1,
+        roomId: ROOM_IDS.NT_IMAX_01,
         startOffsetMin: -30,
         status: 'on_sale',
       }),
       makeRow(ids.pastDraft, {
-        roomId: ROOM_IDS.NT_ROOM_2,
+        roomId: ROOM_IDS.NT_2D_02,
         startOffsetMin: -180,
         status: 'draft',
       }),
       makeRow(ids.futureOnSale, {
-        roomId: ROOM_IDS.NT_ROOM_2,
+        roomId: ROOM_IDS.NT_2D_02,
         startOffsetMin: 180,
         status: 'on_sale',
       }),
