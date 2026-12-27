@@ -238,11 +238,33 @@ export function computeSeatPovPreview(seat, allSeats = []) {
   return { scale, skewY, translateX, vantageLabel };
 }
 
-export function computeSeatPovMetrics(seat, maxCol = 10, maxRow = 7) {
+function resolveLayoutBounds(seats = [], fallbackMaxCol = 10, fallbackMaxRow = 7) {
+  if (Array.isArray(seats) && seats.length > 0) {
+    const xs = seats.map((s) => Number(s.positionX ?? s.seatNumber ?? 0)).filter(Number.isFinite);
+    const ys = seats.map((s) => Number(s.positionY ?? 0)).filter(Number.isFinite);
+    const minX = xs.length > 0 ? Math.min(...xs) : 0;
+    const maxX = xs.length > 0 ? Math.max(...xs) : Math.max(0, fallbackMaxCol - 1);
+    const minY = ys.length > 0 ? Math.min(...ys) : 0;
+    const maxY = ys.length > 0 ? Math.max(...ys) : Math.max(0, fallbackMaxRow - 1);
+    return { minX, maxX, minY, maxY, hasRealLayout: true };
+  }
+  return {
+    minX: 0,
+    maxX: Math.max(0, Number(fallbackMaxCol || 1) - 1),
+    minY: 0,
+    maxY: Math.max(0, Number(fallbackMaxRow || 1) - 1),
+    hasRealLayout: false,
+  };
+}
+
+export function computeSeatPovMetrics(seat, maxCol = 10, maxRow = 7, seats = []) {
   if (!seat) {
     return {
       seatCode: '---',
       seatType: 'NORMAL',
+      rowLabel: '',
+      positionLabel: 'Giữa',
+      depthLabel: 'Hàng trung tâm',
       shiftXPercent: 0,
       tiltDeg: 0,
       scaleFactor: 0.92,
@@ -250,13 +272,22 @@ export function computeSeatPovMetrics(seat, maxCol = 10, maxRow = 7) {
     };
   }
 
-  const colCenter = Math.max(1, maxCol - 1) / 2;
-  const xRatio = maxCol > 1 ? (Number(seat.positionX ?? colCenter) - colCenter) / colCenter : 0;
-  const yRatio = maxRow > 1 ? Number(seat.positionY ?? 0) / Math.max(1, maxRow - 1) : 0.5;
+  const { minX, maxX, minY, maxY } = resolveLayoutBounds(seats, maxCol, maxRow);
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const colCenter = (minX + maxX) / 2;
+  const posX = Number(seat.positionX ?? colCenter);
+  const posY = Number(seat.positionY ?? minY);
+  const xRatio = spanX > 0 ? (posX - colCenter) / (spanX / 2) : 0;
+  const yRatio = spanY > 0 ? (posY - minY) / spanY : 0.5;
 
   const shiftXPercent = Math.round(-xRatio * 22);
   const tiltDeg = Math.round(xRatio * 14);
   const scaleFactor = Number((1.06 - yRatio * 0.24).toFixed(2));
+
+  const positionLabel = xRatio <= -0.35 ? 'Trái' : xRatio >= 0.35 ? 'Phải' : 'Giữa';
+  const depthLabel =
+    yRatio <= 0.28 ? 'Hàng gần' : yRatio >= 0.72 ? 'Hàng cuối' : 'Hàng trung tâm';
 
   let zoneLabel = 'Tầm nhìn trung tâm';
   if (Math.abs(xRatio) >= 0.55) {
@@ -270,6 +301,9 @@ export function computeSeatPovMetrics(seat, maxCol = 10, maxRow = 7) {
   return {
     seatCode: seat.seatCode,
     seatType: seat.seatType,
+    rowLabel: seat.rowLabel ?? '',
+    positionLabel,
+    depthLabel,
     shiftXPercent,
     tiltDeg,
     scaleFactor,
@@ -360,36 +394,50 @@ export function buildPovSceneGeometry({
   seat,
   maxCol = 10,
   maxRow = 7,
+  seats = [],
   selectedSeatCoords = [],
   lookOffset = { x: 0, y: 0 },
   camCol = null,
   camRow = null,
 }) {
-  const safeRows = Math.max(1, maxRow);
-  const safeCols = Math.max(1, maxCol);
+  const { minX, maxX, minY, maxY, hasRealLayout } = resolveLayoutBounds(seats, maxCol, maxRow);
+  const safeRows = Math.max(1, maxY - minY + 1);
+  const safeCols = Math.max(1, maxX - minX + 1);
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  const defaultCol = (minX + maxX) / 2;
+  const defaultRow = (minY + maxY) / 2;
+
   const targetRow = seat
-    ? Math.max(0, Math.min(safeRows - 1, Number(seat.positionY ?? 3)))
-    : Math.floor(safeRows / 2);
+    ? Math.max(minY, Math.min(maxY, Number(seat.positionY ?? defaultRow)))
+    : defaultRow;
   const targetCol = seat
-    ? Math.max(0, Math.min(safeCols - 1, Number(seat.positionX ?? safeCols / 2)))
-    : Math.floor(safeCols / 2);
+    ? Math.max(minX, Math.min(maxX, Number(seat.positionX ?? defaultCol)))
+    : defaultCol;
 
-  const smoothRow = Number.isFinite(camRow)
-    ? Math.max(0, Math.min(safeRows - 1, camRow))
-    : targetRow;
-  const smoothCol = Number.isFinite(camCol)
-    ? Math.max(0, Math.min(safeCols - 1, camCol))
-    : targetCol;
-  const viewerRow = Math.max(0, Math.min(safeRows - 1, Math.round(smoothRow)));
+  const smoothRow = Number.isFinite(camRow) ? Math.max(minY, Math.min(maxY, camRow)) : targetRow;
+  const smoothCol = Number.isFinite(camCol) ? Math.max(minX, Math.min(maxX, camCol)) : targetCol;
+  const viewerRow = Math.max(minY, Math.min(maxY, Math.round(smoothRow)));
 
+  // When real seat coordinates are provided, map [minX..maxX] linearly so missing columns form true aisles.
   const colToWorldX = (col) => {
+    if (spanX === 0) return 0;
+    if (hasRealLayout) {
+      return ((col - minX) / spanX - 0.5) * 9.0;
+    }
     const center = (safeCols - 1) / 2;
-    const norm = safeCols > 1 ? (col - center) / center : 0;
+    const norm = (col - center) / center;
     const aisleShift = safeCols >= 6 ? (col >= Math.floor(safeCols / 2) ? 0.35 : -0.35) : 0;
     return norm * 4.5 + aisleShift;
   };
-  const rowZ = (r) => 3.8 + r * (9.2 / Math.max(6, safeRows - 1));
-  const rowFloorY = (r) => 0.25 + r * 0.42;
+  const rowZ = (r) => {
+    if (spanY === 0) return 6.2;
+    if (hasRealLayout) {
+      return 3.8 + ((r - minY) / spanY) * 9.2;
+    }
+    return 3.8 + r * (9.2 / Math.max(6, safeRows - 1));
+  };
+  const rowFloorY = (r) => 0.25 + (r - minY) * 0.42;
   const eyeY = (r) => rowFloorY(r) + 1.18;
 
   const camPos = [colToWorldX(smoothCol), eyeY(smoothRow), rowZ(smoothRow)];
@@ -509,13 +557,114 @@ export function buildPovSceneGeometry({
   const screenCenterProj = cam.project([0, (ROOM.scrBotY + ROOM.scrTopY) / 2, ROOM.scrZ]);
 
   const selectedCoordSet = new Set(selectedSeatCoords.map((s) => `${s.positionY}-${s.positionX}`));
+  const seatHalfW = spanX > 0 ? Math.min(0.42, (9.0 / spanX) * 0.38) : 0.42;
+
+  const activeSeatsByRow = new Map();
+  if (hasRealLayout) {
+    for (const item of seats) {
+      if (item.physicalStatus && item.physicalStatus !== 'ACTIVE') continue;
+      const r = Number(item.positionY ?? minY);
+      const list = activeSeatsByRow.get(r) ?? [];
+      list.push(item);
+      activeSeatsByRow.set(r, list);
+    }
+  }
+
+  const pushSeatBlock = ({ leftX, rightX, seatZ, frontZ, yBot, yTop, seatType, isSelected, rowIndex }) => {
+    const isCouple = seatType === 'COUPLE';
+    const isVip = seatType === 'VIP';
+    const depthRatio = (rowIndex - minY + 1) / Math.max(1, viewerRow - minY);
+    const backFill = isSelected
+      ? '#3a2e19'
+      : isCouple
+        ? rowIndex === viewerRow - 1
+          ? '#3b2434'
+          : '#291a26'
+        : isVip
+          ? rowIndex === viewerRow - 1
+            ? '#2d2838'
+            : '#1e1c2b'
+          : rowIndex === viewerRow - 1
+            ? '#243148'
+            : '#162033';
+    const topFill = isSelected
+      ? '#b68a34'
+      : isCouple
+        ? rowIndex === viewerRow - 1
+          ? '#8c4c6a'
+          : '#5c3347'
+        : isVip
+          ? rowIndex === viewerRow - 1
+            ? '#6c5c4a'
+            : '#463c34'
+          : rowIndex === viewerRow - 1
+            ? '#5b6d88'
+            : '#344156';
+    const crestStroke = isSelected
+      ? '#F5CF55'
+      : isCouple
+        ? 'rgba(229, 146, 174, 0.72)'
+        : isVip
+          ? 'rgba(245, 207, 85, 0.62)'
+          : `rgba(226,236,252,${(0.26 + depthRatio * 0.34).toFixed(2)})`;
+
+    const centerX = (leftX + rightX) / 2;
+    if (Math.abs(centerX - camPos[0]) > 0.25) {
+      const sx = centerX < camPos[0] ? rightX : leftX;
+      pushPoly(
+        fgPolys,
+        cam.clipPoly([
+          [sx, yBot, seatZ],
+          [sx, yBot, frontZ],
+          [sx, yTop, frontZ],
+          [sx, yTop, seatZ],
+        ]),
+        '#0e131e',
+        'rgba(235,240,250,0.14)',
+      );
+    }
+    pushPoly(
+      fgPolys,
+      cam.clipPoly([
+        [leftX, yTop, seatZ],
+        [rightX, yTop, seatZ],
+        [rightX, yTop, frontZ],
+        [leftX, yTop, frontZ],
+      ]),
+      topFill,
+    );
+    pushPoly(
+      fgPolys,
+      cam.clipPoly([
+        [leftX, yBot, seatZ],
+        [rightX, yBot, seatZ],
+        [rightX, yTop, seatZ],
+        [leftX, yTop, seatZ],
+      ]),
+      backFill,
+      isSelected
+        ? 'rgba(245,207,85,0.85)'
+        : isCouple
+          ? 'rgba(229,146,174,0.36)'
+          : 'rgba(220,232,250,0.22)',
+    );
+    const crest = cam.clipLine([leftX, yTop, seatZ], [rightX, yTop, seatZ]);
+    if (crest) {
+      fgLines.push({
+        p1: crest[0],
+        p2: crest[1],
+        stroke: crestStroke,
+        width: isSelected || isCouple ? 1.8 : 1.2,
+      });
+    }
+  };
 
   // Foreground risers & seats ahead of viewer
-  for (let r = 0; r <= Math.min(viewerRow, safeRows - 1); r += 1) {
+  for (let r = minY; r <= Math.min(viewerRow, maxY); r += 1) {
     const zF = rowZ(r) - 0.72;
     const zB = rowZ(r) + 0.72;
     const yT = rowFloorY(r);
-    const yPrev = r === 0 ? 0 : rowFloorY(r - 1);
+    const yPrev = r === minY ? 0 : rowFloorY(r - 1);
     const targetPolys = r < viewerRow ? fgPolys : roomPolys;
     pushPoly(
       targetPolys,
@@ -540,6 +689,65 @@ export function buildPovSceneGeometry({
       0.9,
     );
 
+    if (r >= viewerRow) continue;
+
+    const seatZ = rowZ(r) - 0.12;
+    const frontZ = seatZ - 0.14;
+    const yBot = rowFloorY(r) + 0.24;
+
+    if (hasRealLayout) {
+      const rowSeats = activeSeatsByRow.get(r) ?? [];
+      const blocks = [];
+      const seenGroups = new Set();
+
+      for (const item of rowSeats) {
+        if (item.seatType === 'COUPLE' && item.seatGroupId) {
+          if (seenGroups.has(item.seatGroupId)) continue;
+          seenGroups.add(item.seatGroupId);
+          const pair = rowSeats.filter(
+            (s) => s.seatType === 'COUPLE' && s.seatGroupId === item.seatGroupId,
+          );
+          const xs = pair.map((s) => colToWorldX(Number(s.positionX ?? s.seatNumber ?? minX)));
+          const leftX = Math.min(...xs) - seatHalfW;
+          const rightX = Math.max(...xs) + seatHalfW;
+          const isSelected = pair.some((s) => selectedCoordSet.has(`${s.positionY}-${s.positionX}`));
+          blocks.push({
+            leftX,
+            rightX,
+            centerX: (leftX + rightX) / 2,
+            seatType: 'COUPLE',
+            isSelected,
+          });
+          continue;
+        }
+        const cx = colToWorldX(Number(item.positionX ?? item.seatNumber ?? minX));
+        blocks.push({
+          leftX: cx - seatHalfW,
+          rightX: cx + seatHalfW,
+          centerX: cx,
+          seatType: item.seatType || 'NORMAL',
+          isSelected: selectedCoordSet.has(`${item.positionY}-${item.positionX}`),
+        });
+      }
+
+      blocks.sort((a, b) => Math.abs(b.centerX - camPos[0]) - Math.abs(a.centerX - camPos[0]));
+      for (const block of blocks) {
+        const yTop = rowFloorY(r) + (block.seatType === 'VIP' ? 1.06 : 0.94);
+        pushSeatBlock({
+          leftX: block.leftX,
+          rightX: block.rightX,
+          seatZ,
+          frontZ,
+          yBot,
+          yTop,
+          seatType: block.seatType,
+          isSelected: block.isSelected,
+          rowIndex: r,
+        });
+      }
+      continue;
+    }
+
     for (const [ax1, ax2] of [
       [-0.46, -0.34],
       [0.34, 0.46],
@@ -559,71 +767,22 @@ export function buildPovSceneGeometry({
       );
     }
 
-    if (r >= viewerRow) continue;
-
-    const seatZ = rowZ(r) - 0.12;
-    const frontZ = seatZ - 0.14;
-    const yBot = rowFloorY(r) + 0.24;
-    const yTop = rowFloorY(r) + 0.96;
-    const depthRatio = (r + 1) / Math.max(1, viewerRow);
-
     const colsSorted = Array.from({ length: safeCols }, (_, idx) => idx).sort(
       (a, b) => Math.abs(colToWorldX(b) - camPos[0]) - Math.abs(colToWorldX(a) - camPos[0]),
     );
-
     for (const c of colsSorted) {
       const cx = colToWorldX(c);
-      const isSelected = selectedCoordSet.has(`${r}-${c}`);
-      const backFill = isSelected ? '#3a2e19' : r === viewerRow - 1 ? '#243148' : '#162033';
-      const topFill = isSelected ? '#b68a34' : r === viewerRow - 1 ? '#5b6d88' : '#344156';
-      const crestStroke = isSelected
-        ? '#F5CF55'
-        : `rgba(226,236,252,${(0.26 + depthRatio * 0.34).toFixed(2)})`;
-
-      if (Math.abs(cx - camPos[0]) > 0.25) {
-        const sx = cx < camPos[0] ? cx + 0.36 : cx - 0.36;
-        pushPoly(
-          fgPolys,
-          cam.clipPoly([
-            [sx, yBot, seatZ],
-            [sx, yBot, frontZ],
-            [sx, yTop, frontZ],
-            [sx, yTop, seatZ],
-          ]),
-          '#0e131e',
-          'rgba(235,240,250,0.14)',
-        );
-      }
-      pushPoly(
-        fgPolys,
-        cam.clipPoly([
-          [cx - 0.36, yTop, seatZ],
-          [cx + 0.36, yTop, seatZ],
-          [cx + 0.36, yTop, frontZ],
-          [cx - 0.36, yTop, frontZ],
-        ]),
-        topFill,
-      );
-      pushPoly(
-        fgPolys,
-        cam.clipPoly([
-          [cx - 0.36, yBot, seatZ],
-          [cx + 0.36, yBot, seatZ],
-          [cx + 0.36, yTop, seatZ],
-          [cx - 0.36, yTop, seatZ],
-        ]),
-        backFill,
-        isSelected ? 'rgba(245,207,85,0.85)' : 'rgba(220,232,250,0.22)',
-      );
-      const crest = cam.clipLine([cx - 0.36, yTop, seatZ], [cx + 0.36, yTop, seatZ]);
-      if (crest) {
-        fgLines.push({
-          p1: crest[0],
-          p2: crest[1],
-          stroke: crestStroke,
-          width: isSelected ? 1.8 : 1.2,
-        });
-      }
+      pushSeatBlock({
+        leftX: cx - 0.36,
+        rightX: cx + 0.36,
+        seatZ,
+        frontZ,
+        yBot,
+        yTop: rowFloorY(r) + 0.96,
+        seatType: 'NORMAL',
+        isSelected: selectedCoordSet.has(`${r}-${c}`),
+        rowIndex: r,
+      });
     }
   }
 
@@ -679,6 +838,8 @@ export function getBookingErrorMessage(error) {
       return 'Không tìm thấy suất chiếu hoặc suất chiếu chưa mở bán.';
     case 'INVALID_COUPLE_GROUP':
       return 'Ghế đôi phải được chọn đủ cả cặp.';
+    case 'ORPHAN_SEAT_NOT_ALLOWED':
+      return 'Vui lòng không chừa lại 1 ghế trống lẻ giữa hai ghế đã chọn hoặc đã đặt.';
     case 'GUEST_HOLD_LIMIT_REACHED':
       return 'Bạn đang giữ quá nhiều lượt ghế cùng lúc từ địa chỉ mạng này. Vui lòng hoàn tất hoặc hủy lượt giữ cũ.';
     case 'PRICING_UNAVAILABLE':

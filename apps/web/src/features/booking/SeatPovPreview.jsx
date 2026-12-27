@@ -14,6 +14,7 @@ function PovAuditoriumSvg({
   seat,
   maxCol,
   maxRow,
+  seats,
   selectedSeats,
   movieTitle,
   lookOffset,
@@ -29,12 +30,13 @@ function PovAuditoriumSvg({
         seat,
         maxCol,
         maxRow,
+        seats,
         selectedSeatCoords: selectedSeats,
         lookOffset,
         camCol,
         camRow,
       }),
-    [seat, maxCol, maxRow, selectedSeats, lookOffset, camCol, camRow],
+    [seat, maxCol, maxRow, seats, selectedSeats, lookOffset, camCol, camRow],
   );
 
   return (
@@ -146,26 +148,55 @@ function resolveSeatDisplayPrice(seat) {
   return Number(seat.priceVnd ?? 0);
 }
 
+const MAX_LOOK_X = 1.4;
+const MAX_LOOK_Y = 0.7;
+const KEY_PAN_STEP = 0.25;
+
+function clampLookOffset(nextX, nextY) {
+  return {
+    x: Number(Math.max(-MAX_LOOK_X, Math.min(MAX_LOOK_X, nextX)).toFixed(2)),
+    y: Number(Math.max(-MAX_LOOK_Y, Math.min(MAX_LOOK_Y, nextY)).toFixed(2)),
+  };
+}
+
 export function SeatPovPreview({
   seat,
   maxCol = 10,
   maxRow = 7,
+  seats = [],
   selectedSeats = [],
   movieTitle = '',
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [lookOffset, setLookOffset] = useState({ x: 0, y: 0 });
   const triggerRef = useRef(null);
-  const metrics = computeSeatPovMetrics(seat, maxCol, maxRow);
+  const metrics = computeSeatPovMetrics(seat, maxCol, maxRow, seats);
 
-  const safeRows = Math.max(1, maxRow);
-  const safeCols = Math.max(1, maxCol);
+  const bounds = useMemo(() => {
+    if (Array.isArray(seats) && seats.length > 0) {
+      const xs = seats.map((s) => Number(s.positionX ?? s.seatNumber ?? 0)).filter(Number.isFinite);
+      const ys = seats.map((s) => Number(s.positionY ?? 0)).filter(Number.isFinite);
+      return {
+        minX: xs.length > 0 ? Math.min(...xs) : 0,
+        maxX: xs.length > 0 ? Math.max(...xs) : Math.max(0, maxCol - 1),
+        minY: ys.length > 0 ? Math.min(...ys) : 0,
+        maxY: ys.length > 0 ? Math.max(...ys) : Math.max(0, maxRow - 1),
+      };
+    }
+    return {
+      minX: 0,
+      maxX: Math.max(0, maxCol - 1),
+      minY: 0,
+      maxY: Math.max(0, maxRow - 1),
+    };
+  }, [seats, maxCol, maxRow]);
+
   const targetRow = seat
-    ? Math.max(0, Math.min(safeRows - 1, Number(seat.positionY ?? 3)))
-    : Math.floor(safeRows / 2);
+    ? Math.max(bounds.minY, Math.min(bounds.maxY, Number(seat.positionY ?? bounds.minY)))
+    : (bounds.minY + bounds.maxY) / 2;
   const targetCol = seat
-    ? Math.max(0, Math.min(safeCols - 1, Number(seat.positionX ?? safeCols / 2)))
-    : Math.floor(safeCols / 2);
+    ? Math.max(bounds.minX, Math.min(bounds.maxX, Number(seat.positionX ?? bounds.minX)))
+    : (bounds.minX + bounds.maxX) / 2;
 
   const [animatedCam, setAnimatedCam] = useState({ col: targetCol, row: targetRow });
   const animatedCamRef = useRef({ col: targetCol, row: targetRow });
@@ -218,7 +249,26 @@ export function SeatPovPreview({
     if (!rect.width || !rect.height) return;
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    setLookOffset({ x: nx * 1.4, y: -ny * 0.7 });
+    setLookOffset(clampLookOffset(nx * MAX_LOOK_X, -ny * MAX_LOOK_Y));
+  };
+
+  const handleViewportKeyDown = (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setLookOffset((prev) => clampLookOffset(prev.x - KEY_PAN_STEP, prev.y));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setLookOffset((prev) => clampLookOffset(prev.x + KEY_PAN_STEP, prev.y));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setLookOffset((prev) => clampLookOffset(prev.x, prev.y + KEY_PAN_STEP));
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setLookOffset((prev) => clampLookOffset(prev.x, prev.y - KEY_PAN_STEP));
+    } else if (e.key === 'Home' || e.key === '0') {
+      e.preventDefault();
+      setLookOffset({ x: 0, y: 0 });
+    }
   };
 
   const seatTypeLabel = seat ? (SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType) : '';
@@ -245,11 +295,12 @@ export function SeatPovPreview({
             ref={triggerRef}
             type="button"
             variant="outline"
+            aria-label="Phóng to mô phỏng góc nhìn từ ghế"
             onClick={() => setModalOpen(true)}
             className="shrink-0 whitespace-nowrap px-3 text-xs"
           >
             <Maximize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-            <span>Phóng to 3D</span>
+            <span>Phóng to góc nhìn</span>
           </Button>
         </div>
 
@@ -261,6 +312,7 @@ export function SeatPovPreview({
             seat={seat}
             maxCol={maxCol}
             maxRow={maxRow}
+            seats={seats}
             selectedSeats={selectedSeats}
             movieTitle={movieTitle}
             lookOffset={lookOffset}
@@ -269,9 +321,15 @@ export function SeatPovPreview({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-elevated/40 px-4 py-2.5 text-xs text-muted-foreground">
-          <span>{metrics.zoneLabel}</span>
-          <span className="text-[11px] font-medium text-foreground/80">Minh họa phối cảnh</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border bg-surface-elevated/40 px-4 py-2.5 text-xs text-muted-foreground">
+          <span>
+            {seat
+              ? `${metrics.depthLabel} · ${metrics.positionLabel} · ${metrics.zoneLabel}`
+              : metrics.zoneLabel}
+          </span>
+          <span className="text-[11px] font-medium text-foreground/80">
+            Mô phỏng phối cảnh theo sơ đồ ghế (không phải ảnh thực tế)
+          </span>
         </div>
       </Card>
 
@@ -281,20 +339,34 @@ export function SeatPovPreview({
         title={`Ghế ${metrics.seatCode} — ${metrics.zoneLabel}`}
         returnFocusRef={triggerRef}
       >
-        <div
-          className="aspect-[16/9] max-h-[78dvh] w-full overflow-hidden rounded-control bg-cinematic-background"
-          onMouseMove={handleMouseMove}
-        >
-          <PovAuditoriumSvg
-            seat={seat}
-            maxCol={maxCol}
-            maxRow={maxRow}
-            selectedSeats={selectedSeats}
-            movieTitle={movieTitle}
-            lookOffset={lookOffset}
-            camCol={animatedCam.col}
-            camRow={animatedCam.row}
-          />
+        <div className="space-y-3">
+          <div
+            role="region"
+            aria-label={`Khung mô phỏng góc nhìn từ ghế ${metrics.seatCode}`}
+            tabIndex={0}
+            data-testid="pov-modal-viewport"
+            data-look-x={lookOffset.x}
+            data-look-y={lookOffset.y}
+            className="aspect-[16/9] max-h-[70dvh] w-full overflow-hidden rounded-control bg-cinematic-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            onMouseMove={handleMouseMove}
+            onKeyDown={handleViewportKeyDown}
+          >
+            <PovAuditoriumSvg
+              seat={seat}
+              maxCol={maxCol}
+              maxRow={maxRow}
+              seats={seats}
+              selectedSeats={selectedSeats}
+              movieTitle={movieTitle}
+              lookOffset={lookOffset}
+              camCol={animatedCam.col}
+              camRow={animatedCam.row}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Dùng phím mũi tên để nghiêng góc nhìn, nhấn Home hoặc 0 để đưa về chính diện, Escape để
+            đóng. Đây là mô phỏng phối cảnh từ tọa độ sơ đồ ghế, không phải ảnh chụp thực tế.
+          </p>
         </div>
       </Dialog>
     </>
