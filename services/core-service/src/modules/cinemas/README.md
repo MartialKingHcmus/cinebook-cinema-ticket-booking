@@ -6,10 +6,11 @@ Quản lý **Cụm rạp (`cinema_clusters`)** và **Rạp chiếu (`cinemas`)**
 
 - Public Read (đã mount tại `app.js` qua `createPublicCinemasRouter`):
   - `GET /api/v1/cinemas` (chỉ trả rạp `ACTIVE` thuộc cụm `ACTIVE`, `ORDER BY c.name ASC, c.id ASC`)
-- Admin CRUD (factory `createAdminCinemasRouter` trong `cinemas.routes.js`, dùng guard `authenticate`/`authorize('ADMIN')` của Auth module đã merge ở PR #72/#73; chưa mount trực tiếp trong `app.js`):
+- Protected Admin & Manager Routes (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize`, PR #73 & #84):
   - `GET /api/v1/admin/cinema-clusters`, `POST /api/v1/admin/cinema-clusters`
   - `GET /api/v1/admin/cinema-clusters/:clusterId`, `PATCH /api/v1/admin/cinema-clusters/:clusterId`
-  - `POST /api/v1/admin/cinemas`, `PATCH /api/v1/admin/cinemas/:cinemaId`
+  - `GET /api/v1/admin/cinemas` (hỗ trợ lọc `ACTIVE`/`INACTIVE`, `Cache-Control: no-store`), `POST /api/v1/admin/cinemas`, `PATCH /api/v1/admin/cinemas/:cinemaId`
+  - `GET /api/v1/manager/cinemas` (role-scoped theo cluster assignment từ server, chặn `clusterIds` từ client)
 
 ## Concurrency & Invariants
 
