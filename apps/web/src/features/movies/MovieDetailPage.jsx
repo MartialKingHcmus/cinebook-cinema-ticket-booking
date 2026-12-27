@@ -3,9 +3,9 @@ import { displayMovieDuration } from './movie-presentation.js';
 import referenceCatalogue from '../../routes/reference-catalogue.json';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
-import { ArrowLeft, Calendar, Clock, ExternalLink, Film } from 'lucide-react';
+import { ArrowLeft, Calendar, Clock, Film } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
-import { Button } from '../../components/ui/button.jsx';
+import { MovieTrailer } from './MovieTrailer.jsx';
 import { Badge } from '../../components/ui/feedback.jsx';
 import { ShowtimesDiscoverySection } from '../showtimes/ShowtimesDiscoverySection.jsx';
 import { MOVIE_STATUS_LABELS, fetchPublicMovie, movieQueryKeys } from './movies.api.js';
@@ -176,16 +176,7 @@ export function MovieDetailPage({
               )}
             </dl>
 
-            {safeTrailerUrl && (
-              <div className="pt-2">
-                <Button asChild variant="outline" className="min-h-11 gap-2">
-                  <a href={safeTrailerUrl} target="_blank" rel="noopener noreferrer">
-                    Xem trailer
-                    <ExternalLink aria-hidden="true" className="h-4 w-4" />
-                  </a>
-                </Button>
-              </div>
-            )}
+            {safeTrailerUrl && <div className="pt-2"><MovieTrailer key={movie.id} title={movie.title} trailerUrl={safeTrailerUrl}/></div>}
           </div>
         </div>
       </article>

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { Calendar, MapPin } from 'lucide-react';
@@ -22,6 +22,41 @@ import {
 } from './showtimes.api.js';
 import { ShowtimeChip } from './ShowtimeChip.jsx';
 
+const DAY_PARTS = [
+  { name: 'Sáng', hours: 'Trước 12:00', from: 0, to: 12 },
+  { name: 'Chiều', hours: '12:00 đến 18:00', from: 12, to: 18 },
+  { name: 'Tối', hours: 'Từ 18:00', from: 18, to: 24 },
+];
+
+function ShowtimeDateStrip({ options, date, onSelect }) {
+  const scroller = useRef(null);
+  const dates = date && !options.some(option => option.value === date)
+    ? [...options, { value: date, label: date }].sort((a, b) => a.value.localeCompare(b.value)) : options;
+  const days = [{ value: '', label: 'Tất cả ngày' }, ...dates];
+  const selected = days.findIndex(day => day.value === date);
+  useEffect(() => {
+    const strip = scroller.current;
+    const button = strip?.querySelector('[aria-pressed="true"]');
+    if (strip && button && typeof button.scrollIntoView === 'function') {
+      const a = strip.getBoundingClientRect(), b = button.getBoundingClientRect();
+      if (b.left < a.left || b.right > a.right) strip.scrollLeft += b.left - a.left;
+    }
+  }, [date]);
+  return <div ref={scroller} className="cine-showtime-date-scroll">
+    <div role="group" aria-label="Chọn nhanh ngày chiếu" className="cine-showtime-date-strip" style={{ '--day-count': days.length }}>
+      {days.map((day) => {
+        const rawDate = day.value ? new Date(`${day.value}T12:00:00+07:00`) : null;
+        const dt = rawDate && Number.isFinite(rawDate.getTime()) ? rawDate : null;
+        const weekday = day.label.startsWith('Hôm nay') ? 'Hôm nay' : dt ? new Intl.DateTimeFormat('vi-VN',{weekday:'short',timeZone:'Asia/Ho_Chi_Minh'}).format(dt) : 'Lịch chiếu';
+        const short = dt ? day.value.split('-').slice(1).reverse().join('/') : day.value || 'Tất cả';
+        return <button type="button" key={day.value} data-showtime-day={day.value} aria-label={day.label} aria-pressed={date === day.value} onClick={() => onSelect(day.value)}><span>{weekday}</span><strong>{short}</strong></button>;
+      })}
+      {selected >= 0 && <span aria-hidden="true" className="cine-showtime-date-line" style={{ transform:`translateX(${selected * 100}%)` }}/>}
+    </div>
+  </div>;
+}
+
+const vietnamHour = value => Number(new Intl.DateTimeFormat('en-GB', { timeZone:'Asia/Ho_Chi_Minh', hour:'2-digit', hourCycle:'h23' }).format(new Date(value)));
 function parseShowtimeFilters(searchParams) {
   const date = (searchParams.get('date') || '').trim();
   const rawFormat = searchParams.get('format') || '';
@@ -160,41 +195,15 @@ export function ShowtimesDiscoverySection({
   return (
     <section aria-label={heading} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-heading-sm font-bold text-foreground">{heading}</h2>
+        <h2 className="display-wide heading-rule text-2xl font-bold text-foreground sm:text-3xl">{heading}</h2>
         <p className="text-metadata text-muted-foreground">
           Múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7)
         </p>
       </div>
 
-      <Card className="space-y-4">
-        <div role="group" aria-label="Chọn nhanh ngày chiếu" className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant={!filters.date ? 'default' : 'outline'}
-            aria-pressed={!filters.date}
-            onClick={() => updateFilters({ date: '', timeFrom: '', timeTo: '' })}
-            className="min-h-11"
-          >
-            Tất cả ngày
-          </Button>
-          {dateOptions.map((option) => {
-            const active = filters.date === option.value;
-            return (
-              <Button
-                key={option.value}
-                type="button"
-                variant={active ? 'default' : 'outline'}
-                aria-pressed={active}
-                onClick={() => updateFilters({ date: option.value })}
-                className="min-h-11"
-              >
-                {option.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="cine-showtime-filters space-y-4">
+        <ShowtimeDateStrip options={dateOptions} date={filters.date} onSelect={date => updateFilters(date ? {date} : {date:'', timeFrom:'', timeTo:''})}/>
+        <div className="cine-showtime-control-grid grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {!fixedCinemaId && (
             <Select
               label="Rạp chiếu"
@@ -276,7 +285,7 @@ export function ShowtimesDiscoverySection({
             </Button>
           </div>
         )}
-      </Card>
+      </div>
 
       {!timeWindowError && showtimesQuery.isPending && (
         <LoadingState label="Đang tải danh sách suất chiếu…" />
@@ -305,7 +314,7 @@ export function ShowtimesDiscoverySection({
         groupedByCinema.length > 0 && (
           <div className="space-y-4">
             {groupedByCinema.map((group) => (
-              <Card key={group.key} className="space-y-3">
+              <div key={group.key} className="cine-showtime-cinema space-y-3">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
                   <h3 className="inline-flex items-center gap-2 text-base font-semibold text-foreground">
                     <MapPin aria-hidden="true" className="h-4 w-4 text-primary" />
@@ -320,16 +329,18 @@ export function ShowtimesDiscoverySection({
                   </span>
                 </header>
 
-                <div className="flex flex-wrap gap-3">
-                  {group.items.map((showtime) => (
-                    <ShowtimeChip
-                      key={showtime.id}
-                      showtime={showtime}
-                      onSelectShowtime={onSelectShowtime}
-                    />
-                  ))}
-                </div>
-              </Card>
+                {DAY_PARTS.map(part => {
+                  const items = group.items.filter(item => {
+                    const hour = vietnamHour(item.startAt);
+                    return hour >= part.from && hour < part.to;
+                  }).sort((a,b) => new Date(a.startAt) - new Date(b.startAt));
+                  if (!items.length) return null;
+                  return <div className="cine-showtime-part" key={part.name}>
+                    <h4>{part.name}<span>{part.hours}</span></h4>
+                    <ul className="cine-showtime-slots">{items.map(showtime => <li key={showtime.id}><ShowtimeChip showtime={showtime} onSelectShowtime={onSelectShowtime}/></li>)}</ul>
+                  </div>;
+                })}
+              </div>
             ))}
 
             {meta.totalPages > 1 && (

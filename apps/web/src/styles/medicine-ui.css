@@ -386,3 +386,38 @@
 .cine-detail-ambient img { filter:blur(65px) saturate(1.2); opacity:.5; transform:scale(1.15); }
 .cine-detail-facts > span { display:inline-flex; min-height:36px; align-items:center; gap:8px; padding:0 14px; border:1px solid var(--border); border-radius:9999px; background:var(--surface); }
 @media(max-width:639px){.cine-detail-backdrop { height:30rem; top:-96px; }}
+/* Film showtimes follow the source date rail, day parts and ticket-slot interaction. */
+.cine-showtime-date-scroll { overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--border); }
+.cine-showtime-date-strip { position:relative; display:grid; grid-template-columns:repeat(var(--day-count),minmax(4.6rem,1fr)); min-width:calc(var(--day-count) * 4.6rem); max-width:calc(var(--day-count) * 5.4rem); }
+.cine-showtime-date-strip button { display:grid; min-height:66px; place-content:center; text-align:center; gap:3px; border-radius:8px 8px 0 0; color:var(--muted-foreground); transition:background-color .15s,color .15s; }
+.cine-showtime-date-strip button span { font-size:.75rem; white-space:nowrap; }
+.cine-showtime-date-strip button strong { font-family:'Be Vietnam Pro',sans-serif; font-size:1rem; color:var(--foreground); }
+.cine-showtime-date-strip button:hover,.cine-showtime-date-strip button[aria-pressed=true] { background:var(--surface);color:var(--foreground); }
+.cine-showtime-date-strip button:focus-visible { outline-offset:-4px; }
+.cine-showtime-date-line { position:absolute; pointer-events:none; height:3px; bottom:0; left:0; width:calc(100% / var(--day-count)); background:var(--primary); transition:transform .3s var(--ease-enter); }
+.cine-showtime-control-grid input,.cine-showtime-control-grid select { background:var(--background); }
+.cine-showtime-cinema { padding-top:12px; }
+.cine-showtime-part { display:grid; grid-template-columns:7rem minmax(0,1fr); gap:24px; align-items:start; border-bottom:1px solid var(--border); padding:18px 0; }
+.cine-showtime-part h4 { font-weight:700; padding-top:10px; }
+.cine-showtime-part h4 span { display:block; color:var(--muted-foreground); font-weight:400; font-size:.75rem; }
+.cine-showtime-slots { display:grid; grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr)); gap:12px; }
+.cine-showtime-slot { display:block; width:100%; height:100%; border-radius:10px; border:1px solid var(--border-interactive); background:var(--surface); padding:12px 16px 14px; text-align:left; transition:transform .15s var(--ease-enter),border-color .15s,background-color .15s; }
+.cine-showtime-hours { display:flex; flex-wrap:wrap; align-items:baseline; gap:7px; }
+.cine-showtime-hours strong { font-family:'Be Vietnam Pro',sans-serif; font-size:1.55rem; line-height:1.2; font-variant-numeric:tabular-nums; }
+.cine-showtime-hours > span,.cine-showtime-status,.cine-showtime-format { font-size:.78rem; color:var(--muted-foreground); }
+.cine-showtime-format,.cine-showtime-status { display:block; margin-top:5px; }
+.cine-showtime-format strong { color:var(--foreground); }
+.cine-showtime-bookable:hover { transform:translateY(-2px); border-color:var(--primary); background:var(--surface-elevated); }
+.cine-showtime-bookable:active { transform:translateY(1px) scale(.985); }
+.cine-showtime-unavailable { border-style:dashed; background:transparent; color:var(--muted-foreground); }
+.cine-showtime-unavailable .cine-showtime-hours strong { text-decoration:line-through; }
+@media(max-width:767px){.cine-showtime-part{grid-template-columns:1fr;gap:10px}.cine-showtime-part h4{display:flex;gap:8px;align-items:baseline;padding:0}.cine-showtime-slots{grid-template-columns:repeat(2,minmax(0,1fr))}.cine-showtime-slot{padding:12px}.cine-showtime-hours strong{font-size:1.35rem}}
+@media(prefers-reduced-motion:reduce){.cine-showtime-date-line,.cine-showtime-slot{transition:none}.cine-showtime-bookable:hover,.cine-showtime-bookable:active{transform:none}}
+/* Original trailer lightbox: a 16:9 player with an explicit exit, created only on click. */
+.cine-trailer-dialog { position:fixed; margin:auto; width:calc(100% - 2rem); max-width:min(72rem,calc((100dvh - 5.5rem) * 16 / 9)); border:0; padding:0; overflow:visible; background:transparent; color:var(--foreground); }
+.cine-trailer-dialog::backdrop { background:rgb(11 26 28 / .88); }
+.cine-trailer-toolbar { display:flex; gap:12px; align-items:center; justify-content:space-between; padding-bottom:8px; }
+.cine-trailer-toolbar a { display:inline-flex; align-items:center; gap:5px; color:#e4eeec; font-size:.85rem; }
+.cine-trailer-toolbar button { background:var(--background); }
+.cine-trailer-player { position:relative; aspect-ratio:16 / 9; overflow:hidden; border-radius:12px; background:#0b1a1c; }
+.cine-trailer-player iframe { display:block; width:100%; height:100%; border:0; }
