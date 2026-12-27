@@ -78,6 +78,22 @@ function ContinuePayment({ path, expiresAt }) {
     const timer = setTimeout(() => setExpired(true), Math.min(remaining, 2147483647));
     return () => clearTimeout(timer);
   }, [deadline]);
+  if (path.startsWith('https://')) {
+    if (expired || !(deadline > Date.now())) return null;
+    return (
+      <Button asChild className="min-h-11 md:col-span-2">
+        <a
+          href={path}
+          referrerPolicy="no-referrer"
+          onClick={(event) => {
+            if (Date.now() >= deadline) event.preventDefault();
+          }}
+        >
+          Tiếp tục thanh toán
+        </a>
+      </Button>
+    );
+  }
   if (expired || !(deadline > Date.now())) return null;
   return (
     <Button asChild className="min-h-11 md:col-span-2">
