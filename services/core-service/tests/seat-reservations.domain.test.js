@@ -8,6 +8,10 @@ import {
   allocateCoupleSeatPrices,
   validateSeatSelection,
 } from '../src/modules/seat-reservations/couple-seats.js';
+import {
+  findOrphanSeats,
+  validateNoOrphanSeats,
+} from '../src/modules/seat-reservations/orphan-seats.js';
 
 const SEAT_1 = '01937640-4444-7000-8000-000000000101';
 const SEAT_2 = '01937640-4444-7000-8000-000000000102';
@@ -120,5 +124,235 @@ describe('seat-reservations schemas and couple seat rules', () => {
       [SEAT_1, 110001],
       [SEAT_2, 110000],
     ]);
+  });
+});
+
+describe('orphan seat rule (no isolated single empty seat)', () => {
+  const mkSeat = (col, overrides = {}) => ({
+    seatId: `01937640-4444-7000-8000-00000000020${col}`,
+    seatCode: `A0${col}`,
+    rowLabel: 'A',
+    seatNumber: col,
+    displayOrder: col,
+    positionX: col,
+    positionY: 1,
+    seatType: 'NORMAL',
+    seatGroupId: null,
+    physicalStatus: 'ACTIVE',
+    status: 'AVAILABLE',
+    currentHoldId: null,
+    holdExpiresAt: null,
+    ...overrides,
+  });
+
+  const NOW_MS = Date.parse('2026-12-27T10:00:00.000Z');
+
+  it('rejects selecting two non-adjacent seats in the same contiguous block leaving 1 empty seat between them', () => {
+    const seats = [mkSeat(1), mkSeat(2), mkSeat(3), mkSeat(4)];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[0].seatId, seats[2].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }),
+    ).toThrowError(/isolated between occupied seats/);
+    expect(
+      findOrphanSeats({
+        requestedSeatIds: [seats[0].seatId, seats[2].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }).map((s) => s.seatCode),
+    ).toEqual(['A02']);
+  });
+
+  it('rejects creating a 1-seat gap adjacent to an existing BOOKED seat', () => {
+    const seats = [mkSeat(1, { status: 'BOOKED' }), mkSeat(2), mkSeat(3), mkSeat(4)];
+    let caught;
+    try {
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[2].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
+      status: 422,
+      code: 'ORPHAN_SEAT_NOT_ALLOWED',
+      details: {
+        orphanSeatIds: [seats[1].seatId],
+        orphanSeatCodes: ['A02'],
+      },
+    });
+  });
+
+  it('rejects creating a 1-seat gap adjacent to another active HELD seat', () => {
+    const seats = [
+      mkSeat(1, {
+        status: 'HELD',
+        currentHoldId: 'hold-other',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(2),
+      mkSeat(3),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[2].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }),
+    ).toThrowError(/isolated between occupied seats/);
+  });
+
+  it('rejects narrowing an active replaced hold if releasing a middle seat isolates it', () => {
+    const seats = [
+      mkSeat(1, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(2, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(3, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[0].seatId, seats[2].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      }),
+    ).toThrowError(/isolated between occupied seats/);
+  });
+
+  it('allows shifting a replaced hold when released seat is not trapped between two occupied seats', () => {
+    const seats = [
+      mkSeat(1, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(2, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(3),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[1].seatId, seats[2].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
+  });
+
+  it('allows filling an existing orphan seat between two BOOKED seats', () => {
+    const seats = [
+      mkSeat(1, { status: 'BOOKED' }),
+      mkSeat(2),
+      mkSeat(3, { status: 'BOOKED' }),
+      mkSeat(4),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[1].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
+  });
+
+  it('treats expired HELD seats as AVAILABLE so selecting nearby seats is allowed', () => {
+    const seats = [
+      mkSeat(1, {
+        status: 'HELD',
+        currentHoldId: 'hold-expired',
+        holdExpiresAt: '2026-12-27T09:59:00.000Z',
+      }),
+      mkSeat(2),
+      mkSeat(3),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[2].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
+  });
+
+  it('partitions blocks on aisles (positionX gap > 1) and BLOCKED/INACTIVE seats', () => {
+    const aisleSeats = [
+      mkSeat(1, { status: 'BOOKED', positionX: 1 }),
+      mkSeat(2, { positionX: 2 }),
+      // Aisle gap between positionX=2 and positionX=4
+      mkSeat(4, { positionX: 4 }),
+      mkSeat(5, { positionX: 5 }),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [aisleSeats[2].seatId],
+        showtimeSeats: aisleSeats,
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
+
+    const blockedBreakSeats = [
+      mkSeat(1, { status: 'BOOKED' }),
+      mkSeat(2, { status: 'BLOCKED', physicalStatus: 'INACTIVE' }),
+      mkSeat(3),
+      mkSeat(4),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [blockedBreakSeats[3].seatId],
+        showtimeSeats: blockedBreakSeats,
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
+  });
+
+  it('does not block a customer in a different row or non-adjacent seat from an existing orphan gap', () => {
+    const seats = [
+      mkSeat(1, { status: 'BOOKED' }),
+      mkSeat(2),
+      mkSeat(3, { status: 'BOOKED' }),
+      mkSeat(4),
+      mkSeat(5),
+      mkSeat(1, {
+        seatId: '01937640-4444-7000-8000-000000000301',
+        seatCode: 'B01',
+        rowLabel: 'B',
+        positionY: 2,
+      }),
+    ];
+    // Selecting A04 touches A03(BOOKED) but leaves A05 open and never created the A01-A02-A03 gap.
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[3].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
+    // Selecting in row B is unaffected by pre-existing orphan gap in row A.
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[5].seatId],
+        showtimeSeats: seats,
+        nowMs: NOW_MS,
+      }),
+    ).not.toThrow();
   });
 });

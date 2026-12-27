@@ -29,9 +29,10 @@ Protocol khóa tuân theo thứ tự toàn hệ thống:
 ## Quy tắc nghiệp vụ và mã lỗi chính
 
 - Ghế `COUPLE` phải được chọn/nhả đủ cặp; validate bằng `validateSeatSelection` và phân bổ giá bằng `allocateCoupleSeatPrices`.
+- Quy tắc ghế lẻ (_orphan seat_, `validateNoOrphanSeats`): không cho phép chọn hoặc cập nhật hold để lại 1 ghế `AVAILABLE` đơn độc bị kẹp giữa hai ghế đã đặt/giữ/chọn trong cùng một block hàng liên tục (tách block tại lối đi `positionX` nhảy bậc hoặc ghế `BLOCKED`/`INACTIVE`); cho phép lấp ghế lẻ đã tồn tại sẵn. Vi phạm trả `422 ORPHAN_SEAT_NOT_ALLOWED`.
 - Giá ghế lấy qua adapter TV2 (`createTv2PricingProvider`); thiếu hoặc lỗi provider trả `503 PRICING_UNAVAILABLE`.
 - Hold token (`deriveHoldToken`/`verifyHoldToken`) dùng chữ ký versioned (`holdKeyVersion`), không lộ raw secret hay IP gốc (hash với `ipHashPepper`).
-- Các mã lỗi miền chính: `400 INVALID_REQUEST`, `401 UNAUTHORIZED`, `404 SHOWTIME_NOT_FOUND` / `HOLD_NOT_FOUND`, `409 SHOWTIME_NOT_ON_SALE` / `SHOWTIME_NOT_SELLABLE` / `SEAT_CONFLICT`, `422 VALIDATION_ERROR`, `503 PRICING_UNAVAILABLE`.
+- Các mã lỗi miền chính: `400 INVALID_REQUEST`, `401 UNAUTHORIZED` / `GUEST_SESSION_REQUIRED`, `404 SHOWTIME_NOT_FOUND` / `HOLD_NOT_FOUND`, `409 SHOWTIME_NOT_ON_SALE` / `SHOWTIME_NOT_SELLABLE` / `SEAT_CONFLICT` / `IDEMPOTENCY_CONFLICT` / `HOLD_ALREADY_CONVERTED`, `422 VALIDATION_ERROR` / `INVALID_COUPLE_GROUP` / `ORPHAN_SEAT_NOT_ALLOWED`, `429 GUEST_HOLD_LIMIT_REACHED`, `503 PRICING_UNAVAILABLE`.
 
 ## Cấu trúc mã nguồn
 
@@ -40,8 +41,9 @@ Protocol khóa tuân theo thứ tự toàn hệ thống:
 - `service.js`: orchestration cho seat map, guest session, create/replace/release hold và idempotency replay.
 - `repository.js`: `createPostgresSeatReservationStore` với CAS state transitions và advisory locks.
 - `couple-seats.js`: kiểm tra tính nguyên tử của ghế đôi và phân bổ giá nhóm.
+- `orphan-seats.js`: kiểm tra quy tắc chống chừa 1 ghế trống lẻ giữa hai ghế đã chọn/giữ/đặt (`findOrphanSeats`, `validateNoOrphanSeats`).
 - `pricing-adapter.js`: tích hợp `quoteShowtimeSeats` từ TV2 Pricing Service.
-- `schemas.js`: Zod validation schemas cho params, headers (`Idempotency-Key`) và body.
+- `schemas.js`: Zod validation schemas cho params, headers (`Idempotency-Key`), body và `registerSeatReservationsOpenApi`.
 - `tokens.js`: `computeSeatMapEtag`, `deriveHoldToken`, `verifyHoldToken`, `issueGuestSessionCookie`, `verifyGuestSessionCookie`, `hashClientIp`.
 - `errors.js`: `DomainError`, `formatZodValidationDetails`, `resolveRequestId`, `sendErrorResponse`.
 

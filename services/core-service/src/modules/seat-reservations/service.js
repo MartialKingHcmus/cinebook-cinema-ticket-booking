@@ -1,5 +1,6 @@
 import { DomainError } from './errors.js';
 import { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
+import { validateNoOrphanSeats } from './orphan-seats.js';
 import {
   GUEST_SESSION_TTL_MS,
   computeSeatMapEtag,
@@ -444,6 +445,13 @@ export function createSeatReservationsService({
           conflictSeatIds,
         });
       }
+
+      validateNoOrphanSeats({
+        requestedSeatIds: seatIds,
+        showtimeSeats: allShowtimeSeats,
+        replaceableHoldId,
+        nowMs: now.getTime(),
+      });
 
       if (lockedOldHold && lockedOldHold.status === 'ACTIVE') {
         const isExpiredOld = new Date(lockedOldHold.expiresAt).getTime() <= now.getTime();

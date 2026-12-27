@@ -1295,4 +1295,77 @@ describe('seat-reservations API & concurrency scenarios', () => {
       expect(res200.body?.meta?.requestId).toBeTruthy();
     }
   });
+
+  it('rejects HTTP seat holds that isolate a single empty seat (422 ORPHAN_SEAT_NOT_ALLOWED) and preserves 409 SEAT_CONFLICT precedence', async () => {
+    const store = createInMemoryStore();
+    const rowE = [1, 2, 3, 4].map((n) => ({
+      seatId: `01937640-4444-7000-8000-00000000040${n}`,
+      seatCode: `E0${n}`,
+      rowLabel: 'E',
+      seatNumber: n,
+      displayOrder: 10 + n,
+      positionX: n,
+      positionY: 5,
+      seatType: 'NORMAL',
+      seatGroupId: null,
+      physicalStatus: 'ACTIVE',
+    }));
+    for (const s of rowE) {
+      store.state.roomSeats.push(s);
+      store.state.showtimeSeats.set(s.seatId, {
+        id: randomUUID(),
+        showtimeId: SHOWTIME_ID,
+        ...s,
+        status: 'AVAILABLE',
+        currentHoldId: null,
+        holdExpiresAt: null,
+        currentBookingId: null,
+      });
+    }
+    const { app } = createTestApp(store);
+
+    // Holding [E01, E03] leaves E02 isolated -> 422 ORPHAN_SEAT_NOT_ALLOWED.
+    const orphanPair = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[0].seatId, rowE[2].seatId] });
+    expect(orphanPair.status).toBe(422);
+    expect(orphanPair.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+    expect(orphanPair.body.error.details.orphanSeatCodes).toEqual(['E02']);
+
+    // Customer 1 holds E01 legitimately.
+    const holdE1 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_1}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[0].seatId] });
+    expect(holdE1.status).toBe(201);
+
+    // Customer 2 holding E03 alone would trap E02 between E01 (HELD) and E03 (SELECTED) -> 422.
+    const orphanAgainstHold = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_2}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[2].seatId] });
+    expect(orphanAgainstHold.status).toBe(422);
+    expect(orphanAgainstHold.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+
+    // Sending [E01, E03] while E01 is already HELD must fail with 409 SEAT_CONFLICT (not 422).
+    const conflictFirst = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_2}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[0].seatId, rowE[2].seatId] });
+    expect(conflictFirst.status).toBe(409);
+    expect(conflictFirst.body.error.code).toBe('SEAT_CONFLICT');
+
+    // Customer 2 holding adjacent E02 succeeds cleanly.
+    const holdE2 = await request(app)
+      .post(`/api/v1/showtimes/${SHOWTIME_ID}/seat-holds`)
+      .set('Authorization', `Bearer user:${USER_2}`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ seatIds: [rowE[1].seatId] });
+    expect(holdE2.status).toBe(201);
+  });
 });

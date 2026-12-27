@@ -6,7 +6,17 @@ import {
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { registerAuthAndUsersOpenApi } from '../modules/auth/auth.schemas.js';
-import { registerMockPaymentOpenApi } from '../modules/bookings/schemas.js';
+import { registerAdminBookingsOpenApi } from '../modules/admin-bookings/schemas.js';
+import {
+  registerCustomerBookingTicketsOpenApi,
+  registerPublicBookingTicketsOpenApi,
+  registerStaffBookingTicketsOpenApi,
+} from '../modules/booking-tickets/schemas.js';
+import {
+  registerBookingsOpenApi,
+  registerMockPaymentOpenApi,
+} from '../modules/bookings/schemas.js';
+import { registerSeatReservationsOpenApi } from '../modules/seat-reservations/schemas.js';
 import {
   cinemaDtoSchema,
   cinemaIdParamsSchema,
@@ -66,7 +76,13 @@ export function createOpenApi() {
     },
   });
   registerAuthAndUsersOpenApi(registry);
+  registerSeatReservationsOpenApi(registry);
+  registerBookingsOpenApi(registry);
   registerMockPaymentOpenApi(registry);
+  registerPublicBookingTicketsOpenApi(registry);
+  registerCustomerBookingTicketsOpenApi(registry);
+  registerStaffBookingTicketsOpenApi(registry);
+  registerAdminBookingsOpenApi(registry);
   registerPublicCinemaOpenApi(registry);
   registerPublicRoomOpenApi(registry);
   registry.registerPath({

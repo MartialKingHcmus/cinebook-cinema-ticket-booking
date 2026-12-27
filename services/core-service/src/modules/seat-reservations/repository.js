@@ -284,14 +284,21 @@ export function createPostgresSeatReservationStore(db) {
             'ss.hold_expires_at as holdExpiresAt',
             'ss.current_booking_id as currentBookingId',
             's.seat_code as seatCode',
+            's.row_label as rowLabel',
             's.seat_number as seatNumber',
             's.display_order as displayOrder',
+            's.position_x as positionX',
+            's.position_y as positionY',
             's.seat_group_id as seatGroupId',
             's.status as physicalStatus',
             'stype.code as seatType',
           )
           .where('ss.showtime_id', showtimeId)
-          .orderBy('ss.id', 'asc');
+          .orderBy([
+            { column: 's.display_order', order: 'asc' },
+            { column: 's.seat_number', order: 'asc' },
+            { column: 'ss.id', order: 'asc' },
+          ]);
 
         return allSeats.map((row) => ({
           ...row,
