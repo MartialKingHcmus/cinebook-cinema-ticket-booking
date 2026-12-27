@@ -54,6 +54,8 @@ describe.skipIf(!databaseConfigured)(
 
     const qrTokens = {};
     const tokens = {};
+    let hcmShowtimeStartDate = null;
+    let hcmConfirmedAtDate = null;
 
     async function seedUserWithSession(userId, email, roleCodes, clusterAssignments = []) {
       const roleRows = await db('roles').whereIn('code', roleCodes).select('id', 'code');
@@ -139,6 +141,11 @@ describe.skipIf(!databaseConfigured)(
         expires_at: new Date(now + 7 * 60_000).toISOString(),
       });
       const bookingId = randomUUID();
+      const confirmedAtDate = new Date(now - 60_000);
+      if (clusterKey === 'hcm') {
+        hcmShowtimeStartDate = startAt;
+        hcmConfirmedAtDate = confirmedAtDate;
+      }
       await db('bookings').insert({
         id: bookingId,
         booking_code: bookingCode,
@@ -153,7 +160,7 @@ describe.skipIf(!databaseConfigured)(
         subtotal_vnd: 90000,
         total_vnd: 90000,
         expires_at: new Date(now + 15 * 60_000).toISOString(),
-        confirmed_at: new Date(now - 60_000).toISOString(),
+        confirmed_at: confirmedAtDate.toISOString(),
       });
       await db('showtime_seats')
         .where({ showtime_id: showtimeId, seat_id: seatId })
@@ -243,7 +250,21 @@ describe.skipIf(!databaseConfigured)(
             paymentClient: { createRefund: async () => null },
           },
           reportsPaymentFactsClient: {
-            getPaymentFactsBatch: async () => ({ facts: [] }),
+            getPaymentFactsBatch: async ({ bookingReferences }) =>
+              bookingReferences.map((bookingReference) => ({
+                bookingReference,
+                facts:
+                  bookingReference === 'CBKHCM0001'
+                    ? [
+                        {
+                          kind: 'CAPTURE',
+                          factId: randomUUID(),
+                          occurredAt: (hcmConfirmedAtDate ?? new Date()).toISOString(),
+                          amountVnd: 90000,
+                        },
+                      ]
+                    : [],
+              })),
           },
         },
       });
@@ -539,14 +560,19 @@ describe.skipIf(!databaseConfigured)(
         .set('Authorization', `Bearer ${tokens.dual}`)
         .expect(404);
 
-      // Manager reports
-      const today = new Date().toISOString().slice(0, 10);
-      await request(app)
-        .get(`/api/v1/reports/overview?from=${today}&to=${today}&clusterId=${ids.clusters.hcm}`)
+      // Manager reports (Asia/Ho_Chi_Minh local date window covering confirmedAt & showtime start)
+      const fmtVn = (date) =>
+        new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(date);
+      const vnDays = [fmtVn(hcmConfirmedAtDate), fmtVn(hcmShowtimeStartDate)].sort();
+      const vnFrom = vnDays[0];
+      const vnTo = vnDays[vnDays.length - 1];
+      const overviewRes = await request(app)
+        .get(`/api/v1/reports/overview?from=${vnFrom}&to=${vnTo}&clusterId=${ids.clusters.hcm}`)
         .set('Authorization', `Bearer ${tokens.dual}`)
         .expect(200);
+      expect(overviewRes.body.data.totals).toMatchObject({ sold: 1, revenueVnd: 90000 });
       await request(app)
-        .get(`/api/v1/reports/overview?from=${today}&to=${today}&clusterId=${ids.clusters.hn}`)
+        .get(`/api/v1/reports/overview?from=${vnFrom}&to=${vnTo}&clusterId=${ids.clusters.hn}`)
         .set('Authorization', `Bearer ${tokens.dual}`)
         .expect(404);
     });

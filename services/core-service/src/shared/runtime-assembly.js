@@ -12,6 +12,7 @@ import {
   createPostgresBookingStore,
   createRefundService,
 } from '../modules/bookings/index.js';
+import { createCinemasController } from '../modules/cinemas/cinemas.controller.js';
 import { createCinemasRepository } from '../modules/cinemas/cinemas.repository.js';
 import { createAdminCinemasRouter } from '../modules/cinemas/cinemas.routes.js';
 import { listCinemasQuerySchema } from '../modules/cinemas/cinemas.schema.js';
@@ -23,9 +24,13 @@ import {
   resolveActor as tv2ResolveActor,
   sendPage as tv2SendPage,
 } from '../modules/cinemas/tv2-http.js';
+import { createCombosController } from '../modules/combos/combos.controller.js';
+import { createCombosRepository } from '../modules/combos/combos.repository.js';
 import { createAdminCombosRouter } from '../modules/combos/combos.routes.js';
+import { createCombosService } from '../modules/combos/combos.service.js';
 import { createAdminGenresRouter } from '../modules/genres/genres.routes.js';
 import { createAdminMoviesRouter } from '../modules/movies/movies.routes.js';
+import { asyncHandler as pricingAsyncHandler } from '../modules/pricing/pricing-http.js';
 import { createPricingRepository } from '../modules/pricing/pricing.repository.js';
 import { createAdminPricingRouter } from '../modules/pricing/pricing.routes.js';
 import { createPricingService } from '../modules/pricing/pricing.service.js';
@@ -411,6 +416,23 @@ export function createManagerCinemasRouter({ database, authenticate, authorize }
 }
 
 /**
+ * Protected Admin list endpoints for cinemas and combos (reuses TV2 controllers/services/repositories).
+ * Always requires admin role, sets Cache-Control: no-store, supports pagination and ACTIVE/INACTIVE filter.
+ */
+export function createAdminCatalogReadRouter({ database, authenticate, authorize } = {}) {
+  const cinemasService = createCinemasService({ repository: createCinemasRepository(database) });
+  const cinemasController = createCinemasController({ service: cinemasService });
+  const combosService = createCombosService({ repository: createCombosRepository(database) });
+  const combosController = createCombosController({ service: combosService });
+  const router = Router();
+  const guards = [authenticate, authorize('admin')];
+
+  router.get('/cinemas', ...guards, tv2AsyncHandler(cinemasController.listCinemas));
+  router.get('/combos', ...guards, pricingAsyncHandler(combosController.listCombos));
+  return router;
+}
+
+/**
  * Provides TV1 RBAC guards and typed Payment Facts client contract for TV5's M08 Reports module
  * without authoring TV5 business aggregations or UI.
  */
@@ -511,6 +533,13 @@ export function mountCoreProtectedFeatureRouters({
 
   if (featureConfig.enableTv2Admin !== false) {
     const adminBase = '/api/v1/admin';
+    app.use(
+      adminBase,
+      ...withRouteBase(
+        adminBase,
+        createAdminCatalogReadRouter({ database, authenticate, authorize }),
+      ),
+    );
     app.use(
       adminBase,
       ...withRouteBase(adminBase, createAdminCinemasRouter({ database, authenticate, authorize })),

@@ -14,7 +14,11 @@ import {
   pageMetaSchema,
   registerPublicCinemaOpenApi,
 } from '../modules/cinemas/cinemas.schema.js';
-import { registerPublicComboOpenApi } from '../modules/combos/combos.schema.js';
+import {
+  comboDtoSchema,
+  listCombosQuerySchema,
+  registerPublicComboOpenApi,
+} from '../modules/combos/combos.schema.js';
 import { registerPublicGenreOpenApi } from '../modules/genres/genres.schema.js';
 import { registerPublicMovieOpenApi } from '../modules/movies/movies.schema.js';
 import { registerPublicPricingOpenApi } from '../modules/pricing/pricing.schema.js';
@@ -65,6 +69,76 @@ export function createOpenApi() {
   registerMockPaymentOpenApi(registry);
   registerPublicCinemaOpenApi(registry);
   registerPublicRoomOpenApi(registry);
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/admin/cinemas',
+    operationId: 'listAdminCinemas',
+    tags: ['Admin Operations'],
+    security: [{ bearerAuth: [] }],
+    summary: 'List all cinemas (ACTIVE and INACTIVE) with pagination (Admin only)',
+    request: { query: listCinemasQuerySchema },
+    responses: {
+      200: {
+        description: 'Paginated list of cinemas (Cache-Control: no-store)',
+        content: {
+          'application/json': {
+            schema: z.object({ data: z.array(cinemaDtoSchema), meta: pageMetaSchema }),
+          },
+        },
+      },
+      400: {
+        description: 'Invalid query parameters',
+        content: { 'application/json': { schema: error } },
+      },
+      401: {
+        description: 'Unauthenticated',
+        content: { 'application/json': { schema: error } },
+      },
+      403: {
+        description: 'Admin role required',
+        content: { 'application/json': { schema: error } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: error } },
+      },
+    },
+  });
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/admin/combos',
+    operationId: 'listAdminCombos',
+    tags: ['Admin Operations'],
+    security: [{ bearerAuth: [] }],
+    summary: 'List all combos (ACTIVE and INACTIVE) with pagination (Admin only)',
+    request: { query: listCombosQuerySchema },
+    responses: {
+      200: {
+        description: 'Paginated list of combos (Cache-Control: no-store)',
+        content: {
+          'application/json': {
+            schema: z.object({ data: z.array(comboDtoSchema), meta: pageMetaSchema }),
+          },
+        },
+      },
+      400: {
+        description: 'Invalid query parameters',
+        content: { 'application/json': { schema: error } },
+      },
+      401: {
+        description: 'Unauthenticated',
+        content: { 'application/json': { schema: error } },
+      },
+      403: {
+        description: 'Admin role required',
+        content: { 'application/json': { schema: error } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: error } },
+      },
+    },
+  });
   registry.registerPath({
     method: 'get',
     path: '/api/v1/manager/cinemas',
