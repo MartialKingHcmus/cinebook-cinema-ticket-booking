@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
+
+extendZodWithOpenApi(z);
+
 export const reference = z.string().min(1).max(16).regex(/^\S+$/);
 const amount = z.int().positive().max(2147483647);
 const id = z.uuid().toLowerCase();
