@@ -1,5 +1,6 @@
 import { DomainError } from './errors.js';
 import { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
+import { validateNoOrphanSeats } from './orphan-seats.js';
 import {
   GUEST_SESSION_TTL_MS,
   computeSeatMapEtag,
@@ -301,6 +302,13 @@ export function createSeatReservationsService({
     const requestHash = hashCreateHoldRequest({ showtimeId, seatIds, replaceHoldId });
 
     return store.withTransaction(async (tx) => {
+      // Orphan-seat validation depends on the whole row, not only requested seat rows.
+      // Serialize hold mutations per showtime so each request validates against the prior
+      // transaction's committed seat state before creating another hold.
+      if (typeof tx.acquireShowtimeHoldAdvisoryLock === 'function') {
+        await tx.acquireShowtimeHoldAdvisoryLock(showtimeId);
+      }
+
       if (actorType === 'GUEST') {
         if (typeof tx.acquireGuestSessionAdvisoryLock === 'function') {
           await tx.acquireGuestSessionAdvisoryLock(guestSessionHash);
@@ -445,6 +453,13 @@ export function createSeatReservationsService({
         });
       }
 
+      validateNoOrphanSeats({
+        requestedSeatIds: seatIds,
+        showtimeSeats: allShowtimeSeats,
+        replaceableHoldId,
+        nowMs: now.getTime(),
+      });
+
       if (lockedOldHold && lockedOldHold.status === 'ACTIVE') {
         const isExpiredOld = new Date(lockedOldHold.expiresAt).getTime() <= now.getTime();
         const nextOldStatus = isExpiredOld ? 'EXPIRED' : 'RELEASED';
@@ -500,7 +515,11 @@ export function createSeatReservationsService({
   }
 
   async function createSeatHold(params) {
-    return runWithLockSetRetry(() => runCreateHoldAttempt(params));
+    const normalizedParams = {
+      ...params,
+      showtimeId: params.showtimeId.toLowerCase(),
+    };
+    return runWithLockSetRetry(() => runCreateHoldAttempt(normalizedParams));
   }
 
   async function releaseSeatHold({ holdId, userId, holdToken }) {

@@ -195,6 +195,10 @@ export function registerMockPaymentOpenApi(registry) {
         description: 'Invalid bookingCode parameter',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Mock payment disabled, booking not found, or actor ownership mismatch',
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -220,9 +224,18 @@ export function registerMockPaymentOpenApi(registry) {
 }
 
 export function registerBookingsOpenApi(registry) {
+  registry.registerComponent('securitySchemes', 'webhookHmacSignature', {
+    type: 'apiKey',
+    in: 'header',
+    name: 'X-Webhook-Signature',
+    description:
+      'HMAC-SHA256 signature over timestamp.rawBody verified with PAYMENT_WEBHOOK_SECRET',
+  });
+
   registry.registerPath({
     method: 'post',
     path: '/api/v1/bookings',
+    operationId: 'createBooking',
     tags: ['Bookings'],
     summary: 'Create booking from ACTIVE seat hold and initiate payment',
     security: [{}, { bearerAuth: [] }],
@@ -255,6 +268,10 @@ export function registerBookingsOpenApi(registry) {
         description: 'Missing or invalid Idempotency-Key header',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Hold not found or not owned by caller',
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -278,6 +295,7 @@ export function registerBookingsOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/bookings/{bookingCode}/cancel',
+    operationId: 'cancelBooking',
     tags: ['Bookings'],
     summary: 'Request booking cancellation and full refund at least 2 hours before showtime',
     security: [{}, { bearerAuth: [] }],
@@ -312,6 +330,10 @@ export function registerBookingsOpenApi(registry) {
         description: 'Invalid bookingCode parameter',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Booking not found or guest email mismatch',
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -331,7 +353,9 @@ export function registerBookingsOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/internal/payment-events',
+    operationId: 'handlePaymentWebhookEvent',
     tags: ['Webhooks'],
+    security: [{ webhookHmacSignature: [] }],
     summary: 'Process signed Payment Service webhook events',
     request: {
       headers: z.object({
