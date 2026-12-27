@@ -33,7 +33,8 @@
      - `maxTotalConnections` (mặc định `500` → `503`)
      - `maxConnectionsPerIp` (mặc định `10` → `429`)
      - `maxConnectionsPerShowtime` (mặc định `200` → `429`)
-  4. Truy vấn Core (`checkShowtimeAccess(showtimeId)`) có giới hạn thời gian `upgradeTimeoutMs` (mặc định `5000 ms`, trả `503` khi timeout hoặc lỗi DB và giải phóng pending reservation đúng 1 lần kể cả khi socket đóng hoặc server shutdown).
+  4. Truy vấn Core (`checkShowtimeAccess(showtimeId, { signal, timeoutMs })`) chỉ đọc metadata nhẹ `showtimes JOIN movies` (`readShowtimeAccessMetadata`, **không** JOIN `showtime_seats`/`seats`/`seat_types`) kèm `query.timeout(upgradeTimeoutMs, { cancel: true })` (mặc định `5000 ms`). Quota kiểm tra đang chạy (`inFlightChecksTotal`, `inFlightChecksByIp`, `inFlightChecksByShowtime`) được giữ **cho tới khi truy vấn DB thực sự settle** — không giải phóng sớm khi client ngắt kết nối hay timeout — để ngăn flood DB khi rapid disconnect; trả `503` khi timeout hoặc lỗi DB.
+- **Vòng đời attach khi khởi động (`services/core-service/src/server.js`):** WebSocket gateway chỉ được gắn vào `started.server` **sau khi** `startServiceServer` hoàn tất khởi tạo `app` và bind port lắng nghe (không gắn trong `afterInit` trước khi server tồn tại). Nếu attach thất bại khi bật `ENABLE_TV4_SEAT_AVAILABILITY_WS`, service gọi `started.stop('ws_attach_failed')` fail-closed.
 - **Giới hạn frame, backpressure & heartbeat:**
   - `maxPayload`: `1024` bytes (vượt mức đóng `1009`).
   - **Backpressure (`maxBufferedAmountBytes`, mặc định `65536` bytes / 64 KB):** kiểm tra `ws.bufferedAmount` trước khi gửi; slow consumer vượt ngưỡng hoặc gặp lỗi async `ws.send(data, cb)` sẽ được hủy đăng ký khỏi bus và `terminate()` ngay để không phình bộ nhớ, không ảnh hưởng subscriber khỏe.

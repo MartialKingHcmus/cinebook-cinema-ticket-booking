@@ -25,6 +25,7 @@ export async function startServer({
 } = {}) {
   const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
   let sweeperLoop = null;
+  let createdApp = null;
 
   const started = await startServiceServer({
     service: 'core',
@@ -42,6 +43,7 @@ export async function startServer({
           : {}),
         ...(runtimeOptions.featureConfig ? { featureConfig: runtimeOptions.featureConfig } : {}),
       });
+      createdApp = app;
       if (runtimeOptions.workerConfig?.enableBookingSweeper) {
         const mountedBookings = app.locals?.coreFeatureAssembly?.bookingsModule;
         if (!mountedBookings?.sweeper) {
@@ -62,25 +64,45 @@ export async function startServer({
     timeouts,
     attachSignalHandlers,
     exit,
-    afterInit: async (ctx) => {
-      if (runtimeOptions.wsConfig?.enableSeatAvailabilityWs && ctx?.server && ctx?.app) {
-        attachCoreSeatAvailabilityWs({
-          server: ctx.server,
-          lifecycle: ctx.lifecycle,
-          app: ctx.app,
-          settings: ctx.config,
-          trustedProxyIps: runtimeOptions.wsConfig.trustedProxyIps ?? [],
-          logger: appLogger,
-        });
-      }
-      if (typeof afterInit === 'function') {
-        await afterInit(ctx);
-      }
-    },
+    afterInit,
   });
 
+  let attachedWsServer = null;
+  if (runtimeOptions.wsConfig?.enableSeatAvailabilityWs) {
+    if (!started?.server || !createdApp || !started?.lifecycle) {
+      await started?.stop?.('ws_attach_failed').catch(() => {});
+      throw new Error(
+        'Core startup blocked: ENABLE_TV4_SEAT_AVAILABILITY_WS requires initialized app, server, and lifecycle',
+      );
+    }
+    try {
+      attachedWsServer = attachCoreSeatAvailabilityWs({
+        server: started.server,
+        lifecycle: started.lifecycle,
+        app: createdApp,
+        settings: started.config,
+        trustedProxyIps: runtimeOptions.wsConfig.trustedProxyIps ?? [],
+        logger: appLogger,
+      });
+    } catch (error) {
+      await started.stop('ws_attach_failed').catch(() => {});
+      throw error;
+    }
+  }
+
   sweeperLoop?.start();
-  return started;
+  if (!attachedWsServer) {
+    return started;
+  }
+  const originalStop = started.stop;
+  return Object.freeze({
+    ...started,
+    // Drain upgraded WebSocket sockets before lifecycle.shutdown() calls server.close().
+    stop: async (reason = 'stop') => {
+      await attachedWsServer.close();
+      return originalStop(reason);
+    },
+  });
 }
 
 const isEntrypoint =

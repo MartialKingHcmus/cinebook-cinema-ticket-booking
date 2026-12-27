@@ -3,10 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
+import { Input } from '../../components/ui/fields.jsx';
 import { getRoomSeats, replaceRoomSeats, seatLayoutQueryKeys } from './seat-layout.api.js';
 import {
+  addSeatAt,
   buildDefaultSeatGrid,
   pairCoupleSeats,
+  removeSeatAt,
+  resizeSeatGrid,
   setSingleSeatType,
   toggleSeatStatusAtomic,
 } from './seat-layout.helpers.js';
@@ -16,6 +20,8 @@ const TOOLS = [
   { id: 'VIP', label: 'Ghế VIP' },
   { id: 'COUPLE_PAIR', label: 'Ghép cặp đôi' },
   { id: 'TOGGLE_BLOCK', label: 'Khóa / Mở ghế' },
+  { id: 'ADD', label: 'Thêm ghế' },
+  { id: 'REMOVE', label: 'Xóa ghế' },
 ];
 
 function seatStyle(seat, isAnchor) {
@@ -32,6 +38,13 @@ function seatStyle(seat, isAnchor) {
   return 'border border-seat-available bg-surface text-seat-available';
 }
 
+function seatLayoutErrorMessage(error) {
+  if (error?.code === 'SEAT_IN_USE') {
+    return 'Không thể lưu thay đổi vì sơ đồ ghế đang được suất chiếu hoặc dữ liệu đặt chỗ tham chiếu (SEAT_IN_USE).';
+  }
+  return error?.message || 'Không thể lưu sơ đồ ghế. Vui lòng thử lại.';
+}
+
 export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const queryClient = useQueryClient();
   const activeRoomIdRef = useRef(roomId);
@@ -42,6 +55,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const [anchorState, setAnchorState] = useState(null);
   const [feedbackState, setFeedbackState] = useState(null);
   const [errorState, setErrorState] = useState(null);
+  const [dimensionsState, setDimensionsState] = useState(null);
 
   const currentDraft = draftState?.roomId === roomId ? draftState : null;
   const draft = currentDraft?.layout ?? null;
@@ -71,6 +85,14 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
 
   const serverLayout = layoutQuery.data?.data;
   const activeLayout = draft ?? serverLayout;
+  const gridDimensions =
+    dimensionsState?.roomId === roomId
+      ? dimensionsState
+      : {
+          roomId,
+          rows: activeLayout?.totalRows || 4,
+          cols: activeLayout?.totalCols || 6,
+        };
 
   const saveMutation = useMutation({
     mutationFn: ({ targetRoomId, payload }) => replaceRoomSeats(targetRoomId, payload, accessToken),
@@ -99,7 +121,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
         return;
       }
       setFeedbackState((prev) => (prev?.roomId === variables.targetRoomId ? null : prev));
-      setErrorState({ roomId: variables.targetRoomId, message: err.message });
+      setErrorState({ roomId: variables.targetRoomId, message: seatLayoutErrorMessage(err) });
     },
   });
 
@@ -123,6 +145,9 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
   const totalRows = activeLayout?.totalRows ?? 0;
   const totalCols = activeLayout?.totalCols ?? 0;
   const seats = activeLayout?.seats ?? [];
+  const seatsByPosition = new Map(
+    seats.map((seat) => [`${seat.positionY}:${seat.positionX}`, seat]),
+  );
 
   function handleSeatClick(seat) {
     if (isSavingCurrentRoom) return;
@@ -170,6 +195,46 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
     }
   }
 
+  function handleGridCellClick(positionX, positionY, seat) {
+    if (isSavingCurrentRoom) return;
+    setErrorMessage('');
+    setFeedback('');
+
+    if (tool === 'ADD' && !seat) {
+      try {
+        setDraft({ totalRows, totalCols, seats: addSeatAt(seats, positionX, positionY) });
+      } catch (err) {
+        setErrorMessage(err.message);
+      }
+      return;
+    }
+
+    if (tool === 'REMOVE' && seat) {
+      setCoupleAnchor(null);
+      setDraft({ totalRows, totalCols, seats: removeSeatAt(seats, seat) });
+      return;
+    }
+
+    if (seat && tool !== 'ADD' && tool !== 'REMOVE') handleSeatClick(seat);
+  }
+
+  function handleResizeGrid() {
+    if (isSavingCurrentRoom) return;
+    setErrorMessage('');
+    setFeedback('');
+    setCoupleAnchor(null);
+    try {
+      const resized = resizeSeatGrid(
+        seats,
+        Number(gridDimensions.rows),
+        Number(gridDimensions.cols),
+      );
+      setDraft(resized);
+    } catch (err) {
+      setErrorMessage(err.message);
+    }
+  }
+
   function handleGenerateGrid(rows, cols) {
     if (isSavingCurrentRoom) return;
     setErrorMessage('');
@@ -200,7 +265,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
           <Button
             type="button"
             variant="outline"
-            disabled={isSavingCurrentRoom}
+            disabled={isSavingCurrentRoom || seats.length > 0}
             onClick={() => handleGenerateGrid(4, 6)}
           >
             Tạo lưới mẫu 4×6
@@ -243,6 +308,47 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
         ))}
       </div>
 
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_auto]">
+        <Input
+          id="seat-layout-rows"
+          label="Số hàng"
+          type="number"
+          min={1}
+          max={50}
+          value={gridDimensions.rows}
+          onChange={(event) =>
+            setDimensionsState({ ...gridDimensions, rows: Number(event.target.value) })
+          }
+        />
+        <Input
+          id="seat-layout-columns"
+          label="Số cột"
+          type="number"
+          min={1}
+          max={50}
+          value={gridDimensions.cols}
+          onChange={(event) =>
+            setDimensionsState({ ...gridDimensions, cols: Number(event.target.value) })
+          }
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isSavingCurrentRoom}
+          onClick={handleResizeGrid}
+        >
+          Áp dụng kích thước
+        </Button>
+      </div>
+
+      {(tool === 'ADD' || tool === 'REMOVE') && (
+        <p className="text-small text-muted-foreground" aria-live="polite">
+          {tool === 'ADD'
+            ? 'Chọn một ô trống để thêm ghế mới.'
+            : 'Chọn ghế để xóa. Ghế đôi sẽ được xóa theo cặp.'}
+        </p>
+      )}
+
       {coupleAnchor && (
         <p className="text-xs font-medium text-primary">
           Đã chọn ghế đầu tiên <strong>{coupleAnchor.seatCode}</strong> — hãy chọn ghế liền kề cùng
@@ -268,7 +374,7 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
         </p>
       )}
 
-      {seats.length === 0 ? (
+      {totalRows === 0 || totalCols === 0 ? (
         <EmptyState
           title="Phòng chưa có ghế"
           description="Bấm 'Tạo lưới mẫu 4×6' để khởi tạo nhanh sơ đồ ghế."
@@ -290,20 +396,39 @@ export function SeatLayoutEditorPage({ roomId, accessToken } = {}) {
             className="grid gap-2"
             style={{ gridTemplateColumns: `repeat(${Math.max(totalCols, 1)}, minmax(52px, 1fr))` }}
           >
-            {seats.map((seat) => {
+            {Array.from({ length: totalRows * totalCols }, (_, index) => {
+              const positionY = Math.floor(index / totalCols);
+              const positionX = index % totalCols;
+              const seat = seatsByPosition.get(`${positionY}:${positionX}`);
+              if (!seat) {
+                return (
+                  <button
+                    key={`empty-${positionY}-${positionX}`}
+                    type="button"
+                    disabled={isSavingCurrentRoom || tool !== 'ADD'}
+                    aria-label={`Ô trống hàng ${positionY + 1}, cột ${positionX + 1}${tool === 'ADD' ? ' — Thêm ghế' : ''}`}
+                    className="min-h-11 min-w-11 rounded-control border border-dashed border-border-interactive bg-surface px-2 py-2 text-metadata font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60"
+                    style={{ gridColumn: positionX + 1, gridRow: positionY + 1 }}
+                    onClick={() => handleGridCellClick(positionX, positionY, null)}
+                  >
+                    {tool === 'ADD' ? '+ Thêm' : 'Trống'}
+                  </button>
+                );
+              }
+
               const isAnchor =
                 coupleAnchor?.positionX === seat.positionX &&
                 coupleAnchor?.positionY === seat.positionY;
               return (
                 <button
-                  key={`${seat.positionY}-${seat.positionX}-${seat.seatCode}`}
+                  key={`${seat.positionY}-${seat.positionX}-${seat.id ?? seat.seatCode}`}
                   type="button"
                   disabled={isSavingCurrentRoom}
                   aria-pressed={isAnchor}
                   aria-label={`Ghế ${seat.seatCode} - ${seat.seatTypeCode} - ${seat.status}${isAnchor ? ' - Đang chọn' : ''}`}
                   className={`min-h-11 min-w-11 rounded-control px-2 py-2 text-metadata font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:border-border-interactive disabled:bg-disabled-background disabled:text-disabled-foreground ${seatStyle(seat, isAnchor)}`}
                   style={{ gridColumn: seat.positionX + 1, gridRow: seat.positionY + 1 }}
-                  onClick={() => handleSeatClick(seat)}
+                  onClick={() => handleGridCellClick(positionX, positionY, seat)}
                 >
                   <div className={seat.status === 'INACTIVE' ? 'line-through' : ''}>
                     {seat.seatCode}

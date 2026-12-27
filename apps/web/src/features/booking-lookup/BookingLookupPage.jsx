@@ -293,9 +293,12 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       <div className="flex flex-wrap gap-3 border-t border-border pt-4">
         {safeContinueUrl && (
           <Button asChild>
-            <a href={safeContinueUrl} referrerPolicy="no-referrer">
+            <Link
+              to={safeContinueUrl + '&bookingCode=' + encodeURIComponent(booking.bookingCode)}
+              referrerPolicy="no-referrer"
+            >
               Tiếp tục thanh toán
-            </a>
+            </Link>
           </Button>
         )}
 

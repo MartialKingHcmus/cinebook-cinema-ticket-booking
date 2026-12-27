@@ -1,0 +1,850 @@
+{
+  "benchmark": "EXT-05-TV4-SEATMAP-HTTP",
+  "mode": "isolated",
+  "generatedAt": "2026-12-27T09:34:58.721Z",
+  "environment": {
+    "sourceCommitSha": "60099e51f83d32075aaeec0ca16b4daaa9654385",
+    "sourceTreeDirty": false,
+    "nodeVersion": "v24.6.0",
+    "autocannonVersion": "9.0.0",
+    "platform": "win32 10.0.26300 (x64)",
+    "cpuModel": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "cpuCores": 12,
+    "totalMemoryGb": 15.7,
+    "postgresVersion": "PostgreSQL 17.12 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+    "pgPoolMax": 10,
+    "candidateIndexesApplied": false
+  },
+  "dataset": {
+    "clusters": 1,
+    "cinemas": 2,
+    "rooms": 4,
+    "seatsPerRoom": 160,
+    "totalSeats": 640,
+    "showtimes": 80,
+    "showtimeSeats": 12800,
+    "readShowtimeStateCounts": {
+      "total": 160,
+      "booked": 20,
+      "held": 18,
+      "blocked": 2,
+      "available": 120
+    }
+  },
+  "parameters": {
+    "connections": [1, 10, 30],
+    "durationSeconds": 15,
+    "runsPerLevel": 3,
+    "warmupSeconds": 5,
+    "targetSeatMapLatencyMs": 100,
+    "rateLimitNote": "Isolated harness mounts production TV4 seat-reservations router + real TV2 pricingService + helmet/cors/cookieParser/compression/requestId without altering app.js default 120 req/min limiter; use --mode=compose-ratelimit for live Compose rate-limit checks."
+  },
+  "preflight": {
+    "seatCount": 160,
+    "bootstrapCacheControl": "private, no-store",
+    "cookieCacheControl": "private, no-cache",
+    "etagPresent": true,
+    "etag304Verified": true
+  },
+  "results": {
+    "seatmap_guest_bootstrap_200": {
+      "label": "GET /api/v1/showtimes/:showtimeId/seats (no cookie, guest bootstrap 200)",
+      "path": "/api/v1/showtimes/b4000010-0000-4000-8000-000000000001/seats",
+      "cacheControl": "private, no-store",
+      "expectedStatusCode": 200,
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 41.9,
+          "medianAvgMs": 23.44,
+          "medianP50Ms": 22,
+          "medianP90Ms": 29,
+          "medianP97_5Ms": 35,
+          "medianP99Ms": 39,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 1921,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
+          "runs": [
+            {
+              "requestsTotal": 627,
+              "reqPerSec": 41.8,
+              "latencyAvgMs": 23.47,
+              "p50Ms": 21,
+              "p90Ms": 29,
+              "p97_5Ms": 46,
+              "p99Ms": 88,
+              "maxMs": 171,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 627,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 627
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 629,
+              "reqPerSec": 41.9,
+              "latencyAvgMs": 23.44,
+              "p50Ms": 23,
+              "p90Ms": 29,
+              "p97_5Ms": 35,
+              "p99Ms": 39,
+              "maxMs": 47,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 629,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 629
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 665,
+              "reqPerSec": 44.3,
+              "latencyAvgMs": 22.17,
+              "p50Ms": 22,
+              "p90Ms": 29,
+              "p97_5Ms": 35,
+              "p99Ms": 39,
+              "maxMs": 118,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 665,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 665
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 182,
+          "medianAvgMs": 54.62,
+          "medianP50Ms": 54,
+          "medianP90Ms": 65,
+          "medianP97_5Ms": 72,
+          "medianP99Ms": 78,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 8219,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
+          "runs": [
+            {
+              "requestsTotal": 2789,
+              "reqPerSec": 185.9,
+              "latencyAvgMs": 53.35,
+              "p50Ms": 52,
+              "p90Ms": 63,
+              "p97_5Ms": 69,
+              "p99Ms": 78,
+              "maxMs": 126,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2789,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2789
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2700,
+              "reqPerSec": 180,
+              "latencyAvgMs": 55.3,
+              "p50Ms": 55,
+              "p90Ms": 66,
+              "p97_5Ms": 72,
+              "p99Ms": 78,
+              "maxMs": 95,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2700,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2700
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2730,
+              "reqPerSec": 182,
+              "latencyAvgMs": 54.62,
+              "p50Ms": 54,
+              "p90Ms": 65,
+              "p97_5Ms": 72,
+              "p99Ms": 82,
+              "maxMs": 172,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2730,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2730
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 228.8,
+          "medianAvgMs": 130.35,
+          "medianP50Ms": 136,
+          "medianP90Ms": 165,
+          "medianP97_5Ms": 188,
+          "medianP99Ms": 198,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 10518,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": false,
+          "passesAcceptanceAtP99": false,
+          "runs": [
+            {
+              "requestsTotal": 3432,
+              "reqPerSec": 228.8,
+              "latencyAvgMs": 130.35,
+              "p50Ms": 136,
+              "p90Ms": 165,
+              "p97_5Ms": 181,
+              "p99Ms": 189,
+              "maxMs": 212,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 3432,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 3432
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 4364,
+              "reqPerSec": 290.9,
+              "latencyAvgMs": 102.17,
+              "p50Ms": 83,
+              "p90Ms": 163,
+              "p97_5Ms": 188,
+              "p99Ms": 198,
+              "maxMs": 215,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 4364,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 4364
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2722,
+              "reqPerSec": 181.5,
+              "latencyAvgMs": 164.42,
+              "p50Ms": 163,
+              "p90Ms": 186,
+              "p97_5Ms": 200,
+              "p99Ms": 256,
+              "maxMs": 334,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2722,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2722
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    },
+    "seatmap_cookie_full_200": {
+      "label": "GET /api/v1/showtimes/:showtimeId/seats (valid guest cookie, full 200)",
+      "path": "/api/v1/showtimes/b4000010-0000-4000-8000-000000000001/seats",
+      "cacheControl": "private, no-cache",
+      "expectedStatusCode": 200,
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 39.4,
+          "medianAvgMs": 24.91,
+          "medianP50Ms": 26,
+          "medianP90Ms": 30,
+          "medianP97_5Ms": 36,
+          "medianP99Ms": 42,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 1802,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
+          "runs": [
+            {
+              "requestsTotal": 634,
+              "reqPerSec": 42.3,
+              "latencyAvgMs": 23.19,
+              "p50Ms": 22,
+              "p90Ms": 30,
+              "p97_5Ms": 37,
+              "p99Ms": 39,
+              "maxMs": 54,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 634,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 634
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 577,
+              "reqPerSec": 38.5,
+              "latencyAvgMs": 25.51,
+              "p50Ms": 26,
+              "p90Ms": 30,
+              "p97_5Ms": 35,
+              "p99Ms": 42,
+              "maxMs": 71,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 577,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 577
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 591,
+              "reqPerSec": 39.4,
+              "latencyAvgMs": 24.91,
+              "p50Ms": 26,
+              "p90Ms": 29,
+              "p97_5Ms": 36,
+              "p99Ms": 43,
+              "maxMs": 55,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 591,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 591
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 196.7,
+          "medianAvgMs": 50.57,
+          "medianP50Ms": 49,
+          "medianP90Ms": 62,
+          "medianP97_5Ms": 70,
+          "medianP99Ms": 79,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 8680,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
+          "runs": [
+            {
+              "requestsTotal": 2980,
+              "reqPerSec": 198.7,
+              "latencyAvgMs": 50.03,
+              "p50Ms": 49,
+              "p90Ms": 59,
+              "p97_5Ms": 67,
+              "p99Ms": 71,
+              "maxMs": 119,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2980,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2980
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2750,
+              "reqPerSec": 183.3,
+              "latencyAvgMs": 54.22,
+              "p50Ms": 53,
+              "p90Ms": 65,
+              "p97_5Ms": 73,
+              "p99Ms": 92,
+              "maxMs": 204,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2750,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2750
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2950,
+              "reqPerSec": 196.7,
+              "latencyAvgMs": 50.57,
+              "p50Ms": 49,
+              "p90Ms": 62,
+              "p97_5Ms": 70,
+              "p99Ms": 79,
+              "maxMs": 93,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2950,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2950
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 177.6,
+          "medianAvgMs": 167.96,
+          "medianP50Ms": 167,
+          "medianP90Ms": 191,
+          "medianP97_5Ms": 203,
+          "medianP99Ms": 258,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 8066,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": false,
+          "passesAcceptanceAtP99": false,
+          "runs": [
+            {
+              "requestsTotal": 2751,
+              "reqPerSec": 183.4,
+              "latencyAvgMs": 162.6,
+              "p50Ms": 158,
+              "p90Ms": 187,
+              "p97_5Ms": 203,
+              "p99Ms": 262,
+              "maxMs": 343,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2751,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2751
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2651,
+              "reqPerSec": 176.7,
+              "latencyAvgMs": 168.57,
+              "p50Ms": 167,
+              "p90Ms": 191,
+              "p97_5Ms": 212,
+              "p99Ms": 223,
+              "maxMs": 248,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2651,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2651
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 2664,
+              "reqPerSec": 177.6,
+              "latencyAvgMs": 167.96,
+              "p50Ms": 167,
+              "p90Ms": 191,
+              "p97_5Ms": 203,
+              "p99Ms": 258,
+              "maxMs": 336,
+              "expectedStatusCode": 200,
+              "expectedStatusCount": 2664,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "200": {
+                  "count": 2664
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    },
+    "seatmap_etag_304": {
+      "label": "GET /api/v1/showtimes/:showtimeId/seats (guest cookie + If-None-Match -> 304)",
+      "path": "/api/v1/showtimes/b4000010-0000-4000-8000-000000000001/seats",
+      "cacheControl": "private, no-cache",
+      "expectedStatusCode": 304,
+      "levels": {
+        "c1": {
+          "runsCount": 3,
+          "medianReqPerSec": 42.9,
+          "medianAvgMs": 22.81,
+          "medianP50Ms": 22,
+          "medianP90Ms": 29,
+          "medianP97_5Ms": 34,
+          "medianP99Ms": 40,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 1953,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
+          "runs": [
+            {
+              "requestsTotal": 644,
+              "reqPerSec": 42.9,
+              "latencyAvgMs": 22.81,
+              "p50Ms": 22,
+              "p90Ms": 29,
+              "p97_5Ms": 34,
+              "p99Ms": 40,
+              "maxMs": 61,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 644,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 644
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 705,
+              "reqPerSec": 47,
+              "latencyAvgMs": 20.81,
+              "p50Ms": 20,
+              "p90Ms": 27,
+              "p97_5Ms": 34,
+              "p99Ms": 36,
+              "maxMs": 46,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 705,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 705
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 604,
+              "reqPerSec": 40.3,
+              "latencyAvgMs": 24.38,
+              "p50Ms": 25,
+              "p90Ms": 29,
+              "p97_5Ms": 34,
+              "p99Ms": 44,
+              "maxMs": 70,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 604,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 604
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c10": {
+          "runsCount": 3,
+          "medianReqPerSec": 214.7,
+          "medianAvgMs": 46.21,
+          "medianP50Ms": 45,
+          "medianP90Ms": 56,
+          "medianP97_5Ms": 62,
+          "medianP99Ms": 66,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 9516,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
+          "runs": [
+            {
+              "requestsTotal": 2926,
+              "reqPerSec": 195.1,
+              "latencyAvgMs": 50.9,
+              "p50Ms": 50,
+              "p90Ms": 62,
+              "p97_5Ms": 71,
+              "p99Ms": 104,
+              "maxMs": 177,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 2926,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 2926
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 3370,
+              "reqPerSec": 224.7,
+              "latencyAvgMs": 44.19,
+              "p50Ms": 43,
+              "p90Ms": 51,
+              "p97_5Ms": 60,
+              "p99Ms": 63,
+              "maxMs": 71,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 3370,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 3370
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 3220,
+              "reqPerSec": 214.7,
+              "latencyAvgMs": 46.21,
+              "p50Ms": 45,
+              "p90Ms": 56,
+              "p97_5Ms": 62,
+              "p99Ms": 66,
+              "maxMs": 80,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 3220,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 3220
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        },
+        "c30": {
+          "runsCount": 3,
+          "medianReqPerSec": 207.3,
+          "medianAvgMs": 143.84,
+          "medianP50Ms": 141,
+          "medianP90Ms": 165,
+          "medianP97_5Ms": 178,
+          "medianP99Ms": 199,
+          "maxErrorRatePct": 0,
+          "totalExpectedStatus": 11547,
+          "totalUnexpectedStatus": 0,
+          "totalErrors": 0,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": false,
+          "passesAcceptanceAtP99": false,
+          "runs": [
+            {
+              "requestsTotal": 3110,
+              "reqPerSec": 207.3,
+              "latencyAvgMs": 143.84,
+              "p50Ms": 141,
+              "p90Ms": 170,
+              "p97_5Ms": 182,
+              "p99Ms": 199,
+              "maxMs": 223,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 3110,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 3110
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 3062,
+              "reqPerSec": 204.1,
+              "latencyAvgMs": 146.28,
+              "p50Ms": 144,
+              "p90Ms": 165,
+              "p97_5Ms": 178,
+              "p99Ms": 221,
+              "maxMs": 306,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 3062,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 3062
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            },
+            {
+              "requestsTotal": 5375,
+              "reqPerSec": 358.3,
+              "latencyAvgMs": 83.09,
+              "p50Ms": 80,
+              "p90Ms": 96,
+              "p97_5Ms": 125,
+              "p99Ms": 155,
+              "maxMs": 209,
+              "expectedStatusCode": 304,
+              "expectedStatusCount": 5375,
+              "unexpectedStatusCount": 0,
+              "statusCodeStats": {
+                "304": {
+                  "count": 5375
+                }
+              },
+              "errors": 0,
+              "timeouts": 0,
+              "errorRatePct": 0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "writeConcurrency": {
+    "W1_same_seat_contention": {
+      "scenario": "W1_same_seat_contention",
+      "description": "20 concurrent distinct customers holding the same seat (A01)",
+      "requestsSent": 20,
+      "statusCounts": {
+        "201": 1,
+        "409": 19
+      },
+      "dbActiveHoldsForSeat": 1,
+      "wallMs": 699.16,
+      "p50Ms": 450.07,
+      "p95Ms": 646.77,
+      "maxMs": 670.54,
+      "passed": true
+    },
+    "W2_disjoint_parallel_holds": {
+      "scenario": "W2_disjoint_parallel_holds",
+      "description": "10 concurrent distinct customers holding 10 disjoint non-orphan edge pairs (rows B-F)",
+      "requestsSent": 10,
+      "statusCounts": {
+        "201": 10
+      },
+      "dbActiveHoldsCreated": 10,
+      "wallMs": 338.36,
+      "p50Ms": 190.26,
+      "p95Ms": 337.35,
+      "maxMs": 337.35,
+      "passed": true
+    },
+    "W3_idempotent_retry_burst": {
+      "scenario": "W3_idempotent_retry_burst",
+      "description": "10 concurrent requests from 1 customer with identical Idempotency-Key (G01)",
+      "requestsSent": 10,
+      "statusCounts": {
+        "200": 9,
+        "201": 1
+      },
+      "uniqueHoldIdsCount": 1,
+      "wallMs": 187,
+      "p50Ms": 133.62,
+      "p95Ms": 185.91,
+      "maxMs": 185.91,
+      "passed": true
+    }
+  }
+}

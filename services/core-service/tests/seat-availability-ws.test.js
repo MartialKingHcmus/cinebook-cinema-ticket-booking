@@ -1,8 +1,10 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import http from 'node:http';
+import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { createLifecycleController } from '@cinebook/contracts/lifecycle';
+import { startServer } from '../src/server.js';
 import {
   createSeatAvailabilityBus,
   createSeatAvailabilityWsServer,
@@ -535,8 +537,8 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
     const wsServer = createSeatAvailabilityWsServer({
       bus,
       checkShowtimeAccess: checkShowtimeAccess
-        ? (id) => checkShowtimeAccess(id, srService)
-        : (id) => srService.checkShowtimeAccessForWs(id),
+        ? (id, options) => checkShowtimeAccess(id, srService, options)
+        : (id, options) => srService.checkShowtimeAccessForWs(id, options),
       allowedOrigins: [WEB_ORIGIN],
       trustedProxyIps,
       maxConnectionsPerIp,
@@ -1218,29 +1220,170 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
     expect(configuredRuntime.wsConfig.trustedProxyIps).toEqual(['172.18.0.5', '127.0.0.1']);
   });
 
-  it('WS-06: times out hanging checkShowtimeAccess with 503 and releases pending connection reservation', async () => {
+  it('WS-06: times out hanging checkShowtimeAccess with 503, aborts signal, and releases slot once settled', async () => {
     let shouldHang = true;
+    let capturedSignal = null;
+    let capturedTimeoutMs = null;
     const rt = await startTestRuntime({
       maxConnectionsPerIp: 1,
       upgradeTimeoutMs: 60,
-      checkShowtimeAccess: async (showtimeId, srService) => {
+      checkShowtimeAccess: async (showtimeId, srService, options) => {
         if (shouldHang) {
-          return new Promise(() => {});
+          capturedSignal = options?.signal ?? null;
+          capturedTimeoutMs = options?.timeoutMs ?? null;
+          return new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener(
+              'abort',
+              () => reject(new Error('Query cancelled on timeout')),
+              { once: true },
+            );
+          });
         }
-        return srService.checkShowtimeAccessForWs(showtimeId);
+        return srService.checkShowtimeAccessForWs(showtimeId, options);
       },
     });
 
     await expect(connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`)).rejects.toMatchObject({
       statusCode: 503,
     });
+    expect(capturedTimeoutMs).toBe(60);
+    expect(capturedSignal?.aborted).toBe(true);
 
-    // Pending slot MUST have been released so the next valid connection succeeds immediately.
+    // Wait one tick so the aborted promise settles and releases the in-flight quota.
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(rt.wsServer.getStats().inFlightChecks).toBe(0);
+
     shouldHang = false;
     const recovered = await connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
     cleanups.push(async () => recovered.ws.close());
     await waitForMessage(recovered.messages, (m) => m.type === 'seat_availability.connected');
     expect(rt.wsServer.getStats().connectedClients).toBe(1);
+  });
+
+  it('P2: holds in-flight check quota across rapid disconnects until the DB check actually settles', async () => {
+    let checkCalls = 0;
+    let resolvePendingCheck;
+    const rt = await startTestRuntime({
+      maxConnectionsPerIp: 1,
+      upgradeTimeoutMs: 5_000,
+      checkShowtimeAccess: async () => {
+        checkCalls += 1;
+        return new Promise((resolve) => {
+          resolvePendingCheck = resolve;
+        });
+      },
+    });
+
+    // Fire 1 initial connection, disconnect it immediately while DB check is still pending.
+    const firstSocket = new WebSocket(`${rt.baseUrl}/${SHOWTIME_A}/seats`, { origin: WEB_ORIGIN });
+    firstSocket.on('error', () => {});
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    firstSocket.terminate();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    expect(checkCalls).toBe(1);
+    expect(rt.wsServer.getStats().inFlightChecks).toBe(1);
+
+    // 3 more rapid upgrade attempts while the first DB check has NOT settled must be rejected 429
+    // without triggering additional DB checks.
+    for (let i = 0; i < 3; i += 1) {
+      await expect(connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`)).rejects.toMatchObject({
+        statusCode: 429,
+      });
+    }
+    expect(checkCalls).toBe(1);
+    expect(rt.wsServer.getStats().inFlightChecks).toBe(1);
+
+    // Once the in-flight check finally settles, quota releases and a new upgrade succeeds.
+    resolvePendingCheck?.({
+      id: SHOWTIME_A,
+      status: 'on_sale',
+      serverTime: new Date().toISOString(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(rt.wsServer.getStats().inFlightChecks).toBe(0);
+
+    const allowedPromise = connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(checkCalls).toBe(2);
+    resolvePendingCheck?.({
+      id: SHOWTIME_A,
+      status: 'on_sale',
+      serverTime: new Date().toISOString(),
+    });
+    const allowed = await allowedPromise;
+    cleanups.push(async () => allowed.ws.close());
+    await waitForMessage(allowed.messages, (m) => m.type === 'seat_availability.connected');
+  });
+
+  it('P1: attaches WebSocket upgrade handler on real startServer() lifecycle after listen and shuts down cleanly', async () => {
+    const bus = createSeatAvailabilityBus();
+    const quietLogger = { info() {}, warn() {}, error() {}, debug() {} };
+    const started = await startServer({
+      loadConfigFn: () => ({
+        port: 0,
+        webOrigin: WEB_ORIGIN,
+        nodeEnv: 'test',
+        databaseUrl: 'postgresql://unused:unused@127.0.0.1:5432/unused',
+      }),
+      createDbClientFn: () => ({
+        raw: async () => ({ rows: [{ ok: 1 }] }),
+        destroy: async () => {},
+      }),
+      resolveRuntimeOptionsFn: async () => ({
+        wsConfig: {
+          enableSeatAvailabilityWs: true,
+          trustedProxyIps: [],
+        },
+      }),
+      createAppFn: () => {
+        const app = express();
+        app.locals.coreFeatureAssembly = {
+          availabilityBus: bus,
+          seatReservationsModule: {
+            service: {
+              checkShowtimeAccessForWs: async (showtimeId) => ({
+                id: showtimeId,
+                status: 'on_sale',
+                serverTime: new Date().toISOString(),
+              }),
+            },
+          },
+        };
+        return app;
+      },
+      logger: quietLogger,
+      attachSignalHandlers: false,
+    });
+
+    cleanups.push(async () => {
+      await started.stop('test_cleanup').catch(() => {});
+    });
+
+    const port = started.server.address().port;
+    const client = await connectWs(`ws://127.0.0.1:${port}/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+    const connected = await waitForMessage(
+      client.messages,
+      (m) => m.type === 'seat_availability.connected',
+    );
+    expect(connected.showtimeId).toBe(SHOWTIME_A);
+
+    bus.publishSeatAvailabilityChanged({
+      showtimeId: SHOWTIME_A,
+      reason: 'HOLD_CREATED',
+      seatIds: [SEAT_1],
+    });
+    const changed = await waitForMessage(
+      client.messages,
+      (m) => m.type === 'seat_availability.changed',
+    );
+    expect(changed.reason).toBe('HOLD_CREATED');
+
+    const closeCodePromise = new Promise((resolve) => {
+      client.ws.once('close', (code) => resolve(code));
+    });
+    await started.stop('test');
+    expect(await closeCodePromise).toBe(1001);
   });
 
   it('WS-06: cleanly releases pending upgrade reservation when server closes mid-flight', async () => {

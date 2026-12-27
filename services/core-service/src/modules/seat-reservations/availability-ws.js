@@ -136,10 +136,10 @@ export function createSeatAvailabilityWsServer({
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes });
   const ipCounts = new Map();
   const showtimeCounts = new Map();
-  const pendingIpCounts = new Map();
-  const pendingShowtimeCounts = new Map();
-  const pendingUpgradeReservations = new Map();
-  let pendingTotalConnections = 0;
+  const inFlightChecksByIp = new Map();
+  const inFlightChecksByShowtime = new Map();
+  const pendingUpgradeCleanups = new Map();
+  let inFlightChecksTotal = 0;
   let closed = false;
   let attachedServer = null;
   let heartbeatTimer = null;
@@ -155,17 +155,17 @@ export function createSeatAvailabilityWsServer({
   }
 
   function canAcceptConnection(clientIp, showtimeId) {
-    if (wss.clients.size + pendingTotalConnections >= maxTotalConnections) {
+    if (wss.clients.size + inFlightChecksTotal >= maxTotalConnections) {
       return { ok: false, status: 503, message: 'WebSocket connection capacity reached' };
     }
     if (
-      (ipCounts.get(clientIp) ?? 0) + (pendingIpCounts.get(clientIp) ?? 0) >=
+      (ipCounts.get(clientIp) ?? 0) + (inFlightChecksByIp.get(clientIp) ?? 0) >=
       maxConnectionsPerIp
     ) {
       return { ok: false, status: 429, message: 'Too many active WebSocket connections for IP' };
     }
     if (
-      (showtimeCounts.get(showtimeId) ?? 0) + (pendingShowtimeCounts.get(showtimeId) ?? 0) >=
+      (showtimeCounts.get(showtimeId) ?? 0) + (inFlightChecksByShowtime.get(showtimeId) ?? 0) >=
       maxConnectionsPerShowtime
     ) {
       return { ok: false, status: 429, message: 'Showtime WebSocket subscriber limit reached' };
@@ -309,10 +309,13 @@ export function createSeatAvailabilityWsServer({
       return true;
     }
 
-    pendingTotalConnections += 1;
-    incrementCount(pendingIpCounts, clientIp);
-    incrementCount(pendingShowtimeCounts, showtimeId);
-    let reservationActive = true;
+    // Reserve a dedicated in-flight check slot that stays held until the async DB check settles
+    // (never released early on socket close/timeout) so rapid disconnects cannot flood the DB.
+    inFlightChecksTotal += 1;
+    incrementCount(inFlightChecksByIp, clientIp);
+    incrementCount(inFlightChecksByShowtime, showtimeId);
+    const abortController = new AbortController();
+    let inFlightActive = true;
     let settled = false;
     let upgradeTimer = null;
 
@@ -323,24 +326,30 @@ export function createSeatAvailabilityWsServer({
       }
     };
 
-    const releasePendingReservation = () => {
+    const releaseInFlightCheck = () => {
+      if (!inFlightActive) return;
+      inFlightActive = false;
+      inFlightChecksTotal -= 1;
+      decrementCount(inFlightChecksByIp, clientIp);
+      decrementCount(inFlightChecksByShowtime, showtimeId);
+    };
+
+    const cleanupPendingSocket = () => {
       clearUpgradeTimer();
-      if (!reservationActive) return;
-      reservationActive = false;
-      pendingTotalConnections -= 1;
-      decrementCount(pendingIpCounts, clientIp);
-      decrementCount(pendingShowtimeCounts, showtimeId);
-      pendingUpgradeReservations.delete(socket);
+      pendingUpgradeCleanups.delete(socket);
+      socket.off('close', onSocketCloseBeforeUpgrade);
     };
 
     const onSocketCloseBeforeUpgrade = () => {
       settled = true;
-      releasePendingReservation();
+      cleanupPendingSocket();
+      abortController.abort();
     };
 
-    pendingUpgradeReservations.set(socket, () => {
+    pendingUpgradeCleanups.set(socket, () => {
       settled = true;
-      releasePendingReservation();
+      cleanupPendingSocket();
+      abortController.abort();
     });
     socket.once('close', onSocketCloseBeforeUpgrade);
 
@@ -348,8 +357,8 @@ export function createSeatAvailabilityWsServer({
       upgradeTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        socket.off('close', onSocketCloseBeforeUpgrade);
-        releasePendingReservation();
+        cleanupPendingSocket();
+        abortController.abort();
         logger?.warn?.(
           { component: 'seat-availability-ws', showtimeId, upgradeTimeoutMs },
           'pending WebSocket upgrade timed out waiting for showtime check',
@@ -360,12 +369,19 @@ export function createSeatAvailabilityWsServer({
     }
 
     Promise.resolve()
-      .then(() => checkShowtimeAccess(showtimeId))
+      .then(() =>
+        checkShowtimeAccess(showtimeId, {
+          signal: abortController.signal,
+          timeoutMs: upgradeTimeoutMs,
+        }),
+      )
       .then((accessInfo) => {
         if (settled) return;
         settled = true;
-        socket.off('close', onSocketCloseBeforeUpgrade);
-        releasePendingReservation();
+        cleanupPendingSocket();
+        // Release the in-flight check slot right before re-checking cap & upgrading so the slot
+        // transitions atomically into ipCounts/showtimeCounts/wss.clients.
+        releaseInFlightCheck();
         if (closed || socket.destroyed) {
           rejectUpgrade(socket, 503, 'Seat availability WebSocket server unavailable');
           return;
@@ -439,8 +455,7 @@ export function createSeatAvailabilityWsServer({
       .catch((err) => {
         if (settled) return;
         settled = true;
-        socket.off('close', onSocketCloseBeforeUpgrade);
-        releasePendingReservation();
+        cleanupPendingSocket();
         const status = err?.status === 404 || err?.status === 409 ? err.status : 503;
         if (status === 503) {
           logger?.warn?.(
@@ -455,6 +470,9 @@ export function createSeatAvailabilityWsServer({
               ? 'Showtime is not available for booking'
               : 'Unable to verify showtime availability';
         rejectUpgrade(socket, status, msg);
+      })
+      .finally(() => {
+        releaseInFlightCheck();
       });
 
     return true;
@@ -467,12 +485,26 @@ export function createSeatAvailabilityWsServer({
     }
   }
 
+  let originalServerClose = null;
+
   function attachToServer(httpServer, { lifecycle } = {}) {
     if (!httpServer || typeof httpServer.on !== 'function') {
       throw new TypeError('attachToServer requires a Node HTTP server');
     }
     attachedServer = httpServer;
     httpServer.on('upgrade', onServerUpgrade);
+    // Ensure signal-triggered server.close() drains upgraded WS clients immediately instead of
+    // waiting forever when lifecycle.shutdown() calls server.close() before cleanupHooks.
+    if (typeof httpServer.close === 'function') {
+      originalServerClose = httpServer.close.bind(httpServer);
+      const wrappedClose = (...args) => {
+        if (!closed) {
+          void close();
+        }
+        return originalServerClose(...args);
+      };
+      httpServer.close = wrappedClose;
+    }
     startHeartbeat();
     lifecycle?.registerCleanupHook?.('core-seat-availability-ws', () => close());
     return () => close();
@@ -482,12 +514,18 @@ export function createSeatAvailabilityWsServer({
     if (closed) return;
     closed = true;
     stopHeartbeat();
-    if (attachedServer && typeof attachedServer.off === 'function') {
-      attachedServer.off('upgrade', onServerUpgrade);
+    if (attachedServer) {
+      if (typeof attachedServer.off === 'function') {
+        attachedServer.off('upgrade', onServerUpgrade);
+      }
+      if (originalServerClose) {
+        attachedServer.close = originalServerClose;
+        originalServerClose = null;
+      }
       attachedServer = null;
     }
-    for (const [socket, releaseReservation] of pendingUpgradeReservations) {
-      releaseReservation();
+    for (const [socket, abortPendingUpgrade] of [...pendingUpgradeCleanups]) {
+      abortPendingUpgrade();
       socket.destroy();
     }
     for (const client of wss.clients) {
@@ -510,6 +548,7 @@ export function createSeatAvailabilityWsServer({
     return {
       closed,
       connectedClients: wss.clients.size,
+      inFlightChecks: inFlightChecksTotal,
       bus: bus.getStats(),
     };
   }

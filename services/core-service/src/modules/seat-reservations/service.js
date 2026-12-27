@@ -203,24 +203,27 @@ export function createSeatReservationsService({
     }
   }
 
-  async function checkShowtimeAccessForWs(showtimeId) {
+  async function checkShowtimeAccessForWs(showtimeId, { timeoutMs } = {}) {
     const normalizedShowtimeId = String(showtimeId).trim().toLowerCase();
-    const seatMap = await store.getSeatMapData(normalizedShowtimeId);
-    if (!isShowtimePubliclyVisible(seatMap?.showtime)) {
+    const metadata =
+      typeof store.readShowtimeAccessMetadata === 'function'
+        ? await store.readShowtimeAccessMetadata(normalizedShowtimeId, { timeoutMs })
+        : await store.getSeatMapData(normalizedShowtimeId);
+    if (!isShowtimePubliclyVisible(metadata?.showtime)) {
       throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
     }
-    const serverNowMs = new Date(seatMap.serverNow).getTime();
-    const startAtMs = new Date(seatMap.showtime.startAt).getTime();
-    if (seatMap.showtime.status !== 'on_sale' || startAtMs <= serverNowMs) {
+    const serverNowMs = new Date(metadata.serverNow).getTime();
+    const startAtMs = new Date(metadata.showtime.startAt).getTime();
+    if (metadata.showtime.status !== 'on_sale' || startAtMs <= serverNowMs) {
       throw new DomainError(409, 'SHOWTIME_NOT_ON_SALE', 'Showtime is not available for booking', {
         showtimeId: normalizedShowtimeId,
-        status: seatMap.showtime.status,
+        status: metadata.showtime.status,
       });
     }
     return {
-      id: seatMap.showtime.id,
-      status: seatMap.showtime.status,
-      serverTime: seatMap.serverNow,
+      id: metadata.showtime.id,
+      status: metadata.showtime.status,
+      serverTime: metadata.serverNow,
     };
   }
   function verifyGuestSession(cookieValue, now = new Date()) {

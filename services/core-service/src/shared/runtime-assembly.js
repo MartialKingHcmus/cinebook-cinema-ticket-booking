@@ -392,7 +392,8 @@ export function attachCoreSeatAvailabilityWs({
         : [];
   const wsServer = createSeatAvailabilityWsServer({
     bus: availabilityBus,
-    checkShowtimeAccess: (showtimeId) => srService.checkShowtimeAccessForWs(showtimeId),
+    checkShowtimeAccess: (showtimeId, options) =>
+      srService.checkShowtimeAccessForWs(showtimeId, options),
     allowedOrigins: [settings?.webOrigin].filter(Boolean),
     trustedProxyIps: resolvedTrustedProxyIps,
     logger,
