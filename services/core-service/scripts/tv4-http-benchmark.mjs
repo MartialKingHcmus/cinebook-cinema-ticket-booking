@@ -1102,35 +1102,70 @@ async function runIsolatedBenchmark(opts) {
     };
     console.log('[EXT-05-TV4] Preflight OK:', JSON.stringify(preflight));
 
+    async function refreshReadFixtureHold() {
+      const nowDate = new Date();
+      const createdAtIso = nowDate.toISOString();
+      const expiresAtIso = new Date(nowDate.getTime() + 7 * 60_000).toISOString();
+      await benchPool.transaction(async (trx) => {
+        await trx('seat_holds').where({ id: dataset.readStatePatch.activeHoldId }).update({
+          created_at: createdAtIso,
+          expires_at: expiresAtIso,
+          updated_at: createdAtIso,
+        });
+        await trx('showtime_seats')
+          .where({ showtime_id: dataset.readStatePatch.showtimeId })
+          .whereIn('seat_id', dataset.readStatePatch.heldSeatIds)
+          .update({
+            status: 'HELD',
+            current_hold_id: dataset.readStatePatch.activeHoldId,
+            hold_expires_at: expiresAtIso,
+          });
+      });
+    }
+
     const scenarios = [
       {
         id: 'seatmap_guest_bootstrap_200',
         label: 'GET /api/v1/showtimes/:showtimeId/seats (no cookie, guest bootstrap 200)',
         cacheControl: 'private, no-store',
         expectedStatusCode: 200,
-        headers: [],
+        buildHeaders: async () => [],
       },
       {
         id: 'seatmap_cookie_full_200',
         label: 'GET /api/v1/showtimes/:showtimeId/seats (valid guest cookie, full 200)',
         cacheControl: 'private, no-cache',
         expectedStatusCode: 200,
-        headers: [['Cookie', guestCookieHeader]],
+        buildHeaders: async () => [['Cookie', guestCookieHeader]],
       },
       {
         id: 'seatmap_etag_304',
         label: 'GET /api/v1/showtimes/:showtimeId/seats (guest cookie + If-None-Match -> 304)',
         cacheControl: 'private, no-cache',
         expectedStatusCode: 304,
-        headers: [
-          ['Cookie', guestCookieHeader],
-          ['If-None-Match', cookieEtag],
-        ],
+        buildHeaders: async () => {
+          const freshRes = await fetch(seatMapUrl, { headers: { Cookie: guestCookieHeader } });
+          const freshEtag = freshRes.headers.get('etag');
+          if (freshRes.status !== 200 || !freshEtag) {
+            throw new Error(
+              `Failed to capture fresh ETag before seatmap_etag_304: status=${freshRes.status}`,
+            );
+          }
+          return [
+            ['Cookie', guestCookieHeader],
+            ['If-None-Match', freshEtag],
+          ];
+        },
       },
     ];
 
     const readResults = {};
     for (const sc of scenarios) {
+      // Refresh the seeded 7-minute ACTIVE hold before each scenario so the fixture stays in the
+      // exact 120 AVAILABLE / 20 BOOKED / 18 HELD / 2 BLOCKED state without altering hold TTL rules.
+      await refreshReadFixtureHold();
+      const scHeaders = await sc.buildHeaders();
+
       readResults[sc.id] = {
         label: sc.label,
         path: seatMapPath,
@@ -1145,7 +1180,7 @@ async function runIsolatedBenchmark(opts) {
           url: seatMapUrl,
           connections: 5,
           duration: opts.warmup,
-          headers: sc.headers,
+          headers: scHeaders,
         });
       }
 
@@ -1159,7 +1194,7 @@ async function runIsolatedBenchmark(opts) {
             url: seatMapUrl,
             connections: c,
             duration: opts.duration,
-            headers: sc.headers,
+            headers: scHeaders,
           });
           runs.push(extractMetrics(raw, { expectedStatusCode: sc.expectedStatusCode }));
         }
