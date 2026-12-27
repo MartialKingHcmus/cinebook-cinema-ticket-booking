@@ -22,8 +22,8 @@ import {
   cinemaQueryKeys,
   createCinema,
   createCluster,
-  listAdminClusters,
   listAdminCinemas,
+  listAdminClusters,
   updateCinema,
   updateCluster,
 } from './cinemas.api.js';

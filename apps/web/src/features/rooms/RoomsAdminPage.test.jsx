@@ -40,7 +40,10 @@ function renderWithQuery(ui) {
 
 describe('RoomsAdminPage', () => {
   it('supports standalone cinema selection, opening inline SeatLayoutEditorPage, and confirming status toggle', async () => {
+    const requestUrls = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      const requestUrl = String(url);
+      requestUrls.push(requestUrl);
       const u = String(url);
       if (u.includes('/seats')) {
         return new Response(
@@ -111,6 +114,13 @@ describe('RoomsAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('option', { name: 'Cinebook Nguyễn Trãi' })).toBeTruthy();
     });
+    expect(requestUrls.some((url) => url.includes('/admin/cinemas'))).toBe(true);
+    expect(
+      requestUrls.some((url) => {
+        const path = new URL(url).pathname;
+        return path.endsWith('/cinemas') && !path.includes('/admin/cinemas');
+      }),
+    ).toBe(false);
 
     fireEvent.change(screen.getByLabelText('Chọn rạp chiếu'), { target: { value: CINEMA_ID } });
     expect(await screen.findByText('Phòng 01 - IMAX')).toBeTruthy();

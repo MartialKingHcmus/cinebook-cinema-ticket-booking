@@ -156,7 +156,11 @@ describe('CinemasAdminPage', () => {
     });
 
     await waitFor(() => {
-      expect(requests.some((req) => req.url.includes('status=INACTIVE'))).toBe(true);
+      expect(
+        requests.some(
+          (req) => req.url.includes('/admin/cinemas') && req.url.includes('status=INACTIVE'),
+        ),
+      ).toBe(true);
     });
     expect(requests.some((req) => req.url.includes('/admin/cinemas'))).toBe(true);
     expect(
