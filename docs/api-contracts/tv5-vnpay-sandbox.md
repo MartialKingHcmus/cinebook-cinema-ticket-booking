@@ -4,7 +4,7 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 
 ## Luồng thanh toán
 
-1. Core kiểm tra quyền đặt chỗ, tính giá và gọi `POST /internal/payments` với `X-Api-Key`, `X-Request-Id` và `Idempotency-Key` như hiện tại. Khi người dùng chọn VNPAY, gửi thêm `provider: "VNPAY"` và `customerIp` (IPv4 hoặc IPv6 do Core xác định từ cấu hình proxy tin cậy). Core giữ nguyên provider và IP của lệnh tạo trong lần retry dùng cùng khóa. Khi bỏ hai trường, dùng Mock.
+1. Core kiểm tra quyền đặt chỗ, tính giá và gọi `POST /internal/payments` với `X-Api-Key`, `X-Request-Id` và `Idempotency-Key` như hiện tại. Khi Core bật `ENABLE_PAYMENT_VNPAY=true` trong development/test, gửi thêm `provider: "VNPAY"` và `customerIp` (IPv4 hoặc IPv6 do Core xác định từ cấu hình proxy tin cậy). Core lấy `req.ip`, không nhận IP hoặc provider từ body. Retry cùng khóa từ IP khác có thể gặp xung đột. Khi bỏ hai trường, dùng Mock.
 2. `201` tạo và `200` replay trả `data.paymentUrl`. Checkout cho phép chuyển trang tới đúng `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html` sau khi nhận từ API. Khi hết hạn, trả lỗi `409 PAYMENT_EXPIRED` cho giao dịch VNPAY. Mức tối thiểu 5.000 đồng và lỗi hết hạn khi tạo giao dịch chỉ áp dụng cho VNPAY. Mock giữ quy tắc cũ. Core gửi số nguyên VND. Payment quy đổi sang đơn vị VNPAY bằng cách nhân 100.
 3. Merchant Sandbox đăng ký IPN `GET /api/v1/payments/vnpay/ipn` trên địa chỉ HTTPS có thể truy cập từ VNPAY. IPN kiểm tra chữ ký HMAC-SHA512 theo đặc tả, merchant, mã giao dịch, provider và số tiền. Sau khi commit trạng thái, event và hàng đợi, Payment trả JSON `{ RspCode, Message }` theo giao thức VNPAY.
 4. Webhook worker sử dụng contract Payment → Core hiện có. Return URL là `WEB_ORIGIN/payment/result?bookingCode=...`. Khi quay lại, UI chỉ đọc Core để hiển thị trạng thái booking, kể cả khi IPN đến sau Return URL.
@@ -13,9 +13,9 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 ## Ràng buộc của bản thử nghiệm
 
 - Core tạo `bookingCode` bằng `generateBookingCode()` trong `bookings/crypto.js` với tiền tố `CBK` và 10 ký tự Crockford Base32. Checkout truyền nguyên mã này trong `bookingReference`. UUID `bookingId` được dùng riêng cho `Idempotency-Key`. Retry phải giữ nguyên provider và IP.
-- Với IPN thành công, Payment kiểm tra ngày lịch hợp lệ theo UTC+7. Thời gian thu phải từ giây tạo giao dịch đến tối đa 60 giây sau đồng hồ DB. Payment vẫn ghi nhận tiền thu sau `expires_at` để Core đối soát. Cần chốt xử lý hoàn tiền muộn trước khi nghiệm thu EXT-01.
+- Với IPN thành công, Payment kiểm tra ngày lịch hợp lệ theo UTC+7. Thời gian thu phải từ giây tạo giao dịch đến tối đa 60 giây sau đồng hồ DB. Payment vẫn ghi nhận tiền thu sau `expires_at` để Core đối soát. Nếu không thể phát vé, Core giữ đơn hết hạn và đưa khoản hoàn sang `MANUAL_REVIEW` khi Payment trả mã yêu cầu đối soát.
 - IPN dùng chung giới hạn 120 request mỗi phút theo IP của Payment. Nếu nhận HTTP 429, cần đối soát các giao dịch còn chờ. TV1 và TV5 cần kiểm tra cấu hình proxy và hạn mức trước khi mở ingress.
-- Checkout redirect, Return URL trên UI và kiểm thử với merchant Sandbox còn chờ tích hợp. Các bước trên mô tả hợp đồng mục tiêu.
+- Checkout, trang tra cứu và trang kết quả chỉ tiếp tục sang Sandbox nếu URL trả về khớp origin và mã đơn hiện tại. Trạng thái lấy từ Core. Cần TV1 mount route và kiểm thử với merchant Sandbox trước khi nghiệm thu.
 
 ## Cấu hình thử nghiệm
 
@@ -30,12 +30,14 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 | `ENABLE_PAYMENT_INTERNAL_API`   | `true`                                |
 | `ENABLE_PAYMENT_WEBHOOK_WORKER` | `true`, cùng cấu hình webhook hiện có |
 
-Chạy migration Payment trước khi khởi động. Khi dùng Compose, TV1 truyền ba biến VNPAY vào riêng container Payment qua cấu hình triển khai. Public ingress chỉ chuyển tiếp đường dẫn IPN đến Payment. Kiểm tra access log của proxy sử dụng path và request ID, tránh ghi query chứa chữ ký và metadata giao dịch. Dùng dữ liệu và phương thức thanh toán do Sandbox cung cấp.
+Chạy migration Payment trước khi khởi động. Compose truyền cờ bật cho Core và Payment, chỉ Payment nhận mã terminal và khóa. Bật cả `ENABLE_TV4_BOOKINGS`, `ENABLE_PAYMENT_INTERNAL_API` và `ENABLE_PAYMENT_WEBHOOK_WORKER`. Khi qua proxy, TV1 cần kiểm tra IP nguồn Core nhận được và `WEB_ORIGIN` khớp origin của SPA. Public ingress chỉ chuyển tiếp đường dẫn IPN đến Payment. Kiểm tra access log của proxy sử dụng path và request ID, tránh ghi query chứa chữ ký và metadata giao dịch. Dùng dữ liệu và phương thức thanh toán do Sandbox cung cấp.
 
 ## Lỗi và đối soát
 
 - Khởi tạo VNPAY khi chưa bật provider trả `503 SERVICE_UNAVAILABLE`. IP hoặc số tiền không hợp lệ trả `422 VALIDATION_ERROR`.
 - IPN trả `00` sau khi xử lý hợp lệ, `02` khi ledger đã có kết quả, `01` khi giao dịch không tồn tại hoặc dùng provider khác và `04` khi sai số tiền. `97` chỉ chữ ký hoặc dữ liệu xác thực không hợp lệ. `99` chỉ trạng thái chưa thể xác nhận hoặc lỗi xử lý.
-- Refund API trả `409 REFUND_REJECTED` cho VNPAY. Bản Sandbox này chưa gọi Refund hoặc QueryDr của nhà cung cấp. Đối chiếu giao dịch bất thường và hoàn tiền thử nghiệm từ cổng merchant. Trước khi dùng tiền thật cần hoàn thiện đối soát tự động và chính sách refund của TV1, TV4 và TV5.
+- Với IPN đã xác thực, cặp response/status `00/00` có thời gian hợp lệ xác nhận thu tiền. Status `02` với response khác `00` và `07` ghi nhận thất bại. Theo [bảng trạng thái VNPAY](https://sandbox.vnpayment.vn/apis/files/VNPAY%20Payment%20Gateway_Techspec%202.1.0-VN.pdf#page=34), status `01/04/05/06/07/09` cần phân biệt với kết quả thu tiền. Các status này hoặc response `07` ghi mã đối soát và mã giao dịch trong cùng transaction. ACK `00` xác nhận đã lưu. Giao dịch vẫn PENDING, không phát webhook hay vé. IPN kết luận sau đó sẽ xóa mã đối soát.
+- TV5 lọc `payment_transactions` có `reconciliation_code IS NOT NULL` ở Payment, đối chiếu `provider_reference`, số tiền và booking với merchant. Với khoản hoàn, đối chiếu thêm danh sách `MANUAL_REVIEW` ở Core theo mã đơn.
+- Refund API trả `409 REFUND_MANUAL_REVIEW` cho VNPAY đã thu tiền. Core dừng retry, giữ nguyên trạng thái đơn và ghế cho đến khi xử lý thủ công. Bản Sandbox này chưa gọi Refund hoặc QueryDr của nhà cung cấp. Đối chiếu giao dịch bất thường và hoàn tiền thử nghiệm từ cổng merchant. Trước khi dùng tiền thật cần hoàn thiện đối soát tự động và chính sách refund của TV1, TV4 và TV5.
 
 Nguồn kỹ thuật [VNPAY Payment API 2.1.0](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html), [VNPAY FAQ](https://sandbox.vnpayment.vn/apis/docs/faqs/), [QueryDr và Refund](https://sandbox.vnpayment.vn/apis/docs/truy-van-hoan-tien/querydr%26refund.html).

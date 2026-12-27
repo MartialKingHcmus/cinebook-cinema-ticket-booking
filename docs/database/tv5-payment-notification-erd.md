@@ -1,6 +1,6 @@
 # ERD Payment và Notification (TV5)
 
-> **EXT-01, đề xuất riêng ngoài MVP.** P05 thêm cột `payment_transactions.provider text NOT NULL DEFAULT 'MOCK'` với CHECK cho phép `MOCK` và `VNPAY`. Mỗi giao dịch vẫn thuộc một booking.
+> **EXT-01, đề xuất riêng ngoài MVP.** P05 thêm cột `payment_transactions.provider text NOT NULL DEFAULT 'MOCK'` với CHECK cho phép `MOCK` và `VNPAY`. Cột nullable `reconciliation_code varchar(5)` lưu cặp response/status IPN gần nhất cần đối soát, ví dụ `07/07`. Mỗi giao dịch vẫn thuộc một booking.
 
 **Database Design Baseline v1 · owner TV5 cho cả 7 bảng.** TV1 chọn để triển khai migration; TV4/TV1 review điểm giao, schema runtime và PostgreSQL chưa được kiểm chứng ở baseline này. Sơ đồ, quan hệ logic và migration order ở [ERD tổng](system-erd-and-order.md). Contract wire ở [TV4–TV5](../api-contracts/tv4-tv5-booking-payment-notification.md).
 

@@ -166,7 +166,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
   const statusMeta = booking ? (STATUS_META[booking.status] ?? { label: booking.status }) : null;
   const safeContinueUrl =
     booking?.status === 'PENDING_PAYMENT' && Date.parse(booking.expiresAt) > nowMs
-      ? getSafePaymentContinuation(booking.paymentUrl)
+      ? getSafePaymentContinuation(booking.paymentUrl, booking.bookingCode)
       : null;
 
   if (lookupQuery.isPending) {

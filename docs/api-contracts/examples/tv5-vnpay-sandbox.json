@@ -26,6 +26,13 @@
     "RspCode": "04",
     "Message": "Invalid amount"
   },
+  "manualRefund": {
+    "error": {
+      "code": "REFUND_MANUAL_REVIEW",
+      "message": "Provider refund requires manual reconciliation",
+      "requestId": "bbbbbbbb-2222-4444-8888-bbbbbbbbbbbb"
+    }
+  },
   "providerUnavailable": {
     "error": {
       "code": "SERVICE_UNAVAILABLE",

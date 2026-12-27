@@ -74,15 +74,17 @@ function isIdempotencyUniqueViolation(error) {
 export function createCheckoutService({
   store,
   pricingProvider,
+  enableVnpay = false,
   paymentClient,
   holdSecret,
   onInternalError = () => {},
 }) {
-  async function initiatePaymentForBooking(booking) {
+  async function initiatePaymentForBooking(booking, customerIp) {
     let paymentResponse;
     try {
       paymentResponse = await paymentClient.createPayment(
         {
+          ...(enableVnpay ? { provider: 'VNPAY', customerIp } : {}),
           bookingReference: booking.bookingCode,
           bookingId: booking.id,
           amountVnd: booking.totalVnd,
@@ -141,6 +143,7 @@ export function createCheckoutService({
   }
 
   async function runCreateBookingAttempt({
+    customerIp,
     holdId,
     acceptedTotalVnd,
     comboItems = [],
@@ -383,7 +386,7 @@ export function createCheckoutService({
 
     let finalBooking = txOutcome.booking;
     if (txOutcome.needsPaymentInit) {
-      finalBooking = await initiatePaymentForBooking(finalBooking);
+      finalBooking = await initiatePaymentForBooking(finalBooking, customerIp);
     }
 
     return {

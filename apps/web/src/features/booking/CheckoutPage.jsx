@@ -146,7 +146,7 @@ export function CheckoutPage() {
         return;
       }
       const nextUrl = resolveSafePaymentPath(booking.payment?.paymentUrl, booking.bookingCode);
-      if (nextUrl.startsWith('/payment/mock')) {
+      if (nextUrl.startsWith('/payment/mock') || nextUrl.startsWith('https://')) {
         window.location.assign(nextUrl);
       } else {
         navigate(nextUrl);

@@ -23,7 +23,7 @@ IPN được xác nhận sau khi dữ liệu giao dịch, sự kiện và hàng 
 
 ### Phạm vi thử nghiệm
 
-Dùng terminal sandbox và điều kiện môi trường development/test. Chọn provider tường minh trên lệnh tạo. Giao dịch cũ mang mặc định `MOCK`. Chỉ hỗ trợ cùng thông tin merchant và khóa cho các giao dịch sandbox còn chờ xử lý.
+Dùng terminal sandbox và điều kiện môi trường development/test. Core chọn VNPAY cho tất cả lượt checkout khi bật cờ Sandbox. IPN nghi ngờ được lưu chờ đối soát. Khoản hoàn VNPAY chuyển sang MANUAL_REVIEW tại Core và dừng retry. Giao dịch cũ mang mặc định `MOCK`. Chỉ hỗ trợ cùng thông tin merchant và khóa cho các giao dịch sandbox còn chờ xử lý.
 
 Checkout, router, Compose và ingress công khai cần TV1/TV4 gắn theo hợp đồng tích hợp. Hoàn tiền VNPAY và chủ động đối soát qua QueryDr là việc tiếp theo trước khi dùng thanh toán tiền thật. Refund endpoint từ chối dùng cơ chế hoàn tiền giả lập cho giao dịch VNPAY. Trường hợp đã thu tiền nhưng chưa xử lý xong được đối chiếu trên cổng merchant Sandbox.
 
