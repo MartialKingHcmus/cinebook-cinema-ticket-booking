@@ -128,6 +128,7 @@ describe('PricingAdminPage & CombosAdminPage', () => {
               name: 'Combo Bap Nuoc 1',
               description: '1 Bắp lớn + 1 Nước ngọt lớn',
               priceVnd: 65000,
+              imageUrl: '/images/combos/combo-imax-vip.svg',
               status: 'ACTIVE',
               items: [{ id: 'i1', itemName: 'Bắp rang bơ lớn', quantity: 1 }],
             },
@@ -141,6 +142,9 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     renderWithQuery(<CombosAdminPage accessToken="tok" />);
 
     expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
+    const comboThumb = screen.getByRole('img', { name: 'Combo Bap Nuoc 1' });
+    expect(comboThumb.getAttribute('src')).toBe('/images/combos/combo-imax-vip.svg');
+    expect(comboThumb.getAttribute('loading')).toBe('lazy');
     expect(screen.getByRole('region', { name: 'Danh sách combo' })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tên combo'), { target: { value: 'Combo Trùng' } });

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Combo Seasonal">
+  <defs>
+    <linearGradient id="bg-season" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#312E81" />
+      <stop offset="100%" stop-color="#1E1B4B" />
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="20" fill="url(#bg-season)" />
+  <circle cx="80" cy="72" r="32" fill="#A5B4FC" opacity="0.25" />
+  <path d="M58 66h44l-6 58H64z" fill="#818CF8" />
+  <circle cx="72" cy="56" r="8" fill="#E0E7FF" />
+  <circle cx="86" cy="54" r="9" fill="#EEF2FF" />
+  <text x="80" y="146" text-anchor="middle" fill="#C7D2FE" font-family="sans-serif" font-size="12" font-weight="700">SEASONAL</text>
+</svg>
+
