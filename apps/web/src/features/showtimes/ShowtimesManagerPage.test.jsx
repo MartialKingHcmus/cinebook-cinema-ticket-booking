@@ -251,10 +251,14 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       c.url.includes(`/manager/cinemas/${CINEMA_ID}/rooms`),
     );
     expect(managerCinemaCall).toBeDefined();
-    expect(managerCinemaCall.headers.Authorization).toBe('Bearer mgr-default-jwt');
+    expect(new Headers(managerCinemaCall.headers).get('Authorization')).toBe(
+      'Bearer mgr-default-jwt',
+    );
     expect(managerCinemaCall.url).not.toContain('clusterIds');
     expect(managerRoomCall).toBeDefined();
-    expect(managerRoomCall.headers.Authorization).toBe('Bearer mgr-default-jwt');
+    expect(new Headers(managerRoomCall.headers).get('Authorization')).toBe(
+      'Bearer mgr-default-jwt',
+    );
     // Must never call unscoped public /api/v1/cinemas or /api/v1/cinemas/:id/rooms
     expect(calls.some((c) => /\/api\/v1\/cinemas(\?|$|\/)/.test(c.url))).toBe(false);
   });
@@ -707,10 +711,10 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     expect(roomsRes.data).toHaveLength(1);
     expect(calls[0].url).toContain('/manager/cinemas?page=1&pageSize=100&status=ACTIVE');
     expect(calls[0].url).not.toContain('clusterIds');
-    expect(calls[0].headers.Authorization).toBe('Bearer mgr-token-84');
+    expect(new Headers(calls[0].headers).get('Authorization')).toBe('Bearer mgr-token-84');
     expect(calls[1].url).toContain(
       `/manager/cinemas/${CINEMA_ID}/rooms?page=1&pageSize=100&status=ACTIVE`,
     );
-    expect(calls[1].headers.Authorization).toBe('Bearer mgr-token-84');
+    expect(new Headers(calls[1].headers).get('Authorization')).toBe('Bearer mgr-token-84');
   });
 });

@@ -76,6 +76,22 @@ it('normalizes the code like Core and shows a safe 404 with recovery', async () 
   );
   expect(screen.getByRole('link').getAttribute('href')).toBe('/');
 });
+it('puts only the validated booking reference beside paymentId so continuation survives reload', async () => {
+  const paymentId = '123e4567-e89b-42d3-a456-426614174000';
+  apiRequest.mockResolvedValue(
+    response('PENDING_PAYMENT', {
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      paymentUrl: window.location.origin + '/payment/mock?paymentId=' + paymentId,
+    }),
+  );
+  page();
+  const link = await screen.findByRole('link', { name: 'Tiếp tục thanh toán' });
+  expect(link.getAttribute('href')).toBe(
+    '/payment/mock?paymentId=' + paymentId + '&bookingCode=CBK9F4K2M8',
+  );
+  expect(link.getAttribute('href')).not.toContain('@');
+  expect(link.getAttribute('href')).not.toContain('grant');
+});
 it.each([{ totalVnd: 0 }, { status: 'PAID' }, { showtime: null }])(
   'rejects malformed success responses %o',
   async (extra) => {
@@ -154,7 +170,7 @@ it('uses only the Core destination and removes it at expiry without a refresh', 
   );
   page('CBK9F4K2M8&paymentUrl=https://other.example');
   await advance(100);
-  expect(nextLink().getAttribute('href')).toBe(path);
+  expect(nextLink().getAttribute('href')).toBe(path + '&bookingCode=CBK9F4K2M8');
   await advance(900);
   expect(nextLink()).toBeNull();
   expect(apiRequest).toHaveBeenCalledTimes(1);

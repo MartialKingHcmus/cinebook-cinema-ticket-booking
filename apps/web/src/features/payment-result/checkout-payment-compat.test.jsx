@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { useEffect } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, createMemoryRouter, RouterProvider } from 'react-router';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  MemoryRouter,
+  useLocation,
+  Route,
+  Routes,
+  createMemoryRouter,
+  RouterProvider,
+} from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
@@ -24,47 +31,14 @@ const SHOWTIME_ID = '01937651-9100-7b3a-9d22-bbbbbbbbbbbb';
 const BOOKING_ID = '01937651-9100-7b3a-9d22-cccccccccccc';
 const BOOKING_CODE = 'CBK9F4K2M8';
 
-let restoreLocation = null;
-
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
-  if (restoreLocation) {
-    restoreLocation();
-    restoreLocation = null;
-  }
 });
-
-function stubLocationAssign() {
-  const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'location');
-  const assignSpy = vi.fn();
-  const originalLocation = window.location;
-  const proxyLocation = {
-    origin: originalLocation.origin,
-    href: originalLocation.href,
-    protocol: originalLocation.protocol,
-    host: originalLocation.host,
-    hostname: originalLocation.hostname,
-    port: originalLocation.port,
-    pathname: originalLocation.pathname,
-    search: originalLocation.search,
-    hash: originalLocation.hash,
-    assign: assignSpy,
-    replace: originalLocation.replace.bind(originalLocation),
-    reload: originalLocation.reload.bind(originalLocation),
-  };
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: proxyLocation,
-  });
-  restoreLocation = () => {
-    if (originalDescriptor) {
-      Object.defineProperty(window, 'location', originalDescriptor);
-    }
-  };
-  return assignSpy;
+function Continuation() {
+  const l = useLocation();
+  return <output data-testid="handoff">{JSON.stringify([l.pathname + l.search, l.state])}</output>;
 }
-
 function createHold() {
   return {
     holdId: HOLD_ID,
@@ -134,7 +108,6 @@ function createBookingLookupPayload(overrides = {}) {
 }
 
 it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly', async () => {
-  const assignSpy = stubLocationAssign();
   const expiresAt = new Date(Date.now() + 420_000).toISOString();
   const paymentUrl = `${window.location.origin}/payment/mock?paymentId=${PAYMENT_ID}`;
 
@@ -195,6 +168,7 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
           <SeedHold hold={createHold()} />
           <MemoryRouter initialEntries={['/checkout']}>
             <Routes>
+              <Route path="/payment/mock" element={<Continuation />} />
               <Route path="/checkout" element={<CheckoutPage />} />
             </Routes>
           </MemoryRouter>
@@ -214,10 +188,13 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
   });
   fireEvent.click(screen.getByRole('button', { name: 'Tạo đơn & Thanh toán' }));
 
-  await waitFor(() => expect(assignSpy).toHaveBeenCalledTimes(1));
   const handoffPath = resolveSafePaymentPath(paymentUrl, BOOKING_CODE);
   expect(handoffPath).toBe(`/payment/mock?paymentId=${PAYMENT_ID}`);
-  expect(assignSpy).toHaveBeenCalledWith(handoffPath);
+  const directHandoffPath = handoffPath + '&bookingCode=' + encodeURIComponent(BOOKING_CODE);
+  expect(JSON.parse((await screen.findByTestId('handoff')).textContent)).toEqual([
+    directHandoffPath,
+    null,
+  ]);
 
   cleanup();
 
@@ -242,7 +219,7 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
       },
       paymentResultRoute,
     ],
-    { initialEntries: [handoffPath] },
+    { initialEntries: [directHandoffPath] },
   );
   const paymentClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -347,7 +324,9 @@ it('aligns continuation URL validation between BookingLookup (#62) and PaymentRe
   );
 
   const continueLink = await screen.findByRole('link', { name: 'Tiếp tục thanh toán' });
-  expect(continueLink.getAttribute('href')).toBe(expectedPath);
+  expect(continueLink.getAttribute('href')).toBe(
+    expectedPath + '&bookingCode=' + encodeURIComponent(BOOKING_CODE),
+  );
   expect(continueLink.getAttribute('referrerpolicy')).toBe('no-referrer');
 });
 

@@ -8,6 +8,11 @@ import { apiRequest } from '../../lib/api-client.js';
 import { reportsRoute } from './index.js';
 import { ReportsPage } from './reports-page.jsx';
 vi.mock('../../lib/api-client.js', () => ({ apiRequest: vi.fn() }));
+vi.mock('../../app/manager-showtimes-providers.js', () => ({
+  listScopedCinemas: async () => ({
+    data: [{ id: '55555555-5555-4555-8555-555555555555', name: 'Cinebook A' }],
+  }),
+}));
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -47,16 +52,20 @@ it('loads one authorized overview and applies a cinema from the scoped options',
   const { client, changeSession } = page();
   await screen.findByRole('rowheader', { name: 'Cinebook A' });
   expect(apiRequest).toHaveBeenCalledTimes(1);
-  const url = '/reports/overview?from=2026-12-01&to=2026-12-31';
+  const url = '/reports/overview';
   expect(apiRequest).toHaveBeenCalledWith(url, {
     accessToken: 'test-session',
     signal: expect.any(AbortSignal),
     cache: 'no-store',
+    query: { from: '2026-12-01', to: '2026-12-31' },
   });
   fireEvent.change(screen.getByLabelText('Rạp'), { target: { value: id } });
   fireEvent.click(screen.getByText('Xem báo cáo'));
   await waitFor(() =>
-    expect(apiRequest).toHaveBeenCalledWith(url + '&cinemaId=' + id, expect.anything()),
+    expect(apiRequest).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({ query: { from: '2026-12-01', to: '2026-12-31', cinemaId: id } }),
+    ),
   );
   expect(
     JSON.stringify(
@@ -131,20 +140,24 @@ it('renders empty state when manager has no assigned cinemas or no activity in r
   expect(apiRequest).toHaveBeenCalledTimes(1);
 });
 
-it('flags an out-of-scope cinemaId from URL without calling the filtered API endpoint', async () => {
+it('lets Core reject an out-of-scope cinemaId and retains the filter without fallback', async () => {
   const outsideCinemaId = '99999999-9999-4999-8999-999999999999';
-  apiRequest.mockResolvedValue({ data });
+  apiRequest.mockImplementation((_url, options) =>
+    options.query.cinemaId ? Promise.reject({ status: 404 }) : Promise.resolve({ data }),
+  );
   page('manager-session', 'from=2026-12-01&to=2026-12-31&cinemaId=' + outsideCinemaId);
   const cinemaSelect = await screen.findByRole('combobox', { name: 'Rạp' });
-  await waitFor(() => expect(cinemaSelect.getAttribute('aria-invalid')).toBe('true'));
+  await screen.findByText('Không tìm thấy dữ liệu trong phạm vi được phép.');
+  expect(cinemaSelect.getAttribute('aria-invalid')).toBeNull();
   expect(cinemaSelect.value).toBe(outsideCinemaId);
-  expect(cinemaSelect.selectedOptions[0].textContent).toBe('Lựa chọn hiện không khả dụng');
-  expect(
-    document.getElementById(cinemaSelect.getAttribute('aria-describedby')).textContent,
-  ).toContain('Rạp đã chọn không có trong danh sách hiện tại');
-  expect(apiRequest).toHaveBeenCalledTimes(1);
+  expect(cinemaSelect.selectedOptions[0].textContent).toBe('Bộ lọc rạp đã chọn');
+  expect(apiRequest).toHaveBeenCalledTimes(2);
   expect(apiRequest).toHaveBeenCalledWith(
-    '/reports/overview?from=2026-12-01&to=2026-12-31',
-    expect.objectContaining({ accessToken: 'manager-session', cache: 'no-store' }),
+    '/reports/overview',
+    expect.objectContaining({
+      accessToken: 'manager-session',
+      cache: 'no-store',
+      query: { from: '2026-12-01', to: '2026-12-31', cinemaId: outsideCinemaId },
+    }),
   );
 });
