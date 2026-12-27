@@ -15,6 +15,141 @@ import {
 } from './playwright-mvp-e2e.mjs';
 import { evaluateWorkspaceCoverageSummaries } from './verify-coverage-reports.mjs';
 
+const allowedNginxLogFields = [
+  'ts',
+  'source',
+  'client',
+  'method',
+  'route',
+  'protocol',
+  'status',
+  'bytes',
+  'durationSec',
+  'upstreamStatus',
+  'upstreamResponseSec',
+  'requestId',
+];
+const allowedNginxRouteLabels = new Set([
+  'HOME',
+  'VERIFY_EMAIL',
+  'RESET_PASSWORD',
+  'AUTH',
+  'LOGIN',
+  'REGISTER',
+  'SHARE_MOVIE',
+  'WEBSOCKET',
+  'API_AUTH',
+  'API_ADMIN',
+  'API_MANAGER',
+  'API_STAFF',
+  'API_MOVIES',
+  'API_GENRES',
+  'API_SHOWTIMES',
+  'API_CINEMAS',
+  'API_ROOMS',
+  'API_BOOKINGS',
+  'API_TICKETS',
+  'API_PAYMENTS',
+  'API_REPORTS',
+  'API_NOTIFICATIONS',
+  'API_OTHER',
+  'MOVIES',
+  'SHOWTIMES',
+  'SEAT_MAP',
+  'CHECKOUT',
+  'PAYMENT',
+  'BOOKINGS',
+  'TICKETS',
+  'ACCOUNT',
+  'ADMIN',
+  'MANAGER',
+  'STAFF',
+]);
+function assertSafeNginxConfigText(configuration) {
+  const activeLines = configuration
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    .filter(Boolean);
+  const accessLogDirectives = activeLines.filter((line) => /^access_log\b/.test(line));
+  const errorLogDirectives = activeLines.filter((line) => /^error_log\b/.test(line));
+  assert.deepEqual(accessLogDirectives, ['access_log /var/log/nginx/access.log cinebook_safe;']);
+  assert.deepEqual(errorLogDirectives, ['error_log /dev/null crit;']);
+
+  const routeMap = configuration.match(
+    /map\s+\$uri\s+\$cinebook_log_route\s*\{([\s\S]*?)\n\}/,
+  )?.[1];
+  assert.ok(routeMap, 'Missing fixed route-category map');
+  const routeMapLines = routeMap
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    .filter(Boolean);
+  assert.deepEqual(routeMapLines[0], 'default OTHER;');
+  assert.ok(
+    routeMapLines.slice(1).every((line) => {
+      const match = line.match(/^~[~^$()|?:/a-z0-9-]+\s+([A-Z_]+);$/);
+      return match !== null && allowedNginxRouteLabels.has(match[1]);
+    }),
+  );
+  assert.equal(routeMap.includes('$uri;'), false);
+  assert.equal(routeMap.includes('$1'), false);
+
+  const methodMap = configuration.match(
+    /map\s+\$request_method\s+\$cinebook_log_method\s*\{([\s\S]*?)\n\}/,
+  )?.[1];
+  assert.ok(methodMap, 'Missing fixed method allowlist');
+  assert.deepEqual(
+    methodMap
+      .split(/\r?\n/)
+      .map((line) => line.replace(/#.*$/, '').trim())
+      .filter(Boolean),
+    [
+      'default OTHER;',
+      'GET GET;',
+      'HEAD HEAD;',
+      'POST POST;',
+      'PUT PUT;',
+      'PATCH PATCH;',
+      'DELETE DELETE;',
+      'OPTIONS OPTIONS;',
+    ],
+  );
+
+  const requestIdMap = configuration.match(
+    /map\s+\$upstream_http_x_request_id\s+\$cinebook_log_request_id\s*\{([\s\S]*?)\n\}/,
+  )?.[1];
+  assert.ok(requestIdMap, 'Missing upstream requestId validation map');
+  const requestIdMapLines = requestIdMap
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    .filter(Boolean);
+  assert.equal(requestIdMapLines[0], 'default "";');
+  assert.equal(
+    requestIdMapLines[1],
+    '"~^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[47][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$" $upstream_http_x_request_id;',
+  );
+
+  const logFormat = configuration.match(/log_format\s+cinebook_safe\s+escape=json([\s\S]*?);/)?.[0];
+  assert.ok(logFormat, 'Missing cinebook_safe JSON log format');
+  const fieldNames = [...logFormat.matchAll(/"([A-Za-z][A-Za-z0-9]*)":/g)].map(([, name]) => name);
+  assert.deepEqual(fieldNames, allowedNginxLogFields);
+  const logVariables = [...logFormat.matchAll(/\$[A-Za-z_][A-Za-z0-9_]*/g)]
+    .map(([name]) => name)
+    .sort();
+  assert.deepEqual(logVariables, [
+    '$body_bytes_sent',
+    '$cinebook_log_method',
+    '$cinebook_log_request_id',
+    '$cinebook_log_route',
+    '$remote_addr',
+    '$request_time',
+    '$server_protocol',
+    '$status',
+    '$time_iso8601',
+    '$upstream_response_time',
+    '$upstream_status',
+  ]);
+}
+
 describe('CI-F03 browser selection and fail-closed executable handling', () => {
   it('uses explicit CHROME_EXECUTABLE_PATH when present on disk', () => {
     const resolved = resolveBrowserLaunchOptions(
@@ -378,5 +513,83 @@ describe('E2E-B43-02/03 disambiguated semantic locator contracts', () => {
       runnerSource.includes("getByRole('textbox', { name: 'Mã đơn đặt vé', exact: true })"),
     );
     assert.ok(runnerSource.includes("getByRole('textbox', { name: 'Email đặt vé', exact: true })"));
+  });
+});
+
+describe('SEC-LOG-01 fail-closed Nginx error_log and safe JSON telemetry guards', () => {
+  const nginxConf = readFileSync(
+    fileURLToPath(new URL('../../infra/docker/nginx.conf', import.meta.url)),
+    'utf8',
+  );
+  const webDockerfile = readFileSync(
+    fileURLToPath(new URL('../../infra/docker/web.Dockerfile', import.meta.url)),
+    'utf8',
+  );
+  it('uses only the one safe access sink and suppressed native error sink', () => {
+    assertSafeNginxConfigText(nginxConf);
+  });
+
+  it('uses fixed route/method labels and validates upstream requestId before telemetry', () => {
+    assertSafeNginxConfigText(nginxConf);
+    assert.match(nginxConf, /default OTHER;/);
+  });
+
+  it('fails regression guards for extra raw sinks, location overrides and unsafe defaults', () => {
+    const routeMapRawFallback = nginxConf.replace(
+      /(map\s+\$uri\s+\$cinebook_log_route\s*\{[\s\S]*?default )OTHER;/,
+      '$1$uri;',
+    );
+    const unallowlistedJsonField = nginxConf.replace(
+      '\'"source":"nginx",\'',
+      '\'"source":"nginx",\'\n  \'"referer":"$http_referer",\'',
+    );
+    const unsafeConfigurations = [
+      `${nginxConf}\naccess_log /var/log/nginx/access.log combined;`,
+      `${nginxConf}\naccess_log /var/log/nginx/access.log main;`,
+      `${nginxConf}\nerror_log /dev/stderr warn;`,
+      nginxConf.replace(
+        'location / {',
+        'location / {\n    access_log /var/log/nginx/access.log combined;',
+      ),
+      routeMapRawFallback,
+      unallowlistedJsonField,
+    ];
+    for (const candidate of unsafeConfigurations) {
+      assert.throws(() => assertSafeNginxConfigText(candidate));
+    }
+  });
+
+  it('fails image construction if inherited main/http logging directives are added', () => {
+    assert.ok(
+      webDockerfile.includes(
+        'test "$(grep -Ec \'^[[:space:]]*error_log[[:space:]]+\' /etc/nginx/nginx.conf)" = 1',
+      ),
+    );
+    assert.ok(
+      webDockerfile.includes(
+        'test "$(grep -Ec \'^[[:space:]]*access_log[[:space:]]+\' /etc/nginx/nginx.conf)" = 1',
+      ),
+    );
+    assert.ok(
+      webDockerfile.includes("grep -Eq '^error_log[[:space:]]+/dev/null[[:space:]]+crit;$'"),
+    );
+    assert.ok(webDockerfile.includes("grep -Eq '^[[:space:]]*access_log[[:space:]]+off;$'"));
+  });
+
+  it('preserves WebSocket proxy, SSR proxy, and Referrer-Policy contract', () => {
+    assert.ok(nginxConf.includes('map $http_upgrade $connection_upgrade'));
+    assert.ok(nginxConf.includes('location ^~ /ws/v1/'));
+    assert.ok(nginxConf.includes('location ^~ /share/movies/'));
+    const shareBlock = nginxConf.match(/location \^~ \/share\/movies\/ \{[\s\S]*?\}/)?.[0] ?? '';
+    assert.equal(shareBlock.includes('Referrer-Policy'), false);
+    assert.ok(nginxConf.includes('add_header Referrer-Policy "no-referrer" always;'));
+  });
+
+  it('overrides main-context error_log and http-context main access_log in web.Dockerfile', () => {
+    assert.ok(webDockerfile.includes('error_log  /dev/null crit;'));
+    assert.ok(webDockerfile.includes('access_log  off;'));
+    assert.ok(webDockerfile.includes('grep -Eq'));
+    assert.ok(webDockerfile.includes('! grep -Eq'));
+    assert.ok(webDockerfile.includes('test "$(grep -Ec'));
   });
 });

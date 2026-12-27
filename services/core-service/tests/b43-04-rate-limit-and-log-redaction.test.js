@@ -172,19 +172,139 @@ describe('SEC-LOG-01 redaction and Nginx safe logging configuration', () => {
     expect(parsed.err?.code).toBe('SERVICE_UNAVAILABLE');
   });
 
-  it('uses cinebook_safe access log without $request/$request_uri/$args/$http_referer', () => {
+  it('uses cinebook_safe JSON access log and suppresses unsafe native Nginx error_log', () => {
     const nginxConf = readFileSync(resolve(repoRoot, 'infra/docker/nginx.conf'), 'utf8');
-    expect(nginxConf).toContain('log_format cinebook_safe');
-    expect(nginxConf).toContain('access_log /var/log/nginx/access.log cinebook_safe;');
-    expect(nginxConf).toContain('error_log /var/log/nginx/error.log warn;');
+    const webDockerfile = readFileSync(resolve(repoRoot, 'infra/docker/web.Dockerfile'), 'utf8');
+    const activeLines = nginxConf
+      .split(/\r?\n/)
+      .map((line) => line.replace(/#.*$/, '').trim())
+      .filter(Boolean);
+
+    expect(nginxConf).toContain('log_format cinebook_safe escape=json');
+    expect(activeLines.filter((line) => /^access_log\b/.test(line))).toEqual([
+      'access_log /var/log/nginx/access.log cinebook_safe;',
+    ]);
+    expect(activeLines.filter((line) => /^error_log\b/.test(line))).toEqual([
+      'error_log /dev/null crit;',
+    ]);
+    expect(nginxConf).not.toContain('/var/log/nginx/error.log');
     expect(nginxConf).not.toContain('$request_uri');
     expect(nginxConf).not.toContain('$query_string');
     expect(nginxConf).not.toContain('$args');
     expect(nginxConf).not.toContain('$http_referer');
+    expect(nginxConf).not.toContain('$http_authorization');
+    expect(nginxConf).not.toContain('$http_cookie');
+    expect(nginxConf).not.toContain('$http_user_agent');
     expect(nginxConf).not.toMatch(/\$request(?![_a-z])/);
+    expect(nginxConf).toContain('"$upstream_status"');
+    expect(nginxConf).toContain('"$cinebook_log_request_id"');
+    expect(nginxConf).toContain('map $upstream_http_x_request_id $cinebook_log_request_id');
+    expect(nginxConf).toContain('default OTHER;');
+    expect(nginxConf).toContain('default "";');
+    expect(nginxConf).toContain('"route":"$cinebook_log_route"');
+    expect(nginxConf).toContain('"method":"$cinebook_log_method"');
+    expect(nginxConf).not.toContain('default $uri;');
+    expect(nginxConf).toContain('location ^~ /ws/v1/');
+    expect(nginxConf).toContain('location ^~ /share/movies/');
     expect(nginxConf).toContain('add_header Referrer-Policy "no-referrer" always;');
     // Core sets strict-origin-when-cross-origin on /share/movies/; Nginx must not duplicate Referrer-Policy there.
     const shareBlock = nginxConf.match(/location \^~ \/share\/movies\/ \{[\s\S]*?\}/)?.[0] ?? '';
     expect(shareBlock).not.toContain('Referrer-Policy');
+
+    // Main-context /etc/nginx/nginx.conf override in web.Dockerfile must prevent pre-server leaks.
+    expect(webDockerfile).toContain('error_log  /dev/null crit;');
+    expect(webDockerfile).toContain('access_log  off;');
+    expect(webDockerfile).toContain(
+      'test "$(grep -Ec \'^[[:space:]]*error_log[[:space:]]+\' /etc/nginx/nginx.conf)" = 1',
+    );
+    expect(webDockerfile).toContain(
+      'test "$(grep -Ec \'^[[:space:]]*access_log[[:space:]]+\' /etc/nginx/nginx.conf)" = 1',
+    );
+  });
+
+  it('does not allow an additional access_log or error_log directive in any location', () => {
+    const assertOnlyExpectedDirectives = (configuration) => {
+      const directives = configuration
+        .split(/\r?\n/)
+        .map((line) => line.replace(/#.*$/, '').trim())
+        .filter((line) => /^(?:access_log|error_log)\b/.test(line));
+      expect(directives.filter((line) => line.startsWith('access_log '))).toEqual([
+        'access_log /var/log/nginx/access.log cinebook_safe;',
+      ]);
+      expect(directives.filter((line) => line.startsWith('error_log '))).toEqual([
+        'error_log /dev/null crit;',
+      ]);
+    };
+    const nginxConf = readFileSync(resolve(repoRoot, 'infra/docker/nginx.conf'), 'utf8');
+    expect(() => assertOnlyExpectedDirectives(nginxConf)).not.toThrow();
+    for (const unsafe of [
+      `${nginxConf}\naccess_log /var/log/nginx/access.log combined;`,
+      `${nginxConf}\naccess_log /var/log/nginx/access.log main;`,
+      `${nginxConf}\nerror_log /dev/stderr warn;`,
+      nginxConf.replace(
+        'location / {',
+        'location / {\n    access_log /var/log/nginx/access.log combined;',
+      ),
+    ]) {
+      expect(() => assertOnlyExpectedDirectives(unsafe)).toThrow();
+    }
+  });
+
+  it('keeps route categories and telemetry fields allowlisted', () => {
+    const assertSafeTelemetry = (configuration) => {
+      const routeMap = configuration.match(
+        /map\s+\$uri\s+\$cinebook_log_route\s*\{([\s\S]*?)\n\}/,
+      )?.[1];
+      expect(routeMap).toBeTruthy();
+      expect(
+        routeMap
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)[0],
+      ).toBe('default OTHER;');
+      expect(routeMap).not.toContain('default $uri;');
+      expect(routeMap).not.toContain('$1');
+
+      const logFormat = configuration.match(
+        /log_format\s+cinebook_safe\s+escape=json([\s\S]*?);/,
+      )?.[0];
+      expect(logFormat).toBeTruthy();
+      const fields = [...logFormat.matchAll(/"([A-Za-z][A-Za-z0-9]*)":/g)].map(
+        ([, field]) => field,
+      );
+      expect(fields).toEqual([
+        'ts',
+        'source',
+        'client',
+        'method',
+        'route',
+        'protocol',
+        'status',
+        'bytes',
+        'durationSec',
+        'upstreamStatus',
+        'upstreamResponseSec',
+        'requestId',
+      ]);
+    };
+
+    const nginxConf = readFileSync(resolve(repoRoot, 'infra/docker/nginx.conf'), 'utf8');
+    expect(() => assertSafeTelemetry(nginxConf)).not.toThrow();
+    expect(() =>
+      assertSafeTelemetry(
+        nginxConf.replace(
+          /(map\s+\$uri\s+\$cinebook_log_route\s*\{[\s\S]*?default )OTHER;/,
+          '$1$uri;',
+        ),
+      ),
+    ).toThrow();
+    expect(() =>
+      assertSafeTelemetry(
+        nginxConf.replace(
+          '\'"source":"nginx",\'',
+          '\'"source":"nginx",\'\n  \'"referer":"$http_referer",\'',
+        ),
+      ),
+    ).toThrow();
   });
 });
