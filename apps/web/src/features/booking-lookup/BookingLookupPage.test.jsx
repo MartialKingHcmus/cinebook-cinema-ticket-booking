@@ -89,6 +89,7 @@ describe('BookingLookupPage (T4-03)', () => {
                 status: 'PENDING_PAYMENT',
                 expiresAt: new Date(Date.now() + 60_000).toISOString(),
               },
+              meta: { requestId: 'sandbox-lookup-test' },
             }),
             { headers: { 'Content-Type': 'application/json' } },
           ),
