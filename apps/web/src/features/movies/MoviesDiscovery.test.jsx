@@ -97,7 +97,8 @@ describe('Customer Movie Discovery & Search UI', () => {
     expect(await screen.findByRole('heading', { name: 'Hành Tinh Sắp Chiếu' })).toBeTruthy();
     expect(screen.getByLabelText('Poster chữ thay thế cho phim Hành Tinh Sắp Chiếu')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('Thể loại'), { target: { value: GENRE_ID_1 } });
+    fireEvent.click(screen.getByLabelText('Thể loại'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Khoa học viễn tưởng' }));
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes(`genreId=${GENRE_ID_1}`))).toBe(true);
     });

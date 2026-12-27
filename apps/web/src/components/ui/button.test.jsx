@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Link } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '../../routes/home.jsx';
 import { Button } from './button.jsx';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe('Button compatibility & semantic variants (B10.A)', () => {
@@ -69,7 +71,7 @@ describe('Button compatibility & semantic variants (B10.A)', () => {
     }
   });
 
-  it('preserves asChild + Slot composition with React Router Link and HomePage', () => {
+  it('preserves asChild + Slot composition with React Router Link and HomePage', async () => {
     render(
       <MemoryRouter>
         <Button asChild variant="outline" className="extra-link-cls">
@@ -87,14 +89,12 @@ describe('Button compatibility & semantic variants (B10.A)', () => {
     expect(link.className).not.toContain('text-white');
 
     cleanup();
-    render(
-      <MemoryRouter>
-        <HomePage />
-      </MemoryRouter>,
-    );
-    const homeLink = screen.getByRole('link', { name: 'Trang chủ' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({data:[],meta:{totalItems:0}}), { status:200, headers:{'Content-Type':'application/json'} })));
+    const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/?season=off']}><HomePage /></MemoryRouter></QueryClientProvider>);
+    const homeLink = await screen.findByRole('link', { name: 'Khám phá phim' });
     expect(homeLink.tagName).toBe('A');
-    expect(homeLink.getAttribute('href')).toBe('/');
+    expect(homeLink.getAttribute('href')).toBe('/movies');
     expect(homeLink.className).toContain('bg-primary');
     expect(homeLink.className).toContain('text-primary-foreground');
     expect(homeLink.className).not.toContain('text-white');

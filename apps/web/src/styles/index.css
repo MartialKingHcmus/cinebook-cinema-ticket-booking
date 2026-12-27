@@ -3,6 +3,8 @@
 
 @import './fonts.css';
 @import './foundations.css';
+@import './medicine-ui.css';
+@import './reference-motion.css';
 
 @theme inline {
   --color-background: var(--background);

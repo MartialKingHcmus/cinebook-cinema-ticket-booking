@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { displayMovieDuration } from './movie-presentation.js';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Calendar, Clock, ExternalLink, Film } from 'lucide-react';
@@ -90,8 +91,8 @@ export function MovieDetailPage({
         </Link>
       </div>
 
-      <article>
-        <Card className="grid grid-cols-1 gap-6 sm:p-6 md:grid-cols-[240px_1fr]">
+      <article className="cine-detail-intro">
+        <Card className="cine-detail-card grid grid-cols-1 gap-8 sm:p-6 md:grid-cols-[260px_1fr]">
           <div className="mx-auto w-full max-w-[240px]">
             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-control border border-border bg-background">
               {showPoster ? (
@@ -126,7 +127,7 @@ export function MovieDetailPage({
               )}
               <span className="inline-flex items-center gap-1 text-muted-foreground">
                 <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                {movie.durationMinutes} phút
+                {displayMovieDuration(movie)}
               </span>
               {releaseLabel && (
                 <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -136,7 +137,7 @@ export function MovieDetailPage({
               )}
             </div>
 
-            <h1 className="film-title text-heading-lg text-foreground sm:text-heading-xl">
+            <h1 className="film-title text-3xl text-foreground sm:text-5xl">
               {movie.title}
             </h1>
 
