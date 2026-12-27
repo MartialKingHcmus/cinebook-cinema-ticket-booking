@@ -1,66 +1,76 @@
-import { fetchManagerShowtimes } from '../features/showtimes/showtimes.api.js';
-vi.mock('../features/showtimes/showtimes.api.js', () => ({
-  fetchManagerShowtimes: vi.fn(async () => ({
-    data: [{ cinemaId: 'cinema-id' }],
-    meta: { page: 1, totalPages: 1 },
-  })),
-}));
 import { beforeEach, expect, it, vi } from 'vitest';
-import { listCinemas } from '../features/cinemas/cinemas.api.js';
-import { listCinemaRooms } from '../features/rooms/rooms.api.js';
-import { listManagerCinemas, listManagerRooms } from './manager-showtimes-providers.js';
+import { apiRequest } from '../lib/api-client.js';
+import {
+  listManagerCinemas,
+  listManagerRooms,
+  listScopedCinemas,
+} from './manager-showtimes-providers.js';
 
-vi.mock('../features/cinemas/cinemas.api.js', () => ({
-  listCinemas: vi.fn(() => Promise.resolve({ data: [] })),
-}));
+vi.mock('../lib/api-client.js', () => ({ apiRequest: vi.fn() }));
 
-vi.mock('../features/rooms/rooms.api.js', () => ({
-  listCinemaRooms: vi.fn(() => Promise.resolve({ data: [] })),
-}));
+beforeEach(() => vi.resetAllMocks());
 
-beforeEach(() => {
-  vi.clearAllMocks();
+const page = (data, number = 1, totalPages = 1) => ({
+  data,
+  meta: { page: number, totalPages },
 });
 
-it('uses authenticated Core cinema and room reads without sending frontend cluster scope', async () => {
-  const session = { accessToken: 'session-token', clusterIds: ['must-not-be-sent'] };
-  await listManagerCinemas(session);
-  await listManagerRooms('cinema-id', session);
+it('returns every server-scoped cinema page including a cinema without a showtime', async () => {
+  const cinema = { id: 'cinema-a', name: 'Rạp có lịch' };
+  const noShowtime = { id: 'new-cinema', name: 'Rạp mới' };
+  const signal = new AbortController().signal;
+  apiRequest
+    .mockResolvedValueOnce(page([cinema], 1, 2))
+    .mockResolvedValueOnce(page([noShowtime], 2, 2));
 
-  expect(listCinemas).toHaveBeenCalledWith(
-    { status: 'ACTIVE', page: 1, pageSize: 100 },
-    'session-token',
-  );
-  expect(listCinemaRooms).toHaveBeenCalledWith(
-    'cinema-id',
-    { status: 'ACTIVE', page: 1, pageSize: 100 },
-    'session-token',
-  );
+  const session = { accessToken: 'session-A', signal, clusterIds: ['do-not-send'] };
+  await expect(listManagerCinemas(session)).resolves.toEqual({ data: [cinema, noShowtime] });
+
+  for (const page of [1, 2]) {
+    expect(apiRequest).toHaveBeenNthCalledWith(page, '/manager/cinemas', {
+      accessToken: 'session-A',
+      cache: 'no-store',
+      signal,
+      query: { page, pageSize: 100, status: 'ACTIVE' },
+    });
+  }
 });
 
-it('fails closed when a manager provider is invoked without an access token', () => {
-  expect(() => listManagerCinemas({ clusterIds: ['untrusted'] })).toThrow(
-    'An authenticated manager session is required.',
-  );
-  expect(() => listManagerRooms('cinema-id', {})).toThrow(
-    'An authenticated manager session is required.',
-  );
-  expect(listCinemas).not.toHaveBeenCalled();
-  expect(listCinemaRooms).not.toHaveBeenCalled();
+it('loads room pages directly and leaves the permission decision to Core', async () => {
+  const rooms = [{ id: 'room-a' }, { id: 'room-b' }];
+  apiRequest
+    .mockResolvedValueOnce(page([rooms[0]], 1, 2))
+    .mockResolvedValueOnce(page([rooms[1]], 2, 2));
+  await expect(listManagerRooms('cinema-id', { accessToken: 'admin-session' })).resolves.toEqual({
+    data: rooms,
+  });
+  expect(
+    apiRequest.mock.calls.map(([url, opts]) => [url, opts.accessToken, opts.query.page]),
+  ).toEqual([
+    ['/manager/cinemas/cinema-id/rooms', 'admin-session', 1],
+    ['/manager/cinemas/cinema-id/rooms', 'admin-session', 2],
+  ]);
 });
 
-it('excludes other clusters and does not fetch rooms outside server scope', async () => {
-  listCinemas.mockResolvedValueOnce({ data: [{ id: 'cinema-id' }, { id: 'foreign' }] });
-  const session = { accessToken: 'token', clusterIds: ['foreign'] };
-  expect(await listManagerCinemas(session)).toEqual({ data: [{ id: 'cinema-id' }] });
-  await expect(listManagerRooms('foreign', session)).rejects.toThrow();
-  expect(listCinemaRooms).not.toHaveBeenCalled();
+it('requires an active session for both resources', async () => {
+  await expect(listManagerCinemas()).rejects.toThrow('authenticated');
+  await expect(listManagerRooms('cinema-id')).rejects.toThrow('authenticated');
+  expect(apiRequest).not.toHaveBeenCalled();
 });
-it('does not fall back to public options on a scoped error or empty list', async () => {
-  fetchManagerShowtimes
-    .mockRejectedValueOnce(new Error('denied'))
-    .mockResolvedValueOnce({ data: [], meta: { page: 1, totalPages: 0 } });
-  await expect(listManagerCinemas({ accessToken: 'token' })).rejects.toThrow('denied');
-  expect(await listManagerCinemas({ accessToken: 'token' })).toEqual({ data: [] });
-  expect(listCinemas).not.toHaveBeenCalled();
+
+it('never falls back after a Core denial, malformed page, or empty result', async () => {
+  const denied = Object.assign(new Error('Not found'), { status: 404 });
+  apiRequest
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValueOnce(page([], 2))
+    .mockResolvedValueOnce(page([], 1, 0));
+  const session = { accessToken: 'session-A' };
+  await expect(listManagerRooms('outside-scope', session)).rejects.toBe(denied);
+  await expect(listScopedCinemas(session)).rejects.toThrow('Invalid scoped catalog page');
+  await expect(listScopedCinemas(session)).resolves.toEqual({ data: [] });
+  expect(apiRequest.mock.calls.map(([path]) => path)).toEqual([
+    '/manager/cinemas/outside-scope/rooms',
+    '/manager/cinemas',
+    '/manager/cinemas',
+  ]);
 });

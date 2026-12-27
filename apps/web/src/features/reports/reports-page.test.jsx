@@ -8,6 +8,11 @@ import { apiRequest } from '../../lib/api-client.js';
 import { reportsRoute } from './index.js';
 import { ReportsPage } from './reports-page.jsx';
 vi.mock('../../lib/api-client.js', () => ({ apiRequest: vi.fn() }));
+vi.mock('../../app/manager-showtimes-providers.js', () => ({
+  listScopedCinemas: async () => ({
+    data: [{ id: '55555555-5555-4555-8555-555555555555', name: 'Cinebook A' }],
+  }),
+}));
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -145,7 +150,7 @@ it('lets Core reject an out-of-scope cinemaId and retains the filter without fal
   await screen.findByText('Không tìm thấy dữ liệu trong phạm vi được phép.');
   expect(cinemaSelect.getAttribute('aria-invalid')).toBeNull();
   expect(cinemaSelect.value).toBe(outsideCinemaId);
-  expect(cinemaSelect.selectedOptions[0].textContent).toContain('chưa có số liệu trong kỳ');
+  expect(cinemaSelect.selectedOptions[0].textContent).toBe('Bộ lọc rạp đã chọn');
   expect(apiRequest).toHaveBeenCalledTimes(2);
   expect(apiRequest).toHaveBeenCalledWith(
     '/reports/overview',

@@ -269,7 +269,9 @@ function ReportFilters({
                       {unmatched && (
                         <option value={field.value} disabled={!suggestionsOnly[name]}>
                           {suggestionsOnly[name]
-                            ? 'Bộ lọc đã chọn (chưa có số liệu trong kỳ)'
+                            ? name === 'cinemaId'
+                              ? 'Bộ lọc rạp đã chọn'
+                              : 'Bộ lọc đã chọn (chưa có số liệu trong kỳ)'
                             : 'Lựa chọn hiện không khả dụng'}
                         </option>
                       )}
@@ -380,7 +382,7 @@ export function ReportsDashboard({
     waiting
       ? undefined
       : {
-          cinemaId: cinemas ?? (discoverOptions ? undefined : options.cinemaId),
+          cinemaId: discoverOptions ? undefined : options.cinemaId,
           movieId: movies ?? (discoverOptions ? undefined : options.movieId),
         },
   );
@@ -428,7 +430,7 @@ export function ReportsDashboard({
           apply={apply}
           refreshing={current.isRefetching}
           suggestionsOnly={{
-            cinemaId: discoverOptions && !cinemas,
+            cinemaId: discoverOptions,
             movieId: discoverOptions && !movies,
           }}
         />

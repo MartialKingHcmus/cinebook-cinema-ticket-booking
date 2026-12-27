@@ -1,56 +1,47 @@
-import { fetchManagerShowtimes } from '../features/showtimes/showtimes.api.js';
-import { listCinemas } from '../features/cinemas/cinemas.api.js';
-import { listCinemaRooms } from '../features/rooms/rooms.api.js';
+import { apiRequest } from '../lib/api-client.js';
 
 const PAGE_SIZE = 100;
 
-export function listAdminCinemas({ accessToken } = {}) {
-  if (typeof accessToken !== 'string' || accessToken.trim() === '') {
-    throw new TypeError('An authenticated manager session is required.');
+async function listOptions(path, { accessToken, signal, status } = {}) {
+  if (typeof accessToken !== 'string' || !accessToken.trim()) {
+    throw new TypeError('An authenticated manager or admin session is required.');
   }
-  return listCinemas({ status: 'ACTIVE', page: 1, pageSize: PAGE_SIZE }, accessToken);
-}
 
-export function listAdminRooms(cinemaId, { accessToken } = {}) {
-  if (typeof accessToken !== 'string' || accessToken.trim() === '') {
-    throw new TypeError('An authenticated manager session is required.');
-  }
-  return listCinemaRooms(cinemaId, { status: 'ACTIVE', page: 1, pageSize: PAGE_SIZE }, accessToken);
-}
-
-// Public catalog data only supplies labels. Core's manager list limits selectable IDs.
-// Cinemas without showtimes require a dedicated scoped options endpoint.
-async function managerCinemaIds(accessToken) {
-  const ids = new Set();
+  const items = new Map();
   for (let page = 1; ; page++) {
-    const { data, meta } = await fetchManagerShowtimes({ page, pageSize: PAGE_SIZE }, accessToken);
+    const { data, meta } = await apiRequest(path, {
+      accessToken,
+      cache: 'no-store',
+      signal,
+      query: { page, pageSize: PAGE_SIZE, status },
+    });
+
     if (
       !Array.isArray(data) ||
       meta?.page !== page ||
       !Number.isSafeInteger(meta.totalPages) ||
-      meta.totalPages < 0
-    )
-      throw new Error('Invalid scoped showtime page');
-    for (const item of data) if (item.cinemaId) ids.add(item.cinemaId);
-    if (page >= meta.totalPages || !data.length) return ids;
+      meta.totalPages < 0 ||
+      (page < meta.totalPages && !data.length)
+    ) {
+      throw new Error('Invalid scoped catalog page.');
+    }
+
+    for (const item of data) items.set(item.id, item);
+    if (page >= meta.totalPages) return { data: [...items.values()] };
   }
 }
-function requireSession(token) {
-  if (typeof token !== 'string' || !token.trim())
-    throw new TypeError('An authenticated manager session is required.');
+
+export function listScopedCinemas(session) {
+  return listOptions('/manager/cinemas', session);
 }
-export function listManagerCinemas({ accessToken } = {}) {
-  requireSession(accessToken);
-  return managerCinemaIds(accessToken).then(async (ids) => {
-    if (!ids.size) return { data: [] };
-    const { data } = await listAdminCinemas({ accessToken });
-    return { data: data.filter((c) => ids.has(c.id)) };
-  });
+
+export function listManagerCinemas(session) {
+  return listScopedCinemas({ ...session, status: 'ACTIVE' });
 }
-export function listManagerRooms(cinemaId, { accessToken } = {}) {
-  requireSession(accessToken);
-  return managerCinemaIds(accessToken).then((ids) => {
-    if (!ids.has(cinemaId)) throw new Error('Cinema not present in scoped showtimes.');
-    return listAdminRooms(cinemaId, { accessToken });
+
+export function listManagerRooms(cinemaId, session) {
+  return listOptions(`/manager/cinemas/${encodeURIComponent(cinemaId)}/rooms`, {
+    ...session,
+    status: 'ACTIVE',
   });
 }

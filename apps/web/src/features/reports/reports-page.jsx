@@ -1,5 +1,8 @@
 import { useMemo } from 'react';
 import { z } from 'zod';
+import { useQuery } from '@tanstack/react-query';
+import { ErrorState } from '../../components/async-state.jsx';
+import { listScopedCinemas } from '../../app/manager-showtimes-providers.js';
 import { useAuth } from '../../app/auth-context.js';
 import { apiRequest } from '../../lib/api-client.js';
 import { ReportsDashboard } from './reports-dashboard.jsx';
@@ -37,7 +40,29 @@ export function ReportsPage() {
         : null,
     [accessToken, sessionScope],
   );
-  return <ReportsDashboard {...session} discoverOptions />;
+  const cinemas = useQuery({
+    queryKey: ['reports', session?.scopeKey, 'cinema-options'],
+    enabled: Boolean(session),
+    retry: false,
+    gcTime: 0,
+    queryFn: ({ signal }) => listScopedCinemas({ accessToken, signal }),
+  });
+
+  return (
+    <>
+      {cinemas.isError && (
+        <ErrorState
+          message="Chưa tải được danh sách rạp trong phạm vi được phép."
+          onRetry={() => cinemas.refetch()}
+        />
+      )}
+      <ReportsDashboard
+        {...session}
+        cinemas={cinemas.isSuccess ? cinemas.data.data : []}
+        discoverOptions
+      />
+    </>
+  );
 }
 
 export async function loadReportsOverview(filters, signal, accessToken) {
