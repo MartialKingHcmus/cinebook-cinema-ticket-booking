@@ -171,17 +171,20 @@ export function createMockPaymentService({
         status,
         grantToken: issued.demoGrant,
       });
-      const recordedOutcome =
-        simulated?.outcome === 'SUCCEEDED' || simulated?.outcome === 'FAILED'
-          ? simulated.outcome
-          : status;
-      return buildResult({
-        bookingCode: booking.bookingCode,
-        bookingStatus: booking.status,
-        paymentId,
-        outcome: recordedOutcome,
-        alreadyRecorded: simulated?.outcome === 'REPLAY',
-      });
+      if (simulated?.outcome === 'RECORDED' || simulated?.outcome === 'REPLAY') {
+        return buildResult({
+          bookingCode: booking.bookingCode,
+          bookingStatus: booking.status,
+          paymentId,
+          outcome: status,
+          alreadyRecorded: simulated.outcome === 'REPLAY',
+        });
+      }
+      throw new DomainError(
+        503,
+        'PAYMENT_UNAVAILABLE',
+        'Payment service did not return a valid demo acknowledgement',
+      );
     } catch (error) {
       const latestPayment = await paymentClient.getPaymentById(paymentId).catch(() => null);
       if (latestPayment) {

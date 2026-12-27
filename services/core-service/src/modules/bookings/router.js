@@ -14,13 +14,13 @@ function noopOptionalAuth(_req, _res, next) {
   next();
 }
 
-function createDefaultCancelRateLimiter({ windowMs = 60_000, limit = 30 } = {}) {
+function createDefaultScopedRateLimiter(keyPrefix, { windowMs = 60_000, limit = 30 } = {}) {
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    keyGenerator: (req) => `booking-cancel:${ipKeyGenerator(req.ip || 'unknown')}`,
+    keyGenerator: (req) => `${keyPrefix}:${ipKeyGenerator(req.ip || 'unknown')}`,
     handler: (req, res) => {
       res.set('Cache-Control', 'no-store');
       return sendErrorResponse(res, req, 429, 'RATE_LIMITED', 'Too many requests');
@@ -28,11 +28,11 @@ function createDefaultCancelRateLimiter({ windowMs = 60_000, limit = 30 } = {}) 
   });
 }
 
-function resolveCancelLimiters(rateLimitMiddleware) {
+function resolveScopedLimiters(rateLimitMiddleware, keyPrefix) {
   if (rateLimitMiddleware === false) return [];
   if (typeof rateLimitMiddleware === 'function') return [rateLimitMiddleware];
   if (Array.isArray(rateLimitMiddleware)) return rateLimitMiddleware;
-  return [createDefaultCancelRateLimiter()];
+  return [createDefaultScopedRateLimiter(keyPrefix)];
 }
 
 export function createBookingsRouter({
@@ -44,8 +44,8 @@ export function createBookingsRouter({
   rateLimitMiddleware,
 }) {
   const router = express.Router();
-  const cancelLimiters = resolveCancelLimiters(rateLimitMiddleware);
-  const mockPaymentLimiters = resolveCancelLimiters(rateLimitMiddleware);
+  const cancelLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-cancel');
+  const mockPaymentLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-mock-payment');
 
   router.post('/bookings', optionalAuthenticate, async (req, res, next) => {
     try {

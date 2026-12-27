@@ -226,5 +226,16 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
         }),
       ).rejects.toThrow(/distinct/i);
     }
+
+    // Compose default: demo disabled with empty PAYMENT_DEMO_GRANT_SECRET boots cleanly
+    const disabledDemoOptions = await loadPaymentRuntimeEntrypointOptions({
+      NODE_ENV: 'development',
+      ENABLE_PAYMENT_INTERNAL_API: 'true',
+      ENABLE_PAYMENT_DEMO_MODE: 'false',
+      PAYMENT_DEMO_GRANT_SECRET: '',
+      CORE_TO_PAYMENT_API_KEY: primaryKey,
+      S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
+    });
+    expect(disabledDemoOptions.internalConfig.demo).toBeUndefined();
   });
 });
