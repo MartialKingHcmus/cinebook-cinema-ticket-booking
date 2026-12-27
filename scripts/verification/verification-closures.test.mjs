@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { resolveComposeAutoDemoSeedConfig } from '../../infra/postgres/governance/compose-bootstrap.js';
 import {
+  buildAdminPricingRulesReadbackPath,
   buildB43RunIdentifiers,
+  buildPartialFailureSummary,
   buildRunnerExecutionPlan,
   formatVietnamLocalDateTimeInput,
   hasAuthorizationHeader,
@@ -218,5 +220,69 @@ describe('B43/B46 verification runner pure helpers', () => {
     );
     assert.ok(plan.flows.flow4GuestPaymentAndLookup.guestSuccess.includes('NOT_RUN_OPTIONAL'));
     assert.ok(plan.flows.flow4GuestPaymentAndLookup.guestFailure);
+  });
+
+  it('uses canonical /admin/pricing-rules readback path for B43 verification', () => {
+    const path = buildAdminPricingRulesReadbackPath({
+      scopeType: 'CINEMA',
+      scopeId: '30000000-0000-4000-8000-000000000001',
+      pageSize: 50,
+    });
+    assert.equal(
+      path,
+      '/admin/pricing-rules?scopeType=CINEMA&scopeId=30000000-0000-4000-8000-000000000001&pageSize=50',
+    );
+    assert.equal(path.startsWith('/pricing-rules'), false);
+    assert.throws(() => buildAdminPricingRulesReadbackPath({ scopeType: 'CINEMA' }), /scopeId/);
+  });
+
+  it('builds sanitized FAIL partial summary marking remaining flows NOT_RUN and redacting secrets', () => {
+    const err = new assert.AssertionError({
+      message:
+        'Expected 404 === 200 Bearer eyJhbGciOiJIUzI1NiJ9.secret token=abc123 password=MySecret!1 qa-user@example.test',
+      actual: 404,
+      expected: 200,
+    });
+    const out = buildPartialFailureSummary({
+      summary: {
+        status: 'RUNNING',
+        flows: {
+          initialBundleNetworkTrace: { status: 'PASS' },
+          flow1Tv1AuthAndRbac: { status: 'PASS' },
+        },
+      },
+      error: err,
+      currentFlow: 'flow2Tv2AdminCatalogAndSeatLayout',
+      currentStage: 'b43-readback-pricing-rules',
+      lastApiCall: {
+        method: 'GET',
+        path: '/admin/pricing-rules?scopeType=CINEMA&token=secret-tok',
+        status: 404,
+        requestId: '33b7cb9c-c908-4006-b76a-9c8118ce29ec',
+      },
+      partialFlowData: { b43CatalogTrace: { seededEntitySubstituted: false } },
+    });
+    assert.equal(out.status, 'FAIL');
+    assert.equal(out.flows.initialBundleNetworkTrace.status, 'PASS');
+    assert.equal(out.flows.flow1Tv1AuthAndRbac.status, 'PASS');
+    assert.equal(out.flows.flow2Tv2AdminCatalogAndSeatLayout.status, 'FAIL');
+    assert.equal(out.flows.flow2Tv2AdminCatalogAndSeatLayout.stage, 'b43-readback-pricing-rules');
+    assert.equal(
+      out.flows.flow2Tv2AdminCatalogAndSeatLayout.b43CatalogTrace.seededEntitySubstituted,
+      false,
+    );
+    assert.equal(out.flows.flow3CustomerBookingPaymentQrMailpitCancelRefund.status, 'NOT_RUN');
+    assert.equal(out.flows.flow4GuestFailedPaymentAndLookup.status, 'NOT_RUN');
+    assert.equal(out.flows.flow5ManagerReportsAndStaffCheckIn.status, 'NOT_RUN');
+    assert.equal(out.failure.expected, 200);
+    assert.equal(out.failure.actual, 404);
+    assert.equal(out.failure.lastApiCall.requestId, '33b7cb9c-c908-4006-b76a-9c8118ce29ec');
+    assert.equal(out.failure.lastApiCall.path.includes('secret-tok'), false);
+    assert.equal(out.failure.message.includes('eyJhbGciOiJIUzI1NiJ9'), false);
+    assert.equal(out.failure.message.includes('abc123'), false);
+    assert.equal(out.failure.message.includes('MySecret!1'), false);
+    assert.equal(out.failure.message.includes('qa-user@example.test'), false);
+    assert.ok(out.failure.message.includes('[REDACTED]'));
+    assert.ok(out.failure.message.includes('[EMAIL_REDACTED]'));
   });
 });

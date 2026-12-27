@@ -73,6 +73,123 @@ export function formatVietnamLocalDateTimeInput(value) {
 }
 
 /**
+ * Builds the canonical Admin pricing-rules readback path for B43 verification.
+ * Core mounts createAdminPricingRouter at /api/v1/admin (GET /api/v1/admin/pricing-rules).
+ */
+export function buildAdminPricingRulesReadbackPath({
+  scopeType = 'CINEMA',
+  scopeId,
+  pageSize = 50,
+} = {}) {
+  assert.ok(typeof scopeId === 'string' && scopeId.length > 0, 'scopeId is required');
+  return `/admin/pricing-rules?scopeType=${encodeURIComponent(scopeType)}&scopeId=${encodeURIComponent(scopeId)}&pageSize=${pageSize}`;
+}
+
+export const RUNNER_FLOW_KEYS = [
+  'initialBundleNetworkTrace',
+  'flow1Tv1AuthAndRbac',
+  'flow2Tv2AdminCatalogAndSeatLayout',
+  'flow3CustomerBookingPaymentQrMailpitCancelRefund',
+  'flow4GuestFailedPaymentAndLookup',
+  'flow5ManagerReportsAndStaffCheckIn',
+];
+
+export function sanitizeDiagnosticText(value, maxLength = 400) {
+  if (value === null || value === undefined) return null;
+  let text = String(value).replace(/\s+/g, ' ').trim();
+  text = text.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
+  text = text.replace(
+    /((?:access_?token|refresh_?token|token|password|cookie|authorization)\s*[=:]\s*)[^\s,;'"&)]+/gi,
+    '$1[REDACTED]',
+  );
+  text = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[EMAIL_REDACTED]');
+  if (text.length > maxLength) {
+    return `${text.slice(0, maxLength - 3)}...`;
+  }
+  return text;
+}
+
+function sanitizeExpectedActual(value) {
+  if (value === undefined) return null;
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  return sanitizeDiagnosticText(value, 120);
+}
+
+function sanitizeApiPath(rawPath) {
+  if (typeof rawPath !== 'string') return null;
+  return sanitizeDiagnosticText(
+    rawPath
+      .replace(/\/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '/:id')
+      .replace(/([?&](?:token|accessToken|refreshToken|email|password)=)[^&]+/gi, '$1[REDACTED]'),
+    240,
+  );
+}
+
+/**
+ * Builds a sanitized partial-failure summary for stdout capture (playwright-5flows.json)
+ * while preserving top-level status='FAIL' so callers never mistake partial output for PASS.
+ */
+export function buildPartialFailureSummary({
+  summary = {},
+  error,
+  currentFlow = 'unknown',
+  currentStage = 'unknown',
+  lastApiCall = null,
+  partialFlowData = null,
+} = {}) {
+  const flows = {};
+  const existingFlows = summary?.flows && typeof summary.flows === 'object' ? summary.flows : {};
+
+  for (const key of Object.keys(existingFlows)) {
+    flows[key] = existingFlows[key];
+  }
+
+  if (currentFlow && currentFlow !== 'unknown') {
+    flows[currentFlow] = {
+      ...(partialFlowData && typeof partialFlowData === 'object' ? partialFlowData : {}),
+      status: 'FAIL',
+      stage: sanitizeDiagnosticText(currentStage, 120),
+    };
+  }
+
+  for (const key of RUNNER_FLOW_KEYS) {
+    if (!Object.hasOwn(flows, key)) {
+      flows[key] = { status: 'NOT_RUN' };
+    }
+  }
+
+  const sanitizedLastApi = lastApiCall
+    ? {
+        method: sanitizeDiagnosticText(lastApiCall.method ?? 'GET', 16),
+        path: sanitizeApiPath(lastApiCall.path),
+        status: typeof lastApiCall.status === 'number' ? lastApiCall.status : null,
+        requestId:
+          typeof lastApiCall.requestId === 'string' && lastApiCall.requestId.length > 0
+            ? sanitizeDiagnosticText(lastApiCall.requestId, 120)
+            : null,
+      }
+    : null;
+
+  return {
+    ...summary,
+    status: 'FAIL',
+    flows,
+    failure: {
+      flow: sanitizeDiagnosticText(currentFlow, 120),
+      stage: sanitizeDiagnosticText(currentStage, 120),
+      errorName: sanitizeDiagnosticText(error?.name ?? 'Error', 80),
+      errorCode: error?.code ? sanitizeDiagnosticText(error.code, 80) : null,
+      message: sanitizeDiagnosticText(error?.message ?? 'Unknown verification error', 400),
+      expected: sanitizeExpectedActual(error?.expected),
+      actual: sanitizeExpectedActual(error?.actual),
+      lastApiCall: sanitizedLastApi,
+    },
+  };
+}
+
+/**
  * Case-insensitive check for whether request headers carry an Authorization header.
  * Returns only a boolean so callers never log header values or tokens.
  */
@@ -228,6 +345,8 @@ function normalizePath(urlString) {
   return parsed.pathname.replace(/\/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '/:id');
 }
 
+let lastApiCall = null;
+
 async function apiJson(path, { method = 'GET', token = null, body = null } = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
@@ -239,7 +358,14 @@ async function apiJson(path, { method = 'GET', token = null, body = null } = {})
     ...(body !== null ? { body: JSON.stringify(body) } : {}),
   });
   const payload = await res.json().catch(() => ({}));
-  return { status: res.status, payload };
+  const requestId = res.headers?.get?.('x-request-id') ?? payload?.meta?.requestId ?? null;
+  lastApiCall = {
+    method,
+    path: sanitizeApiPath(path),
+    status: res.status,
+    requestId,
+  };
+  return { status: res.status, payload, requestId };
 }
 
 async function loginApi(email, password) {
@@ -416,10 +542,17 @@ async function run() {
     flows: {},
   };
 
+  let currentFlow = 'initialBundleNetworkTrace';
+  let currentStage = 'startup';
+  let activePartialFlowData = null;
+  lastApiCall = null;
+
   try {
     // -------------------------------------------------------------------------
     // STEP 0: Trace ALL initial network assets downloaded on cold load of `/`
     // -------------------------------------------------------------------------
+    currentFlow = 'initialBundleNetworkTrace';
+    currentStage = 'cold-load-home';
     {
       const { context, page, pageErrors } = await openFreshContext(browser);
       const assetRequests = [];
@@ -466,6 +599,8 @@ async function run() {
     // -------------------------------------------------------------------------
     // FLOW 1: TV1 Auth & RBAC (Guard redirect + Register -> Mailpit -> Login -> Reload -> Role deny)
     // -------------------------------------------------------------------------
+    currentFlow = 'flow1Tv1AuthAndRbac';
+    currentStage = 'guard-redirect-and-register';
     {
       const { context, page, events, pageErrors } = await openFreshContext(browser);
       await page.goto(`${BASE_URL}/admin/cinemas`, { waitUntil: 'networkidle' });
@@ -540,6 +675,9 @@ async function run() {
         requestId: payload?.meta?.requestId ?? null,
       };
     };
+    currentFlow = 'flow2Tv2AdminCatalogAndSeatLayout';
+    currentStage = 'b43-admin-cluster-cinema';
+    activePartialFlowData = () => ({ b43CatalogTrace: b43Trace });
     let showtimeFuture;
 
     {
@@ -608,6 +746,7 @@ async function run() {
       recordTraceReq('readCinemas', cinemasRead.status, cinemasRead.payload);
 
       // Preserved existing combo lifecycle assertions
+      currentStage = 'b43-combo-lifecycle';
       await page.goto(`${BASE_URL}/admin/combos`, { waitUntil: 'networkidle' });
       await page.fill('#combo-name', b43Ids.comboName);
       await page.fill('#combo-price', '65000');
@@ -628,6 +767,7 @@ async function run() {
       await page.locator('tr', { hasText: b43Ids.comboName }).waitFor({ state: 'visible' });
 
       // Step 3: Create Room under B43 cinemaId + Seat Layout (4x6 -> 5x6 + VIP E01 - A06 = 24 seats)
+      currentStage = 'b43-room-seat-layout';
       await page.goto(`${BASE_URL}/admin/rooms`, { waitUntil: 'networkidle' });
       const cinemaSelect = page.getByLabel('Chọn rạp chiếu');
       await cinemaSelect
@@ -710,6 +850,7 @@ async function run() {
       recordTraceReq('readRoomSeats', roomSeatsRead.status, roomSeatsRead.payload);
 
       // Step 4: Create CINEMA-scoped 2D pricing rules for BOTH NORMAL and VIP seat types
+      currentStage = 'b43-pricing-rules';
       await page.goto(`${BASE_URL}/admin/pricing`, { waitUntil: 'networkidle' });
       const createCinemaPricingRule = async ({ name, seatTypeCode, priceVnd, traceKey }) => {
         await page.fill('#rule-name', name);
@@ -745,8 +886,13 @@ async function run() {
         priceVnd: 130000,
         traceKey: 'createPricingVip',
       });
+      currentStage = 'b43-readback-pricing-rules';
       const pricingRead = await apiJson(
-        `/pricing-rules?scopeType=CINEMA&scopeId=${b43Trace.cinemaId}&pageSize=50`,
+        buildAdminPricingRulesReadbackPath({
+          scopeType: 'CINEMA',
+          scopeId: b43Trace.cinemaId,
+          pageSize: 50,
+        }),
         { token: adminToken },
       );
       assert.equal(pricingRead.status, 200);
@@ -756,6 +902,7 @@ async function run() {
       recordTraceReq('readPricingRules', pricingRead.status, pricingRead.payload);
 
       // Step 5: Create Genre and public now_showing Movie linked to genreId
+      currentStage = 'b43-genre-movie';
       await page.goto(`${BASE_URL}/admin/genres`, { waitUntil: 'networkidle' });
       await page.getByLabel('Tên thể loại').fill(b43Ids.genreName);
       await page.getByLabel('Slug').fill(b43Ids.genreSlug);
@@ -806,6 +953,7 @@ async function run() {
       recordTraceReq('readPublicMovie', publicMovieRead.status, publicMovieRead.payload);
 
       // Step 6: Create & publish future showtime via /admin/showtimes UI
+      currentStage = 'b43-showtime-publish-discovery';
       await page.goto(`${BASE_URL}/admin/showtimes`, { waitUntil: 'networkidle' });
       const movieSelect = page.getByLabel('Phim');
       await movieSelect
@@ -903,6 +1051,7 @@ async function run() {
         persistedSeatCountAfterReload: 24,
         b43CatalogTrace: b43Trace,
       };
+      activePartialFlowData = null;
       await context.close();
     }
 
@@ -910,6 +1059,8 @@ async function run() {
     // Separate seeded HCM-CENTRAL fixture strictly for Flow 5 (Manager/Staff check-in scope).
     // NOT used by B43 (Flow 2), Flow 3, or Flow 4.
     // -------------------------------------------------------------------------
+    currentFlow = 'flow5ManagerReportsAndStaffCheckIn';
+    currentStage = 'fixture-setup';
     const managerToken = await loginApi('manager@example.test', DEMO_PASSWORD);
     const moviesRes = await apiJson('/movies?status=now_showing&pageSize=100');
     assert.equal(moviesRes.status, 200, `GET /movies failed: HTTP ${moviesRes.status}`);
@@ -972,6 +1123,8 @@ async function run() {
     // -------------------------------------------------------------------------
     // FLOW 3: Customer Hold -> Checkout -> Mock Payment SUCCEEDED -> Ticket QR -> Mailpit -> Cancel & Refund
     // -------------------------------------------------------------------------
+    currentFlow = 'flow3CustomerBookingPaymentQrMailpitCancelRefund';
+    currentStage = 'customer-booking-payment-qr-refund';
     {
       const { context, page, pageErrors } = await openFreshContext(browser);
       await uiLogin(page, 'demo@example.test', DEMO_PASSWORD);
@@ -1032,6 +1185,8 @@ async function run() {
     // -------------------------------------------------------------------------
     // FLOW 4: Guest Checkout split into guestSuccess (B46) and guestFailure (existing)
     // -------------------------------------------------------------------------
+    currentFlow = 'flow4GuestFailedPaymentAndLookup';
+    currentStage = 'guest-success-b46';
     let guestSuccessResult;
     {
       const { context, page, events, pageErrors } = await openFreshContext(browser);
@@ -1182,6 +1337,7 @@ async function run() {
       };
     }
 
+    currentStage = 'guest-failure';
     let guestFailureResult;
     {
       const { context, page, events, pageErrors } = await openFreshContext(browser);
@@ -1272,6 +1428,8 @@ async function run() {
     // -------------------------------------------------------------------------
     // FLOW 5: Manager Showtimes & Reports Scope + Staff Check-in (200 + Duplicate 409)
     // -------------------------------------------------------------------------
+    currentFlow = 'flow5ManagerReportsAndStaffCheckIn';
+    currentStage = 'manager-reports-and-staff-checkin';
     {
       // Create confirmed customer ticket on within-60-minute showtimeCheckIn via real browser flow
       const { context: custCtx, page: custPage } = await openFreshContext(browser);
@@ -1366,6 +1524,17 @@ async function run() {
 
     summary.status = 'ALL_5_FLOWS_PASS';
     console.log(JSON.stringify(summary, null, 2));
+  } catch (err) {
+    const failureSummary = buildPartialFailureSummary({
+      summary,
+      error: err,
+      currentFlow,
+      currentStage,
+      lastApiCall,
+      partialFlowData: typeof activePartialFlowData === 'function' ? activePartialFlowData() : null,
+    });
+    console.log(JSON.stringify(failureSummary, null, 2));
+    throw err;
   } finally {
     await browser.close();
   }
