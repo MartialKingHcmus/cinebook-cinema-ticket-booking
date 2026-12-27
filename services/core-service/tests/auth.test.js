@@ -346,6 +346,42 @@ describe('M07 Auth configuration, JWT & RBAC middlewares', () => {
     expect(spec.paths['/api/v1/auth/resend-verification'].post.responses['400']).toBeDefined();
     expect(spec.paths['/api/v1/auth/forgot-password'].post.responses['400']).toBeDefined();
     expect(spec.paths['/api/v1/auth/login'].post.responses['400']).toBeDefined();
+    expect(spec.paths['/api/v1/bookings/{bookingCode}/mock-payment'].post).toBeDefined();
+  });
+
+  it('rejects duplicate role codes and duplicate cluster assignments at repository boundary', async () => {
+    let dbCalled = false;
+    const guardDb = Object.assign(
+      () => {
+        dbCalled = true;
+        throw new Error('Unexpected DB access');
+      },
+      {
+        transaction: async () => {
+          dbCalled = true;
+          throw new Error('Unexpected DB transaction');
+        },
+      },
+    );
+    const repo = createAuthRepository(guardDb);
+    const userId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const clusterId = '20000000-0000-4000-8000-000000000001';
+
+    await expect(
+      repo.replaceUserRoles({ userId, roles: ['customer', 'customer'] }),
+    ).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+
+    await expect(
+      repo.replaceUserClusterAssignments({
+        userId,
+        assignments: [
+          { clusterId, assignmentRole: 'manager', active: true },
+          { clusterId, assignmentRole: 'manager', active: false },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+
+    expect(dbCalled).toBe(false);
   });
 
   it('rejects locking the last active admin and serializes admin lock via roles guard', async () => {
