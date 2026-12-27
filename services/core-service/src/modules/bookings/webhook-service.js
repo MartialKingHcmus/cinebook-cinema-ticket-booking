@@ -27,6 +27,7 @@ export function createWebhookService({
   qrKeyVersion = 1,
   maxNotifyRetries = 5,
   notifyPolicy = 'legacy',
+  availabilityBus = null,
   onAsyncRefundNeeded = async () => {},
   onSendBookingTicketsEmail = async () => {},
   onOpsAlert = () => {},
@@ -192,6 +193,12 @@ export function createWebhookService({
             duplicate: false,
             bookingStatus: 'PAYMENT_FAILED',
             eventId: event.eventId,
+            changedEvent: {
+              showtimeId: booking.showtimeId,
+              reason: 'PAYMENT_FAILED',
+              seatIds,
+              occurredAt: now,
+            },
           };
         }
 
@@ -258,6 +265,12 @@ export function createWebhookService({
             duplicate: false,
             bookingStatus: 'CONFIRMED',
             eventId: event.eventId,
+            changedEvent: {
+              showtimeId: booking.showtimeId,
+              reason: 'BOOKING_CONFIRMED',
+              seatIds,
+              occurredAt: now,
+            },
             emailNotificationJob: {
               bookingId: booking.id,
               snapshot: hasValidRecipient ? snapshot : null,
@@ -286,6 +299,15 @@ export function createWebhookService({
           duplicate: false,
           bookingStatus: nextBookingStatus,
           eventId: event.eventId,
+          changedEvent:
+            booking.status === 'PENDING_PAYMENT'
+              ? {
+                  showtimeId: booking.showtimeId,
+                  reason: 'HOLD_EXPIRED',
+                  seatIds,
+                  occurredAt: now,
+                }
+              : null,
           asyncRefundJob: {
             bookingId: booking.id,
             bookingCode: booking.bookingCode,
@@ -352,6 +374,10 @@ export function createWebhookService({
         throw new DomainError(anomaly.status, anomaly.code, anomaly.message);
       }
       throw error;
+    }
+
+    if (outcome.changedEvent) {
+      availabilityBus?.publishSeatAvailabilityChanged(outcome.changedEvent);
     }
 
     if (outcome.emailNotificationJob) {

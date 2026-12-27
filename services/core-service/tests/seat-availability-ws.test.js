@@ -1,0 +1,887 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import http from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { createLifecycleController } from '@cinebook/contracts/lifecycle';
+import {
+  createSeatAvailabilityBus,
+  createSeatAvailabilityWsServer,
+  createSeatReservationsService,
+} from '../src/modules/seat-reservations/index.js';
+import {
+  createBookingSweeper,
+  createCheckoutService,
+  createRefundService,
+  createWebhookService,
+} from '../src/modules/bookings/index.js';
+import { loadCoreRuntimeEntrypointOptions } from '../src/shared/runtime-assembly.js';
+
+const WEB_ORIGIN = 'http://localhost:5173';
+const HOLD_SECRET = 'test-hold-secret-at-least-32-characters-long';
+const IP_PEPPER = 'test-ip-pepper-at-least-32-characters-long';
+const WEBHOOK_SECRET = 'test-webhook-secret-at-least-32-chars';
+const QR_SECRET = 'test-qr-secret-at-least-32-characters-long';
+
+const SHOWTIME_A = '31000000-0000-4000-8000-000000000001';
+const SHOWTIME_B = '31000000-0000-4000-8000-000000000002';
+const SHOWTIME_DRAFT = '31000000-0000-4000-8000-000000000007';
+const SEAT_1 = '50000000-0000-4000-8000-000000000001';
+const SEAT_2 = '50000000-0000-4000-8000-000000000002';
+const USER_A = '10000000-0000-4000-8000-000000000001';
+const USER_B = '10000000-0000-4000-8000-000000000002';
+
+function createUnifiedMemoryStore({
+  initialNow = '2026-12-27T10:00:00.000Z',
+  failCommit = false,
+} = {}) {
+  let nowMs = Date.parse(initialNow);
+  let nextSeqId = 1;
+  const idempMap = new Map();
+  const holds = new Map();
+  const bookings = new Map();
+  const webhookEvents = new Set();
+
+  const showtimes = new Map([
+    [
+      SHOWTIME_A,
+      {
+        id: SHOWTIME_A,
+        cinemaId: '30000000-0000-4000-8000-000000000001',
+        roomId: '40000000-0000-4000-8000-000000000001',
+        movieTitle: 'Bong Toi Cat Do',
+        movieStatus: 'now_showing',
+        format: 'IMAX',
+        startAt: '2027-06-15T19:00:00.000Z',
+        endAt: '2027-06-15T21:00:00.000Z',
+        status: 'on_sale',
+      },
+    ],
+    [
+      SHOWTIME_B,
+      {
+        id: SHOWTIME_B,
+        cinemaId: '30000000-0000-4000-8000-000000000001',
+        roomId: '40000000-0000-4000-8000-000000000001',
+        movieTitle: 'Dem Mua Ben Nghe',
+        movieStatus: 'now_showing',
+        format: '2D',
+        startAt: '2027-06-15T21:30:00.000Z',
+        endAt: '2027-06-15T23:10:00.000Z',
+        status: 'on_sale',
+      },
+    ],
+    [
+      SHOWTIME_DRAFT,
+      {
+        id: SHOWTIME_DRAFT,
+        cinemaId: '30000000-0000-4000-8000-000000000001',
+        roomId: '40000000-0000-4000-8000-000000000001',
+        movieTitle: 'Draft Film',
+        movieStatus: 'now_showing',
+        format: '2D',
+        startAt: '2027-06-16T18:00:00.000Z',
+        endAt: '2027-06-16T19:35:00.000Z',
+        status: 'draft',
+      },
+    ],
+  ]);
+
+  const showtimeSeats = new Map([
+    [
+      `${SHOWTIME_A}:${SEAT_1}`,
+      {
+        seatId: SEAT_1,
+        seatCode: 'A01',
+        rowLabel: 'A',
+        seatNumber: 1,
+        positionX: 0,
+        positionY: 0,
+        seatType: 'NORMAL',
+        physicalStatus: 'ACTIVE',
+        status: 'AVAILABLE',
+        currentHoldId: null,
+        holdExpiresAt: null,
+        currentBookingId: null,
+      },
+    ],
+    [
+      `${SHOWTIME_A}:${SEAT_2}`,
+      {
+        seatId: SEAT_2,
+        seatCode: 'A02',
+        rowLabel: 'A',
+        seatNumber: 2,
+        positionX: 1,
+        positionY: 0,
+        seatType: 'VIP',
+        physicalStatus: 'ACTIVE',
+        status: 'AVAILABLE',
+        currentHoldId: null,
+        holdExpiresAt: null,
+        currentBookingId: null,
+      },
+    ],
+    [
+      `${SHOWTIME_B}:${SEAT_1}`,
+      {
+        seatId: SEAT_1,
+        seatCode: 'A01',
+        rowLabel: 'A',
+        seatNumber: 1,
+        positionX: 0,
+        positionY: 0,
+        seatType: 'NORMAL',
+        physicalStatus: 'ACTIVE',
+        status: 'AVAILABLE',
+        currentHoldId: null,
+        holdExpiresAt: null,
+        currentBookingId: null,
+      },
+    ],
+  ]);
+
+  const txApi = {
+    getClock: async () => new Date(nowMs),
+    acquireGuestSessionAdvisoryLock: async () => {},
+    acquireGuestIpAdvisoryLock: async () => {},
+    acquireCustomerShowtimeAdvisoryLock: async () => {},
+    readHoldSummaryUnlocked: async (holdId) => holds.get(holdId) ?? null,
+    findCustomerActiveHoldUnlocked: async (userId, showtimeId) =>
+      [...holds.values()].find(
+        (h) => h.userId === userId && h.showtimeId === showtimeId && h.status === 'ACTIVE',
+      ) ?? null,
+    findIdempotencyRecord: async (actorKey, scope, key) =>
+      idempMap.get(`${actorKey}:${scope}:${key}`) ?? null,
+    lockShowtimeScopeForHold: async (showtimeId) => showtimes.get(showtimeId) ?? null,
+    lockShowtimeForCheckout: async (showtimeId) => showtimes.get(showtimeId) ?? null,
+    lockShowtimeSeats: async (showtimeId, seatIds) =>
+      seatIds.map((id) => showtimeSeats.get(`${showtimeId}:${id}`)).filter(Boolean),
+    lockHoldForUpdate: async (holdId) => holds.get(holdId) ?? null,
+    releaseHoldAndSeatsCas: async ({ showtimeId, holdId, releaseSeatIds, nextHoldStatus }) => {
+      const hold = holds.get(holdId);
+      if (hold) hold.status = nextHoldStatus;
+      for (const seatId of releaseSeatIds) {
+        const seat = showtimeSeats.get(`${showtimeId}:${seatId}`);
+        if (seat && seat.currentHoldId === holdId) {
+          seat.status = 'AVAILABLE';
+          seat.currentHoldId = null;
+          seat.holdExpiresAt = null;
+        }
+      }
+    },
+    expireHoldAndReleaseSeatsCas: async ({ showtimeId, holdId, seatIds }) => {
+      await txApi.releaseHoldAndSeatsCas({
+        showtimeId,
+        holdId,
+        releaseSeatIds: seatIds,
+        nextHoldStatus: 'EXPIRED',
+      });
+    },
+    insertHoldWithSeats: async ({
+      showtimeId,
+      actorType,
+      userId,
+      holdKeyVersion,
+      seatIds,
+      now,
+      actorKey,
+      idempotencyKey,
+      requestHash,
+    }) => {
+      const id = randomUUID();
+      const expiresAt = new Date(now.getTime() + 7 * 60 * 1000).toISOString();
+      const hold = {
+        id,
+        showtimeId,
+        actorType,
+        userId,
+        holdKeyVersion,
+        seatIds: [...seatIds],
+        status: 'ACTIVE',
+        expiresAt,
+      };
+      holds.set(id, hold);
+      idempMap.set(`${actorKey}:CREATE_HOLD:${idempotencyKey}`, { requestHash, resourceId: id });
+      for (const seatId of seatIds) {
+        const seat = showtimeSeats.get(`${showtimeId}:${seatId}`);
+        if (seat) {
+          seat.status = 'HELD';
+          seat.currentHoldId = id;
+          seat.holdExpiresAt = expiresAt;
+        }
+      }
+      return hold;
+    },
+    recordHoldReleasedEvent: async () => {},
+    createPendingBooking: async ({
+      bookingId,
+      bookingCode,
+      holdId,
+      userId,
+      guestName,
+      guestEmail,
+      guestPhone,
+      showtimeId,
+      expiresAt,
+      subtotalVnd,
+      totalVnd,
+      seatLines,
+      actorKey,
+      idempotencyKey,
+      requestHash,
+    }) => {
+      const hold = holds.get(holdId);
+      if (hold) hold.status = 'CONVERTED';
+      const booking = {
+        id: bookingId,
+        bookingCode,
+        holdId,
+        userId,
+        guestName,
+        guestEmail,
+        guestPhone,
+        showtimeId,
+        status: 'PENDING_PAYMENT',
+        refundStatus: 'NONE',
+        refundAttempt: 0,
+        expiresAt,
+        subtotalVnd,
+        totalVnd,
+        paymentId: null,
+        paymentUrl: null,
+        seatLines: seatLines.map((line, idx) => ({ ...line, id: `line-${nextSeqId++}-${idx}` })),
+        seatIds: seatLines.map((line) => line.seatId),
+        combos: [],
+        notificationRetryCount: 0,
+        notificationStatus: 'NONE',
+      };
+      bookings.set(bookingId, booking);
+      idempMap.set(`${actorKey}:CREATE_BOOKING:${idempotencyKey}`, {
+        requestHash,
+        resourceId: bookingId,
+      });
+      return booking;
+    },
+    backfillBookingPaymentCoalesce: async ({ bookingId, paymentId, paymentUrl }) => {
+      const b = bookings.get(bookingId);
+      if (b && !b.paymentId) {
+        b.paymentId = paymentId;
+        b.paymentUrl = paymentUrl;
+      }
+      return b;
+    },
+    findBookingSummaryByCodeUnlocked: async (code) =>
+      [...bookings.values()].find((b) => b.bookingCode === code) ?? null,
+    readBookingSummaryUnlocked: async (id) => bookings.get(id) ?? null,
+    lockBookingForUpdate: async (id) => bookings.get(id) ?? null,
+    lockTicketsByBookingForUpdate: async () => [],
+    insertWebhookEventIfNew: async ({ eventId }) => {
+      if (webhookEvents.has(eventId)) return false;
+      webhookEvents.add(eventId);
+      return true;
+    },
+    confirmBookingBookSeatsAndIssueTickets: async ({ bookingId, showtimeId, seatIds, now }) => {
+      const b = bookings.get(bookingId);
+      if (b) {
+        b.status = 'CONFIRMED';
+        b.confirmedAt = now.toISOString();
+      }
+      for (const seatId of seatIds) {
+        const seat = showtimeSeats.get(`${showtimeId}:${seatId}`);
+        if (seat) {
+          seat.status = 'BOOKED';
+          seat.currentHoldId = null;
+          seat.holdExpiresAt = null;
+          seat.currentBookingId = bookingId;
+        }
+      }
+    },
+    markBookingPaymentFailedAndReleaseSeatsCas: async ({
+      bookingId,
+      holdId,
+      showtimeId,
+      seatIds,
+    }) => {
+      const b = bookings.get(bookingId);
+      if (b) b.status = 'PAYMENT_FAILED';
+      await txApi.releaseHoldAndSeatsCas({
+        showtimeId,
+        holdId,
+        releaseSeatIds: seatIds,
+        nextHoldStatus: 'RELEASED',
+      });
+    },
+    claimConfirmedBookingRefund: async ({ bookingId, refundAttempt, now }) => {
+      const b = bookings.get(bookingId);
+      if (b) {
+        b.refundStatus = 'PENDING';
+        b.refundAttempt = refundAttempt;
+        b.refundRequestedAt = now.toISOString();
+      }
+      return b;
+    },
+    expirePendingBookingAndHoldCas: async ({ bookingId, holdId, showtimeId, seatIds }) => {
+      const b = bookings.get(bookingId);
+      if (b) b.status = 'EXPIRED';
+      await txApi.expireHoldAndReleaseSeatsCas({ showtimeId, holdId, seatIds });
+    },
+    completeConfirmedBookingRefund: async ({
+      bookingId,
+      showtimeId,
+      seatIds,
+      refundId,
+      refundedAmountVnd,
+    }) => {
+      const b = bookings.get(bookingId);
+      if (b) {
+        b.status = 'CANCELLED';
+        b.refundStatus = 'SUCCEEDED';
+        b.refundId = refundId;
+        b.refundedAmountVnd = refundedAmountVnd;
+      }
+      for (const seatId of seatIds) {
+        const seat = showtimeSeats.get(`${showtimeId}:${seatId}`);
+        if (seat) {
+          seat.status = 'AVAILABLE';
+          seat.currentBookingId = null;
+          seat.currentHoldId = null;
+        }
+      }
+      return b;
+    },
+    buildInitialBookingTicketEmailSnapshot: async () => null,
+    updateBookingNotificationState: async () => {},
+  };
+
+  return {
+    advanceMs: (ms) => {
+      nowMs += ms;
+    },
+    setFailCommit: (val) => {
+      failCommit = val;
+    },
+    withTransaction: async (fn) => {
+      const out = await fn(txApi);
+      if (failCommit) {
+        throw new Error('Simulated transaction commit failure');
+      }
+      return out;
+    },
+    getSeatMapData: async (showtimeId) => {
+      const st = showtimes.get(showtimeId);
+      if (!st) return null;
+      return {
+        showtime: st,
+        serverNow: new Date(nowMs).toISOString(),
+        seats: [...showtimeSeats.entries()]
+          .filter(([k]) => k.startsWith(`${showtimeId}:`))
+          .map(([, v]) => ({ ...v })),
+      };
+    },
+    findExpiredPendingBookingIds: async () =>
+      [...bookings.values()]
+        .filter((b) => b.status === 'PENDING_PAYMENT' && Date.parse(b.expiresAt) <= nowMs)
+        .map((b) => b.id),
+    findExpiredActiveHoldIds: async () =>
+      [...holds.values()]
+        .filter((h) => h.status === 'ACTIVE' && Date.parse(h.expiresAt) <= nowMs)
+        .map((h) => h.id),
+    findRefundRetryCandidateIds: async () => [],
+    findNotificationRetryCandidateIds: async () => [],
+  };
+}
+
+function connectWs(url, { origin = WEB_ORIGIN, headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { origin, headers });
+    const messages = [];
+    ws.on('message', (data) => {
+      messages.push(JSON.parse(String(data)));
+    });
+    ws.once('open', () => resolve({ ws, messages }));
+    ws.once('unexpected-response', (_req, res) => {
+      reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { statusCode: res.statusCode }));
+    });
+    ws.once('error', (err) => reject(err));
+  });
+}
+
+async function waitForMessage(messages, predicate, timeoutMs = 2000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const found = messages.find(predicate);
+    if (found) return found;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  throw new Error(`Timed out waiting for WS message. Received: ${JSON.stringify(messages)}`);
+}
+
+function signWebhook({ rawBody, eventId, secret = WEBHOOK_SECRET, timestamp }) {
+  const mac = createHmac('sha256', secret)
+    .update(`${timestamp}.${eventId}.${rawBody}`)
+    .digest('hex');
+  return {
+    'content-type': 'application/json',
+    'x-webhook-timestamp': String(timestamp),
+    'x-webhook-event-id': eventId,
+    'x-webhook-signature': `v1=${mac}`,
+  };
+}
+
+describe('EXT-04 WebSocket Seat Availability integration & security', () => {
+  const cleanups = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      await cleanups.pop()();
+    }
+  });
+
+  async function startTestRuntime({
+    maxConnectionsPerIp = 10,
+    maxTotalConnections = 500,
+    maxConnectionsPerShowtime = 200,
+    checkShowtimeAccess,
+  } = {}) {
+    const store = createUnifiedMemoryStore();
+    const bus = createSeatAvailabilityBus();
+    const pricingProvider = {
+      quoteShowtimeSeats: async (_st, seats) =>
+        seats.map((s) => ({ seatId: s.seatId, seatType: s.seatType, priceVnd: 100000 })),
+      resolveCheckoutPricing: async ({ seatIds }) => ({
+        seatQuotes: seatIds.map((seatId, idx) => ({
+          seatId,
+          seatCode: `A0${idx + 1}`,
+          seatType: 'NORMAL',
+          ruleId: '60000000-0000-4000-8000-000000000001',
+          priceVnd: 100000,
+        })),
+        comboQuotes: [],
+      }),
+    };
+    const paymentClient = {
+      createPayment: async ({ bookingReference }) => ({
+        paymentId: randomUUID(),
+        paymentUrl: `http://localhost:5173/payment/mock?paymentId=${randomUUID()}&ref=${bookingReference}`,
+      }),
+      refundPayment: async (paymentId, { bookingReference, amountVnd }) => ({
+        status: 'REFUNDED',
+        refundId: randomUUID(),
+        paymentId,
+        bookingReference,
+        amountVnd,
+      }),
+    };
+
+    const srService = createSeatReservationsService({
+      store,
+      pricingProvider,
+      holdSecret: HOLD_SECRET,
+      ipHashPepper: IP_PEPPER,
+      availabilityBus: bus,
+    });
+    const checkoutService = createCheckoutService({
+      store,
+      pricingProvider,
+      paymentClient,
+      holdSecret: HOLD_SECRET,
+      availabilityBus: bus,
+    });
+    const webhookService = createWebhookService({
+      store,
+      webhookSecret: WEBHOOK_SECRET,
+      qrSecret: QR_SECRET,
+      availabilityBus: bus,
+    });
+    const refundService = createRefundService({
+      store,
+      paymentClient,
+      availabilityBus: bus,
+    });
+    const sweeper = createBookingSweeper({
+      store,
+      refundService,
+      notificationClient: null,
+      qrSecret: QR_SECRET,
+      availabilityBus: bus,
+    });
+
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    const lifecycle = createLifecycleController({
+      service: 'core-ws-test',
+      shutdownTimeoutMs: 500,
+    });
+    const wsServer = createSeatAvailabilityWsServer({
+      bus,
+      checkShowtimeAccess: checkShowtimeAccess
+        ? (id) => checkShowtimeAccess(id, srService)
+        : (id) => srService.checkShowtimeAccessForWs(id),
+      allowedOrigins: [WEB_ORIGIN],
+      maxConnectionsPerIp,
+      maxTotalConnections,
+      maxConnectionsPerShowtime,
+    });
+    wsServer.attachToServer(server, { lifecycle });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+
+    cleanups.push(async () => {
+      await wsServer.close();
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    return {
+      port,
+      baseUrl: `ws://127.0.0.1:${port}/ws/v1/showtimes`,
+      store,
+      bus,
+      srService,
+      checkoutService,
+      webhookService,
+      refundService,
+      sweeper,
+      wsServer,
+      lifecycle,
+    };
+  }
+
+  it('broadcasts sanitized HOLD_CREATED, conflict-safe, HOLD_RELEASED, BOOKING_CONFIRMED, BOOKING_CANCELLED, PAYMENT_FAILED & BOOKING_EXPIRED events and keeps showtimes isolated', async () => {
+    const rt = await startTestRuntime();
+
+    const clientA1 = await connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    const clientA2 = await connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    const clientB = await connectWs(`${rt.baseUrl}/${SHOWTIME_B}/seats`);
+    cleanups.push(
+      async () => clientA1.ws.close(),
+      async () => clientA2.ws.close(),
+      async () => clientB.ws.close(),
+    );
+
+    const connMsg = await waitForMessage(
+      clientA1.messages,
+      (m) => m.type === 'seat_availability.connected',
+    );
+    expect(connMsg.showtimeId).toBe(SHOWTIME_A);
+
+    // 1. User A holds SEAT_1 -> Client A2 receives sanitized HOLD_CREATED
+    const holdRes = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+      clientIp: '127.0.0.1',
+    });
+
+    const evHold = await waitForMessage(clientA2.messages, (m) => m.reason === 'HOLD_CREATED');
+    expect(evHold).toMatchObject({
+      type: 'seat_availability.changed',
+      version: 1,
+      showtimeId: SHOWTIME_A,
+      reason: 'HOLD_CREATED',
+      seatIds: [SEAT_1],
+    });
+    for (const forbidden of ['holdId', 'holdToken', 'userId', 'bookingCode', 'guestEmail']) {
+      expect(Object.hasOwn(evHold, forbidden)).toBe(false);
+    }
+
+    // 2. Concurrent conflicting hold from User B is rejected (409 SEAT_CONFLICT) without spurious WS event
+    await expect(
+      rt.srService.createSeatHold({
+        showtimeId: SHOWTIME_A,
+        seatIds: [SEAT_1],
+        idempotencyKey: randomUUID(),
+        userId: USER_B,
+        clientIp: '127.0.0.1',
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'SEAT_CONFLICT' });
+
+    // 3. Release -> HOLD_RELEASED
+    await rt.srService.releaseSeatHold({ holdId: holdRes.hold.holdId, userId: USER_A });
+    const evRelease = await waitForMessage(clientA2.messages, (m) => m.reason === 'HOLD_RELEASED');
+    expect(evRelease.seatIds).toEqual([SEAT_1]);
+
+    // 4. Hold -> Checkout -> Webhook SUCCEEDED -> BOOKING_CONFIRMED -> Refund -> BOOKING_CANCELLED
+    const hold2 = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_2],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+      clientIp: '127.0.0.1',
+    });
+    const booked = await rt.checkoutService.createBooking({
+      holdId: hold2.hold.holdId,
+      acceptedTotalVnd: 100000,
+      comboItems: [],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+    });
+    const eventId1 = randomUUID();
+    const body1 = JSON.stringify({
+      eventId: eventId1,
+      eventType: 'PAYMENT_SUCCEEDED',
+      occurredAt: '2026-12-27T10:01:00.000Z',
+      bookingReference: booked.booking.bookingCode,
+      paymentId: booked.booking.payment.paymentId,
+      status: 'SUCCEEDED',
+      amountVnd: 100000,
+    });
+    const ts1 = Math.floor(Date.now() / 1000);
+    await rt.webhookService.handlePaymentEvent({
+      rawBody: body1,
+      headers: signWebhook({ rawBody: body1, eventId: eventId1, timestamp: ts1 }),
+      nowSeconds: ts1,
+    });
+    const evConfirmed = await waitForMessage(
+      clientA2.messages,
+      (m) => m.reason === 'BOOKING_CONFIRMED',
+    );
+    expect(evConfirmed.seatIds).toEqual([SEAT_2]);
+    expect(evConfirmed.bookingCode).toBeUndefined();
+
+    // Refund (CONFIRMED -> CANCELLED) -> BOOKING_CANCELLED
+    const refundOut = await rt.refundService.requestCancellation({
+      bookingId: booked.booking.bookingId,
+      userId: USER_A,
+    });
+    expect(refundOut.data.status).toBe('CANCELLED');
+    const evCancelled = await waitForMessage(
+      clientA2.messages,
+      (m) => m.reason === 'BOOKING_CANCELLED',
+    );
+    expect(evCancelled.seatIds).toEqual([SEAT_2]);
+
+    // 5. Failed payment returns seats and broadcasts PAYMENT_FAILED.
+    const holdFailed = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_2],
+      idempotencyKey: randomUUID(),
+      userId: USER_B,
+      clientIp: '127.0.0.1',
+    });
+    const failedBooking = await rt.checkoutService.createBooking({
+      holdId: holdFailed.hold.holdId,
+      acceptedTotalVnd: 100000,
+      comboItems: [],
+      idempotencyKey: randomUUID(),
+      userId: USER_B,
+    });
+    const failedEventId = randomUUID();
+    const failedBody = JSON.stringify({
+      eventId: failedEventId,
+      eventType: 'PAYMENT_FAILED',
+      occurredAt: '2026-12-27T10:02:00.000Z',
+      bookingReference: failedBooking.booking.bookingCode,
+      paymentId: failedBooking.booking.payment.paymentId,
+      status: 'FAILED',
+      amountVnd: 100000,
+    });
+    const failedTimestamp = Math.floor(Date.now() / 1000);
+    await rt.webhookService.handlePaymentEvent({
+      rawBody: failedBody,
+      headers: signWebhook({
+        rawBody: failedBody,
+        eventId: failedEventId,
+        timestamp: failedTimestamp,
+      }),
+      nowSeconds: failedTimestamp,
+    });
+    const evFailed = await waitForMessage(clientA2.messages, (m) => m.reason === 'PAYMENT_FAILED');
+    expect(evFailed.seatIds).toEqual([SEAT_2]);
+
+    // 6. Checkout cleanup of an expired hold broadcasts HOLD_EXPIRED after commit.
+    const expiredHold = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_B,
+      clientIp: '127.0.0.1',
+    });
+    rt.store.advanceMs(8 * 60 * 1000);
+    await expect(
+      rt.checkoutService.createBooking({
+        holdId: expiredHold.hold.holdId,
+        acceptedTotalVnd: 100000,
+        comboItems: [],
+        idempotencyKey: randomUUID(),
+        userId: USER_B,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'HOLD_EXPIRED' });
+    const evHoldExpired = await waitForMessage(
+      clientA2.messages,
+      (m) => m.reason === 'HOLD_EXPIRED',
+    );
+    expect(evHoldExpired.seatIds).toEqual([SEAT_1]);
+
+    // 7. Expiry via sweeper -> BOOKING_EXPIRED.
+    const hold3 = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_B,
+      clientIp: '127.0.0.1',
+    });
+    await rt.checkoutService.createBooking({
+      holdId: hold3.hold.holdId,
+      acceptedTotalVnd: 100000,
+      comboItems: [],
+      idempotencyKey: randomUUID(),
+      userId: USER_B,
+    });
+    rt.store.advanceMs(8 * 60 * 1000);
+    await rt.sweeper.expirePendingBookings();
+    const evExpired = await waitForMessage(
+      clientA2.messages,
+      (m) => m.reason === 'BOOKING_EXPIRED',
+    );
+    expect(evExpired.seatIds).toEqual([SEAT_1]);
+
+    // 8. Rolled-back transaction emits 0 events.
+    const seqBeforeRollback = rt.bus.getStats().lastSeq;
+    rt.store.setFailCommit(true);
+    await expect(
+      rt.srService.createSeatHold({
+        showtimeId: SHOWTIME_A,
+        seatIds: [SEAT_1],
+        idempotencyKey: randomUUID(),
+        userId: USER_A,
+        clientIp: '127.0.0.1',
+      }),
+    ).rejects.toThrow(/commit failure/);
+    rt.store.setFailCommit(false);
+    expect(rt.bus.getStats().lastSeq).toBe(seqBeforeRollback);
+
+    // 7. Showtime B subscriber received zero events from Showtime A
+    expect(clientB.messages.filter((m) => m.type === 'seat_availability.changed')).toHaveLength(0);
+  });
+
+  it('enforces origin allowlist, UUID path validation, showtime status, per-IP caps, frame guard, and graceful shutdown', async () => {
+    const rt = await startTestRuntime({ maxConnectionsPerIp: 1 });
+
+    await expect(
+      connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`, { origin: 'https://evil.example' }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    await expect(connectWs(`${rt.baseUrl}/not-a-uuid/seats`)).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    await expect(connectWs(`${rt.baseUrl}/${SHOWTIME_DRAFT}/seats`)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+
+    const first = await connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    cleanups.push(async () => first.ws.close());
+
+    // Second connection from same IP exceeds maxConnectionsPerIp=1 -> 429
+    await expect(connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`)).rejects.toMatchObject({
+      statusCode: 429,
+    });
+
+    // Supports tiny ping control frame
+    first.ws.send(JSON.stringify({ type: 'ping' }));
+    const pong = await waitForMessage(first.messages, (m) => m.type === 'pong');
+    expect(pong.type).toBe('pong');
+
+    // Rejects disallowed client message with 1008
+    const closedPromise = new Promise((resolve) => first.ws.once('close', (code) => resolve(code)));
+    first.ws.send(JSON.stringify({ type: 'spoof_hold' }));
+    expect(await closedPromise).toBe(1008);
+
+    // Fail-closed runtime assembly guard when WS flag is enabled without ENABLE_TV4_SEAT_RESERVATIONS
+    await expect(
+      loadCoreRuntimeEntrypointOptions({
+        NODE_ENV: 'test',
+        ENABLE_CORE_AUTH: 'true',
+        ENABLE_TV4_SEAT_AVAILABILITY_WS: 'true',
+        JWT_ACCESS_PRIVATE_KEY: 'unused',
+      }),
+    ).rejects.toThrow(/ENABLE_TV4_SEAT_RESERVATIONS/);
+
+    const shutdownClient = await connectWs(`${rt.baseUrl}/${SHOWTIME_B}/seats`);
+    const shutdownCode = new Promise((resolve) => {
+      shutdownClient.ws.once('close', (code) => resolve(code));
+    });
+    await rt.wsServer.close();
+    expect(await shutdownCode).toBe(1001);
+    expect(rt.bus.getStats().subscriberCount).toBe(0);
+  });
+
+  it('reserves connection capacity while showtime authorization is pending', async () => {
+    let releaseAccessCheck;
+    let markAccessCheckStarted;
+    const accessCheckStarted = new Promise((resolve) => {
+      markAccessCheckStarted = resolve;
+    });
+    const accessCheckGate = new Promise((resolve) => {
+      releaseAccessCheck = resolve;
+    });
+    const rt = await startTestRuntime({
+      maxConnectionsPerIp: 1,
+      checkShowtimeAccess: async (showtimeId, srService) => {
+        markAccessCheckStarted();
+        await accessCheckGate;
+        return srService.checkShowtimeAccessForWs(showtimeId);
+      },
+    });
+
+    const firstAttempt = connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    await accessCheckStarted;
+    await expect(connectWs(`${rt.baseUrl}/${SHOWTIME_B}/seats`)).rejects.toMatchObject({
+      statusCode: 429,
+    });
+
+    releaseAccessCheck();
+    const first = await firstAttempt;
+    cleanups.push(async () => first.ws.close());
+  });
+
+  it('closes upgrades awaiting showtime verification during shutdown', async () => {
+    let releaseAccessCheck;
+    let markAccessCheckStarted;
+    const accessCheckStarted = new Promise((resolve) => {
+      markAccessCheckStarted = resolve;
+    });
+    const accessCheckGate = new Promise((resolve) => {
+      releaseAccessCheck = resolve;
+    });
+    const rt = await startTestRuntime({
+      checkShowtimeAccess: async (showtimeId, srService) => {
+        markAccessCheckStarted();
+        await accessCheckGate;
+        return srService.checkShowtimeAccessForWs(showtimeId);
+      },
+    });
+
+    const pendingAttempt = connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    await accessCheckStarted;
+    await rt.wsServer.close();
+    await expect(pendingAttempt).rejects.toBeInstanceOf(Error);
+    releaseAccessCheck();
+  });
+
+  it('enforces total and per-showtime connection limits', async () => {
+    const totalLimited = await startTestRuntime({
+      maxTotalConnections: 1,
+      maxConnectionsPerIp: 10,
+    });
+    const first = await connectWs(`${totalLimited.baseUrl}/${SHOWTIME_A}/seats`);
+    cleanups.push(async () => first.ws.close());
+    await expect(connectWs(`${totalLimited.baseUrl}/${SHOWTIME_B}/seats`)).rejects.toMatchObject({
+      statusCode: 503,
+    });
+
+    const showtimeLimited = await startTestRuntime({
+      maxConnectionsPerIp: 10,
+      maxConnectionsPerShowtime: 1,
+    });
+    const firstOnShowtime = await connectWs(`${showtimeLimited.baseUrl}/${SHOWTIME_A}/seats`);
+    cleanups.push(async () => firstOnShowtime.ws.close());
+    await expect(connectWs(`${showtimeLimited.baseUrl}/${SHOWTIME_A}/seats`)).rejects.toMatchObject(
+      { statusCode: 429 },
+    );
+  });
+});

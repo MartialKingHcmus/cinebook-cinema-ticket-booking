@@ -7,6 +7,7 @@ import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
 import {
   attachCoreBookingSweeper,
+  attachCoreSeatAvailabilityWs,
   loadCoreRuntimeEntrypointOptions,
 } from './shared/runtime-assembly.js';
 
@@ -61,7 +62,20 @@ export async function startServer({
     timeouts,
     attachSignalHandlers,
     exit,
-    afterInit,
+    afterInit: async (ctx) => {
+      if (runtimeOptions.wsConfig?.enableSeatAvailabilityWs && ctx?.server && ctx?.app) {
+        attachCoreSeatAvailabilityWs({
+          server: ctx.server,
+          lifecycle: ctx.lifecycle,
+          app: ctx.app,
+          settings: ctx.config,
+          logger: appLogger,
+        });
+      }
+      if (typeof afterInit === 'function') {
+        await afterInit(ctx);
+      }
+    },
   });
 
   sweeperLoop?.start();

@@ -192,7 +192,31 @@ export function createSeatReservationsService({
   holdKeyVersion = 1,
   guestMaxActiveHolds = 3,
   guestSessionTtlMs = GUEST_SESSION_TTL_MS,
+  availabilityBus = null,
 }) {
+  function publishAvailability(payload) {
+    availabilityBus?.publishSeatAvailabilityChanged(payload);
+  }
+
+  async function checkShowtimeAccessForWs(showtimeId) {
+    const seatMap = await store.getSeatMapData(showtimeId);
+    if (!isShowtimePubliclyVisible(seatMap?.showtime)) {
+      throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
+    }
+    const serverNowMs = new Date(seatMap.serverNow).getTime();
+    const startAtMs = new Date(seatMap.showtime.startAt).getTime();
+    if (seatMap.showtime.status !== 'on_sale' || startAtMs <= serverNowMs) {
+      throw new DomainError(409, 'SHOWTIME_NOT_ON_SALE', 'Showtime is not available for booking', {
+        showtimeId,
+        status: seatMap.showtime.status,
+      });
+    }
+    return {
+      id: seatMap.showtime.id,
+      status: seatMap.showtime.status,
+      serverTime: seatMap.serverNow,
+    };
+  }
   function verifyGuestSession(cookieValue, now = new Date()) {
     return verifyGuestSessionCookie(cookieValue, {
       holdSecret,
@@ -445,15 +469,16 @@ export function createSeatReservationsService({
         });
       }
 
+      let releasedSeatIds = [];
       if (lockedOldHold && lockedOldHold.status === 'ACTIVE') {
         const isExpiredOld = new Date(lockedOldHold.expiresAt).getTime() <= now.getTime();
         const nextOldStatus = isExpiredOld ? 'EXPIRED' : 'RELEASED';
         const requestedSet = new Set(seatIds);
-        const seatsToRelease = lockedOldHold.seatIds.filter((id) => !requestedSet.has(id));
+        releasedSeatIds = lockedOldHold.seatIds.filter((id) => !requestedSet.has(id));
         await tx.releaseHoldAndSeatsCas({
           showtimeId,
           holdId: lockedOldHold.id,
-          releaseSeatIds: seatsToRelease,
+          releaseSeatIds: releasedSeatIds,
           nextHoldStatus: nextOldStatus,
           now,
         });
@@ -475,6 +500,8 @@ export function createSeatReservationsService({
       return {
         replayed: false,
         hold: formatHoldResponse(createdHold, holdSecret),
+        changedSeatIds: [...new Set([...seatIds, ...releasedSeatIds])],
+        occurredAt: now,
       };
     });
   }
@@ -500,11 +527,23 @@ export function createSeatReservationsService({
   }
 
   async function createSeatHold(params) {
-    return runWithLockSetRetry(() => runCreateHoldAttempt(params));
+    const result = await runWithLockSetRetry(() => runCreateHoldAttempt(params));
+    if (!result.replayed) {
+      publishAvailability({
+        showtimeId: params.showtimeId,
+        reason: 'HOLD_CREATED',
+        seatIds: result.changedSeatIds ?? result.hold?.seatIds ?? [],
+        occurredAt: result.occurredAt,
+      });
+    }
+    return {
+      replayed: result.replayed,
+      hold: result.hold,
+    };
   }
 
   async function releaseSeatHold({ holdId, userId, holdToken }) {
-    return runWithLockSetRetry(() =>
+    const result = await runWithLockSetRetry(() =>
       store.withTransaction(async (tx) => {
         const unlockedHold = await tx.readHoldSummaryUnlocked(holdId);
         assertActorOwnsHold(unlockedHold, { userId, holdToken }, holdSecret);
@@ -554,9 +593,29 @@ export function createSeatReservationsService({
           now,
         });
 
-        return { released: true, status: 'RELEASED' };
+        return {
+          released: true,
+          status: 'RELEASED',
+          showtimeId: lockedHold.showtimeId,
+          releasedSeatIds: lockedHold.seatIds,
+          occurredAt: now,
+        };
       }),
     );
+
+    if (result.released) {
+      publishAvailability({
+        showtimeId: result.showtimeId,
+        reason: 'HOLD_RELEASED',
+        seatIds: result.releasedSeatIds ?? [],
+        occurredAt: result.occurredAt,
+      });
+    }
+
+    return {
+      released: result.released,
+      status: result.status,
+    };
   }
 
   async function initializeShowtimeSeats(trx, params) {
@@ -568,6 +627,7 @@ export function createSeatReservationsService({
     verifyGuestSession,
     issueGuestSession,
     getSeatMap,
+    checkShowtimeAccessForWs,
     createSeatHold,
     releaseSeatHold,
     initializeShowtimeSeats,

@@ -24,19 +24,25 @@ export function createBookingSweeper({
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
   maxNotifyRetries = DEFAULT_MAX_NOTIFY_RETRIES,
   notifyPolicy = 'legacy',
+  availabilityBus = null,
 }) {
   const retryScheduleMs = notifyPolicy === 'gov-d09' ? GOV_D09_RETRY_DELAYS_MS : null;
   const effectiveMaxRetries = Array.isArray(retryScheduleMs)
     ? retryScheduleMs.length
     : maxNotifyRetries;
+
+  function publishAvailability(payload) {
+    availabilityBus?.publishSeatAvailabilityChanged(payload);
+  }
+
   async function expirePendingBookings() {
     const candidateIds = await store.findExpiredPendingBookingIds(batchLimit);
     let expiredCount = 0;
 
     for (const bookingId of candidateIds) {
-      const changed = await store.withTransaction(async (tx) => {
+      const result = await store.withTransaction(async (tx) => {
         const unlocked = await tx.readBookingSummaryUnlocked(bookingId);
-        if (!unlocked || unlocked.status !== 'PENDING_PAYMENT') return false;
+        if (!unlocked || unlocked.status !== 'PENDING_PAYMENT') return null;
 
         const seatIds = [...unlocked.seatIds].sort();
         await tx.lockShowtimeSeats(unlocked.showtimeId, seatIds);
@@ -44,8 +50,8 @@ export function createBookingSweeper({
         const booking = await tx.lockBookingForUpdate(bookingId);
         const now = await tx.getClock();
 
-        if (!booking || booking.status !== 'PENDING_PAYMENT') return false;
-        if (Date.parse(booking.expiresAt) > now.getTime()) return false;
+        if (!booking || booking.status !== 'PENDING_PAYMENT') return null;
+        if (Date.parse(booking.expiresAt) > now.getTime()) return null;
 
         await tx.expirePendingBookingAndHoldCas({
           bookingId: booking.id,
@@ -54,9 +60,21 @@ export function createBookingSweeper({
           seatIds,
           now,
         });
-        return true;
+        return {
+          showtimeId: booking.showtimeId,
+          seatIds,
+          occurredAt: now,
+        };
       });
-      if (changed) expiredCount += 1;
+      if (result) {
+        expiredCount += 1;
+        publishAvailability({
+          showtimeId: result.showtimeId,
+          reason: 'BOOKING_EXPIRED',
+          seatIds: result.seatIds,
+          occurredAt: result.occurredAt,
+        });
+      }
     }
 
     return expiredCount;
@@ -67,17 +85,17 @@ export function createBookingSweeper({
     let expiredCount = 0;
 
     for (const holdId of candidateIds) {
-      const changed = await store.withTransaction(async (tx) => {
+      const result = await store.withTransaction(async (tx) => {
         const unlocked = await tx.readHoldSummaryUnlocked(holdId);
-        if (!unlocked || unlocked.status !== 'ACTIVE') return false;
+        if (!unlocked || unlocked.status !== 'ACTIVE') return null;
 
         const seatIds = [...unlocked.seatIds].sort();
         await tx.lockShowtimeSeats(unlocked.showtimeId, seatIds);
         const hold = await tx.lockHoldForUpdate(holdId);
         const now = await tx.getClock();
 
-        if (!hold || hold.status !== 'ACTIVE') return false;
-        if (Date.parse(hold.expiresAt) > now.getTime()) return false;
+        if (!hold || hold.status !== 'ACTIVE') return null;
+        if (Date.parse(hold.expiresAt) > now.getTime()) return null;
 
         await tx.expireHoldAndReleaseSeatsCas({
           showtimeId: hold.showtimeId,
@@ -85,9 +103,21 @@ export function createBookingSweeper({
           seatIds,
           now,
         });
-        return true;
+        return {
+          showtimeId: hold.showtimeId,
+          seatIds,
+          occurredAt: now,
+        };
       });
-      if (changed) expiredCount += 1;
+      if (result) {
+        expiredCount += 1;
+        publishAvailability({
+          showtimeId: result.showtimeId,
+          reason: 'HOLD_EXPIRED',
+          seatIds: result.seatIds,
+          occurredAt: result.occurredAt,
+        });
+      }
     }
 
     return expiredCount;

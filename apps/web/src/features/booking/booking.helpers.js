@@ -679,6 +679,8 @@ export function getBookingErrorMessage(error) {
       return 'Không tìm thấy suất chiếu hoặc suất chiếu chưa mở bán.';
     case 'INVALID_COUPLE_GROUP':
       return 'Ghế đôi phải được chọn đủ cả cặp.';
+    case 'ORPHAN_SEAT_NOT_ALLOWED':
+      return 'Không thể giữ ghế nếu để lại ghế trống lẻ bên cạnh.';
     case 'GUEST_HOLD_LIMIT_REACHED':
       return 'Bạn đang giữ quá nhiều lượt ghế cùng lúc từ địa chỉ mạng này. Vui lòng hoàn tất hoặc hủy lượt giữ cũ.';
     case 'PRICING_UNAVAILABLE':
