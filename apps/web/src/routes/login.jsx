@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { LockKeyhole } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
+import { navigationFor } from '../app/navigation.js';
 import { useAuth } from '../app/auth-context.js';
 import { Button } from '../components/ui/button.jsx';
-import { LoginScene } from './medicine-season/LoginScene';
+import { LoginScene } from './tet.jsx';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -18,8 +19,8 @@ export function LoginPage() {
     setError('');
     setBusy(true);
     try {
-      await login({ email: email.trim(), password });
-      navigate('/account/bookings', { replace: true });
+      const user = await login({ email: email.trim(), password });
+      navigate(navigationFor(user).home, { replace: true });
     } catch (reason) {
       setError(reason?.message || 'Không thể đăng nhập.');
     } finally {

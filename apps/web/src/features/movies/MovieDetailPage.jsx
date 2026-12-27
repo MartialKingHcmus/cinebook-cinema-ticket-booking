@@ -1,6 +1,6 @@
 import { useState } from 'react';
+import { MovieBackdrop } from './MovieBackdrop.jsx';
 import { displayMovieDuration } from './movie-presentation.js';
-import referenceCatalogue from '../../routes/reference-catalogue.json';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Calendar, Clock, Film } from 'lucide-react';
@@ -78,9 +78,6 @@ export function MovieDetailPage({
   const statusLabel = MOVIE_STATUS_LABELS[movie.status] ?? movie.status;
   const releaseLabel = formatReleaseDate(movie.releaseDate);
   const showPoster = Boolean(movie.posterUrl) && !imageError;
-  const demoArt = import.meta.env.VITE_MEDICINE_DEMO_CATALOGUE === 'true' ? referenceCatalogue.find(item => item.id === movie.id) : null;
-  const backdrop = movie.backdropUrl || demoArt?.backdropUrl;
-  const ambient = backdrop || movie.posterUrl;
   const safeTrailerUrl = isSafeHttpUrl(movie.trailerUrl) ? movie.trailerUrl : null;
 
   return (
@@ -96,7 +93,10 @@ export function MovieDetailPage({
       </div>
 
       <article className="cine-detail-intro">
-        {ambient && <div className={`cine-detail-backdrop ${backdrop ? "" : "cine-detail-ambient"}`} aria-hidden="true"><img src={ambient} alt="" width={1600} height={840}/><div/></div>}
+        <div className="cine-detail-backdrop" aria-hidden="true">
+          <MovieBackdrop key={movie.id} movie={movie} />
+          <div />
+        </div>
         <div className="cine-detail-card grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-5 md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_1fr] md:gap-x-10 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-x-12">
           <div className="w-full self-start md:row-span-2">
             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-control border border-border bg-background">

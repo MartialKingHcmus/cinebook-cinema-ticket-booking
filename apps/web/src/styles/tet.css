@@ -1,0 +1,501 @@
+/* Original Tết illustrations generated for Cinebook with ImageGen. */
+.cine-app[data-season] {
+  --tet-gold: #ffca69;
+  --tet-red: #ab1b24;
+  --tet-night: #190f1b;
+}
+[data-theme='dark'] .cine-app[data-season] {
+  --background: var(--tet-night);
+  --surface: #301b29;
+  --surface-elevated: #422331;
+  --foreground: #fff3de;
+  --muted-foreground: #d5bab1;
+  --primary: var(--tet-gold);
+  --border: #613749;
+  --border-interactive: #b58d83;
+  --surface-hover: #492637;
+  --surface-active: #593043;
+  color: var(--foreground);
+}
+.cine-app[data-season] {
+  isolation: isolate;
+  position: relative;
+  background: var(--background);
+}
+.cine-app[data-season] .cine-sky {
+  display: none;
+}
+.cine-app[data-season]::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--background) 85%, transparent),
+      color-mix(in srgb, var(--background) 94%, transparent)
+    ),
+    url('/tet-town.webp') center bottom / cover;
+}
+.tet-global-effects {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.7;
+}
+.tet-motion-toggle {
+  padding: 10px 16px;
+  border: 1px solid var(--border-interactive);
+  border-radius: var(--radius-control, 8px);
+  background: var(--surface);
+  color: var(--foreground);
+  margin-block: 12px;
+  font-weight: 600;
+}
+.cine-app[data-motion='off'] .tet-lanterns i {
+  animation-play-state: paused;
+}
+.cine-app[data-motion='on'] .tet-lanterns i {
+  animation: sway 3.8s ease-in-out alternate infinite;
+}
+
+[data-season] .cine-home .band {
+  --band-light: radial-gradient(ellipse at 15% 48%, #a729292b, transparent 69%);
+}
+[data-season] .cine-header {
+  border-bottom: 1px solid #bb793552;
+}
+.tet-lanterns {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-around;
+  pointer-events: none;
+  background: linear-gradient(#b6342228, transparent);
+}
+.tet-lanterns i {
+  position: relative;
+  width: 27px;
+  height: 23px;
+  margin-top: 7px;
+  border-radius: 45%;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 5px, #90191170 5px 6px),
+    radial-gradient(#ffad46, #e92411 64%, #900e17);
+  box-shadow: 0 1px 15px #f748263d;
+  transform-origin: 50% -8px;
+  animation: sway 3.8s ease-in-out alternate infinite;
+}
+.tet-lanterns i:nth-child(even) {
+  scale: 0.72;
+  animation-delay: -3s;
+}
+.tet-lanterns i::before,
+.tet-lanterns i::after {
+  content: '';
+  position: absolute;
+  width: 48%;
+  left: 26%;
+  height: 11px;
+  top: -10px;
+  background: linear-gradient(#d7993c 0 0) center / 2px 100% no-repeat;
+  border-bottom: 3px solid #dda03f;
+}
+.tet-lanterns i::after {
+  top: 96%;
+  rotate: 180deg;
+}
+@keyframes sway {
+  from {
+    rotate: -7deg;
+  }
+  to {
+    rotate: 7deg;
+  }
+}
+
+.cine-home-body {
+  gap: clamp(24px, 3.6vw, 56px);
+}
+.ticket-divider {
+  --ink: color-mix(in srgb, var(--primary) 64%, transparent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  color: var(--ink);
+}
+.ticket-divider::before,
+.ticket-divider::after {
+  content: '';
+  width: 13px;
+  height: 26px;
+  background: currentColor;
+  border-radius: 0 20px 20px 0;
+}
+.ticket-divider::after {
+  rotate: 180deg;
+}
+
+.cine-source-hero img[data-ambient],
+.cine-detail-backdrop img[data-ambient] {
+  filter: blur(28px) saturate(1.25);
+  scale: 1.15;
+}
+.cine-source-hero .cine-source-shade {
+  background:
+    linear-gradient(90deg, #090912f5, #120915c9 30%, #100d1822 78%),
+    linear-gradient(0deg, #140d19cc, transparent 50%);
+}
+.cine-detail-backdrop > div {
+  background:
+    linear-gradient(
+      90deg,
+      var(--background),
+      color-mix(in srgb, var(--background) 74%, transparent) 48%,
+      transparent
+    ),
+    linear-gradient(
+      0deg,
+      var(--background),
+      color-mix(in srgb, var(--background) 42%, transparent) 70%
+    );
+}
+.tet-parade,
+.tet-petals,
+.tet-fireworks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tet-parade {
+  z-index: 3;
+}
+.tet-roofs {
+  position: absolute;
+  inset: auto 0 0;
+  height: clamp(86px, 12vw, 174px);
+  background: url('/tet-town.webp') center bottom / 100% auto;
+  mask-image: linear-gradient(transparent, #0004 28%, black 82%);
+}
+.tet-petals {
+  width: 100%;
+  height: 100%;
+}
+.tet-dance {
+  position: absolute;
+  width: calc(var(--lion-size) * 1.8);
+  height: calc(var(--lion-size) * 0.68);
+  cursor: pointer;
+  pointer-events: auto;
+  overflow: visible;
+}
+.tet-dance:disabled {
+  pointer-events: none;
+  opacity: 1;
+}
+.tet-dance img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--lion-size);
+  pointer-events: none;
+  will-change: transform;
+}
+.tet-dance img + img {
+  width: calc(var(--lion-size) * 0.82);
+  filter: hue-rotate(25deg);
+}
+.tet-dance:enabled:hover img {
+  filter: drop-shadow(0 0 8px #ffba53);
+}
+.tet-parade[data-paused] *,
+.cine-app:has(.tet-parade[data-paused]) .tet-lanterns i {
+  animation-play-state: paused;
+}
+
+.tet-night {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: calc(100svh - var(--header-h));
+  display: grid;
+  align-items: center;
+  padding: 54px max(5%, calc((100vw - 1152px) / 2));
+  background:
+    linear-gradient(#150d2044, #21112722),
+    var(--tet-night) url('/tet-town.webp') center bottom / auto 100%;
+}
+.tet-night .login-card {
+  position: relative;
+  width: min(100%, 440px);
+  margin-left: auto;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  border: 1px solid #e1ab584d;
+}
+.tet-fish {
+  position: absolute;
+  width: min(34vw, 510px);
+  left: max(4%, calc(50% - 630px));
+  top: 47%;
+  translate: 0 -45%;
+}
+.tet-carp {
+  position: relative;
+  transform-origin: 96% 41%;
+  animation: float-carp 4s ease-in-out infinite alternate;
+}
+.tet-carp img {
+  width: 100%;
+  filter: drop-shadow(0 0 20px #ff752b60);
+}
+.tet-mouth {
+  position: absolute;
+  left: 96%;
+  top: 41%;
+  width: 0;
+  height: 0;
+  box-shadow: 0 0 34px 14px #fff2ac;
+}
+.tet-fish::before {
+  content: '';
+  position: absolute;
+  bottom: 90%;
+  height: 70vh;
+  left: 52%;
+  width: 2px;
+  background: linear-gradient(#922e22, #ffbf59);
+}
+.tet-beam {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  clip-path: polygon(var(--fan));
+  background: radial-gradient(
+    circle at var(--mouth-x) var(--mouth-y),
+    #fff6bdf5,
+    #ffca66a8 11%,
+    #ffb84c45 38%,
+    #ffbc521f 65%
+  );
+  animation:
+    ignite 1s ease-out,
+    shimmer 3s ease-in-out infinite alternate;
+}
+.tet-night .login-card {
+  box-shadow:
+    -12px 0 38px #ffbe5738,
+    0 24px 64px #12041488;
+}
+.tet-night:has(.tet-fireworks) .tet-carp img {
+  filter: drop-shadow(0 0 24px #ff922d88) brightness(1.08);
+}
+@keyframes float-carp {
+  from {
+    transform: rotate(-3deg) scaleX(0.98);
+  }
+  to {
+    transform: rotate(3deg) scaleX(1.015);
+  }
+}
+@keyframes ignite {
+  from {
+    filter: brightness(2);
+  }
+  to {
+    filter: brightness(1);
+  }
+}
+@keyframes shimmer {
+  from {
+    opacity: 0.76;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.tet-envelope {
+  position: absolute;
+  left: 47%;
+  translate: -50%;
+  top: 80%;
+  padding: calc(36px + var(--pull)) 8px 6px;
+  cursor: grab;
+  touch-action: none;
+  background: linear-gradient(var(--tet-gold) 0 0) top center / 2px 80% no-repeat;
+}
+.tet-envelope span {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 53px;
+  font-size: 24px;
+  background: var(--tet-red);
+  color: var(--tet-gold);
+  border: 2px solid;
+  border-radius: 5px;
+  box-shadow: 0 0 16px #ffb44770;
+}
+.tet-fireworks i {
+  position: absolute;
+  left: 26%;
+  top: 22%;
+  width: clamp(115px, 18vw, 310px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: repeating-conic-gradient(var(--tet-gold) 0 1deg, transparent 2deg 12deg);
+  mask-image: radial-gradient(transparent 22%, black 57%, transparent 70%);
+  animation: burst 1.6s ease-out both;
+}
+.tet-fireworks i:nth-child(2) {
+  left: 7%;
+  top: 6%;
+  animation-delay: 0.3s;
+  filter: hue-rotate(-45deg);
+}
+.tet-fireworks i:nth-child(3) {
+  left: 42%;
+  top: 4%;
+  animation-delay: 0.6s;
+}
+@keyframes burst {
+  from {
+    scale: 0.05;
+  }
+  44% {
+    opacity: 1;
+  }
+  to {
+    scale: 1.35;
+    opacity: 0;
+  }
+}
+@media (max-width: 1023px) {
+  .tet-night {
+    padding: 235px 16px 42px;
+  }
+  .tet-fish {
+    left: calc(50% - 145px);
+    top: 36px;
+    width: 200px;
+    translate: none;
+    rotate: 18deg;
+  }
+  .tet-fish::before {
+    display: none;
+  }
+  .tet-envelope {
+    rotate: -18deg;
+    top: 72%;
+  }
+  .tet-night .login-card {
+    box-shadow: 0 -10px 24px #ffc65444;
+  }
+  .tet-night {
+    align-items: start;
+    background-size:
+      cover,
+      auto 100%;
+  }
+  .tet-night .login-card {
+    margin-inline: auto;
+  }
+  .tet-fireworks i {
+    top: 8%;
+    left: 62%;
+  }
+  .cine-source-hero .cine-source-shade {
+    background: linear-gradient(#10091459, #100914da 45%, #100914e8);
+  }
+}
+@media (max-width: 639px) {
+  .tet-lanterns i:nth-child(even) {
+    display: none;
+  }
+  .tet-lanterns i {
+    scale: 0.72;
+  }
+  .tet-roofs {
+    background-size: auto 190px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tet-lanterns i,
+  .tet-dance *,
+  .tet-carp,
+  .tet-beam,
+  .tet-fireworks i {
+    animation: none;
+  }
+
+  .tet-dance {
+    pointer-events: none;
+  }
+}
+[data-season] .cine-feature-label {
+  color: var(--tet-gold);
+  display: block;
+  text-shadow: 0 1px 5px #110811;
+}
+[data-season] .cine-feature-label svg {
+  display: inline;
+}
+[data-season] .cine-feature-label strong {
+  white-space: nowrap;
+}
+[data-season] .cine-snacks,
+[data-season] .cine-hero-showtime {
+  background: #591929;
+  color: #fff2df;
+  border-color: #c68250;
+}
+[data-season] .cine-hero-showtime span {
+  color: #ffe3b9;
+}
+[data-season] .cine-snacks:hover,
+[data-season] .cine-hero-showtime:hover {
+  background: var(--tet-red);
+}
+[data-season]:has(.cine-home) .cine-sky {
+  display: none;
+}
+
+.ticket-divider span {
+  flex: 1;
+  height: 14px;
+  background:
+    radial-gradient(circle, currentColor 2px, transparent 2.5px) center / 12px 8px repeat-x,
+    conic-gradient(from 135deg at 50% 0, currentColor 90deg, transparent 0) top / 8px 3px repeat-x,
+    conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0) bottom / 8px 3px
+      repeat-x;
+  border: 0;
+}
+@media (max-width: 639px) {
+  .cine-source-hero .cine-source-shade {
+    background: linear-gradient(#10091499, #100914d9 55%, #100914f2);
+  }
+}
+
+/* Explicit scene control can enable motion independently of system preference. */
+.cine-app[data-motion='on'] .tet-night .tet-carp {
+  animation: float-carp 4s ease-in-out infinite alternate;
+}
+.cine-app[data-motion='on'] .tet-night .tet-beam {
+  animation:
+    ignite 1s ease-out,
+    shimmer 3s ease-in-out infinite alternate;
+}
+.cine-app[data-motion='on'] .tet-night .tet-fireworks i {
+  animation: burst 1.6s ease-out both;
+}
+.cine-app[data-motion='off'] .tet-night .tet-carp,
+.cine-app[data-motion='off'] .tet-night .tet-beam,
+.cine-app[data-motion='off'] .tet-night .tet-fireworks i {
+  animation: none;
+}
+.tet-parade[data-motion='on'] .tet-dance:enabled {
+  pointer-events: auto;
+}

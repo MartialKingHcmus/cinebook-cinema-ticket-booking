@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { AlertTriangle, CheckCircle2, Clock3, Search, Ticket } from 'lucide-react';
 import { z } from 'zod';
+import { navigationFor } from '../../app/navigation.js';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
@@ -68,7 +69,7 @@ function getCancelErrorMessage(error) {
   }
 }
 
-function BookingDetailSection({ normalizedCode, accessToken }) {
+function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
@@ -283,9 +284,11 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
                     Ghế {ticket.seatCode} · {ticket.status}
                   </p>
                 </div>
-                <Button asChild variant="outline" className="px-3 py-1 text-xs">
-                  <Link to={`/tickets/${encodeURIComponent(ticket.ticketCode)}`}>Xem vé</Link>
-                </Button>
+                {personal && (
+                  <Button asChild variant="outline" className="px-3 py-1 text-xs">
+                    <Link to={`/tickets/${encodeURIComponent(ticket.ticketCode)}`}>Xem vé</Link>
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -293,14 +296,21 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       )}
 
       <div className="flex flex-wrap gap-3 border-t border-border pt-4">
-        {sandboxUrl && (
+        {workOnly && (
+          <Button asChild>
+            <Link to={'/staff/check-ins?showtimeId=' + encodeURIComponent(booking.showtime.id)}>
+              Soát vé suất này
+            </Link>
+          </Button>
+        )}
+        {!workOnly && sandboxUrl && (
           <Button asChild>
             <a href={sandboxUrl} referrerPolicy="no-referrer">
               Tiếp tục thanh toán
             </a>
           </Button>
         )}
-        {safeContinueUrl && (
+        {!workOnly && safeContinueUrl && (
           <Button asChild>
             <a href={safeContinueUrl} referrerPolicy="no-referrer">
               Tiếp tục thanh toán
@@ -308,7 +318,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
           </Button>
         )}
 
-        {booking.canCancel && !showCancelForm && (
+        {!workOnly && booking.canCancel && !showCancelForm && (
           <Button
             type="button"
             variant="destructive"
@@ -394,7 +404,8 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
 export function BookingLookupPage() {
   const { bookingCode: paramCode } = useParams();
   const navigate = useNavigate();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+  const { workOnly, personal } = navigationFor(user);
 
   const normalizedCode = paramCode ? bookingCodeSchema.safeParse(paramCode).data : undefined;
 
@@ -448,6 +459,8 @@ export function BookingLookupPage() {
       ) : (
         <BookingDetailSection
           key={normalizedCode}
+          workOnly={workOnly}
+          personal={personal}
           normalizedCode={normalizedCode}
           accessToken={accessToken}
         />

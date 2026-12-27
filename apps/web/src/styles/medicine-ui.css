@@ -238,7 +238,7 @@
 @media(prefers-reduced-motion:no-preference){.cine-enter{animation:cine-enter .52s var(--ease-enter) both}}@keyframes cine-enter{from{opacity:0;transform:translateY(12px)}}
 .cine-rail-list{grid-auto-columns:calc((100% - 96px)/5);scrollbar-width:none;user-select:none}
 .cine-rail-list::-webkit-scrollbar{display:none}
-.cine-rail-heading h2,.cine-ranks h2,.cine-service-gallery h2,.cine-service-walk h2{font-size:clamp(1.94rem,3vw,2.44rem);font-weight:700;padding-left:0}
+.cine-rail-heading h2,.cine-ranks > h2,.cine-service-gallery h2,.cine-service-walk h2{font-size:clamp(1.94rem,3vw,2.44rem);font-weight:700;padding-left:0}
 .cine-rail-heading h2::before{display:none}
 .cine-rail-controls button:not(:disabled):active{transform:scale(.94)}
 .cine-rail-controls button:disabled{opacity:.35;cursor:not-allowed}
