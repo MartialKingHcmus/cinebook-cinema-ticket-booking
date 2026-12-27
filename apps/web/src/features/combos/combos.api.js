@@ -9,15 +9,29 @@ export const comboQueryKeys = {
     'list',
     params,
   ],
+  adminList: (params = {}, accessToken) => [
+    'tv2-combos',
+    getAuthCacheScope(accessToken),
+    'admin-list',
+    params,
+  ],
 };
 
-export function listCombos(params = {}, accessToken) {
+function buildSearchParams(params) {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '') qs.set(key, String(value));
   }
-  const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return apiRequest(`/combos${suffix}`, { accessToken });
+  const search = qs.toString();
+  return search ? '?' + search : '';
+}
+
+export function listCombos(params = {}, accessToken) {
+  return apiRequest('/combos' + buildSearchParams(params), { accessToken });
+}
+
+export function listAdminCombos(params = {}, accessToken, { signal } = {}) {
+  return apiRequest('/admin/combos' + buildSearchParams(params), { accessToken, signal });
 }
 
 export function createCombo(body, accessToken) {

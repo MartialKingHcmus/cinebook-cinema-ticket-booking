@@ -27,7 +27,7 @@ afterEach(cleanup);
 it('does not import a locked feature lazy module, including inherited group metadata', async () => {
   const lazy = vi.fn(async () => ({ Component: () => null }));
   const [route] = applyRouteReadiness([
-    { handle: { readinessGroup: 'staff-checkin' }, children: [{ index: true, lazy }] },
+    { handle: { readinessGroup: 'unreviewed-route' }, children: [{ index: true, lazy }] },
   ]);
   await route.children[0].lazy();
   expect(lazy).not.toHaveBeenCalled();
@@ -48,11 +48,31 @@ it('resolves a ready lazy module without removing its parent Auth guard', async 
   expect(route.Component).toBe(RequireAuth);
 });
 
-it('locks every published group and unknown or inherited keys by default', () => {
+it('accepts all 17 reviewed groups after the final real-Auth Admin browser scenarios', () => {
   expect(Object.isFrozen(ROUTE_GROUP_READINESS)).toBe(true);
+  const accepted = new Set([
+    'account-profile',
+    'account-security',
+    'customer-bookings',
+    'customer-booking-session',
+    'admin-users',
+    'admin-catalog',
+    'admin-cinemas',
+    'admin-rooms',
+    'admin-pricing',
+    'admin-showtimes',
+    'admin-bookings',
+    'admin-reports',
+    'admin-combos',
+    'manager-showtimes',
+    'manager-bookings',
+    'manager-reports',
+    'staff-checkin',
+  ]);
   for (const group of Object.keys(ROUTE_GROUP_READINESS)) {
-    expect(ROUTE_GROUP_READINESS[group]).toBe('locked');
-    expect(actualReadiness.isRouteGroupReady(group)).toBe(false);
+    const status = accepted.has(group) ? 'accepted' : 'locked';
+    expect(ROUTE_GROUP_READINESS[group]).toBe(status);
+    expect(actualReadiness.isRouteGroupReady(group)).toBe(accepted.has(group));
   }
   for (const group of [undefined, 'unknown', 'constructor', '__proto__']) {
     expect(actualReadiness.isRouteGroupReady(group)).toBe(false);
@@ -105,8 +125,8 @@ function fixture({
   return feature;
 }
 
-it('does not mount a locked group even for a logged-in matching role', async () => {
-  const feature = fixture();
+it('does not mount an unreviewed group even for a logged-in matching role', async () => {
+  const feature = fixture({ group: 'unreviewed-route', roles: ['admin'], userRoles: ['admin'] });
   await screen.findByText('Khu vực này đang khóa an toàn');
   expect(feature).not.toHaveBeenCalled();
 });

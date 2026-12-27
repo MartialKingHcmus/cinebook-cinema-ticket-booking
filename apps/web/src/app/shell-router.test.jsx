@@ -34,14 +34,12 @@ it('keeps the customer movie navigation active on a movie detail route', async (
   expect(screen.getByRole('link', { name: 'Phim' }).getAttribute('aria-current')).toBe('page');
 });
 
-it('keeps protected user management fail-closed until Auth/RBAC is verified', async () => {
+it('requires a real authenticated session for user management without fetching private data', async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   mount(appRoutes, '/admin/users');
 
-  expect(
-    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
-  ).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
   expect(fetchMock).not.toHaveBeenCalled();
   expect(screen.queryByRole('heading', { name: 'Quản lý người dùng' })).toBeNull();
 });
@@ -127,24 +125,20 @@ it('lazy-loads home and exposes active navigation and skip destination', async (
   expect(document.querySelector('main a[href="/movies"]')).toBeTruthy();
   expect(document.querySelector('main a[href="/showtimes"]')).toBeTruthy();
 });
-it('preserves explicit preference and focuses main through area and unknown transitions', async () => {
+it('preserves explicit preference and focuses main through protected and unknown transitions', async () => {
   localStorage.setItem('cinebook-theme', 'dark');
   const router = mount(appRoutes);
   await screen.findByRole('heading', { level: 1 });
   await router.navigate('/admin/cinemas');
-  expect(
-    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
-  ).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
   await waitFor(() => expect(document.activeElement.id).toBe('main-content'));
   expect(document.documentElement.dataset.theme).toBe('dark');
   await router.navigate('/unknown');
   expect(await screen.findByRole('heading', { name: 'Không tìm thấy trang' })).toBeTruthy();
 });
-it('keeps the admin area fail-closed until Auth/RBAC is verified', async () => {
+it('keeps the Admin area behind the real Auth guard', async () => {
   mount(appRoutes, '/admin/cinemas');
-  expect(
-    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
-  ).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Tạo rạp|Tạo phòng/ })).toBeNull();
 });
 
@@ -157,17 +151,13 @@ it.each([
   '/manager/bookings',
   '/manager/showtimes',
 ])(
-  'keeps newly integrated protected route %s fail-closed without fetching feature data',
+  'requires Auth on newly integrated protected route %s without fetching feature data',
   async (path) => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     mount(appRoutes, path);
     expect(
-      await screen.findByRole(
-        'heading',
-        { name: 'Khu vực này đang khóa an toàn' },
-        { timeout: 5000 },
-      ),
+      await screen.findByRole('heading', { name: 'Đăng nhập' }, { timeout: 5000 }),
     ).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   },
@@ -177,11 +167,9 @@ it.each([
   '/manager/reports',
   '/staff/check-ins',
   '/staff/showtimes/11111111-1111-4111-8111-111111111111/attendees',
-])('keeps protected area %s locked by its readiness group', async (path) => {
+])('keeps protected area %s behind its real Auth/role guard', async (path) => {
   mount(appRoutes, path);
-  expect(
-    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
-  ).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Tạo rạp|Tạo phòng/ })).toBeNull();
 });
 it('shows the root fallback during an initial delayed lazy route load', async () => {
@@ -251,13 +239,11 @@ it.each([
   expect(screen.getByRole('navigation', { name: 'Đường dẫn' }).textContent).toContain('Fixture');
 });
 
-it('keeps merged booking history fail-closed without requesting private data', async () => {
+it('requires Auth for merged booking history without requesting private data', async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   mount(appRoutes, '/account/bookings');
-  expect(
-    await screen.findByRole('heading', { name: 'Khu vực này đang khóa an toàn' }),
-  ).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

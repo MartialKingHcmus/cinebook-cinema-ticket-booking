@@ -23,7 +23,7 @@ import {
   createCinema,
   createCluster,
   listAdminClusters,
-  listCinemas,
+  listAdminCinemas,
   updateCinema,
   updateCluster,
 } from './cinemas.api.js';
@@ -62,7 +62,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
   });
 
   const cinemasQuery = useQuery({
-    queryKey: cinemaQueryKeys.cinemas(
+    queryKey: cinemaQueryKeys.adminCinemas(
       {
         page: cinemasPage,
         pageSize: 50,
@@ -71,8 +71,8 @@ export function CinemasAdminPage({ accessToken } = {}) {
       },
       accessToken,
     ),
-    queryFn: () =>
-      listCinemas(
+    queryFn: ({ signal }) =>
+      listAdminCinemas(
         {
           page: cinemasPage,
           pageSize: 50,
@@ -80,6 +80,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
           status: cinemaStatusFilter || undefined,
         },
         accessToken,
+        { signal },
       ),
   });
 

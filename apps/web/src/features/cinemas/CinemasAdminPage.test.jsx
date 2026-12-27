@@ -94,6 +94,7 @@ describe('CinemasAdminPage', () => {
 
   it('supports filtering INACTIVE cinemas and reactivating them via ConfirmDialog', async () => {
     const requests = [];
+    let cinemaStatus = 'INACTIVE';
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
       requests.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers });
       if (String(url).includes('/admin/cinema-clusters')) {
@@ -106,6 +107,7 @@ describe('CinemasAdminPage', () => {
         );
       }
       if (init.method === 'PATCH') {
+        cinemaStatus = JSON.parse(init.body).status;
         return new Response(
           JSON.stringify({
             data: {
@@ -117,19 +119,30 @@ describe('CinemasAdminPage', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      const query = new URL(String(url)).searchParams;
+      const status = query.get('status');
       return new Response(
         JSON.stringify({
-          data: [
-            {
-              id: '30000000-0000-4000-8000-000000000002',
-              clusterId: '20000000-0000-4000-8000-000000000001',
-              name: 'Cinebook Đang Bảo Trì',
-              address: '456 Lê Lợi, Q1',
-              phone: null,
-              status: 'INACTIVE',
-            },
-          ],
-          meta: { page: 1, pageSize: 50, totalItems: 1, totalPages: 1, requestId: 'r2' },
+          data:
+            !status || status === cinemaStatus
+              ? [
+                  {
+                    id: '30000000-0000-4000-8000-000000000002',
+                    clusterId: '20000000-0000-4000-8000-000000000001',
+                    name: 'Cinebook Đang Bảo Trì',
+                    address: '456 Lê Lợi, Q1',
+                    phone: null,
+                    status: 'INACTIVE',
+                  },
+                ].map((cinema) => ({ ...cinema, status: cinemaStatus }))
+              : [],
+          meta: {
+            page: 1,
+            pageSize: 50,
+            totalItems: !status || status === cinemaStatus ? 1 : 0,
+            totalPages: 1,
+            requestId: 'r2',
+          },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -145,6 +158,13 @@ describe('CinemasAdminPage', () => {
     await waitFor(() => {
       expect(requests.some((req) => req.url.includes('status=INACTIVE'))).toBe(true);
     });
+    expect(requests.some((req) => req.url.includes('/admin/cinemas'))).toBe(true);
+    expect(
+      requests.some((req) => {
+        const path = new URL(req.url).pathname;
+        return path.endsWith('/cinemas') && !path.includes('/admin/cinemas');
+      }),
+    ).toBe(false);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Kích hoạt' }));
     const dialog = screen.getByRole('dialog');
@@ -160,6 +180,11 @@ describe('CinemasAdminPage', () => {
         ),
       ).toBe(true);
     });
+    expect(await screen.findByText('Chưa có rạp chiếu')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Lọc rạp theo trạng thái'), {
+      target: { value: 'ACTIVE' },
+    });
+    expect(await screen.findByText('Cinebook Đang Bảo Trì')).toBeTruthy();
   });
 
   it('supports multi-page pagination and resets to page 1 when filters change', async () => {

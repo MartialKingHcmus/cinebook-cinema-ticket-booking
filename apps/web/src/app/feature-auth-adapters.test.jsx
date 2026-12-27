@@ -49,7 +49,7 @@ it('bridges server Auth runtime user changes without replacing the session scope
   view.rerender(fixture({ ...first, user: { id: 'A', roles: ['staff'] } }));
   expect(JSON.parse(screen.getByTestId('member').textContent).user.roles).toEqual(['staff']);
 });
-it('keeps guest proof paths public and prevents protected ticket requests before acceptance', () => {
+it('passes an accepted customer session through the booking boundary', () => {
   render(
     fixture({
       isAuthenticated: true,
@@ -58,12 +58,28 @@ it('keeps guest proof paths public and prevents protected ticket requests before
     }),
   );
   expect(JSON.parse(screen.getByTestId('guest').textContent)).toEqual({
+    token: 'memory-fixture',
+    scope: 'session-A',
+    user: { id: 'A', roles: ['customer'] },
+    authenticated: true,
+  });
+  expect(JSON.parse(screen.getByTestId('member').textContent).token).toBe('memory-fixture');
+});
+
+it('keeps anonymous guest proof paths free of authenticated ticket context', () => {
+  render(
+    fixture({
+      isAuthenticated: false,
+      status: 'anonymous',
+      user: null,
+    }),
+  );
+  expect(JSON.parse(screen.getByTestId('guest').textContent)).toEqual({
     token: null,
     scope: null,
     user: null,
     authenticated: false,
   });
-  expect(JSON.parse(screen.getByTestId('member').textContent).token).toBe('memory-fixture');
 });
 it('does not expose a stale user while Auth runtime initializes or expires', () => {
   render(fixture({ isAuthenticated: false, status: 'expired', user: { id: 'old-user' } }));
