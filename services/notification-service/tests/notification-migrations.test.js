@@ -7,6 +7,7 @@ import * as templates from '../src/db/migrations/202612140001_create_notificatio
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
 import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
+import * as dueIndex from '../src/db/migrations/202612260002_index_notification_messages_due.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { httpCases } from './notification-http.js';
 
@@ -14,7 +15,7 @@ const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_notification_test';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const connection = process.env[ENV_NAME];
-const migrations = [templates, messages, attempts, retention];
+const migrations = [templates, messages, attempts, retention, dueIndex];
 
 function validateConnectionUrl(value) {
   if (!value) {
@@ -140,6 +141,18 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
 
   afterEach(async () => {
     await trx?.rollback();
+  });
+
+  it('indexes only QUEUED work by retry time in the current schema', async () => {
+    const index = await trx('pg_indexes')
+      .where({
+        schemaname: trx.raw('current_schema()'),
+        tablename: 'notification_messages',
+        indexname: 'notification_messages_due_idx',
+      })
+      .first('indexdef');
+    expect(index?.indexdef).toContain('USING btree (next_retry_at)');
+    expect(index?.indexdef).toContain("WHERE (status = 'QUEUED'::text)");
   });
 
   httpCases(() => trx);

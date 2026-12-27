@@ -152,6 +152,75 @@ describe('PricingAdminPage & CombosAdminPage', () => {
 
     expect(await screen.findByText(/Tên món bị trùng trong cùng combo/i)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/admin/combos');
+  });
+
+  it('filters INACTIVE combos via /admin/combos and reactivates them via ConfirmDialog', async () => {
+    const requests = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      requests.push({ url: String(url), method: init.method ?? 'GET', body: init.body });
+      if (init.method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: '01937640-6666-7000-8000-000000000009',
+              status: 'ACTIVE',
+            },
+            meta: { requestId: 'c-patch' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: '01937640-6666-7000-8000-000000000009',
+              name: 'Combo Ngưng Bán',
+              description: 'Combo cũ',
+              priceVnd: 55000,
+              status: 'INACTIVE',
+              items: [{ id: 'i2', itemName: 'Bắp vừa', quantity: 1 }],
+            },
+          ],
+          meta: { page: 1, pageSize: 50, totalItems: 1, totalPages: 1, requestId: 'c-list' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<CombosAdminPage accessToken="admin-jwt" />);
+
+    expect(await screen.findByText('Combo Ngưng Bán')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Lọc combo theo trạng thái'), {
+      target: { value: 'INACTIVE' },
+    });
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (req) => req.url.includes('/admin/combos') && req.url.includes('status=INACTIVE'),
+        ),
+      ).toBe(true);
+    });
+    expect(
+      requests.some((req) => req.url.includes('/combos') && !req.url.includes('/admin/combos')),
+    ).toBe(false);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở bán' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Xác nhận mở bán combo')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mở bán' }));
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (req) =>
+            req.method === 'PATCH' &&
+            req.url.includes('/admin/combos/01937640-6666-7000-8000-000000000009'),
+        ),
+      ).toBe(true);
+    });
   });
 
   it('renders empty and error states on PricingAdminPage and CombosAdminPage', async () => {

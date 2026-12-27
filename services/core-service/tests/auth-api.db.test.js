@@ -305,18 +305,57 @@ describeDb('M07 PostgreSQL 17 Auth, Refresh Rotation, RBAC & Cluster Scope API',
       .send({ roles: ['admin'] });
 
     // Concurrently lock secondAdminId while demoting primary admin: exactly one must fail with 409 LAST_ADMIN_REQUIRED!
-    const [rLock, rDemote] = await Promise.all([
-      request(app)
-        .patch(`/api/v1/admin/users/${secondAdminId}/status`)
-        .set('Authorization', `Bearer ${adminJwt}`)
-        .send({ status: 'LOCKED' }),
-      request(app)
-        .put(`/api/v1/admin/users/${DEMO_USERS.admin.id}/roles`)
-        .set('Authorization', `Bearer ${adminJwt}`)
-        .send({ roles: ['customer'] }),
-    ]);
-    const statuses = [rLock.status, rDemote.status].sort((a, b) => a - b);
-    expect(statuses).toEqual([200, 409]);
+    let rLock;
+    let rDemote;
+    try {
+      [rLock, rDemote] = await Promise.all([
+        request(app)
+          .patch(`/api/v1/admin/users/${secondAdminId}/status`)
+          .set('Authorization', `Bearer ${adminJwt}`)
+          .send({ status: 'LOCKED' }),
+        request(app)
+          .put(`/api/v1/admin/users/${DEMO_USERS.admin.id}/roles`)
+          .set('Authorization', `Bearer ${adminJwt}`)
+          .send({ roles: ['customer'] }),
+      ]);
+      const statuses = [rLock.status, rDemote.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 409]);
+      const rejected = rLock.status === 409 ? rLock : rDemote;
+      expect(rejected.body.error.code).toBe('LAST_ADMIN_REQUIRED');
+    } finally {
+      // Restore primary seeded admin if rDemote won the race so subsequent tests see deterministic seed state.
+      if (rDemote?.status === 200 && rLock?.status !== 200) {
+        const secondAdminLogin = await request(app).post('/api/v1/auth/login').send({
+          email: secondAdminEmail,
+          password: 'SecondAdminPassword#1234',
+        });
+        expect(secondAdminLogin.status).toBe(200);
+        await request(app)
+          .put(`/api/v1/admin/users/${DEMO_USERS.admin.id}/roles`)
+          .set('Authorization', `Bearer ${secondAdminLogin.body.data.accessToken}`)
+          .send({ roles: ['admin'] })
+          .expect(200);
+        const restoredAdminLogin = await request(app).post('/api/v1/auth/login').send({
+          email: DEMO_USERS.admin.email,
+          password: demoPassword,
+        });
+        expect(restoredAdminLogin.status).toBe(200);
+        await request(app)
+          .patch(`/api/v1/admin/users/${secondAdminId}/status`)
+          .set('Authorization', `Bearer ${restoredAdminLogin.body.data.accessToken}`)
+          .send({ status: 'LOCKED' })
+          .expect(200);
+      } else if (rDemote?.status === 200) {
+        const adminRole = await schema.db('roles').where({ code: 'admin' }).first('id');
+        if (adminRole) {
+          await schema
+            .db('user_roles')
+            .insert({ user_id: DEMO_USERS.admin.id, role_id: adminRole.id })
+            .onConflict()
+            .ignore();
+        }
+      }
+    }
 
     // Notification outage during register persists pending user (201 queued=false) and recovers via resend-verification
     const outageApp = createApp({

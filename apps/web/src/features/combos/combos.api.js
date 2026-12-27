@@ -11,13 +11,20 @@ export const comboQueryKeys = {
   ],
 };
 
-export function listCombos(params = {}, accessToken) {
+function buildComboSearchParams(params) {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '') qs.set(key, String(value));
   }
-  const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return apiRequest(`/combos${suffix}`, { accessToken });
+  return qs.toString() ? `?${qs.toString()}` : '';
+}
+
+export function listAdminCombos(params = {}, accessToken) {
+  return apiRequest(`/admin/combos${buildComboSearchParams(params)}`, { accessToken });
+}
+
+export function listCombos(params = {}, accessToken) {
+  return apiRequest(`/combos${buildComboSearchParams(params)}`, { accessToken });
 }
 
 export function createCombo(body, accessToken) {
