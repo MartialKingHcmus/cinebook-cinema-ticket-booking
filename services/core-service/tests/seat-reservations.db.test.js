@@ -714,7 +714,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
               .set('Cookie', guestCookie2)
               .set('X-Forwarded-For', '203.0.113.55')
               .set('Idempotency-Key', randomUUID())
-              .send({ seatIds: [fixtures.seatA3Id] }),
+              // Use row B's couple pair so g2 cannot hit 422 ORPHAN_SEAT_NOT_ALLOWED ahead of g1 holding A02
+              .send({ seatIds: [fixtures.seatCouple1Id, fixtures.seatCouple2Id] }),
           ]);
           expect([g1.status, g2.status].sort((a, b) => a - b)).toEqual([201, 429]);
 
