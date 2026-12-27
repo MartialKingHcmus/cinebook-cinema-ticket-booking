@@ -384,7 +384,7 @@ export function registerAdminMovieOpenApi(registry) {
     operationId: 'listAdminMovies',
     tags: ['Movies'],
     summary: 'List all movies including hidden (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       query: z.object({
         q: z.string().max(100).optional(),
@@ -431,7 +431,7 @@ export function registerAdminMovieOpenApi(registry) {
     operationId: 'createMovie',
     tags: ['Movies'],
     summary: 'Create a movie (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       body: {
         required: true,
@@ -482,7 +482,7 @@ export function registerAdminMovieOpenApi(registry) {
     operationId: 'getAdminMovie',
     tags: ['Movies'],
     summary: 'Get movie details for admin',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: movieIdParamsSchema,
     },
@@ -525,7 +525,7 @@ export function registerAdminMovieOpenApi(registry) {
     operationId: 'patchMovie',
     tags: ['Movies'],
     summary: 'Partially update a movie (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: movieIdParamsSchema,
       body: {
@@ -584,7 +584,7 @@ export function registerAdminMovieOpenApi(registry) {
     operationId: 'deleteMovie',
     tags: ['Movies'],
     summary: 'Delete an unreferenced hidden movie (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: movieIdParamsSchema,
     },

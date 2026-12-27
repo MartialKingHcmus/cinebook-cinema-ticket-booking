@@ -90,7 +90,7 @@ function createManagerTestHarness({ actor = null } = {}) {
 }
 
 describe('Showtimes public app wiring & HTTP validation (non-DB)', () => {
-  it('exposes the 4 public showtime paths in /openapi.json and keeps manager routes unmounted', async () => {
+  it('exposes public and manager showtime paths in /openapi.json while keeping manager HTTP routes unmounted without authConfig', async () => {
     const app = createApp({ database: stubDatabase, settings });
     const openapiRes = await request(app).get('/openapi.json');
 
@@ -100,11 +100,17 @@ describe('Showtimes public app wiring & HTTP validation (non-DB)', () => {
     expect(openapiRes.body.paths['/api/v1/movies/{movieId}/showtimes']?.get).toBeDefined();
     expect(openapiRes.body.paths['/api/v1/cinemas/{cinemaId}/showtimes']?.get).toBeDefined();
 
-    // Manager routes MUST stay unmounted until TV1 delivers Auth/RBAC runtime.
-    expect(openapiRes.body.paths['/api/v1/manager/showtimes']).toBeUndefined();
-    expect(openapiRes.body.paths['/api/v1/manager/showtimes/{showtimeId}']).toBeUndefined();
-    expect(openapiRes.body.paths['/api/v1/manager/showtimes/{showtimeId}/publish']).toBeUndefined();
+    // Manager operations are documented in shared OpenAPI 3.1 with bearerAuth security (mounted when Auth runtime is enabled).
+    expect(openapiRes.body.paths['/api/v1/manager/showtimes']?.get).toBeDefined();
+    expect(openapiRes.body.paths['/api/v1/manager/showtimes']?.post?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect(openapiRes.body.paths['/api/v1/manager/showtimes/{showtimeId}']?.patch).toBeDefined();
+    expect(
+      openapiRes.body.paths['/api/v1/manager/showtimes/{showtimeId}/publish']?.post,
+    ).toBeDefined();
 
+    // Without authConfig, protected manager HTTP routes remain fail-closed / unmounted.
     const managerProbe = await request(app).get('/api/v1/manager/showtimes');
     expect(managerProbe.status).toBe(404);
     expect(managerProbe.body.error.code).toBe('NOT_FOUND');
