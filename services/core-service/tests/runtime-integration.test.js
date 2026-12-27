@@ -51,7 +51,7 @@ describe('Core runtime integration preparation (TASK 2)', () => {
       { NODE_ENV: 'test' },
     ]) {
       await expect(
-        loadCoreRuntimeEntrypointOptions({ ...env, ENABLE_PAYMENT_VNPAY: 'true' }),
+        loadCoreRuntimeEntrypointOptions({ ...env, ENABLE_CORE_VNPAY_CHECKOUT: 'true' }),
       ).rejects.toThrow(/VNPAY Sandbox/);
     }
   });

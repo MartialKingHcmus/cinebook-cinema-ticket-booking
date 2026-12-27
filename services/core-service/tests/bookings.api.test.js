@@ -221,6 +221,7 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
                 notificationNextRetryAt: null,
                 paymentId: null,
                 paymentUrl: null,
+                vnpayCheckoutIp: data.vnpayCheckoutIp,
                 notificationId: null,
                 subtotalVnd: data.subtotalVnd,
                 totalVnd: data.totalVnd,

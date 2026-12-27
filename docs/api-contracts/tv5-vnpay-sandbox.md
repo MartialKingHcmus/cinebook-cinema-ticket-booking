@@ -4,7 +4,7 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 
 ## Luồng thanh toán
 
-1. Core kiểm tra quyền đặt chỗ, tính giá và gọi `POST /internal/payments` với `X-Api-Key`, `X-Request-Id` và `Idempotency-Key` như hiện tại. Khi Core bật `ENABLE_PAYMENT_VNPAY=true` trong development/test, gửi thêm `provider: "VNPAY"` và `customerIp` (IPv4 hoặc IPv6 do Core xác định từ cấu hình proxy tin cậy). Core lấy `req.ip`, không nhận IP hoặc provider từ body. Retry cùng khóa từ IP khác có thể gặp xung đột. Khi bỏ hai trường, dùng Mock.
+1. Core kiểm tra quyền đặt chỗ, tính giá và gọi `POST /internal/payments` với `X-Api-Key`, `X-Request-Id` và `Idempotency-Key` như hiện tại. Khi Core bật `ENABLE_CORE_VNPAY_CHECKOUT=true` trong development/test, gửi thêm `provider: "VNPAY"` và `customerIp` (IPv4 hoặc IPv6 do Core xác định từ cấu hình proxy tin cậy). Core lấy `req.ip`, không nhận IP hoặc provider từ body. Core cố định provider và IP lúc tạo booking. Retry cùng khóa gửi lại payload ban đầu khi IP hoặc cờ chọn provider của Core thay đổi. Payment vẫn cần cấu hình Sandbox hợp lệ để cấp lại URL VNPAY. Khi bỏ hai trường, dùng Mock.
 2. `201` tạo và `200` replay trả `data.paymentUrl`. Checkout cho phép chuyển trang tới đúng `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html` sau khi nhận từ API. Khi hết hạn, trả lỗi `409 PAYMENT_EXPIRED` cho giao dịch VNPAY. Mức tối thiểu 5.000 đồng và lỗi hết hạn khi tạo giao dịch chỉ áp dụng cho VNPAY. Mock giữ quy tắc cũ. Core gửi số nguyên VND. Payment quy đổi sang đơn vị VNPAY bằng cách nhân 100.
 3. Merchant Sandbox đăng ký IPN `GET /api/v1/payments/vnpay/ipn` trên địa chỉ HTTPS có thể truy cập từ VNPAY. IPN kiểm tra chữ ký HMAC-SHA512 theo đặc tả, merchant, mã giao dịch, provider và số tiền. Sau khi commit trạng thái, event và hàng đợi, Payment trả JSON `{ RspCode, Message }` theo giao thức VNPAY.
 4. Webhook worker sử dụng contract Payment → Core hiện có. Return URL là `WEB_ORIGIN/payment/result?bookingCode=...`. Khi quay lại, UI chỉ đọc Core để hiển thị trạng thái booking, kể cả khi IPN đến sau Return URL.
@@ -12,7 +12,7 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 
 ## Ràng buộc của bản thử nghiệm
 
-- Core tạo `bookingCode` bằng `generateBookingCode()` trong `bookings/crypto.js` với tiền tố `CBK` và 10 ký tự Crockford Base32. Checkout truyền nguyên mã này trong `bookingReference`. UUID `bookingId` được dùng riêng cho `Idempotency-Key`. Retry phải giữ nguyên provider và IP.
+- Core tạo `bookingCode` bằng `generateBookingCode()` trong `bookings/crypto.js` với tiền tố `CBK` và 10 ký tự Crockford Base32. Checkout truyền nguyên mã này trong `bookingReference`. UUID `bookingId` được dùng riêng cho `Idempotency-Key`. Core lưu riêng IP VNPAY trong `bookings.vnpay_checkout_ip` (C17) cùng transaction tạo booking. NULL khi tạo là MOCK, kể cả đơn cũ. Core xóa IP sau khi ghi paymentId hoặc kết thúc đơn; không đưa cột này vào response hay log. C17 từ chối rollback khi còn dữ liệu retry. Áp dụng C17 và Payment P05 trên DB Extension cô lập.
 - Với IPN thành công, Payment kiểm tra ngày lịch hợp lệ theo UTC+7. Thời gian thu phải từ giây tạo giao dịch đến tối đa 60 giây sau đồng hồ DB. Payment vẫn ghi nhận tiền thu sau `expires_at` để Core đối soát. Nếu không thể phát vé, Core giữ đơn hết hạn và đưa khoản hoàn sang `MANUAL_REVIEW` khi Payment trả mã yêu cầu đối soát.
 - IPN dùng chung giới hạn 120 request mỗi phút theo IP của Payment. Nếu nhận HTTP 429, cần đối soát các giao dịch còn chờ. TV1 và TV5 cần kiểm tra cấu hình proxy và hạn mức trước khi mở ingress.
 - Checkout, trang tra cứu và trang kết quả chỉ tiếp tục sang Sandbox nếu URL trả về khớp origin và mã đơn hiện tại. Trạng thái lấy từ Core. Cần TV1 mount route và kiểm thử với merchant Sandbox trước khi nghiệm thu.
@@ -21,16 +21,17 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 
 Đăng ký [merchant Sandbox của VNPAY](https://sandbox.vnpayment.vn/devreg/) để nhận mã terminal và khóa ký của nhóm. Dùng biến môi trường riêng của Payment.
 
-| Biến                            | Giá trị                               |
-| ------------------------------- | ------------------------------------- |
-| `NODE_ENV`                      | `development` hoặc `test`             |
-| `ENABLE_PAYMENT_VNPAY`          | `true` khi chạy Sandbox, mặc định tắt |
-| `PAYMENT_VNPAY_TMN_CODE`        | Mã terminal Sandbox 8 ký tự           |
-| `PAYMENT_VNPAY_HASH_SECRET`     | Khóa ký do Sandbox cấp                |
-| `ENABLE_PAYMENT_INTERNAL_API`   | `true`                                |
-| `ENABLE_PAYMENT_WEBHOOK_WORKER` | `true`, cùng cấu hình webhook hiện có |
+| Biến                            | Giá trị                                       |
+| ------------------------------- | --------------------------------------------- |
+| `NODE_ENV`                      | `development` hoặc `test`                     |
+| `ENABLE_CORE_VNPAY_CHECKOUT`    | `true` để chọn Sandbox cho booking mới ở Core |
+| `ENABLE_PAYMENT_VNPAY`          | `true` khi chạy Sandbox, mặc định tắt         |
+| `PAYMENT_VNPAY_TMN_CODE`        | Mã terminal Sandbox 8 ký tự                   |
+| `PAYMENT_VNPAY_HASH_SECRET`     | Khóa ký do Sandbox cấp                        |
+| `ENABLE_PAYMENT_INTERNAL_API`   | `true`                                        |
+| `ENABLE_PAYMENT_WEBHOOK_WORKER` | `true`, cùng cấu hình webhook hiện có         |
 
-Chạy migration Payment trước khi khởi động. Compose truyền cờ bật cho Core và Payment, chỉ Payment nhận mã terminal và khóa. Bật cả `ENABLE_TV4_BOOKINGS`, `ENABLE_PAYMENT_INTERNAL_API` và `ENABLE_PAYMENT_WEBHOOK_WORKER`. Khi qua proxy, TV1 cần kiểm tra IP nguồn Core nhận được và `WEB_ORIGIN` khớp origin của SPA. Public ingress chỉ chuyển tiếp đường dẫn IPN đến Payment. Kiểm tra access log của proxy sử dụng path và request ID, tránh ghi query chứa chữ ký và metadata giao dịch. Dùng dữ liệu và phương thức thanh toán do Sandbox cung cấp.
+Chạy C17 ở Core và P05 ở Payment trước khi khởi động môi trường Sandbox. Compose bật Checkout Sandbox qua `ENABLE_CORE_VNPAY_CHECKOUT` ở Core và bật provider qua `ENABLE_PAYMENT_VNPAY` ở Payment. Chỉ Payment nhận mã terminal và khóa. Để dừng chọn Sandbox cho booking mới, tắt cờ Core trước. Giữ Payment hoạt động đến khi hết các lượt retry và IPN đang chờ. Bật cả `ENABLE_TV4_BOOKINGS`, `ENABLE_PAYMENT_INTERNAL_API` và `ENABLE_PAYMENT_WEBHOOK_WORKER`. Khi qua proxy, TV1 cần kiểm tra IP nguồn Core nhận được và `WEB_ORIGIN` khớp origin của SPA. Public ingress chỉ chuyển tiếp đường dẫn IPN đến Payment. Kiểm tra access log của proxy sử dụng path và request ID, tránh ghi query chứa chữ ký và metadata giao dịch. Dùng dữ liệu và phương thức thanh toán do Sandbox cung cấp.
 
 ## Lỗi và đối soát
 

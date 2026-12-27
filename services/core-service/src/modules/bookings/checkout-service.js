@@ -1,4 +1,5 @@
 ﻿import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { DomainError } from './errors.js';
 import { generateBookingCode, hashCreateBookingRequest, verifyHoldToken } from './crypto.js';
 import { evaluateCheckoutPricing } from './pricing.js';
@@ -79,12 +80,15 @@ export function createCheckoutService({
   holdSecret,
   onInternalError = () => {},
 }) {
-  async function initiatePaymentForBooking(booking, customerIp) {
+  async function initiatePaymentForBooking(booking) {
     let paymentResponse;
     try {
       paymentResponse = await paymentClient.createPayment(
         {
-          ...(enableVnpay ? { provider: 'VNPAY', customerIp } : {}),
+          ...(booking.vnpayCheckoutIp && {
+            provider: 'VNPAY',
+            customerIp: booking.vnpayCheckoutIp,
+          }),
           bookingReference: booking.bookingCode,
           bookingId: booking.id,
           amountVnd: booking.totalVnd,
@@ -323,6 +327,14 @@ export function createCheckoutService({
           throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
         }
 
+        if (enableVnpay && !isIP(customerIp ?? '')) {
+          throw new DomainError(
+            503,
+            'PAYMENT_INITIATION_UNAVAILABLE',
+            'Customer IP unavailable for Sandbox checkout',
+          );
+        }
+
         const bookingId = randomUUID();
         const bookingCode = generateBookingCode();
         const created = await tx.createPendingBooking({
@@ -339,6 +351,7 @@ export function createCheckoutService({
           expiresAt: lockedHold.expiresAt,
           subtotalVnd: evaluated.subtotalVnd,
           totalVnd: evaluated.totalVnd,
+          vnpayCheckoutIp: enableVnpay ? customerIp : null,
           seatLines: evaluated.seatLines,
           comboLines: evaluated.comboLines,
           actorKey,
@@ -386,7 +399,7 @@ export function createCheckoutService({
 
     let finalBooking = txOutcome.booking;
     if (txOutcome.needsPaymentInit) {
-      finalBooking = await initiatePaymentForBooking(finalBooking, customerIp);
+      finalBooking = await initiatePaymentForBooking(finalBooking);
     }
 
     return {

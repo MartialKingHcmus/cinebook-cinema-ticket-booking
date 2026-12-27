@@ -151,7 +151,7 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableBookingTickets = isEnvFlagEnabled(env.ENABLE_TV4_BOOKING_TICKETS);
   const enableAdminBookings = isEnvFlagEnabled(env.ENABLE_TV4_ADMIN_BOOKINGS);
   const enableBookings = isEnvFlagEnabled(env.ENABLE_TV4_BOOKINGS);
-  const enableVnpay = isEnvFlagEnabled(env.ENABLE_PAYMENT_VNPAY);
+  const enableVnpay = isEnvFlagEnabled(env.ENABLE_CORE_VNPAY_CHECKOUT);
   if (
     enableVnpay &&
     (!enableBookings ||

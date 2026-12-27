@@ -1,6 +1,6 @@
 # Quản trị database, quyền truy cập và chính sách AI
 
-> **EXT-01, đề xuất riêng ngoài MVP.** P05 do migration role của Payment thực hiện sau P04. Khi còn bản ghi VNPAY, migration từ chối bỏ cột provider. Không cấp thêm quyền DDL cho runtime.
+> **EXT-01, đề xuất riêng ngoài MVP.** P05 do migration role của Payment thực hiện sau P04. Khi còn bản ghi VNPAY, migration từ chối bỏ cột provider. C17 do migration role của Core thực hiện sau C16. Cột `bookings.vnpay_checkout_ip` thuộc nhóm dữ liệu giới hạn như thông tin liên hệ, không cấp quyền đọc cho developer hoặc AI. Không cấp thêm quyền DDL cho runtime.
 
 **Trạng thái:** TV1 chọn phương án quản trị cho PR #7. Owner/consumer review và formal approval còn chờ. Quyền PostgreSQL thực tế **chưa triển khai, chưa kiểm thử**. Phạm vi là môi trường dùng chung và cách làm việc local/CI. Quyền người dùng của hệ thống vẫn theo [endpoint registry và permission matrix](../api-contracts/endpoint-registry.md).
 

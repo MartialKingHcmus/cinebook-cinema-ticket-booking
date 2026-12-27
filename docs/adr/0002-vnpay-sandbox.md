@@ -38,4 +38,4 @@ Chờ TV1 và TV4 duyệt luồng Checkout, đối soát và hoàn tiền trong 
 
 ## Consequences
 
-Nếu được duyệt, áp dụng P05 sau P04 và cấu hình merchant ở Payment. Tắt cờ để dừng tạo giao dịch Sandbox sau khi đối soát hết các IPN đang chờ. P05 từ chối rollback khi ledger còn giao dịch VNPAY để tránh gán nhầm thành Mock.
+Nếu được duyệt, áp dụng C17 sau C16 ở Core và P05 sau P04 ở Payment. Để dừng chọn Sandbox cho booking mới, tắt cờ Core trước. Giữ cờ Payment và cấu hình merchant đến khi các giao dịch dở dang hết khả năng retry và các IPN được đối soát. P05 từ chối rollback khi ledger còn giao dịch VNPAY để tránh gán nhầm thành Mock.
