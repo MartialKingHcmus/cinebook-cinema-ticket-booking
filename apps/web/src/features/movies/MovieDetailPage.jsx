@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { displayMovieDuration } from './movie-presentation.js';
+import referenceCatalogue from '../../routes/reference-catalogue.json';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Calendar, Clock, ExternalLink, Film } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
-import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Badge } from '../../components/ui/feedback.jsx';
 import { ShowtimesDiscoverySection } from '../showtimes/ShowtimesDiscoverySection.jsx';
 import { MOVIE_STATUS_LABELS, fetchPublicMovie, movieQueryKeys } from './movies.api.js';
 
@@ -77,10 +78,13 @@ export function MovieDetailPage({
   const statusLabel = MOVIE_STATUS_LABELS[movie.status] ?? movie.status;
   const releaseLabel = formatReleaseDate(movie.releaseDate);
   const showPoster = Boolean(movie.posterUrl) && !imageError;
+  const demoArt = import.meta.env.VITE_MEDICINE_DEMO_CATALOGUE === 'true' ? referenceCatalogue.find(item => item.id === movie.id) : null;
+  const backdrop = movie.backdropUrl || demoArt?.backdropUrl;
+  const ambient = backdrop || movie.posterUrl;
   const safeTrailerUrl = isSafeHttpUrl(movie.trailerUrl) ? movie.trailerUrl : null;
 
   return (
-    <div className="space-y-8">
+    <div className="cine-detail-page space-y-8">
       <div>
         <Link
           to={backTo}
@@ -92,8 +96,9 @@ export function MovieDetailPage({
       </div>
 
       <article className="cine-detail-intro">
-        <Card className="cine-detail-card grid grid-cols-1 gap-8 sm:p-6 md:grid-cols-[260px_1fr]">
-          <div className="mx-auto w-full max-w-[240px]">
+        {ambient && <div className={`cine-detail-backdrop ${backdrop ? "" : "cine-detail-ambient"}`} aria-hidden="true"><img src={ambient} alt="" width={1600} height={840}/><div/></div>}
+        <div className="cine-detail-card grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-5 md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_1fr] md:gap-x-10 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-x-12">
+          <div className="w-full self-start md:row-span-2">
             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-control border border-border bg-background">
               {showPoster ? (
                 <img
@@ -101,7 +106,7 @@ export function MovieDetailPage({
                   alt={`Poster phim ${movie.title}`}
                   width={240}
                   height={360}
-                  loading="lazy"
+                  loading="eager"
                   onError={() => setImageError(true)}
                   className="h-full w-full object-cover"
                 />
@@ -117,8 +122,9 @@ export function MovieDetailPage({
             </div>
           </div>
 
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-metadata">
+          <h1 className="display-wide min-w-0 self-center text-2xl font-extrabold sm:text-4xl md:self-start lg:text-5xl">{movie.title}</h1>
+          <div className="col-span-2 min-w-0 space-y-4 md:col-span-1">
+            <div className="cine-detail-facts flex flex-wrap items-center gap-2.5 text-metadata">
               <Badge>{statusLabel}</Badge>
               {movie.ageRating && (
                 <Badge className="border border-border bg-background text-foreground">
@@ -137,10 +143,6 @@ export function MovieDetailPage({
               )}
             </div>
 
-            <h1 className="film-title text-3xl text-foreground sm:text-5xl">
-              {movie.title}
-            </h1>
-
             {Array.isArray(movie.genres) && movie.genres.length > 0 && (
               <ul aria-label="Thể loại phim" className="flex flex-wrap gap-2">
                 {movie.genres.map((genre) => (
@@ -154,7 +156,7 @@ export function MovieDetailPage({
             )}
 
             {movie.synopsis && (
-              <p className="whitespace-pre-line text-small leading-relaxed text-foreground">
+              <p className="max-w-prose whitespace-pre-line leading-relaxed text-foreground">
                 {movie.synopsis}
               </p>
             )}
@@ -185,7 +187,7 @@ export function MovieDetailPage({
               </div>
             )}
           </div>
-        </Card>
+        </div>
       </article>
 
       <ShowtimesDiscoverySection

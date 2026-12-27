@@ -21,7 +21,7 @@ export function AppShell() {
   const { user, accessToken, logout } = useAuth();
   const dialog = useRef(null);
   const [q, setQ] = useState('');
-  const home = location.pathname === '/';
+  const home = location.pathname === '/' || location.pathname === '/login';
   const season = isCinemaSeason();
   const backoffice = /^\/(admin|manager|staff)(\/|$)/.test(location.pathname);
   const links = availableLinks(user);

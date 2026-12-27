@@ -372,3 +372,17 @@
 
 /* Actual reference ride adjusts the snow ridge to the landing point. */
 .cine-ridge{background-position:var(--ridge-x,-620px) 0;}
+
+/* The reference login scene owns its card spacing. */
+.login-card .cine-login-form { padding:0; gap:18px; }
+
+/* Source movie header: a still sunk behind three house-light scrims. */
+.cine-detail-page { position:relative; isolation:isolate; }
+.cine-detail-intro { position:relative; }
+.cine-detail-card { position:relative; background:transparent; box-shadow:none; }
+.cine-detail-backdrop { position:absolute; left:50%; top:-115px; z-index:-1; width:100vw; height:36rem; max-width:100vw; transform:translateX(-50%); overflow:hidden; pointer-events:none; mask-image:linear-gradient(#000 78%,transparent); }
+.cine-detail-backdrop img { width:100%; height:100%; object-fit:cover; }
+.cine-detail-backdrop > div { position:absolute; inset:0; background:linear-gradient(to right,var(--background),color-mix(in srgb,var(--background) 80%,transparent) 50%,color-mix(in srgb,var(--background) 30%,transparent)),linear-gradient(to top,var(--background),color-mix(in srgb,var(--background) 60%,transparent) 50%,color-mix(in srgb,var(--background) 20%,transparent)),linear-gradient(to bottom,color-mix(in srgb,var(--background) 90%,transparent),transparent 60%); }
+.cine-detail-ambient img { filter:blur(65px) saturate(1.2); opacity:.5; transform:scale(1.15); }
+.cine-detail-facts > span { display:inline-flex; min-height:36px; align-items:center; gap:8px; padding:0 14px; border:1px solid var(--border); border-radius:9999px; background:var(--surface); }
+@media(max-width:639px){.cine-detail-backdrop { height:30rem; top:-96px; }}

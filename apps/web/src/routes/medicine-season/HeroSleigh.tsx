@@ -111,9 +111,9 @@ export function HeroSleigh({ fly, wait }: { fly: boolean; wait: boolean }) {
           onPointerEnter={() => ride.current?.nudge()}
           onClick={() => {
             setSpot(null)
-            ride.current?.fly()
+            ride.current?.fly(false, true)
           }}
-          className="pointer-events-auto absolute z-10 h-14 w-28 -translate-x-1/2 -translate-y-1/2 rounded-control motion-reduce:hidden lg:h-26 lg:w-48"
+          className="pointer-events-auto absolute z-10 h-14 w-28 -translate-x-1/2 -translate-y-1/2 rounded-control focus-visible:ring-2 focus-visible:ring-primary lg:h-26 lg:w-48"
         />
       )}
     </div>

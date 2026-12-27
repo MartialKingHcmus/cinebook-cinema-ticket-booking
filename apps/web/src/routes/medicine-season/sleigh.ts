@@ -185,7 +185,7 @@ export interface RideOptions {
 
 export interface Ride {
   /** `quiet`: without bells, for a ride nobody asked for. */
-  fly: (quiet?: boolean) => void
+  fly: (quiet?: boolean, requested?: boolean) => void
   nudge: () => void
   /** Where the sleigh stands, relative to the host; null while it flies. */
   position: () => { x: number; y: number } | null
@@ -194,7 +194,8 @@ export interface Ride {
 
 export function createRide(host: HTMLElement, options: RideOptions): Ride {
   const { scale, deer = 3, maxGifts = 18, brake = 360, startScale = 0.82, emerge, hover = false, melt = false } = options
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  let still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    && new URLSearchParams(window.location.search).get('motion') !== 'on'
   const layer = document.createElement('div')
   layer.className = 'sleigh-ride'
   layer.setAttribute('aria-hidden', 'true')
@@ -510,7 +511,8 @@ export function createRide(host: HTMLElement, options: RideOptions): Ride {
   document.addEventListener('visibilitychange', visibility)
 
   return {
-    fly(quiet = false) {
+    fly(quiet = false, requested = false) {
+      if (requested) still = false
       if (still) {
         options.onLand?.()
         return
