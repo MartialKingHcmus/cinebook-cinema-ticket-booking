@@ -19,7 +19,7 @@ import {
   TableRow,
 } from '../../components/ui/table.jsx';
 import { formatVnd } from '../../lib/format.js';
-import { comboQueryKeys, createCombo, listCombos, updateCombo } from './combos.api.js';
+import { comboQueryKeys, createCombo, listAdminCombos, updateCombo } from './combos.api.js';
 
 const STATUS_FILTER_OPTIONS = [
   { value: '', label: 'Tất cả trạng thái' },
@@ -75,7 +75,7 @@ export function CombosAdminPage({ accessToken } = {}) {
       accessToken,
     ),
     queryFn: () =>
-      listCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken),
+      listAdminCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken),
   });
 
   const form = useForm({
