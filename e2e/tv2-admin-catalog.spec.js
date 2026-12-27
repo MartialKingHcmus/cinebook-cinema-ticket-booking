@@ -355,4 +355,3 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
     expect((await publicAfter.json()).data.map((c) => c.id)).toContain(createdCombo.id);
   });
 });
-
