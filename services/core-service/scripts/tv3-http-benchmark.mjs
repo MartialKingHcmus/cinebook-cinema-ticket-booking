@@ -57,6 +57,8 @@ import * as mC10 from '../src/db/migrations/202612140010_create_movie_genres.js'
 import * as mC11 from '../src/db/migrations/202612140011_create_showtimes.js';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const AUTOCANNON_VERSION = '9.0.0';
+const AUTOCANNON_PACKAGE = `autocannon@${AUTOCANNON_VERSION}`;
 
 const DATASET_SCALE = {
   clusters: 3,
@@ -379,9 +381,11 @@ function median(values) {
   return Number(((sorted[mid - 1] + sorted[mid]) / 2).toFixed(2));
 }
 
-function runAutocannon({ url, connections, duration, overallRate }) {
+function runAutocannon({ url, connections, duration, amount, overallRate }) {
   return new Promise((resolveRun, rejectRun) => {
-    const args = ['--yes', 'autocannon', '-c', String(connections), '-d', String(duration), '-j'];
+    const args = ['--yes', AUTOCANNON_PACKAGE, '-c', String(connections), '-j'];
+    if (amount) args.push('-a', String(amount));
+    else args.push('-d', String(duration));
     if (overallRate) args.push('-R', String(overallRate));
     args.push(url);
 
@@ -465,14 +469,15 @@ function summarizeRuns(runs) {
     medianAvgMs: median(runs.map((r) => r.latencyAvgMs)),
     medianP50Ms: median(runs.map((r) => r.p50Ms)),
     medianP90Ms: median(runs.map((r) => r.p90Ms)),
-    // Autocannon HDR histogram exposes p90, p97_5, and p99 (not p95 directly); p97_5 is a strict upper bound for p95.
+    // Exact Autocannon HDR histogram percentile keys: p50, p90, p97_5, p99 (autocannon JSON does not emit p95).
     medianP97_5Ms: median(runs.map((r) => r.p97_5Ms)),
     medianP99Ms: median(runs.map((r) => r.p99Ms)),
     maxErrorRatePct: Math.max(...runs.map((r) => r.errorRatePct)),
     total2xx: runs.reduce((acc, r) => acc + r.status2xx, 0),
     totalNon2xx: runs.reduce((acc, r) => acc + r.statusNon2xx, 0),
     totalErrors: runs.reduce((acc, r) => acc + r.errors + r.timeouts, 0),
-    meetsSub200MsTarget: median(runs.map((r) => r.p97_5Ms)) < 200,
+    meetsSub200MsAtP97_5: median(runs.map((r) => r.p97_5Ms)) < 200,
+    meetsSub200MsAtP99: median(runs.map((r) => r.p99Ms)) < 200,
     runs,
   };
 }
@@ -646,6 +651,7 @@ async function runIsolatedBenchmark(opts) {
       generatedAt: new Date().toISOString(),
       environment: {
         nodeVersion: process.version,
+        autocannonVersion: AUTOCANNON_VERSION,
         platform: `${os.platform()} ${os.release()} (${os.arch()})`,
         cpuModel: os.cpus()[0]?.model ?? 'unknown',
         cpuCores: os.cpus().length,
@@ -689,30 +695,125 @@ async function runIsolatedBenchmark(opts) {
   }
 }
 
+function parseRateLimitDraft8(headerValue) {
+  if (!headerValue) return { remaining: null, resetSeconds: null };
+  const remMatch = /r=(\d+)/.exec(headerValue);
+  const resetMatch = /t=(\d+)/.exec(headerValue);
+  return {
+    remaining: remMatch ? Number(remMatch[1]) : null,
+    resetSeconds: resetMatch ? Number(resetMatch[1]) : null,
+  };
+}
+
+async function waitForFreshRateLimitWindow(probeUrl) {
+  const res = await fetch(probeUrl);
+  const rlHeader = res.headers.get('ratelimit') ?? '';
+  const retryAfter = Number(res.headers.get('retry-after') ?? 0);
+  const { remaining, resetSeconds } = parseRateLimitDraft8(rlHeader);
+  const waitSec =
+    res.status === 429
+      ? Math.max(retryAfter, resetSeconds ?? 60) + 2
+      : remaining !== null && remaining < 119
+        ? (resetSeconds ?? 60) + 2
+        : 0;
+  if (waitSec > 0) {
+    console.log(
+      `[EXT-05] Waiting ${waitSec}s for a fresh 60s express-rate-limit window (probe status=${res.status}, ratelimit="${rlHeader}")...`,
+    );
+    await new Promise((r) => setTimeout(r, waitSec * 1000));
+  }
+}
+
 async function runComposeRateLimitCheck(opts) {
   assertLoopbackUrl(opts.baseUrl);
-  const targetUrl = `${opts.baseUrl.replace(/\/$/, '')}/api/v1/movies?status=now_showing&page=1&pageSize=12`;
-  console.log(`[EXT-05] Running default security rate-limit verification against ${targetUrl}...`);
+  const root = opts.baseUrl.replace(/\/$/, '');
+  const moviesUrl = `${root}/api/v1/movies?status=now_showing&page=1&pageSize=12`;
+  const showtimesUrl = `${root}/api/v1/showtimes?date=2027-06-15&status=on_sale&page=1&pageSize=20`;
 
-  // Burst 10 connections for 5s to confirm 120 req/min cap triggers clean 429 RATE_LIMITED with 0 5xx
-  const raw = await runAutocannon({ url: targetUrl, connections: 10, duration: 5 });
-  const metrics = extractMetrics(raw);
-  const status429 = Number(raw.statusCodeStats?.['429']?.count ?? 0);
-  const status5xx = Object.entries(raw.statusCodeStats ?? {})
-    .filter(([code]) => Number(code) >= 500)
-    .reduce((sum, [, info]) => sum + Number(info?.count ?? 0), 0);
+  // Phase A: Under-cap HTTP latency against real Docker Compose core-service + core-db (100 reqs <= 120 req/min)
+  await waitForFreshRateLimitWindow(moviesUrl);
+  console.log(
+    `[EXT-05] Phase A — Docker Compose under-cap latency (${AUTOCANNON_PACKAGE}, c=1, 50 reqs each)...`,
+  );
+  const moviesRaw = await runAutocannon({ url: moviesUrl, connections: 1, amount: 50 });
+  const showtimesRaw = await runAutocannon({ url: showtimesUrl, connections: 1, amount: 50 });
+
+  // Phase B: Exact 120 req/min rate-limit boundary verification on a fresh 60s window
+  await waitForFreshRateLimitWindow(moviesUrl);
+  const probeTotal = 130;
+  console.log(
+    `[EXT-05] Phase B — Exact rate-limit boundary check (${probeTotal} sequential requests against ${moviesUrl})...`,
+  );
+  let status200Count = 0;
+  let status429Count = 0;
+  let status5xxCount = 0;
+  let otherStatusCount = 0;
+  let first429AtRequest = null;
+  let first429ErrorCode = null;
+  const sampleHeaders = {};
+
+  for (let i = 1; i <= probeTotal; i += 1) {
+    const res = await fetch(moviesUrl);
+    const body = await res.json().catch(() => null);
+    if (res.status === 200) status200Count += 1;
+    else if (res.status === 429) {
+      status429Count += 1;
+      if (first429AtRequest === null) {
+        first429AtRequest = i;
+        first429ErrorCode = body?.error?.code ?? null;
+      }
+    } else if (res.status >= 500) status5xxCount += 1;
+    else otherStatusCount += 1;
+
+    if (i === 1 || i === 120 || i === 121 || i === probeTotal) {
+      sampleHeaders[`req_${i}`] = {
+        status: res.status,
+        ratelimit: res.headers.get('ratelimit'),
+        ratelimitPolicy: res.headers.get('ratelimit-policy'),
+        retryAfter: res.headers.get('retry-after'),
+        errorCode: body?.error?.code ?? null,
+      };
+    }
+  }
 
   return {
-    benchmark: 'EXT-05-TV3-COMPOSE-RATELIMIT',
+    benchmark: 'EXT-05-TV3-COMPOSE-VERIFICATION',
     mode: 'compose-ratelimit',
     generatedAt: new Date().toISOString(),
-    targetUrl,
+    environment: {
+      nodeVersion: process.version,
+      autocannonVersion: AUTOCANNON_VERSION,
+      platform: `${os.platform()} ${os.release()} (${os.arch()})`,
+      targetBaseUrl: root,
+    },
     expectedRateLimitPerMinute: 120,
-    observed: {
-      ...metrics,
-      status429,
-      status5xx,
-      rateLimitEnforcedCleanly: status429 > 0 && status5xx === 0 && metrics.errors === 0,
+    underCapComposeLatency: {
+      note: 'Executed against live Docker Compose core-service + core-db with default 120 req/min rate limiter enabled (100 total requests within 1 window -> 100% HTTP 200).',
+      movies_list_c1_a50: {
+        url: moviesUrl,
+        ...extractMetrics(moviesRaw),
+      },
+      showtimes_list_c1_a50: {
+        url: showtimesUrl,
+        ...extractMetrics(showtimesRaw),
+      },
+    },
+    exactRateLimitBoundary: {
+      url: moviesUrl,
+      totalSent: probeTotal,
+      status200Count,
+      first429AtRequest,
+      status429Count,
+      status5xxCount,
+      otherStatusCount,
+      first429ErrorCode,
+      sampleHeaders,
+      exactThresholdVerified:
+        status200Count === 120 &&
+        first429AtRequest === 121 &&
+        status429Count === probeTotal - 120 &&
+        status5xxCount === 0 &&
+        first429ErrorCode === 'RATE_LIMITED',
     },
   };
 }

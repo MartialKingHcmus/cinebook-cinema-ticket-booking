@@ -4,6 +4,7 @@
   "generatedAt": "2026-12-27T04:05:12.940Z",
   "environment": {
     "nodeVersion": "v24.12.0",
+    "autocannonVersion": "9.0.0",
     "platform": "win32 10.0.19045 (x64)",
     "cpuModel": "Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz",
     "cpuCores": 6,

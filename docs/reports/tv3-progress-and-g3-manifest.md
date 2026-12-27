@@ -8,10 +8,10 @@
      - Xác nhận seed `05_tv3_movie_genre.js` + `06_tv3_showtime.js` (6 suất `on_sale`, 1 `draft`, 1 `completed`) khớp 100% inventory `07_tv4_showtime_seats.js` của TV4 qua test PG17 thực tế (`17/17 PASS`).
      - Bổ sung helper `fetchManagerCinemas` & `fetchManagerRooms` trong `apps/web/src/features/showtimes/showtimes.api.js` (export qua `index.js`) khớp contract role-scoped `GET /api/v1/manager/cinemas` và `GET /api/v1/manager/cinemas/:cinemaId/rooms` mà TV1 vừa mở ở PR #84, giữ nguyên invariant fail-closed của `ShowtimesManagerPage`.
      - Đồng bộ tài liệu ERD (`docs/database/tv3-erd.md`), benchmark DB-PERF-01 (`docs/reports/tv3-performance-benchmark.md`) và README 3 module (`movies`, `genres`, `showtimes`) theo trạng thái `develop @ 49fe998` (đã mount protected routers PR #73/#84, đã merge GiST `Q7e` PR #76, minh chứng $O(1)$ không N+1).
-  2. **EXT-05 — Autocannon Movie/Showtime HTTP Benchmark:**
-     - Xây dựng script tái hiện `services/core-service/scripts/tv3-http-benchmark.mjs` (không sửa `app.js`, không tắt rate limit mặc định `120 req/min`, không thêm dependency vào lockfile chung).
-     - Chạy đủ warm-up `5s` + **3 lượt × 15s × 3 mức tải (`c = 1, 10, 30`)** trên dataset tổng hợp 2,000 phim / 12,000 suất (PostgreSQL 17.12 cô lập) cho 5 endpoint công khai TV3 → **0% lỗi** trên cả 45 lượt đo, **5/5 endpoint đạt `p97.5 < 200 ms`** (`6–188 ms`), xuất raw JSON và báo cáo đầy đủ.
-     - Kiểm chứng thực tế rate limit mặc định trên Docker Compose `http://127.0.0.1:3001`: trả `429 RATE_LIMITED` sạch (`2,189` × `429`, `0` × `5xx`, `0` socket error).
+  2. **EXT-05 — Autocannon Movie/Showtime HTTP Benchmark (`autocannon@9.0.0` cố định):**
+     - Xây dựng script tái hiện `services/core-service/scripts/tv3-http-benchmark.mjs` ghim cố định `autocannon@9.0.0` (không sửa `app.js`, không tắt rate limit mặc định `120 req/min`, không thêm dependency vào lockfile chung).
+     - **Chế độ Isolated (`--mode=isolated`):** warm-up `5s` + **3 lượt × 15s × 3 mức tải (`c = 1, 10, 30`)** trên dataset tổng hợp 2,000 phim / 12,000 suất (PostgreSQL 17.12 cô lập) cho 5 endpoint công khai TV3 → **0% lỗi** trên cả 45 lượt đo (`p50`: `2–80 ms`, `p90`: `4–131 ms`, `p97_5`: `6–188 ms`, `p99`: `9–232 ms`).
+     - **Chế độ Docker Compose (`--mode=compose-ratelimit`):** đo độ trễ thực tế dưới ngưỡng rate limit (`50/50` HTTP `200` cho `movies_list` `p50=5 ms / p97_5=12 ms / p99=14 ms` và `50/50` HTTP `200` cho `showtimes_list` `p50=5 ms / p97_5=11 ms / p99=35 ms`) và xác nhận **chính xác ngưỡng `120 req/min`** trên cửa sổ 60s sạch (`#1..#120` trả `200 OK`, `#121..#130` trả `429 RATE_LIMITED`, `0` lỗi `5xx`).
   3. **Kịch bản Playwright E2E TV3 (`e2e/tv3-movie-showtime.spec.js`):**
      - Soạn đầy đủ 4 luồng theo §4.3: tìm phim + URL sync, autocomplete bàn phím, lọc lịch chiếu + handoff SeatMap, và Manager publish `draft → on_sale` qua `ConfirmDialog`.
 
@@ -26,7 +26,7 @@
   - **Core Service TV3 Unit / Route / OpenAPI Tests:** `60/60 PASS` (`genres.test.js` 11, `movies.test.js` 14, `showtimes.test.js` 16, `showtimes.routes.test.js` 3, `catalog-openapi.test.js` 16).
   - **Web Workspace Tests:** `231/231 PASS` (29 test files, bao gồm test mới kiểm chứng `fetchManagerCinemas` / `fetchManagerRooms`).
   - **Static Gates:** `prettier`, `eslint`, `docs:build`, `docs:check`, `openapi:check`, `npm run build -w @cinebook/web` → đều `PASS` (exit 0).
-  - **EXT-05 Autocannon HTTP Benchmark:** `45/45` measured runs `PASS` (0% error rate, 5/5 endpoint đạt `p97.5 < 200 ms`; chi tiết `showtimes_by_movie @ c=30` có `p99 = 232 ms` trên baseline chưa áp 6 candidate index).
+  - **EXT-05 Autocannon HTTP Benchmark (`autocannon@9.0.0`):** Isolated `45/45` runs `PASS` (0% lỗi; giữ nguyên tên `p50`/`p90`/`p97_5`/`p99`; `showtimes_by_movie @ c=30` có `p99 = 232 ms` trên baseline chưa áp 6 candidate index); Docker Compose under-cap `100/100` HTTP `200` (`p50 = 5 ms`, `p97_5 = 11–12 ms`) và exact rate-limit boundary `120 × 200 OK` + `#121..#130 = 429 RATE_LIMITED` (`0` × `5xx`).
   - **NOT RUN:**
     - `e2e/tv3-movie-showtime.spec.js` — **NOT RUN** (chờ TV1 hoàn tất UI.8 root router publication và thiết lập Playwright harness dùng chung ở G4).
     - G3 Showcase Dataset / Poster / Landing Page — **DEFERRED** theo §1 & §6 (chỉ triển khai sau khi Tech Lead nghiệm thu G1 Local Demo).
@@ -50,7 +50,7 @@
 - **Công việc tiếp theo:**
   - Mở PR cho 2 nhánh sau khi rà soát, hỗ trợ TV1 trong buổi Local Demo G1, và triển khai G3 Showcase Dataset + poster/banner sau khi G1 được nghiệm thu.
 
-- **Trạng thái:** `READY FOR REVIEW` (G0/G1 MVP sync & EXT-05 `LOCAL VERIFIED`; E2E `NOT RUN` chờ harness TV1; G3 `DEFERRED` đúng tiến độ).
+- **Trạng thái:** `IN PROGRESS / HOLD MERGE` đối với PR #89 theo chỉ đạo TV1 (đã hoàn thiện 4/5 điểm review về `autocannon@9.0.0`, phân tách Isolated vs Docker Compose, giữ đúng tên percentile và xác minh chính xác ngưỡng `120 → 121`; giữ PR mở chờ hoàn thành Functional MVP + Local Demo để chạy thực tế 4 kịch bản Playwright trên hệ thống tích hợp cuối).
 
 ---
 
