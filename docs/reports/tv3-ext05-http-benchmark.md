@@ -3,10 +3,10 @@
 - **Chủ trì:** TV3 — Lê Hoàng Nam (Movie, Genre, Showtime).
 - **Ngày đo:** 27/12/2026 (Isolated: `2026-12-27T04:05:12Z`; Docker Compose verification: `2026-12-27T05:28:46Z`).
 - **Source Commit SHA tại thời điểm đo (`environment.sourceCommitSha`):**
-  - Chế độ A — Isolated Harness (45 lượt đo): `49fe998a5a2f713e479481f1c4ff802189b5488f` (`sourceTreeDirty: true` do thêm script đo chưa commit tại thời điểm chạy; 0 dòng thay đổi trong `movies`/`genres`/`showtimes` so với `63f907e`).
-  - Chế độ B — Docker Compose (`underCapComposeLatency` + `exactRateLimitBoundary`): `cc28a9164624911ddedbe5682a7bbf23620c22e3` (đã merge `develop` baseline `63f907e3bde02c2618b45a6011cacd2df6627354`, `sourceTreeDirty: true` do cập nhật script đo).
-  - Các lần chạy sau bằng `tv3-http-benchmark.mjs` tự động ghi `sourceCommitSha` (`git rev-parse HEAD`) và `sourceTreeDirty` vào JSON output.
-- **Baseline `develop` của nhánh PR:** `63f907e` (đã gồm PR #75 DB-PERF-01, PR #76 GiST `Q7e`, PR #77, #78, #83, #84, #85, #86).
+  - Chế độ A — Isolated Harness (45 lượt đo): `49fe998a5a2f713e479481f1c4ff802189b5488f` (`sourceTreeDirty: true`). **Exact source delta lúc đo:** chỉ gồm file script benchmark mới chưa commit (`services/core-service/scripts/tv3-http-benchmark.mjs`); **0 dòng thay đổi** trong toàn bộ production code `services/core-service/src/` (và 0 dòng thay đổi trong `movies`/`genres`/`showtimes` giữa `49fe998` và `327a75e`).
+  - Chế độ B — Docker Compose (`underCapComposeLatency` + `exactRateLimitBoundary`): `cc28a9164624911ddedbe5682a7bbf23620c22e3` (`sourceTreeDirty: true`, đã merge `develop` baseline `63f907e3bde02c2618b45a6011cacd2df6627354`). **Exact source delta lúc đo:** chỉ sửa cục bộ `services/core-service/scripts/tv3-http-benchmark.mjs` (pin `autocannon@9.0.0`, thêm `waitForFreshRateLimitWindow` và kiểm ngưỡng `120 → 121`); **0 dòng thay đổi** trong `services/core-service/src/` hay `compose.yaml`.
+  - **Kế hoạch Clean-Source Benchmark ở Extension Acceptance (G4):** Các lần chạy sau bằng `tv3-http-benchmark.mjs` tự động ghi `sourceCommitSha` (`git rev-parse HEAD`) và `sourceTreeDirty`. Tại cổng nghiệm thu EXT-05 (sau khi hoàn tất Functional MVP & Local Demo), TV3 sẽ chạy lại lượt xác nhận trên clean working tree (`sourceTreeDirty: false`) tại commit chốt trước khi merge.
+- **Baseline `develop` của nhánh PR:** `327a75e` (đã gồm PR #75 DB-PERF-01, PR #76 GiST `Q7e`, PR #77, #78, #83, #84, #85, #86, #87, #88, #91, #93).
 - **Phiên bản công cụ cố định:** `autocannon@9.0.0` (Node.js `v24.12.0`).
 - **Tiêu chí đạt hiệu năng (Composite Performance Acceptance Gate):** Một mức tải chỉ được đánh dấu `PASS` khi **đồng thời** thỏa mãn cả hai điều kiện:
   1. `allRunsSuccessful === true`: mọi lượt đo đều có `status2xx > 0`, `statusNon2xx === 0`, `errors === 0`, `timeouts === 0`, `errorRate === 0%` (không chấp nhận tình huống latency thấp nhưng trả `429`/`5xx`/rỗng); **VÀ**
