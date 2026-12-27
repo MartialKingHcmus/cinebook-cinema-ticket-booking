@@ -6,6 +6,8 @@ import { M02 } from '../../../docs/api-contracts/examples/merge-readiness-exampl
 import { createApp } from '../src/app.js';
 import { createOpenApi } from '../src/shared/openapi.js';
 import {
+  idempotencyKeySchema,
+  authPayloadSchema,
   enqueueEmailRequestSchema,
   notificationEnqueueDataSchema,
   notificationStatusDataSchema,
@@ -21,6 +23,36 @@ function flattenOperations(doc) {
 
 describe('Notification OpenAPI 3.1 contract', () => {
   const doc = createOpenApi();
+
+  it('checks UUIDs, resend sequence, echoed keys and action links', () => {
+    const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const key = 'notify:booking-resend:' + id + ':1';
+    expect(idempotencyKeySchema.parse(key)).toBe(key);
+    for (const bad of [
+      'notify:verify-email:' + '-'.repeat(36),
+      'notify:booking-resend:' + id + ':0',
+      key + ':2',
+    ]) {
+      expect(idempotencyKeySchema.safeParse(bad).success).toBe(false);
+      expect(
+        notificationEnqueueDataSchema.safeParse({
+          notificationId: id,
+          status: 'QUEUED',
+          idempotencyKey: bad,
+        }).success,
+      ).toBe(false);
+    }
+    for (const url of [
+      'ftp://example.com',
+      'https://user@example.com',
+      'https://example.com/a b',
+      'https://example.com/a\\b',
+      'invalid',
+    ]) {
+      expect(authPayloadSchema.shape.actionUrl.safeParse(url).success).toBe(false);
+    }
+  });
+
   const operations = flattenOperations(doc);
 
   it('serves the exact generated document from GET /openapi.json', async () => {

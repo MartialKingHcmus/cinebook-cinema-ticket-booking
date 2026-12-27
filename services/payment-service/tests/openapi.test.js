@@ -7,6 +7,8 @@ import { createApp } from '../src/app.js';
 import { createOpenApi } from '../src/shared/openapi.js';
 import { demoGrantResponse } from '../src/modules/payments/demo.routes.js';
 import {
+  createIdempotencyKeySchema,
+  refundIdempotencyKeySchema,
   paymentFactsBatchRequestSchema,
   paymentFactsEntrySchema,
   paymentSnapshotSchema,
@@ -22,6 +24,22 @@ function flattenOperations(doc) {
 
 describe('Payment OpenAPI 3.1 contract', () => {
   const doc = createOpenApi();
+
+  it('checks booking UUIDs and PostgreSQL refund attempt limits', () => {
+    const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const invalid = '-'.repeat(36);
+    expect(createIdempotencyKeySchema.safeParse('payment:booking:' + id).success).toBe(true);
+    expect(createIdempotencyKeySchema.safeParse('payment:booking:' + invalid).success).toBe(false);
+    const prefix = 'refund:booking:' + id + ':attempt-';
+    expect(refundIdempotencyKeySchema.parse(prefix + '2147483647')).toBe(prefix + '2147483647');
+    for (const suffix of ['0', '01', '2147483648']) {
+      expect(refundIdempotencyKeySchema.safeParse(prefix + suffix).success).toBe(false);
+    }
+    expect(
+      refundIdempotencyKeySchema.safeParse('refund:booking:' + invalid + ':attempt-1').success,
+    ).toBe(false);
+  });
+
   const operations = flattenOperations(doc);
 
   it('serves the exact generated document from GET /openapi.json', async () => {

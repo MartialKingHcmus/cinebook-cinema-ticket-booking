@@ -5,14 +5,16 @@ import {
   errorResponseSchema,
   validationErrorResponseSchema,
 } from '@cinebook/contracts';
-import { creation, refund } from './ledger.schema.js';
+import {
+  creation,
+  refund,
+  reference as referenceSchema,
+  createIdempotencyKeySchema as createKey,
+  attemptKey,
+} from './ledger.schema.js';
 import { demoBody, demoGrantBody, demoGrantResponse, demoParams } from './demo.routes.js';
 
-export const referenceSchema = z
-  .string()
-  .min(1)
-  .max(16)
-  .regex(/^[^\s]+$/);
+export { referenceSchema };
 
 export const traceIdSchema = z
   .string()
@@ -79,16 +81,27 @@ export const demoResultSchema = z.strictObject({
 });
 
 const refundBodySchema = refund.omit({ paymentId: true });
-const createIdempotencyKeySchema = z.string().regex(/^payment:booking:[a-f0-9-]{36}$/);
-const refundIdempotencyKeySchema = z
+// Embed Zod's UUID grammar without its outer anchors. Payment keys are lowercase.
+const bookingUuidPattern = '(?![a-f0-9-]*[A-F])' + z.regexes.uuid().source.slice(1, -1);
+export const createIdempotencyKeySchema = createKey.openapi({
+  pattern: `^payment:booking:${bookingUuidPattern}$`,
+  description:
+    'payment:booking:<uuid>. Use the lowercase UUID matching bookingId in the request body.',
+});
+export const refundIdempotencyKeySchema = z
   .string()
-  .regex(/^refund:booking:[a-f0-9-]{36}:attempt-[1-9][0-9]{0,9}$/);
+  .refine((key) => attemptKey.safeParse(key).success)
+  .openapi({
+    pattern: `^refund:booking:${bookingUuidPattern}:attempt-[1-9][0-9]{0,9}$`,
+    description:
+      'Use the lowercase booking UUID associated with this payment. Attempt must be 1 through 2147483647 without leading zeros.',
+  });
 
 function json(schema) {
   return { 'application/json': { schema } };
 }
 
-function okEnvelope(dataSchema) {
+export function okEnvelope(dataSchema) {
   return createSuccessResponseSchema(dataSchema)
     .strict()
     .extend({ meta: z.strictObject({ requestId: traceIdSchema }) });

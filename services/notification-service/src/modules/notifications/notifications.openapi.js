@@ -5,7 +5,12 @@ import {
   errorResponseSchema,
   validationErrorResponseSchema,
 } from '@cinebook/contracts';
-import { qrTokenSchema } from '../templates/template-renderer.js';
+import { matchesKey } from './notification-key.js';
+import {
+  qrTokenSchema,
+  actionUrlSchema,
+  hasSafeActionUrl,
+} from '../templates/template-renderer.js';
 
 const MAX_PG_INT = 2_147_483_647;
 const nonEmptyTextSchema = z.string().trim().min(1);
@@ -19,14 +24,24 @@ export const traceIdSchema = z
     description: 'UUIDv4 or UUIDv7 request correlation ID (M06.2).',
   });
 
+const uuidPattern = z.regexes.uuid().source.slice(1, -1);
 export const idempotencyKeySchema = z
   .string()
-  .regex(
-    /^notify:(?:(?:verify-email|password-reset|booking-confirmed):[a-fA-F0-9-]{36}|booking-resend:[a-fA-F0-9-]{36}:[1-9]\d*)$/,
-  );
+  .refine((key) =>
+    ['VERIFY_EMAIL', 'PASSWORD_RESET', 'BOOKING_TICKETS_QR'].some((code) => matchesKey(code, key)),
+  )
+  .openapi({
+    pattern: `^notify:(?:(?:verify-email|password-reset|booking-confirmed):${uuidPattern}|booking-resend:${uuidPattern}:[1-9][0-9]*)$`,
+    description:
+      'A valid UUID is required. Match verify-email to VERIFY_EMAIL, password-reset to PASSWORD_RESET and booking-confirmed or booking-resend to BOOKING_TICKETS_QR. Only resend includes a positive sequence without leading zeros.',
+  });
 
 export const authPayloadSchema = z.strictObject({
-  actionUrl: z.url(),
+  actionUrl: actionUrlSchema.refine(hasSafeActionUrl).openapi({
+    pattern: '^https?://[^\\s\\\\]+$',
+    description:
+      'Must match WEB_ORIGIN. Credentials, whitespace, controls and backslashes are forbidden.',
+  }),
   expiresAt: isoUtcSchema,
 });
 
@@ -79,7 +94,7 @@ export const enqueueEmailRequestSchema = z.discriminatedUnion('templateCode', [
 export const notificationEnqueueDataSchema = z.strictObject({
   notificationId: z.uuid(),
   status: z.literal('QUEUED'),
-  idempotencyKey: z.string().min(1),
+  idempotencyKey: idempotencyKeySchema,
 });
 
 const baseStatusSchema = z.strictObject({
@@ -97,7 +112,7 @@ function json(schema) {
   return { 'application/json': { schema } };
 }
 
-function okEnvelope(dataSchema) {
+export function okEnvelope(dataSchema) {
   return createSuccessResponseSchema(dataSchema)
     .strict()
     .extend({ meta: z.strictObject({ requestId: traceIdSchema }) });
