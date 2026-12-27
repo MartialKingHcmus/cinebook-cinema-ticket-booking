@@ -14,6 +14,8 @@ Cung cấp sơ đồ ghế theo suất chiếu (`GET /showtimes/:showtimeId/seat
 
 Lưu ý tích hợp runtime (`services/core-service/src/shared/runtime-assembly.js`): module hiện được kích hoạt theo cờ `ENABLE_TV4_SEAT_RESERVATIONS` và yêu cầu `SEAT_HOLD_SECRET` (>= 32 ký tự); các giá trị `SEAT_GUEST_SESSION_SECRET` và `SEAT_IP_HASH_PEPPER` mặc định fallback về `holdSecret` nếu chưa tách riêng.
 
+EXT-04 bổ sung WebSocket tùy chọn tại `/ws/v1/showtimes/:showtimeId/seats`; bật bằng `ENABLE_TV4_SEAT_AVAILABILITY_WS=true` cùng với `ENABLE_TV4_SEAT_RESERVATIONS=true`. Mặc định WebSocket tắt; REST SeatMap và polling 5 giây vẫn là nguồn dữ liệu dự phòng/chính thức. Gateway hiện chỉ hỗ trợ broadcast trong một Core instance. Xem [EXT-04 contract](../../../../../docs/api-contracts/tv4-ext04-seat-availability-ws.md).
+
 ## Bảng dữ liệu và protocol khóa
 
 Sử dụng các bảng **C12 (`showtime_seats`, `seat_holds`)**, **C13 (`seat_hold_items`)** và **C14 (`idempotency_keys`)** (không sửa migration đã merge).

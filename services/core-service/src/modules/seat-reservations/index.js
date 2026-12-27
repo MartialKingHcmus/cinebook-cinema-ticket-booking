@@ -6,6 +6,11 @@ export { DomainError, formatZodValidationDetails } from './errors.js';
 export { allocateCoupleSeatPrices, validateSeatSelection } from './couple-seats.js';
 export { findOrphanSeats, validateNoOrphanSeats } from './orphan-seats.js';
 export { registerSeatReservationsOpenApi } from './schemas.js';
+export {
+  SEAT_AVAILABILITY_EVENT_REASONS,
+  createSeatAvailabilityBus,
+} from './availability-events.js';
+export { createSeatAvailabilityWsServer } from './availability-ws.js';
 export { createTv2PricingProvider } from './pricing-adapter.js';
 export { createPostgresSeatReservationStore } from './repository.js';
 export { createSeatReservationsRouter } from './router.js';
@@ -33,6 +38,7 @@ export function createSeatReservationsModule({
   guestMaxActiveHolds = 3,
   guestSessionTtlMs = undefined,
   cookieSecure = process.env.NODE_ENV === 'production',
+  availabilityBus = null,
 }) {
   if (typeof optionalAuthenticate !== 'function') {
     throw new TypeError('createSeatReservationsModule requires an optionalAuthenticate middleware');
@@ -52,11 +58,12 @@ export function createSeatReservationsModule({
     holdKeyVersion,
     guestMaxActiveHolds,
     guestSessionTtlMs,
+    availabilityBus,
   });
   const router = createSeatReservationsRouter({
     service,
     optionalAuthenticate,
     cookieSecure,
   });
-  return { store, service, router };
+  return { store, service, router, availabilityBus };
 }
