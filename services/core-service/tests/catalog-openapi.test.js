@@ -3,6 +3,7 @@ import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/co
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { createOpenApi } from '../src/shared/openapi.js';
 import {
   registerPublicMovieOpenApi,
   registerAdminMovieOpenApi,
@@ -15,7 +16,7 @@ import { catalogValidationErrorResponseSchema } from '../src/modules/movies/cata
 
 function catalogDocument() {
   const registry = new OpenAPIRegistry();
-  registry.registerComponent('securitySchemes', 'BearerAuth', { type: 'http', scheme: 'bearer' });
+  registry.registerComponent('securitySchemes', 'bearerAuth', { type: 'http', scheme: 'bearer' });
   registerPublicMovieOpenApi(registry);
   registerAdminMovieOpenApi(registry);
   registerPublicGenreOpenApi(registry);
@@ -32,8 +33,21 @@ describe('Catalog OpenAPI error boundaries', () => {
     Object.entries(methods).map(([method, operation]) => ({ path, method, operation })),
   );
 
-  it('covers all twelve catalog operations including unmounted admin registrars', () => {
+  it('covers all twelve catalog operations including mounted admin registrars in shared createOpenApi', () => {
     expect(operations).toHaveLength(12);
+    const sharedDoc = createOpenApi();
+    for (const expectedPath of [
+      '/api/v1/genres',
+      '/api/v1/admin/genres',
+      '/api/v1/admin/genres/{genreId}',
+      '/api/v1/movies',
+      '/api/v1/movies/suggestions',
+      '/api/v1/movies/{movieId}',
+      '/api/v1/admin/movies',
+      '/api/v1/admin/movies/{movieId}',
+    ]) {
+      expect(sharedDoc.paths[expectedPath]).toBeDefined();
+    }
   });
 
   it.each(operations)(

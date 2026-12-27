@@ -1,10 +1,10 @@
 # TV3 – ERD phim, thể loại và suất chiếu
 
 - **Owner:** TV3 – Lê Hoàng Nam.
-- **Ngày soạn:** 02/12/2026.
-- **Trạng thái:** Draft – thiết kế đề xuất để TV1/TV2/TV4 review; TV5 review điểm giao báo cáo/hủy suất khi liên quan.
+- **Ngày soạn:** 02/12/2026 (cập nhật đồng bộ hiện trạng `develop` ngày 27/12/2026).
+- **Trạng thái hiện tại:** **Implemented & PostgreSQL 17 Verified trên `develop`** — migrations `C09` (`genres`, `movies`), `C10` (`movie_genres`) và `C11` (`showtimes` kèm GiST exclusion `ex_showtimes_room_occupied`) đã merge và kiểm chứng trên PostgreSQL 17; tối ưu overlap `tstzrange &&` đã merge (PR #76); seed `05_tv3_movie_genre.js` & `06_tv3_showtime.js` đã đồng bộ với `07_tv4_showtime_seats.js` trong demo seed tier (PR #78/#84). Các phần thiết kế gốc bên dưới được giữ nguyên làm tài liệu đối chiếu.
 - **Phạm vi:** phần ERD của TV3 trong Core DB, đầu vào ERD tổng `RF-03`, contract `RF-04`, task `T3-01`, `T3-02`, `T3-04`.
-- **Đầu ra hiện tại:** sơ đồ, từ điển dữ liệu, PK/FK, cardinality, constraint/index và kế hoạch migration. Chưa tạo/chạy migration, chưa thay schema/API hoặc xác nhận thiết kế đã được nhóm duyệt.
+- **Liên kết kiểm chứng:** [Báo cáo benchmark DB-PERF-01 TV3](../reports/tv3-performance-benchmark.md) (EXPLAIN ANALYZE 21 truy vấn + chứng minh $O(1)$ không N+1).
 
 ## 1. Căn cứ và mức độ quyết định
 

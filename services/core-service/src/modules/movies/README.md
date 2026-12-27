@@ -6,16 +6,22 @@ Quản lý catalog phim (`movies`, `movie_genres`), tìm kiếm literal theo tê
 
 ## Endpoints (`/api/v1`)
 
-| Method   | Path                     | Quyền  | Trạng thái tích hợp                                                                                |
-| -------- | ------------------------ | ------ | -------------------------------------------------------------------------------------------------- |
-| `GET`    | `/movies`                | Public | Đã nối trong `app.js` và `shared/openapi.js`                                                       |
-| `GET`    | `/movies/suggestions`    | Public | Đã nối trong `app.js` và `shared/openapi.js`                                                       |
-| `GET`    | `/movies/:movieId`       | Public | Đã nối trong `app.js` và `shared/openapi.js`                                                       |
-| `GET`    | `/admin/movies`          | Admin  | Sẵn sàng qua `createAdminMoviesRouter({ database, authenticate, authorize })` chờ TV1 Auth runtime |
-| `POST`   | `/admin/movies`          | Admin  | Sẵn sàng qua `createAdminMoviesRouter`                                                             |
-| `GET`    | `/admin/movies/:movieId` | Admin  | Sẵn sàng qua `createAdminMoviesRouter`                                                             |
-| `PATCH`  | `/admin/movies/:movieId` | Admin  | Sẵn sàng qua `createAdminMoviesRouter`                                                             |
-| `DELETE` | `/admin/movies/:movieId` | Admin  | Sẵn sàng qua `createAdminMoviesRouter`                                                             |
+| Method   | Path                     | Quyền  | Trạng thái tích hợp                                                                  |
+| -------- | ------------------------ | ------ | ------------------------------------------------------------------------------------ |
+| `GET`    | `/movies`                | Public | Đã nối trong `app.js` và `shared/openapi.js`                                         |
+| `GET`    | `/movies/suggestions`    | Public | Đã nối trong `app.js` và `shared/openapi.js`                                         |
+| `GET`    | `/movies/:movieId`       | Public | Đã nối trong `app.js` và `shared/openapi.js`                                         |
+| `GET`    | `/admin/movies`          | Admin  | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC Admin, PR #73/#84) |
+| `POST`   | `/admin/movies`          | Admin  | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC Admin, PR #73/#84) |
+| `GET`    | `/admin/movies/:movieId` | Admin  | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC Admin, PR #73/#84) |
+| `PATCH`  | `/admin/movies/:movieId` | Admin  | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC Admin, PR #73/#84) |
+| `DELETE` | `/admin/movies/:movieId` | Admin  | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC Admin, PR #73/#84) |
+
+## Hiệu năng & Không N+1
+
+- `listMovies` thực hiện hằng số **3 truy vấn SQL ($O(1)$, 0 N+1 theo `pageSize`)**: (1) `COUNT(*)`, (2) paginated `movies`, (3) 1 batch `WHERE movie_genres.movie_id IN (...)` rồi ghép thể loại trong bộ nhớ.
+- `suggestMovies` thực hiện đúng **1 truy vấn SQL** có `LIMIT` chặn cứng (`≤ 10`).
+- Xem bằng chứng `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL 17 tại `docs/reports/tv3-performance-benchmark.md`.
 
 ## Bảng dữ liệu
 
