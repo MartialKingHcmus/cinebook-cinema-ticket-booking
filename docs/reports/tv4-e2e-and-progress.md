@@ -69,7 +69,7 @@ Kịch bản không tạo runner độc lập, không sửa `package.json`, `com
   - Branch hiện tại: `test/tv4-playwright-e2e-and-progress`.
 - Test thực tế / CI và kết quả (ghi riêng SKIP/NOT RUN):
   - `npx prettier --check e2e/tv4-booking-checkin.spec.js docs/reports/tv4-e2e-and-progress.md`: PASS.
-  - `npx eslint e2e/tv4-booking-checkin.spec.js`: PASS (0 errors, 0 warnings); `npx eslint apps services packages scripts infra e2e`: PASS (0 errors, 10 warnings có sẵn ở file ngoài phạm vi); `npm run docs:build` & `npm run docs:check`: PASS (50 Markdown files sau khi sync PR #97); `npm run build -w @cinebook/web`: PASS (2453 modules); `npm test -w @cinebook/web -- --maxWorkers=2`: PASS (48/48 files, 487/487 tests, không lẫn `e2e/`).
+  - `npx eslint e2e/tv4-booking-checkin.spec.js`: PASS (0 errors, 0 warnings); `npx eslint apps services packages scripts infra e2e`: PASS (0 errors, 10 warnings có sẵn ở file ngoài phạm vi); `npm run docs:build` & `npm run docs:check`: PASS (49 Markdown files sau khi sync PR #97); `npm run build -w @cinebook/web`: PASS (2453 modules); `npm test -w @cinebook/web -- --maxWorkers=2`: PASS (48/48 files, 487/487 tests, không lẫn `e2e/`).
   - `e2e/tv4-booking-checkin.spec.js` (8 kịch bản): NOT RUN (chờ tích hợp vào Playwright Docker Compose harness của TV1 ở G4).
 - Evidence / tài liệu: `e2e/tv4-booking-checkin.spec.js`, `docs/reports/tv4-e2e-and-progress.md`, `docs/reports/tv4-evidence-and-flux.md`, `docs/reports/tv4-ext05-http-benchmark.md`.
 - Contract cần phối hợp: TV1 (`@MartialKingHcmus`) gắn `e2e/tv4-booking-checkin.spec.js` vào Playwright Compose harness (G4) và xác nhận env vars cho kịch bản auth/WS.
