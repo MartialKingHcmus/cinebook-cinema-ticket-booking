@@ -5,25 +5,21 @@ export function HomePage() {
   return (
     <section className="rounded-2xl border border-border bg-surface p-8 shadow-sm md:p-12">
       <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-primary">
-        Giai đoạn khởi tạo
+        Cinebook Cinema
       </p>
       <h1 className="max-w-2xl text-3xl font-bold tracking-tight md:text-5xl">
-        Cùng xây dựng trải nghiệm đặt vé rõ ràng và tin cậy.
+        Tìm phim, chọn suất chiếu và bắt đầu đặt vé.
       </h1>
       <p className="mt-5 max-w-2xl text-muted">
-        Các module phim, rạp, đặt chỗ, thanh toán và báo cáo sẽ được từng thành viên triển khai theo
-        contract đã duyệt.
+        Khám phá phim đang chiếu, xem lịch suất tại các rạp và chọn hành trình điện ảnh phù hợp.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
         <Button asChild>
-          <Link to="/">Trang chủ</Link>
+          <Link to="/movies">Khám phá phim</Link>
         </Button>
-        <a
-          className="inline-flex items-center rounded-lg border border-border px-4 py-2 font-medium"
-          href="/docs/index.html"
-        >
-          Tài liệu nhóm
-        </a>
+        <Button asChild variant="outline">
+          <Link to="/showtimes">Xem lịch chiếu</Link>
+        </Button>
       </div>
     </section>
   );

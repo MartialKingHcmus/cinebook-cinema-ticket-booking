@@ -220,11 +220,12 @@ describe('TV4 Booking UI flow', () => {
         });
       }
       if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
-        expect(init.headers['Idempotency-Key']).toMatch(
+        expect(new Headers(init.headers).get('Idempotency-Key')).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
         );
         return new Response(
           JSON.stringify({
+            meta: seatMapPayload.meta,
             data: {
               holdId: HOLD_ID,
               holdToken: 'hld_v1.secret-token-value-123456',
@@ -239,6 +240,7 @@ describe('TV4 Booking UI flow', () => {
       if (url.includes('/combos?status=ACTIVE')) {
         return new Response(
           JSON.stringify({
+            meta: seatMapPayload.meta,
             data: [
               {
                 id: COMBO_ID,
@@ -261,9 +263,12 @@ describe('TV4 Booking UI flow', () => {
           guestEmail: 'guest@example.com',
           guestPhone: '0901234567',
         });
-        expect(init.headers['X-Hold-Token']).toBe('hld_v1.secret-token-value-123456');
+        expect(new Headers(init.headers).get('X-Hold-Token')).toBe(
+          'hld_v1.secret-token-value-123456',
+        );
         return new Response(
           JSON.stringify({
+            meta: seatMapPayload.meta,
             data: {
               bookingId: '01937650-6666-7000-8000-000000000001',
               bookingCode: 'CBK9F4K2M8',
@@ -340,7 +345,11 @@ describe('TV4 Booking UI flow', () => {
         if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
           return new Response(
             JSON.stringify({
-              error: { code: 'SEAT_CONFLICT', message: 'Seat already held' },
+              error: {
+                requestId: seatMapPayload.meta.requestId,
+                code: 'SEAT_CONFLICT',
+                message: 'Seat already held',
+              },
             }),
             { status: 409, headers: { 'Content-Type': 'application/json' } },
           );
@@ -369,7 +378,7 @@ describe('TV4 Booking UI flow', () => {
           });
         }
         if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
-          holdKeys.push(init.headers['Idempotency-Key']);
+          holdKeys.push(new Headers(init.headers).get('Idempotency-Key'));
           throw new TypeError('Network response lost');
         }
         return new Response(null, { status: 404 });
@@ -408,6 +417,7 @@ describe('TV4 Booking UI flow', () => {
         if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
           return new Response(
             JSON.stringify({
+              meta: seatMapPayload.meta,
               data: {
                 holdId: HOLD_ID,
                 holdToken: 'hld_v1.secret-token-value-123456',
@@ -422,6 +432,7 @@ describe('TV4 Booking UI flow', () => {
         if (url.includes('/combos?status=ACTIVE')) {
           return new Response(
             JSON.stringify({
+              meta: seatMapPayload.meta,
               data: [
                 {
                   id: COMBO_ID,
@@ -435,7 +446,7 @@ describe('TV4 Booking UI flow', () => {
           );
         }
         if (url.endsWith('/bookings') && init.method === 'POST') {
-          checkoutKeys.push(init.headers['Idempotency-Key']);
+          checkoutKeys.push(new Headers(init.headers).get('Idempotency-Key'));
           throw new TypeError('Network response lost');
         }
         return new Response(null, { status: 404 });
@@ -551,7 +562,11 @@ describe('TV4 Booking UI flow', () => {
     resolveHoldA(
       new Response(
         JSON.stringify({
-          error: { code: 'SEAT_CONFLICT', message: 'Stale conflict from A' },
+          error: {
+            requestId: seatMapPayload.meta.requestId,
+            code: 'SEAT_CONFLICT',
+            message: 'Stale conflict from A',
+          },
         }),
         { status: 409, headers: { 'Content-Type': 'application/json' } },
       ),
@@ -728,6 +743,7 @@ describe('TV4 Booking UI flow', () => {
           postedSeatIds.push(body.seatIds);
           return new Response(
             JSON.stringify({
+              meta: seatMapPayload.meta,
               data: {
                 holdId: HOLD_ID,
                 holdToken: 'hld_v1.after-refresh-token-123456',
@@ -812,6 +828,7 @@ describe('TV4 Booking UI flow', () => {
           postedSeatIds.push(body.seatIds);
           return new Response(
             JSON.stringify({
+              meta: seatMapPayload.meta,
               data: {
                 holdId: HOLD_ID,
                 holdToken: 'hld_v1.keep-a01-token-123456',
@@ -912,6 +929,7 @@ describe('TV4 Booking UI flow', () => {
           const body = JSON.parse(init.body);
           return new Response(
             JSON.stringify({
+              meta: seatMapPayload.meta,
               data: {
                 holdId: HOLD_ID,
                 holdToken: 'hld_v1.current-session-hold-1234',
