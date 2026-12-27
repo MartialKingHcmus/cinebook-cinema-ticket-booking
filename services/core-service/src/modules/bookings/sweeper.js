@@ -32,7 +32,11 @@ export function createBookingSweeper({
     : maxNotifyRetries;
 
   function publishAvailability(payload) {
-    availabilityBus?.publishSeatAvailabilityChanged(payload);
+    try {
+      availabilityBus?.publishSeatAvailabilityChanged(payload);
+    } catch {
+      // Best-effort post-commit notification must never interrupt sweeper iterations.
+    }
   }
 
   async function expirePendingBookings() {

@@ -75,25 +75,40 @@ export function createSeatAvailabilityBus({ logger = null } = {}) {
   }
 
   function publishSeatAvailabilityChanged({ showtimeId, reason, seatIds = [], occurredAt } = {}) {
-    if (typeof showtimeId !== 'string' || !showtimeId.trim()) {
-      throw new TypeError('showtimeId must be a non-empty string');
-    }
-    if (!VALID_REASON_SET.has(reason)) {
-      throw new TypeError(`Unsupported seat availability event reason: ${String(reason)}`);
-    }
+    let event;
+    let key;
+    try {
+      if (typeof showtimeId !== 'string' || !showtimeId.trim()) {
+        throw new TypeError('showtimeId must be a non-empty string');
+      }
+      if (!VALID_REASON_SET.has(reason)) {
+        throw new TypeError(`Unsupported seat availability event reason: ${String(reason)}`);
+      }
 
-    const key = showtimeId.trim().toLowerCase();
-    nextSeq += 1;
-    // Strictly whitelist public non-PII fields; never attach holdId, holdToken, bookingCode, or actor info.
-    const event = Object.freeze({
-      type: 'seat_availability.changed',
-      version: 1,
-      showtimeId: key,
-      reason,
-      seatIds: Object.freeze(normalizeSeatIds(seatIds)),
-      occurredAt: toIsoTimestamp(occurredAt),
-      seq: nextSeq,
-    });
+      key = showtimeId.trim().toLowerCase();
+      nextSeq += 1;
+      // Strictly whitelist public non-PII fields; never attach holdId, holdToken, bookingCode, or actor info.
+      event = Object.freeze({
+        type: 'seat_availability.changed',
+        version: 1,
+        showtimeId: key,
+        reason,
+        seatIds: Object.freeze(normalizeSeatIds(seatIds)),
+        occurredAt: toIsoTimestamp(occurredAt),
+        seq: nextSeq,
+      });
+    } catch (err) {
+      logger?.warn?.(
+        {
+          component: 'seat-availability-bus',
+          showtimeId: typeof showtimeId === 'string' ? showtimeId.trim().toLowerCase() : null,
+          reason: typeof reason === 'string' ? reason : null,
+          errorMessage: err?.message,
+        },
+        'dropped invalid seat availability event without affecting committed state',
+      );
+      return { event: null, deliveredCount: 0 };
+    }
 
     const listeners = subscribersByShowtime.get(key);
     if (!listeners || listeners.size === 0) {

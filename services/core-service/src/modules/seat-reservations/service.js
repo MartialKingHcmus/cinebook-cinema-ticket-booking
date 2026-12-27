@@ -196,7 +196,11 @@ export function createSeatReservationsService({
   availabilityBus = null,
 }) {
   function publishAvailability(payload) {
-    availabilityBus?.publishSeatAvailabilityChanged(payload);
+    try {
+      availabilityBus?.publishSeatAvailabilityChanged(payload);
+    } catch {
+      // Best-effort post-commit notification must never fail committed HTTP requests.
+    }
   }
 
   async function checkShowtimeAccessForWs(showtimeId) {

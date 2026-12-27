@@ -133,7 +133,11 @@ export function createRefundService({
     });
 
     if (result.applied && result.releasedEvent) {
-      availabilityBus?.publishSeatAvailabilityChanged(result.releasedEvent);
+      try {
+        availabilityBus?.publishSeatAvailabilityChanged(result.releasedEvent);
+      } catch {
+        // Best-effort post-commit notification must never disrupt refund completion.
+      }
     }
 
     return {

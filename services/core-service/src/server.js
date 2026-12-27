@@ -69,6 +69,7 @@ export async function startServer({
           lifecycle: ctx.lifecycle,
           app: ctx.app,
           settings: ctx.config,
+          trustedProxyIps: runtimeOptions.wsConfig.trustedProxyIps ?? [],
           logger: appLogger,
         });
       }

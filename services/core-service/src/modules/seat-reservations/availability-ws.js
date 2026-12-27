@@ -36,8 +36,51 @@ function resolveAllowedOrigins(allowedOrigins) {
   return result;
 }
 
-function getClientIp(req) {
-  return req.socket?.remoteAddress || 'unknown';
+function normalizeIp(rawIp) {
+  if (typeof rawIp !== 'string') return '';
+  const trimmed = rawIp.trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
+function resolveTrustedProxySet(trustedProxyIps) {
+  const result = new Set();
+  const list = Array.isArray(trustedProxyIps)
+    ? trustedProxyIps
+    : typeof trustedProxyIps === 'string'
+      ? trustedProxyIps.split(',')
+      : [];
+  for (const item of list) {
+    const normalized = normalizeIp(item);
+    if (normalized) result.add(normalized);
+  }
+  return result;
+}
+
+function resolveClientIp(req, trustedProxySet) {
+  const remoteAddr = normalizeIp(req.socket?.remoteAddress || '');
+  if (!remoteAddr) return 'unknown';
+  // Fail-closed: ignore forwarded headers unless the immediate socket peer is explicitly trusted.
+  if (!trustedProxySet || !trustedProxySet.has(remoteAddr)) {
+    return remoteAddr;
+  }
+
+  const forwardedHeader = req.headers?.['x-forwarded-for'];
+  const rawForwarded = Array.isArray(forwardedHeader)
+    ? forwardedHeader.join(',')
+    : typeof forwardedHeader === 'string'
+      ? forwardedHeader
+      : '';
+  if (!rawForwarded) return remoteAddr;
+
+  // Walk right-to-left skipping trusted proxy hops so spoofed client prefixes cannot bypass caps.
+  const hops = rawForwarded.split(',').map(normalizeIp).filter(Boolean);
+  for (let i = hops.length - 1; i >= 0; i -= 1) {
+    if (!trustedProxySet.has(hops[i])) {
+      return hops[i];
+    }
+  }
+  return remoteAddr;
 }
 
 function rejectUpgrade(socket, statusCode, message) {
@@ -71,10 +114,13 @@ export function createSeatAvailabilityWsServer({
   bus,
   checkShowtimeAccess,
   allowedOrigins = [],
+  trustedProxyIps = [],
   maxTotalConnections = 500,
   maxConnectionsPerIp = 10,
   maxConnectionsPerShowtime = 200,
   maxPayloadBytes = 1024,
+  maxBufferedAmountBytes = 64 * 1024,
+  upgradeTimeoutMs = 5_000,
   heartbeatIntervalMs = 30_000,
   logger = null,
 } = {}) {
@@ -86,6 +132,7 @@ export function createSeatAvailabilityWsServer({
   }
 
   const originAllowlist = resolveAllowedOrigins(allowedOrigins);
+  const trustedProxySet = resolveTrustedProxySet(trustedProxyIps);
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes });
   const ipCounts = new Map();
   const showtimeCounts = new Map();
@@ -126,16 +173,69 @@ export function createSeatAvailabilityWsServer({
     return { ok: true };
   }
 
-  function safeSendJson(ws, payload) {
+  function safeSendJson(ws, payload, onFatalError = null) {
     if (ws.readyState !== WebSocket.OPEN) return;
+    let serialized;
     try {
-      ws.send(JSON.stringify(payload));
+      serialized = JSON.stringify(payload);
+    } catch (error) {
+      logger?.warn?.(
+        { component: 'seat-availability-ws', errorMessage: error?.message },
+        'failed to serialize seat availability event',
+      );
+      return;
+    }
+
+    const payloadBytes = Buffer.byteLength(serialized, 'utf8');
+    const bufferedBytes = Number(ws.bufferedAmount ?? 0);
+    if (
+      maxBufferedAmountBytes > 0 &&
+      (bufferedBytes > maxBufferedAmountBytes ||
+        bufferedBytes + payloadBytes > maxBufferedAmountBytes)
+    ) {
+      logger?.warn?.(
+        {
+          component: 'seat-availability-ws',
+          bufferedBytes,
+          payloadBytes,
+          maxBufferedAmountBytes,
+        },
+        'terminating slow WebSocket consumer exceeding outgoing buffer limit',
+      );
+      onFatalError?.();
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore termination errors on already-closing sockets.
+      }
+      return;
+    }
+
+    try {
+      ws.send(serialized, (err) => {
+        if (!err) return;
+        logger?.warn?.(
+          { component: 'seat-availability-ws', errorMessage: err?.message },
+          'asynchronous WebSocket send failed',
+        );
+        onFatalError?.();
+        try {
+          ws.terminate();
+        } catch {
+          // Ignore termination errors on already-closing sockets.
+        }
+      });
     } catch (error) {
       logger?.warn?.(
         { component: 'seat-availability-ws', errorMessage: error?.message },
         'failed to send seat availability event',
       );
-      ws.terminate();
+      onFatalError?.();
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore termination errors on already-closing sockets.
+      }
     }
   }
 
@@ -202,7 +302,7 @@ export function createSeatAvailabilityWsServer({
       return true;
     }
 
-    const clientIp = getClientIp(req);
+    const clientIp = resolveClientIp(req, trustedProxySet);
     const initialCap = canAcceptConnection(clientIp, showtimeId);
     if (!initialCap.ok) {
       rejectUpgrade(socket, initialCap.status, initialCap.message);
@@ -213,7 +313,18 @@ export function createSeatAvailabilityWsServer({
     incrementCount(pendingIpCounts, clientIp);
     incrementCount(pendingShowtimeCounts, showtimeId);
     let reservationActive = true;
+    let settled = false;
+    let upgradeTimer = null;
+
+    const clearUpgradeTimer = () => {
+      if (upgradeTimer) {
+        clearTimeout(upgradeTimer);
+        upgradeTimer = null;
+      }
+    };
+
     const releasePendingReservation = () => {
+      clearUpgradeTimer();
       if (!reservationActive) return;
       reservationActive = false;
       pendingTotalConnections -= 1;
@@ -221,12 +332,39 @@ export function createSeatAvailabilityWsServer({
       decrementCount(pendingShowtimeCounts, showtimeId);
       pendingUpgradeReservations.delete(socket);
     };
-    pendingUpgradeReservations.set(socket, releasePendingReservation);
-    socket.once('close', releasePendingReservation);
+
+    const onSocketCloseBeforeUpgrade = () => {
+      settled = true;
+      releasePendingReservation();
+    };
+
+    pendingUpgradeReservations.set(socket, () => {
+      settled = true;
+      releasePendingReservation();
+    });
+    socket.once('close', onSocketCloseBeforeUpgrade);
+
+    if (upgradeTimeoutMs > 0) {
+      upgradeTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        socket.off('close', onSocketCloseBeforeUpgrade);
+        releasePendingReservation();
+        logger?.warn?.(
+          { component: 'seat-availability-ws', showtimeId, upgradeTimeoutMs },
+          'pending WebSocket upgrade timed out waiting for showtime check',
+        );
+        rejectUpgrade(socket, 503, 'Showtime availability check timed out');
+      }, upgradeTimeoutMs);
+      upgradeTimer.unref?.();
+    }
 
     Promise.resolve()
       .then(() => checkShowtimeAccess(showtimeId))
       .then((accessInfo) => {
+        if (settled) return;
+        settled = true;
+        socket.off('close', onSocketCloseBeforeUpgrade);
         releasePendingReservation();
         if (closed || socket.destroyed) {
           rejectUpgrade(socket, 503, 'Seat availability WebSocket server unavailable');
@@ -248,11 +386,8 @@ export function createSeatAvailabilityWsServer({
           incrementCount(ipCounts, clientIp);
           incrementCount(showtimeCounts, showtimeId);
 
-          const unsubscribe = bus.subscribe(showtimeId, (event) => {
-            safeSendJson(ws, event);
-          });
-
           let cleanedUp = false;
+          let unsubscribe = () => {};
           const cleanup = () => {
             if (cleanedUp) return;
             cleanedUp = true;
@@ -260,6 +395,10 @@ export function createSeatAvailabilityWsServer({
             decrementCount(ipCounts, clientIp);
             decrementCount(showtimeCounts, showtimeId);
           };
+
+          unsubscribe = bus.subscribe(showtimeId, (event) => {
+            safeSendJson(ws, event, cleanup);
+          });
 
           ws.on('pong', () => {
             ws.__isAlive = true;
@@ -273,7 +412,7 @@ export function createSeatAvailabilityWsServer({
               return;
             }
             if (parsed?.type === 'ping') {
-              safeSendJson(ws, { type: 'pong', version: 1 });
+              safeSendJson(ws, { type: 'pong', version: 1 }, cleanup);
               return;
             }
             ws.close(1008, 'Unsupported WebSocket client message');
@@ -283,17 +422,24 @@ export function createSeatAvailabilityWsServer({
             cleanup();
           });
 
-          safeSendJson(ws, {
-            type: 'seat_availability.connected',
-            version: 1,
-            showtimeId,
-            serverTime: accessInfo?.serverTime
-              ? new Date(accessInfo.serverTime).toISOString()
-              : new Date().toISOString(),
-          });
+          safeSendJson(
+            ws,
+            {
+              type: 'seat_availability.connected',
+              version: 1,
+              showtimeId,
+              serverTime: accessInfo?.serverTime
+                ? new Date(accessInfo.serverTime).toISOString()
+                : new Date().toISOString(),
+            },
+            cleanup,
+          );
         });
       })
       .catch((err) => {
+        if (settled) return;
+        settled = true;
+        socket.off('close', onSocketCloseBeforeUpgrade);
         releasePendingReservation();
         const status = err?.status === 404 || err?.status === 409 ? err.status : 503;
         if (status === 503) {

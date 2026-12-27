@@ -340,8 +340,20 @@ export async function loadCoreRuntimeEntrypointOptions(
     });
   }
 
+  const rawTrustedProxyIps =
+    typeof env.WS_TRUSTED_PROXY_IPS === 'string' ? env.WS_TRUSTED_PROXY_IPS.trim() : '';
+  const trustedProxyIps = rawTrustedProxyIps
+    ? rawTrustedProxyIps
+        .split(',')
+        .map((ip) => ip.trim())
+        .filter(Boolean)
+    : [];
+
   const wsConfig = enableSeatAvailabilityWs
-    ? Object.freeze({ enableSeatAvailabilityWs: true })
+    ? Object.freeze({
+        enableSeatAvailabilityWs: true,
+        trustedProxyIps: Object.freeze(trustedProxyIps),
+      })
     : undefined;
 
   return Object.freeze({
@@ -353,7 +365,14 @@ export async function loadCoreRuntimeEntrypointOptions(
   });
 }
 
-export function attachCoreSeatAvailabilityWs({ server, lifecycle, app, settings, logger } = {}) {
+export function attachCoreSeatAvailabilityWs({
+  server,
+  lifecycle,
+  app,
+  settings,
+  logger,
+  trustedProxyIps,
+} = {}) {
   if (!server || !lifecycle || !app) {
     throw new TypeError('attachCoreSeatAvailabilityWs requires server, lifecycle, and app');
   }
@@ -365,10 +384,17 @@ export function attachCoreSeatAvailabilityWs({ server, lifecycle, app, settings,
       'Core startup blocked: ENABLE_TV4_SEAT_AVAILABILITY_WS requires mounted seatReservations module',
     );
   }
+  const resolvedTrustedProxyIps =
+    trustedProxyIps !== undefined
+      ? trustedProxyIps
+      : typeof process.env.WS_TRUSTED_PROXY_IPS === 'string'
+        ? process.env.WS_TRUSTED_PROXY_IPS
+        : [];
   const wsServer = createSeatAvailabilityWsServer({
     bus: availabilityBus,
     checkShowtimeAccess: (showtimeId) => srService.checkShowtimeAccessForWs(showtimeId),
     allowedOrigins: [settings?.webOrigin].filter(Boolean),
+    trustedProxyIps: resolvedTrustedProxyIps,
     logger,
   });
   wsServer.attachToServer(server, { lifecycle });

@@ -32,7 +32,7 @@ import {
 } from './booking.helpers.js';
 import { SeatPovPreview } from './SeatPovPreview.jsx';
 import { useBooking } from './booking-context.js';
-import { useSeatAvailabilitySocket } from './seat-availability-ws.js';
+import { isSeatAvailabilityWsEnabled, useSeatAvailabilitySocket } from './seat-availability-ws.js';
 
 function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
   if (seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED') return 'BLOCKED';
@@ -124,17 +124,18 @@ export function SeatMapPage() {
     },
   });
 
+  const syncAuthoritativeSeatMap = () => {
+    etagRef.current = null;
+    queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
+  };
+
+  const wsFeatureEnabled = isSeatAvailabilityWsEnabled();
   const { status: wsStatus } = useSeatAvailabilitySocket({
     showtimeId,
-    enabled: validShowtimeId && isTabVisible,
-    onChanged: () => {
-      etagRef.current = null;
-      queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
-    },
-    onReconnected: () => {
-      etagRef.current = null;
-      queryClient.invalidateQueries({ queryKey: bookingQueryKeys.showtimeSeats(showtimeId) });
-    },
+    enabled: wsFeatureEnabled && validShowtimeId && isTabVisible,
+    onConnected: syncAuthoritativeSeatMap,
+    onChanged: syncAuthoritativeSeatMap,
+    onReconnected: syncAuthoritativeSeatMap,
   });
 
   const activeHold =
@@ -451,6 +452,15 @@ export function SeatMapPage() {
             >
               <span aria-hidden="true" className="h-2 w-2 rounded-full bg-warning-foreground" />
               Đang kết nối lại · Đồng bộ 5 giây
+            </span>
+          )}
+          {(wsStatus === 'disabled' || wsStatus === 'unavailable') && (
+            <span
+              data-testid="ws-availability-status"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-muted-foreground"
+            >
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-muted-foreground" />
+              Đồng bộ 5 giây
             </span>
           )}
           {activeHold && !countdown.expired && (

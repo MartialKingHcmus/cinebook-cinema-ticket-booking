@@ -33,6 +33,7 @@ const USER_B = '10000000-0000-4000-8000-000000000002';
 function createUnifiedMemoryStore({
   initialNow = '2026-12-27T10:00:00.000Z',
   failCommit = false,
+  buildEmailSnapshot = () => null,
 } = {}) {
   let nowMs = Date.parse(initialNow);
   let nextSeqId = 1;
@@ -280,11 +281,18 @@ function createUnifiedMemoryStore({
       webhookEvents.add(eventId);
       return true;
     },
-    confirmBookingBookSeatsAndIssueTickets: async ({ bookingId, showtimeId, seatIds, now }) => {
+    confirmBookingBookSeatsAndIssueTickets: async ({
+      bookingId,
+      showtimeId,
+      seatIds,
+      tickets = [],
+      now,
+    }) => {
       const b = bookings.get(bookingId);
       if (b) {
         b.status = 'CONFIRMED';
         b.confirmedAt = now.toISOString();
+        b.tickets = tickets;
       }
       for (const seatId of seatIds) {
         const seat = showtimeSeats.get(`${showtimeId}:${seatId}`);
@@ -349,7 +357,8 @@ function createUnifiedMemoryStore({
       }
       return b;
     },
-    buildInitialBookingTicketEmailSnapshot: async () => null,
+    buildInitialBookingTicketEmailSnapshot: async (bookingId) =>
+      buildEmailSnapshot(bookingId, bookings.get(bookingId)),
     updateBookingNotificationState: async () => {},
   };
 
@@ -441,10 +450,17 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
     maxConnectionsPerIp = 10,
     maxTotalConnections = 500,
     maxConnectionsPerShowtime = 200,
+    trustedProxyIps = [],
+    maxBufferedAmountBytes = 64 * 1024,
+    upgradeTimeoutMs = 5_000,
     checkShowtimeAccess,
+    availabilityBusOverride,
+    buildEmailSnapshot,
+    onSendBookingTicketsEmail,
+    onOpsAlert,
   } = {}) {
-    const store = createUnifiedMemoryStore();
-    const bus = createSeatAvailabilityBus();
+    const store = createUnifiedMemoryStore(buildEmailSnapshot ? { buildEmailSnapshot } : undefined);
+    const bus = availabilityBusOverride ?? createSeatAvailabilityBus();
     const pricingProvider = {
       quoteShowtimeSeats: async (_st, seats) =>
         seats.map((s) => ({ seatId: s.seatId, seatType: s.seatType, priceVnd: 100000 })),
@@ -492,6 +508,8 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
       webhookSecret: WEBHOOK_SECRET,
       qrSecret: QR_SECRET,
       availabilityBus: bus,
+      ...(onSendBookingTicketsEmail ? { onSendBookingTicketsEmail } : {}),
+      ...(onOpsAlert ? { onOpsAlert } : {}),
     });
     const refundService = createRefundService({
       store,
@@ -520,9 +538,12 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
         ? (id) => checkShowtimeAccess(id, srService)
         : (id) => srService.checkShowtimeAccessForWs(id),
       allowedOrigins: [WEB_ORIGIN],
+      trustedProxyIps,
       maxConnectionsPerIp,
       maxTotalConnections,
       maxConnectionsPerShowtime,
+      maxBufferedAmountBytes,
+      upgradeTimeoutMs,
     });
     wsServer.attachToServer(server, { lifecycle });
 
@@ -942,5 +963,306 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
     expect(upperClient.messages.filter((m) => m.type === 'seat_availability.changed')).toHaveLength(
       1,
     );
+  });
+
+  it('WS-03: isolates post-commit event bus validation errors and throwing publish calls across all booking flows', async () => {
+    const warnings = [];
+    const realBus = createSeatAvailabilityBus({
+      logger: { warn: (meta, msg) => warnings.push({ meta, msg }) },
+    });
+    expect(
+      realBus.publishSeatAvailabilityChanged({ showtimeId: '', reason: 'HOLD_CREATED' }),
+    ).toEqual({ event: null, deliveredCount: 0 });
+    expect(
+      realBus.publishSeatAvailabilityChanged({ showtimeId: SHOWTIME_A, reason: 'INVALID_REASON' }),
+    ).toEqual({ event: null, deliveredCount: 0 });
+    expect(
+      realBus.publishSeatAvailabilityChanged({
+        showtimeId: SHOWTIME_A,
+        reason: 'HOLD_CREATED',
+        occurredAt: 'not-a-timestamp',
+      }),
+    ).toEqual({ event: null, deliveredCount: 0 });
+    expect(warnings).toHaveLength(3);
+
+    const throwingBus = {
+      subscribe: () => () => {},
+      publishSeatAvailabilityChanged: () => {
+        throw new Error('simulated event bus failure');
+      },
+      getStats: () => ({ showtimeCount: 0, subscriberCount: 0, lastSeq: 0 }),
+    };
+    const emailJobs = [];
+    const opsAlerts = [];
+    const rt = await startTestRuntime({
+      availabilityBusOverride: throwingBus,
+      buildEmailSnapshot: (_bookingId, booking) => ({
+        bookingCode: booking.bookingCode,
+        recipientEmail: 'ws-customer@example.test',
+        recipientName: 'WS Customer',
+        movieTitle: 'Bong Toi Cat Do',
+        cinemaName: 'Cinebook Test Cinema',
+        roomName: 'Room 01',
+        showtimeStartIso: '2027-06-15T19:00:00.000Z',
+        seats: ['A02'],
+        combos: [],
+        totalVnd: booking.totalVnd,
+        tickets: (booking.tickets ?? []).map((t) => ({
+          id: t.id,
+          ticketCode: t.ticketCode,
+          seatCode: t.seatCode,
+          qrTokenHash: t.qrTokenHash,
+          qrKeyVersion: t.qrKeyVersion,
+        })),
+      }),
+      onSendBookingTicketsEmail: async (job) => {
+        emailJobs.push(job);
+        return { status: 'QUEUED', notificationId: randomUUID() };
+      },
+      onOpsAlert: (alert) => {
+        opsAlerts.push(alert);
+      },
+    });
+
+    // 1. createSeatHold & releaseSeatHold still succeed
+    const holdRes = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+      clientIp: '127.0.0.1',
+    });
+    expect(holdRes.hold.holdId).toBeTruthy();
+
+    const relRes = await rt.srService.releaseSeatHold({
+      holdId: holdRes.hold.holdId,
+      userId: USER_A,
+    });
+    expect(relRes).toEqual({ released: true, status: 'RELEASED' });
+
+    // 2. checkout expired-hold cleanup still throws 409 HOLD_EXPIRED (never bus error)
+    const expHold = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+      clientIp: '127.0.0.1',
+    });
+    rt.store.advanceMs(8 * 60 * 1000);
+    await expect(
+      rt.checkoutService.createBooking({
+        holdId: expHold.hold.holdId,
+        acceptedTotalVnd: 100000,
+        idempotencyKey: randomUUID(),
+        userId: USER_A,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'HOLD_EXPIRED' });
+
+    // 3. webhook PAYMENT_SUCCEEDED still confirms booking & triggers email job
+    const okHold = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_2],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+      clientIp: '127.0.0.1',
+    });
+    const booked = await rt.checkoutService.createBooking({
+      holdId: okHold.hold.holdId,
+      acceptedTotalVnd: 100000,
+      comboItems: [],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+    });
+    const confirmEventId = randomUUID();
+    const confirmBody = JSON.stringify({
+      eventId: confirmEventId,
+      eventType: 'PAYMENT_SUCCEEDED',
+      occurredAt: '2026-12-27T10:01:00.000Z',
+      bookingReference: booked.booking.bookingCode,
+      paymentId: booked.booking.payment.paymentId,
+      status: 'SUCCEEDED',
+      amountVnd: 100000,
+    });
+    const confirmTs = Math.floor(Date.now() / 1000);
+    const whConfirm = await rt.webhookService.handlePaymentEvent({
+      rawBody: confirmBody,
+      headers: signWebhook({ rawBody: confirmBody, eventId: confirmEventId, timestamp: confirmTs }),
+      nowSeconds: confirmTs,
+    });
+    expect(whConfirm.bookingStatus).toBe('CONFIRMED');
+    expect(emailJobs).toHaveLength(1);
+    expect(opsAlerts.some((a) => a.code === 'SEAT_AVAILABILITY_PUBLISH_FAILED')).toBe(true);
+
+    // 4. refundService still cancels CONFIRMED booking cleanly
+    const cancelRes = await rt.refundService.requestCancellation({
+      bookingId: booked.booking.bookingId,
+      userId: USER_A,
+    });
+    expect(cancelRes.data.status).toBe('CANCELLED');
+
+    // 5. sweeper still expires pending bookings and active holds without throwing
+    const pendHold = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_A,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+      clientIp: '127.0.0.1',
+    });
+    await rt.checkoutService.createBooking({
+      holdId: pendHold.hold.holdId,
+      acceptedTotalVnd: 100000,
+      comboItems: [],
+      idempotencyKey: randomUUID(),
+      userId: USER_A,
+    });
+    const expOnlyHold = await rt.srService.createSeatHold({
+      showtimeId: SHOWTIME_B,
+      seatIds: [SEAT_1],
+      idempotencyKey: randomUUID(),
+      userId: USER_B,
+      clientIp: '127.0.0.1',
+    });
+    expect(expOnlyHold.hold.holdId).toBeTruthy();
+    rt.store.advanceMs(20 * 60 * 1000);
+    expect(await rt.sweeper.expirePendingBookings()).toBe(1);
+    expect(await rt.sweeper.expireActiveSeatHolds()).toBe(1);
+  });
+
+  it('WS-04: terminates slow consumers exceeding maxBufferedAmountBytes and cleans up bus subscriptions', async () => {
+    // 180 bytes allows seat_availability.connected (~140 bytes) while blocking a changed event (~230+ bytes).
+    const rt = await startTestRuntime({ maxBufferedAmountBytes: 180 });
+    const client = await connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    cleanups.push(async () => {
+      if (client.ws.readyState < WebSocket.CLOSING) client.ws.close();
+    });
+    await waitForMessage(client.messages, (m) => m.type === 'seat_availability.connected');
+    expect(rt.bus.getStats().subscriberCount).toBe(1);
+
+    const closedPromise = new Promise((resolve) => {
+      client.ws.once('close', () => resolve(true));
+    });
+    rt.bus.publishSeatAvailabilityChanged({
+      showtimeId: SHOWTIME_A,
+      reason: 'HOLD_CREATED',
+      seatIds: [SEAT_1, SEAT_2],
+    });
+
+    await closedPromise;
+    expect(rt.bus.getStats().subscriberCount).toBe(0);
+    // Allow ws server-side close handler to remove the terminated socket from wss.clients.
+    const waitStart = Date.now();
+    while (rt.wsServer.getStats().connectedClients > 0 && Date.now() - waitStart < 1000) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(rt.wsServer.getStats().connectedClients).toBe(0);
+  });
+
+  it('WS-05: enforces trusted proxy policy fail-closed and parses X-Forwarded-For right-to-left only from trusted proxies', async () => {
+    // Untrusted immediate peer: spoofed X-Forwarded-For MUST be ignored.
+    const untrusted = await startTestRuntime({ maxConnectionsPerIp: 1, trustedProxyIps: [] });
+    const u1 = await connectWs(`${untrusted.baseUrl}/${SHOWTIME_A}/seats`, {
+      headers: { 'X-Forwarded-For': '198.51.100.1' },
+    });
+    cleanups.push(async () => u1.ws.close());
+    await expect(
+      connectWs(`${untrusted.baseUrl}/${SHOWTIME_B}/seats`, {
+        headers: { 'X-Forwarded-For': '198.51.100.2' },
+      }),
+    ).rejects.toMatchObject({ statusCode: 429 });
+
+    // Trusted proxy peer: walk right-to-left skipping trusted hops.
+    const trusted = await startTestRuntime({
+      maxConnectionsPerIp: 1,
+      trustedProxyIps: ['127.0.0.1'],
+    });
+    const t1 = await connectWs(`${trusted.baseUrl}/${SHOWTIME_A}/seats`, {
+      headers: { 'X-Forwarded-For': '203.0.113.1, 198.51.100.10' },
+    });
+    const t2 = await connectWs(`${trusted.baseUrl}/${SHOWTIME_A}/seats`, {
+      headers: { 'X-Forwarded-For': '203.0.113.1, 198.51.100.11' },
+    });
+    cleanups.push(
+      async () => t1.ws.close(),
+      async () => t2.ws.close(),
+    );
+    await expect(
+      connectWs(`${trusted.baseUrl}/${SHOWTIME_B}/seats`, {
+        headers: { 'X-Forwarded-For': '203.0.113.99, 198.51.100.10' },
+      }),
+    ).rejects.toMatchObject({ statusCode: 429 });
+
+    // Runtime env parsing defaults to empty array (fail-closed) and trims comma-separated list.
+    const defaultRuntime = await loadCoreRuntimeEntrypointOptions(
+      {
+        ENABLE_TV4_SEAT_RESERVATIONS: 'true',
+        ENABLE_TV4_SEAT_AVAILABILITY_WS: 'true',
+        SEAT_HOLD_SECRET: HOLD_SECRET,
+        SEAT_IP_HASH_PEPPER: IP_PEPPER,
+      },
+      undefined,
+      { loadAuthConfigFn: () => undefined },
+    );
+    expect(defaultRuntime.wsConfig.trustedProxyIps).toEqual([]);
+
+    const configuredRuntime = await loadCoreRuntimeEntrypointOptions(
+      {
+        ENABLE_TV4_SEAT_RESERVATIONS: 'true',
+        ENABLE_TV4_SEAT_AVAILABILITY_WS: 'true',
+        SEAT_HOLD_SECRET: HOLD_SECRET,
+        SEAT_IP_HASH_PEPPER: IP_PEPPER,
+        WS_TRUSTED_PROXY_IPS: ' 172.18.0.5 , 127.0.0.1 ',
+      },
+      undefined,
+      { loadAuthConfigFn: () => undefined },
+    );
+    expect(configuredRuntime.wsConfig.trustedProxyIps).toEqual(['172.18.0.5', '127.0.0.1']);
+  });
+
+  it('WS-06: times out hanging checkShowtimeAccess with 503 and releases pending connection reservation', async () => {
+    let shouldHang = true;
+    const rt = await startTestRuntime({
+      maxConnectionsPerIp: 1,
+      upgradeTimeoutMs: 60,
+      checkShowtimeAccess: async (showtimeId, srService) => {
+        if (shouldHang) {
+          return new Promise(() => {});
+        }
+        return srService.checkShowtimeAccessForWs(showtimeId);
+      },
+    });
+
+    await expect(connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`)).rejects.toMatchObject({
+      statusCode: 503,
+    });
+
+    // Pending slot MUST have been released so the next valid connection succeeds immediately.
+    shouldHang = false;
+    const recovered = await connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`);
+    cleanups.push(async () => recovered.ws.close());
+    await waitForMessage(recovered.messages, (m) => m.type === 'seat_availability.connected');
+    expect(rt.wsServer.getStats().connectedClients).toBe(1);
+  });
+
+  it('WS-06: cleanly releases pending upgrade reservation when server closes mid-flight', async () => {
+    let resolvePending;
+    const rt = await startTestRuntime({
+      upgradeTimeoutMs: 5_000,
+      checkShowtimeAccess: () =>
+        new Promise((resolve) => {
+          resolvePending = resolve;
+        }),
+    });
+
+    const pendingAttempt = connectWs(`${rt.baseUrl}/${SHOWTIME_A}/seats`).catch((err) => err);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await rt.wsServer.close();
+    const err = await pendingAttempt;
+    expect(err).toBeTruthy();
+
+    // Resolving after shutdown must not throw or leak state.
+    resolvePending?.({ id: SHOWTIME_A, status: 'on_sale', serverTime: new Date().toISOString() });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(rt.wsServer.getStats().connectedClients).toBe(0);
+    expect(rt.wsServer.getStats().closed).toBe(true);
   });
 });

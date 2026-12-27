@@ -389,12 +389,20 @@ export function createCheckoutService({
 
     if (txOutcome.holdExpiredCleanup) {
       if (txOutcome.releasedSeatIds?.length > 0) {
-        availabilityBus?.publishSeatAvailabilityChanged({
-          showtimeId: txOutcome.showtimeId,
-          reason: 'HOLD_EXPIRED',
-          seatIds: txOutcome.releasedSeatIds,
-          occurredAt: txOutcome.occurredAt,
-        });
+        try {
+          availabilityBus?.publishSeatAvailabilityChanged({
+            showtimeId: txOutcome.showtimeId,
+            reason: 'HOLD_EXPIRED',
+            seatIds: txOutcome.releasedSeatIds,
+            occurredAt: txOutcome.occurredAt,
+          });
+        } catch (err) {
+          onInternalError('seat_availability_publish_failed', {
+            reason: 'HOLD_EXPIRED',
+            showtimeId: txOutcome.showtimeId,
+            errorMessage: err?.message,
+          });
+        }
       }
       throw new DomainError(
         409,

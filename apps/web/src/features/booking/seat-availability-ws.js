@@ -4,6 +4,17 @@ import { isValidUuid } from './booking.helpers.js';
 const WS_RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
 const DEFAULT_API_BASE_URL = 'http://localhost:3001/api/v1';
 
+export const SEAT_AVAILABILITY_EVENT_VERSION = 1;
+
+export function isSeatAvailabilityWsEnabled(
+  envValue = import.meta.env.VITE_SEAT_AVAILABILITY_WS_ENABLED,
+) {
+  if (typeof envValue === 'boolean') return envValue;
+  if (typeof envValue !== 'string') return false;
+  const normalized = envValue.trim().toLowerCase();
+  return normalized === 'true' || normalized === '1';
+}
+
 export function resolveSeatAvailabilityWsUrl(
   showtimeId,
   {
@@ -27,19 +38,22 @@ export function resolveSeatAvailabilityWsUrl(
 
 export function useSeatAvailabilitySocket({
   showtimeId,
-  enabled = true,
+  enabled = isSeatAvailabilityWsEnabled(),
   onChanged,
+  onConnected,
   onReconnected,
   wsFactory,
 } = {}) {
-  const [status, setStatus] = useState('idle');
+  const [status, setStatus] = useState(() => (enabled ? 'idle' : 'disabled'));
   const onChangedRef = useRef(onChanged);
+  const onConnectedRef = useRef(onConnected);
   const onReconnectedRef = useRef(onReconnected);
 
   useEffect(() => {
     onChangedRef.current = onChanged;
+    onConnectedRef.current = onConnected;
     onReconnectedRef.current = onReconnected;
-  }, [onChanged, onReconnected]);
+  }, [onChanged, onConnected, onReconnected]);
 
   const normalizedShowtimeId =
     typeof showtimeId === 'string' && isValidUuid(showtimeId)
@@ -50,7 +64,12 @@ export function useSeatAvailabilitySocket({
     const WebSocketCtor =
       wsFactory ?? (typeof globalThis !== 'undefined' ? globalThis.WebSocket : undefined);
 
-    if (!enabled || !normalizedShowtimeId) {
+    if (!enabled) {
+      setStatus('disabled');
+      return undefined;
+    }
+
+    if (!normalizedShowtimeId) {
       setStatus('idle');
       return undefined;
     }
@@ -100,6 +119,8 @@ export function useSeatAvailabilitySocket({
         setStatus('connected');
         if (isReconnect) {
           onReconnectedRef.current?.({ showtimeId: normalizedShowtimeId });
+        } else {
+          onConnectedRef.current?.({ showtimeId: normalizedShowtimeId });
         }
       });
 
@@ -115,6 +136,7 @@ export function useSeatAvailabilitySocket({
           typeof payload?.showtimeId === 'string' ? payload.showtimeId.trim().toLowerCase() : '';
         if (
           payload?.type === 'seat_availability.changed' &&
+          payload?.version === SEAT_AVAILABILITY_EVENT_VERSION &&
           payloadShowtimeId === normalizedShowtimeId
         ) {
           onChangedRef.current?.(payload);

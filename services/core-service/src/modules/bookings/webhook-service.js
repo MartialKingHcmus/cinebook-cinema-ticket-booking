@@ -377,7 +377,17 @@ export function createWebhookService({
     }
 
     if (outcome.changedEvent) {
-      availabilityBus?.publishSeatAvailabilityChanged(outcome.changedEvent);
+      try {
+        availabilityBus?.publishSeatAvailabilityChanged(outcome.changedEvent);
+      } catch (err) {
+        onOpsAlert({
+          code: 'SEAT_AVAILABILITY_PUBLISH_FAILED',
+          message: 'Post-commit seat availability notification failed',
+          showtimeId: outcome.changedEvent.showtimeId,
+          reason: outcome.changedEvent.reason,
+          errorMessage: err?.message,
+        });
+      }
     }
 
     if (outcome.emailNotificationJob) {

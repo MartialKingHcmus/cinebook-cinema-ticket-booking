@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
 import { BookingProvider } from './booking-context.jsx';
 import { SEAT_MAP_POLL_INTERVAL_MS } from './booking.helpers.js';
+import {
+  isSeatAvailabilityWsEnabled,
+  resolveSeatAvailabilityWsUrl,
+} from './seat-availability-ws.js';
 import { SeatMapPage } from './SeatMapPage.jsx';
 
 const SHOWTIME_A = '31000000-0000-4000-8000-000000000001';
@@ -105,11 +109,69 @@ function renderSeatMap(showtimeId = SHOWTIME_A) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
 describe('EXT-04 Frontend WebSocket Seat Availability', () => {
-  it('connects to showtime socket, ignores other-showtime events, refreshes on change, and reloads snapshot after reconnect', async () => {
+  it('WS-02: disables WebSocket by default and uses REST 5-second polling without opening a socket', async () => {
+    const { FakeWebSocket, instances } = createFakeWebSocketRegistry();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify(buildSeatMap()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', ETag: '"disabled-1"' },
+          }),
+      ),
+    );
+
+    expect(isSeatAvailabilityWsEnabled(undefined)).toBe(false);
+    expect(isSeatAvailabilityWsEnabled('false')).toBe(false);
+    expect(isSeatAvailabilityWsEnabled('0')).toBe(false);
+    expect(isSeatAvailabilityWsEnabled('true')).toBe(true);
+    expect(isSeatAvailabilityWsEnabled('1')).toBe(true);
+
+    renderSeatMap();
+    await screen.findByRole('button', { name: /Ghế A01/i });
+    expect(instances).toHaveLength(0);
+    expect(screen.getByTestId('ws-availability-status').textContent).toContain('Đồng bộ 5 giây');
+  });
+
+  it('WS-01: resolves WebSocket URLs for direct dev, same-origin Docker Nginx, HTTPS, and explicit wsBaseUrl', () => {
+    expect(
+      resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
+        apiBaseUrl: 'http://localhost:3001/api/v1',
+        wsBaseUrl: '',
+      }),
+    ).toBe(`ws://localhost:3001/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+
+    expect(
+      resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
+        apiBaseUrl: '/api/v1',
+        wsBaseUrl: '',
+      }),
+    ).toBe(`ws://${window.location.host}/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+
+    expect(
+      resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
+        apiBaseUrl: 'https://cinebook.example/api/v1',
+        wsBaseUrl: '',
+      }),
+    ).toBe(`wss://cinebook.example/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+
+    expect(
+      resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
+        apiBaseUrl: 'http://localhost:3001/api/v1',
+        wsBaseUrl: 'https://ws.cinebook.example',
+      }),
+    ).toBe(`wss://ws.cinebook.example/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+  });
+
+  it('WS-07: syncs authoritative REST snapshot on initial open, validates event version, and reloads after reconnect', async () => {
+    vi.stubEnv('VITE_SEAT_AVAILABILITY_WS_ENABLED', 'true');
     const { FakeWebSocket, instances } = createFakeWebSocketRegistry();
     vi.stubGlobal('WebSocket', FakeWebSocket);
 
@@ -120,7 +182,7 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
       vi.fn(async (_url, init = {}) => {
         fetchCount += 1;
         seenIfNoneMatch.push(init.headers?.['If-None-Match'] ?? null);
-        return new Response(JSON.stringify(buildSeatMap(fetchCount >= 2 ? 'HELD' : 'AVAILABLE')), {
+        return new Response(JSON.stringify(buildSeatMap(fetchCount >= 3 ? 'HELD' : 'AVAILABLE')), {
           status: 200,
           headers: {
             'Content-Type': 'application/json',
@@ -135,10 +197,38 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
     expect(instances).toHaveLength(1);
     expect(instances[0].url).toContain(`/ws/v1/showtimes/${SHOWTIME_A}/seats`);
 
+    // Initial connection MUST clear ETag and refetch authoritative snapshot
     act(() => {
       instances[0].emit('open');
     });
     expect(screen.getByTestId('ws-availability-status').textContent).toContain('Trực tiếp');
+    await waitFor(() => {
+      expect(fetchCount).toBe(2);
+    });
+    expect(seenIfNoneMatch[1]).toBeNull();
+
+    // Unsupported version or missing version must NOT invalidate
+    const fetchesBeforeBadVersion = fetchCount;
+    act(() => {
+      instances[0].emit('message', {
+        data: JSON.stringify({
+          type: 'seat_availability.changed',
+          version: 2,
+          showtimeId: SHOWTIME_A,
+          reason: 'HOLD_CREATED',
+          seatIds: [SEAT_1],
+        }),
+      });
+      instances[0].emit('message', {
+        data: JSON.stringify({
+          type: 'seat_availability.changed',
+          showtimeId: SHOWTIME_A,
+          reason: 'HOLD_CREATED',
+          seatIds: [SEAT_1],
+        }),
+      });
+    });
+    expect(fetchCount).toBe(fetchesBeforeBadVersion);
 
     // Message for another showtime must NOT invalidate
     const fetchesBeforeForeign = fetchCount;
@@ -155,7 +245,7 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
     });
     expect(fetchCount).toBe(fetchesBeforeForeign);
 
-    // Message for active showtime refreshes authoritative seat map
+    // Valid v1 message for active showtime refreshes authoritative seat map
     act(() => {
       instances[0].emit('message', {
         data: JSON.stringify({
@@ -169,7 +259,7 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
     });
 
     await waitFor(() => {
-      expect(fetchCount).toBe(2);
+      expect(fetchCount).toBe(3);
     });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Ghế A01.*Người khác đang giữ/i }).disabled).toBe(
@@ -193,9 +283,9 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
     });
 
     await waitFor(() => {
-      expect(fetchCount).toBeGreaterThanOrEqual(3);
+      expect(fetchCount).toBeGreaterThanOrEqual(4);
     });
-    expect(seenIfNoneMatch[2]).toBeNull();
+    expect(seenIfNoneMatch[3]).toBeNull();
   });
 
   it('retains 5-second polling interval constant as fallback when WebSocket constructor is unavailable', () => {
@@ -203,6 +293,7 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
   });
 
   it('normalizes uppercase route showtimeId so lowercase server WS events trigger refetch', async () => {
+    vi.stubEnv('VITE_SEAT_AVAILABILITY_WS_ENABLED', 'true');
     const upperShowtimeId = '31000000-0000-4000-8000-00000000000A';
     const lowerShowtimeId = upperShowtimeId.toLowerCase();
     const { FakeWebSocket, instances } = createFakeWebSocketRegistry();
@@ -213,7 +304,7 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
       'fetch',
       vi.fn(async () => {
         fetchCount += 1;
-        const base = buildSeatMap(fetchCount >= 2 ? 'BOOKED' : 'AVAILABLE');
+        const base = buildSeatMap(fetchCount >= 3 ? 'BOOKED' : 'AVAILABLE');
         base.data.showtime.id = lowerShowtimeId;
         return new Response(JSON.stringify(base), {
           status: 200,
@@ -228,6 +319,12 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
 
     act(() => {
       instances[0].emit('open');
+    });
+    await waitFor(() => {
+      expect(fetchCount).toBe(2);
+    });
+
+    act(() => {
       instances[0].emit('message', {
         data: JSON.stringify({
           type: 'seat_availability.changed',
@@ -240,7 +337,7 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
     });
 
     await waitFor(() => {
-      expect(fetchCount).toBe(2);
+      expect(fetchCount).toBe(3);
     });
   });
 });
