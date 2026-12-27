@@ -13,7 +13,7 @@
      - **Chế độ Isolated (`--mode=isolated`):** warm-up `5s` + **3 lượt × 15s × 3 mức tải (`c = 1, 10, 30`)** trên dataset tổng hợp 2,000 phim / 12,000 suất (PostgreSQL 17.12 cô lập) cho 5 endpoint công khai TV3 → **0% lỗi** trên cả 45 lượt đo (`p50`: `2–80 ms`, `p90`: `4–131 ms`, `p97_5`: `6–188 ms`, `p99`: `9–232 ms`).
      - **Chế độ Docker Compose (`--mode=compose-ratelimit`):** đo độ trễ thực tế dưới ngưỡng rate limit (`50/50` HTTP `200` cho `movies_list` `p50=5 ms / p97_5=12 ms / p99=14 ms` và `50/50` HTTP `200` cho `showtimes_list` `p50=5 ms / p97_5=11 ms / p99=35 ms`) và xác nhận **chính xác ngưỡng `120 req/min`** trên cửa sổ 60s sạch (`#1..#120` trả `200 OK`, `#121..#130` trả `429 RATE_LIMITED`, `0` lỗi `5xx`).
   3. **Kịch bản Playwright E2E TV3 (`e2e/tv3-movie-showtime.spec.js`):**
-     - Soạn đầy đủ 4 luồng theo §4.3: tìm phim + URL sync, autocomplete bàn phím, lọc lịch chiếu + handoff SeatMap, và Manager publish `draft → on_sale` qua `ConfirmDialog`.
+     - Tách rõ **5 kịch bản độc lập** (3 public read-only + 2 manager tái chạy được nhiều lần trên cùng DB bằng ngày tương lai riêng mỗi lượt & định vị chính xác từng dòng `<tr>` vừa tạo): (1) tìm phim + URL sync, (2) autocomplete bàn phím, (3) lọc lịch chiếu + handoff SeatMap, (4) Manager tạo draft mới + kiểm tra từ chối trùng lịch `409 SHOWTIME_OVERLAP`, và (5) Manager tạo draft mới + mở bán đúng dòng đó (`draft → on_sale`) qua `ConfirmDialog`.
 
 - **PR / commit / develop base:**
   - Develop base: `49fe998` (PR #83/#84 đã merge).
@@ -50,7 +50,19 @@
 - **Công việc tiếp theo:**
   - Mở PR cho 2 nhánh sau khi rà soát, hỗ trợ TV1 trong buổi Local Demo G1, và triển khai G3 Showcase Dataset + poster/banner sau khi G1 được nghiệm thu.
 
-- **Trạng thái:** `IN PROGRESS / HOLD MERGE` đối với PR #89 theo chỉ đạo TV1 (đã hoàn thiện 4/5 điểm review về `autocannon@9.0.0`, phân tách Isolated vs Docker Compose, giữ đúng tên percentile và xác minh chính xác ngưỡng `120 → 121`; giữ PR mở chờ hoàn thành Functional MVP + Local Demo để chạy thực tế 4 kịch bản Playwright trên hệ thống tích hợp cuối).
+- **Trạng thái:** `IN PROGRESS / HOLD MERGE` đối với PR #89 theo chỉ đạo TV1 (đã hoàn thiện toàn bộ review tĩnh về `autocannon@9.0.0`, exact source commit SHA, tiêu chí acceptance kết hợp `2xx`/error rate + latency, tách biệt Isolated vs Docker Compose, ngưỡng `120 → 121`, và tách/chuẩn hóa tái chạy cho 5 kịch bản Playwright; giữ PR mở chờ hoàn thành Functional MVP + Local Demo để chạy thực tế trên final integration harness).
+
+---
+
+## Phụ lục A — Ma trận kịch bản Playwright E2E TV3 (`e2e/tv3-movie-showtime.spec.js`)
+
+| #   | Kịch bản                                                                                                            | Nhóm    | Điều kiện chạy & khả năng tái lập                                                                                                                           | Trạng thái hiện tại | Phân loại khi chạy trong harness G4                 |
+| --- | ------------------------------------------------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | --------------------------------------------------- |
+| 1   | Lọc phim theo trạng thái & thể loại + giữ URL khi reload                                                            | Public  | Chỉ đọc trên seed `05_tv3_movie_genre.js` (`E2E_BASE_URL`)                                                                                                  | `NOT RUN`           | `PASS` (bắt buộc)                                   |
+| 2   | Autocomplete tìm phim (`>= 2` ký tự) bằng bàn phím → `/movies/:movieId`                                             | Public  | Chỉ đọc trên seed `05_tv3_movie_genre.js` (`E2E_BASE_URL`)                                                                                                  | `NOT RUN`           | `PASS` (bắt buộc)                                   |
+| 3   | Lọc lịch chiếu theo ngày VN (`2027-06-15`) & định dạng `IMAX` → handoff `/seats`                                    | Public  | Chỉ đọc trên seed `06_tv3_showtime.js` (`E2E_BASE_URL`)                                                                                                     | `NOT RUN`           | `PASS` (bắt buộc)                                   |
+| 4   | Manager tạo suất draft mới trên ngày tương lai riêng + kiểm tra từ chối overlap `409 SHOWTIME_OVERLAP`              | Manager | Cần `E2E_MANAGER_EMAIL` & `E2E_MANAGER_PASSWORD`; tự sinh ngày tương lai `2030+` riêng mỗi lượt (`E2E_RUN_SEED` / `Date.now()`) nên chạy lại không xung đột | `NOT RUN`           | `PASS` khi đủ env; `SKIPPED` rõ lý do nếu thiếu env |
+| 5   | Manager tạo suất draft mới trên ngày tương lai riêng + publish đúng dòng đó (`draft → on_sale`) qua `ConfirmDialog` | Manager | Cần `E2E_MANAGER_EMAIL` & `E2E_MANAGER_PASSWORD`; tạo draft riêng và lọc theo `Lọc theo ngày` + `tbody tr` cụ thể, không làm cạn suất draft mẫu             | `NOT RUN`           | `PASS` khi đủ env; `SKIPPED` rõ lý do nếu thiếu env |
 
 ---
 

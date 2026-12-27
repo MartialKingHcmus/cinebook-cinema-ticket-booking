@@ -3,6 +3,8 @@
   "mode": "compose-ratelimit",
   "generatedAt": "2026-12-27T05:28:46.675Z",
   "environment": {
+    "sourceCommitSha": "cc28a9164624911ddedbe5682a7bbf23620c22e3",
+    "sourceTreeDirty": true,
     "nodeVersion": "v24.12.0",
     "autocannonVersion": "9.0.0",
     "platform": "win32 10.0.19045 (x64)",
@@ -30,7 +32,10 @@
       },
       "errors": 0,
       "timeouts": 0,
-      "errorRatePct": 0
+      "errorRatePct": 0,
+      "allRequestsSuccessful": true,
+      "passesAcceptanceAtP97_5": true,
+      "passesAcceptanceAtP99": true
     },
     "showtimes_list_c1_a50": {
       "url": "http://127.0.0.1:3001/api/v1/showtimes?date=2027-06-15&status=on_sale&page=1&pageSize=20",
@@ -51,7 +56,10 @@
       },
       "errors": 0,
       "timeouts": 0,
-      "errorRatePct": 0
+      "errorRatePct": 0,
+      "allRequestsSuccessful": true,
+      "passesAcceptanceAtP97_5": true,
+      "passesAcceptanceAtP99": true
     }
   },
   "exactRateLimitBoundary": {

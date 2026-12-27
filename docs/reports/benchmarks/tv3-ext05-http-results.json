@@ -3,6 +3,8 @@
   "mode": "isolated",
   "generatedAt": "2026-12-27T04:05:12.940Z",
   "environment": {
+    "sourceCommitSha": "49fe998a5a2f713e479481f1c4ff802189b5488f",
+    "sourceTreeDirty": true,
     "nodeVersion": "v24.12.0",
     "autocannonVersion": "9.0.0",
     "platform": "win32 10.0.19045 (x64)",
@@ -53,7 +55,9 @@
           "total2xx": 6516,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 2138,
@@ -129,7 +133,9 @@
           "total2xx": 23163,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 6201,
@@ -205,7 +211,9 @@
           "total2xx": 20776,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 4733,
@@ -292,7 +300,9 @@
           "total2xx": 5566,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 1641,
@@ -368,7 +378,9 @@
           "total2xx": 19241,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 6875,
@@ -444,7 +456,9 @@
           "total2xx": 16694,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 5651,
@@ -531,7 +545,9 @@
           "total2xx": 13917,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 4844,
@@ -607,7 +623,9 @@
           "total2xx": 47366,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 17133,
@@ -683,7 +701,9 @@
           "total2xx": 52727,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 17371,
@@ -770,7 +790,9 @@
           "total2xx": 4441,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 1195,
@@ -846,7 +868,9 @@
           "total2xx": 16611,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 5200,
@@ -922,7 +946,9 @@
           "total2xx": 15190,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 5405,
@@ -1009,7 +1035,9 @@
           "total2xx": 4409,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 1357,
@@ -1085,7 +1113,9 @@
           "total2xx": 15654,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": true,
           "runs": [
             {
               "requestsTotal": 4972,
@@ -1161,7 +1191,9 @@
           "total2xx": 16570,
           "totalNon2xx": 0,
           "totalErrors": 0,
-          "meetsSub200MsTarget": true,
+          "allRunsSuccessful": true,
+          "passesAcceptanceAtP97_5": true,
+          "passesAcceptanceAtP99": false,
           "runs": [
             {
               "requestsTotal": 4974,

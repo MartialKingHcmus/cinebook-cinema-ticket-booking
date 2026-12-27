@@ -26,10 +26,10 @@
  * Safety invariants:
  *   - Loopback hosts ONLY (refuses non-loopback targets; never benchmarks production).
  *   - Does NOT modify app.js, rate-limit defaults, migrations, or package lockfiles.
- *   - Uses npx --yes autocannon -j so no shared lockfile change is required.
+ *   - Uses npx --yes autocannon@9.0.0 -j so no shared lockfile change is required.
  */
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -462,7 +462,39 @@ function extractMetrics(raw) {
   };
 }
 
+function resolveGitContext() {
+  try {
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const porcelain = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim();
+    return {
+      sourceCommitSha: sha,
+      sourceTreeDirty: porcelain.length > 0,
+    };
+  } catch {
+    return {
+      sourceCommitSha: 'unknown',
+      sourceTreeDirty: null,
+    };
+  }
+}
+
 function summarizeRuns(runs) {
+  const medianP97_5Ms = median(runs.map((r) => r.p97_5Ms));
+  const medianP99Ms = median(runs.map((r) => r.p99Ms));
+  const maxErrorRatePct = Math.max(...runs.map((r) => r.errorRatePct));
+  const total2xx = runs.reduce((acc, r) => acc + r.status2xx, 0);
+  const totalNon2xx = runs.reduce((acc, r) => acc + r.statusNon2xx, 0);
+  const totalErrors = runs.reduce((acc, r) => acc + r.errors + r.timeouts, 0);
+  const allRunsSuccessful =
+    runs.length > 0 &&
+    runs.every(
+      (r) => r.status2xx > 0 && r.statusNon2xx === 0 && r.errors === 0 && r.timeouts === 0,
+    ) &&
+    total2xx > 0 &&
+    totalNon2xx === 0 &&
+    totalErrors === 0 &&
+    maxErrorRatePct === 0;
+
   return {
     runsCount: runs.length,
     medianReqPerSec: median(runs.map((r) => r.reqPerSec)),
@@ -470,14 +502,16 @@ function summarizeRuns(runs) {
     medianP50Ms: median(runs.map((r) => r.p50Ms)),
     medianP90Ms: median(runs.map((r) => r.p90Ms)),
     // Exact Autocannon HDR histogram percentile keys: p50, p90, p97_5, p99 (autocannon JSON does not emit p95).
-    medianP97_5Ms: median(runs.map((r) => r.p97_5Ms)),
-    medianP99Ms: median(runs.map((r) => r.p99Ms)),
-    maxErrorRatePct: Math.max(...runs.map((r) => r.errorRatePct)),
-    total2xx: runs.reduce((acc, r) => acc + r.status2xx, 0),
-    totalNon2xx: runs.reduce((acc, r) => acc + r.statusNon2xx, 0),
-    totalErrors: runs.reduce((acc, r) => acc + r.errors + r.timeouts, 0),
-    meetsSub200MsAtP97_5: median(runs.map((r) => r.p97_5Ms)) < 200,
-    meetsSub200MsAtP99: median(runs.map((r) => r.p99Ms)) < 200,
+    medianP97_5Ms,
+    medianP99Ms,
+    maxErrorRatePct,
+    total2xx,
+    totalNon2xx,
+    totalErrors,
+    allRunsSuccessful,
+    // Acceptance requires BOTH zero-error successful 2xx responses AND latency under 200 ms.
+    passesAcceptanceAtP97_5: allRunsSuccessful && medianP97_5Ms < 200,
+    passesAcceptanceAtP99: allRunsSuccessful && medianP99Ms < 200,
     runs,
   };
 }
@@ -645,11 +679,14 @@ async function runIsolatedBenchmark(opts) {
       }
     }
 
+    const gitContext = resolveGitContext();
+
     return {
       benchmark: 'EXT-05-TV3-HTTP',
       mode: 'isolated',
       generatedAt: new Date().toISOString(),
       environment: {
+        ...gitContext,
         nodeVersion: process.version,
         autocannonVersion: AUTOCANNON_VERSION,
         platform: `${os.platform()} ${os.release()} (${os.arch()})`,
@@ -776,11 +813,30 @@ async function runComposeRateLimitCheck(opts) {
     }
   }
 
+  const gitContext = resolveGitContext();
+  const moviesMetrics = extractMetrics(moviesRaw);
+  const showtimesMetrics = extractMetrics(showtimesRaw);
+  const evaluateUnderCap = (m, expectedCount) => {
+    const allRequestsSuccessful =
+      m.status2xx === expectedCount &&
+      m.statusNon2xx === 0 &&
+      m.errors === 0 &&
+      m.timeouts === 0 &&
+      m.errorRatePct === 0;
+    return {
+      ...m,
+      allRequestsSuccessful,
+      passesAcceptanceAtP97_5: allRequestsSuccessful && m.p97_5Ms < 200,
+      passesAcceptanceAtP99: allRequestsSuccessful && m.p99Ms < 200,
+    };
+  };
+
   return {
     benchmark: 'EXT-05-TV3-COMPOSE-VERIFICATION',
     mode: 'compose-ratelimit',
     generatedAt: new Date().toISOString(),
     environment: {
+      ...gitContext,
       nodeVersion: process.version,
       autocannonVersion: AUTOCANNON_VERSION,
       platform: `${os.platform()} ${os.release()} (${os.arch()})`,
@@ -791,11 +847,11 @@ async function runComposeRateLimitCheck(opts) {
       note: 'Executed against live Docker Compose core-service + core-db with default 120 req/min rate limiter enabled (100 total requests within 1 window -> 100% HTTP 200).',
       movies_list_c1_a50: {
         url: moviesUrl,
-        ...extractMetrics(moviesRaw),
+        ...evaluateUnderCap(moviesMetrics, 50),
       },
       showtimes_list_c1_a50: {
         url: showtimesUrl,
-        ...extractMetrics(showtimesRaw),
+        ...evaluateUnderCap(showtimesMetrics, 50),
       },
     },
     exactRateLimitBoundary: {
