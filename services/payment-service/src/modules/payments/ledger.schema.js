@@ -1,5 +1,8 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+// Install OpenAPI support before creating schemas, even when Core imports payment routes first.
+import '@cinebook/contracts';
+
 export const reference = z.string().min(1).max(16).regex(/^\S+$/);
 const amount = z.int().positive().max(2147483647);
 const id = z.uuid().toLowerCase();
