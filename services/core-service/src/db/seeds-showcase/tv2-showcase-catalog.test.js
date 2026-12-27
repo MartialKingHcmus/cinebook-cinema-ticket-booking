@@ -102,4 +102,3 @@ describe('TV2 G3 Showcase catalog seed invariants', () => {
     }
   });
 });
-

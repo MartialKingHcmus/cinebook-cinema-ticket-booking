@@ -102,4 +102,3 @@ describe.skipIf(!databaseConfigured)('TV2 G3 Showcase seed tier PG17 integration
     expect(dnQuote.pricesBySeatType.COUPLE.priceVnd).toBe(185000);
   });
 });
-
