@@ -170,6 +170,24 @@ export function createHttpPaymentClient({
       }
     },
 
+    async requestDemoGrant(paymentId, { signal, requestId } = {}) {
+      const encodedId = assertSafePathSegment(paymentId, 'paymentId', { requireUuid: true });
+      try {
+        const res = await http.post(
+          `/internal/payments/${encodedId}/demo-grant`,
+          {},
+          {
+            authHeaders: { 'X-Api-Key': apiKey },
+            signal,
+            requestId,
+          },
+        );
+        return res.data?.data ?? null;
+      } catch (err) {
+        return mapDemoError(err);
+      }
+    },
+
     async submitDemoPaymentResult(
       paymentId,
       { status, grantToken } = {},

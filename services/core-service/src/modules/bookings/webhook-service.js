@@ -448,8 +448,9 @@ export function createWebhookService({
                     now,
                     retryScheduleMs,
                     deadlineMs: retryScheduleMs
-                      ? computeBookingNotifyDeadlineMs(lockedBooking.confirmedAt ?? now)
+                      ? computeBookingNotifyDeadlineMs(lockedBooking.confirmedAt)
                       : null,
+                    requireDeadline: Boolean(retryScheduleMs),
                   },
                 );
                 await tx.updateBookingNotificationState({
@@ -485,8 +486,9 @@ export function createWebhookService({
                 now,
                 retryScheduleMs,
                 deadlineMs: retryScheduleMs
-                  ? computeBookingNotifyDeadlineMs(lockedBooking.confirmedAt ?? now)
+                  ? computeBookingNotifyDeadlineMs(lockedBooking.confirmedAt)
                   : null,
+                requireDeadline: Boolean(retryScheduleMs),
               });
               await tx.updateBookingNotificationState({
                 bookingId: lockedBooking.id,

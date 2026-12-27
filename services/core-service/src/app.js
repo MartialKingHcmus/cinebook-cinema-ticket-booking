@@ -96,7 +96,8 @@ export function createApp({
     express.json({
       limit: '1mb',
       verify: (req, _res, buf) => {
-        if (req.originalUrl?.split('?')[0] === '/internal/payment-events') {
+        const pathname = req.originalUrl?.split('?')[0] ?? '';
+        if (/^\/internal\/payment-events\/?$/.test(pathname)) {
           req.rawBody = buf;
         }
       },
