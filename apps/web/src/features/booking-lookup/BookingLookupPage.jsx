@@ -312,9 +312,12 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal 
         )}
         {!workOnly && safeContinueUrl && (
           <Button asChild>
-            <a href={safeContinueUrl} referrerPolicy="no-referrer">
+            <Link
+              to={safeContinueUrl + '&bookingCode=' + encodeURIComponent(booking.bookingCode)}
+              referrerPolicy="no-referrer"
+            >
               Tiếp tục thanh toán
-            </a>
+            </Link>
           </Button>
         )}
 

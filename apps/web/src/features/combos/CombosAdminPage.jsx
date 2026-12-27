@@ -19,7 +19,13 @@ import {
   TableRow,
 } from '../../components/ui/table.jsx';
 import { formatVnd } from '../../lib/format.js';
-import { comboQueryKeys, createCombo, listAdminCombos, updateCombo } from './combos.api.js';
+import {
+  comboQueryKeys,
+  createCombo,
+  isSafeComboImageUrl,
+  listAdminCombos,
+  updateCombo,
+} from './combos.api.js';
 
 const STATUS_FILTER_OPTIONS = [
   { value: '', label: 'Tất cả trạng thái' },
@@ -70,12 +76,14 @@ export function CombosAdminPage({ accessToken } = {}) {
   const [confirmTarget, setConfirmTarget] = useState(null);
 
   const combosQuery = useQuery({
-    queryKey: comboQueryKeys.list(
+    queryKey: comboQueryKeys.adminList(
       { page, pageSize: 50, status: statusFilter || undefined },
       accessToken,
     ),
-    queryFn: () =>
-      listAdminCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken),
+    queryFn: ({ signal }) =>
+      listAdminCombos({ page, pageSize: 50, status: statusFilter || undefined }, accessToken, {
+        signal,
+      }),
   });
 
   const form = useForm({
@@ -266,10 +274,26 @@ export function CombosAdminPage({ accessToken } = {}) {
                 return (
                   <TableRow key={combo.id}>
                     <TableCell>
-                      <p className="font-semibold text-foreground">{combo.name}</p>
-                      {combo.description && (
-                        <p className="text-metadata text-muted-foreground">{combo.description}</p>
-                      )}
+                      <div className="flex items-center gap-3">
+                        {isSafeComboImageUrl(combo.imageUrl) && (
+                          <img
+                            src={combo.imageUrl.trim()}
+                            alt={combo.name}
+                            loading="lazy"
+                            width={44}
+                            height={44}
+                            className="h-11 w-11 shrink-0 rounded-control border border-border object-cover"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-foreground">{combo.name}</p>
+                          {combo.description && (
+                            <p className="text-metadata text-muted-foreground">
+                              {combo.description}
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell>
                       <ul className="list-disc space-y-0.5 pl-4 text-small text-foreground">

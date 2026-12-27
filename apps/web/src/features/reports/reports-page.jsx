@@ -1,5 +1,8 @@
 import { useMemo } from 'react';
 import { z } from 'zod';
+import { useQuery } from '@tanstack/react-query';
+import { ErrorState } from '../../components/async-state.jsx';
+import { listScopedCinemas } from '../../app/manager-showtimes-providers.js';
 import { useAuth } from '../../app/auth-context.js';
 import { apiRequest } from '../../lib/api-client.js';
 import { ReportsDashboard } from './reports-dashboard.jsx';
@@ -25,23 +28,52 @@ const overview = z.object({
 });
 
 export function ReportsPage() {
-  const { accessToken } = useAuth();
+  const { accessToken, sessionScope } = useAuth();
   // Rotate cache keys on session changes without putting credentials in query keys.
   const session = useMemo(
     () =>
       accessToken
         ? {
-            scopeKey: crypto.randomUUID(),
-            async loadReport(filters, signal) {
-              const response = await apiRequest(
-                '/reports/overview?' + new URLSearchParams(filters),
-                { accessToken, cache: 'no-store', signal },
-              );
-              return overview.parse(response?.data);
-            },
+            scopeKey: sessionScope ?? crypto.randomUUID(),
+            loadReport: (filters, signal) => loadReportsOverview(filters, signal, accessToken),
           }
         : null,
-    [accessToken],
+    [accessToken, sessionScope],
   );
-  return <ReportsDashboard {...session} discoverOptions />;
+  const cinemas = useQuery({
+    queryKey: ['reports', session?.scopeKey, 'cinema-options'],
+    enabled: Boolean(session),
+    retry: false,
+    gcTime: 0,
+    queryFn: ({ signal }) => listScopedCinemas({ accessToken, signal }),
+  });
+
+  return (
+    <>
+      {cinemas.isError && (
+        <ErrorState
+          message="Chưa tải được danh sách rạp trong phạm vi được phép."
+          onRetry={() => cinemas.refetch()}
+        />
+      )}
+      <ReportsDashboard
+        {...session}
+        cinemas={cinemas.isSuccess ? cinemas.data.data : []}
+        discoverOptions
+      />
+    </>
+  );
+}
+
+export async function loadReportsOverview(filters, signal, accessToken) {
+  if (typeof accessToken !== 'string' || !accessToken.trim()) {
+    throw new TypeError('An authenticated session is required for reports.');
+  }
+  const response = await apiRequest('/reports/overview', {
+    accessToken,
+    query: filters,
+    cache: 'no-store',
+    signal,
+  });
+  return overview.parse(response?.data);
 }

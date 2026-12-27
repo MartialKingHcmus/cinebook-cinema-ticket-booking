@@ -88,6 +88,36 @@ export function createPostgresSeatReservationStore(db) {
     };
   }
 
+  async function readShowtimeAccessMetadata(showtimeId, { timeoutMs } = {}) {
+    let query = db('showtimes as st')
+      .join('movies as m', 'm.id', 'st.movie_id')
+      .select(
+        'st.id',
+        'st.status',
+        'st.start_at as startAt',
+        'm.status as movieStatus',
+        db.raw('clock_timestamp() AS "serverNow"'),
+      )
+      .where('st.id', showtimeId)
+      .first();
+
+    if (Number.isInteger(timeoutMs) && timeoutMs > 0 && typeof query.timeout === 'function') {
+      query = query.timeout(timeoutMs, { cancel: true });
+    }
+
+    const row = await query;
+    if (!row) return null;
+    return {
+      showtime: {
+        id: row.id,
+        status: row.status,
+        startAt: toIso(row.startAt),
+        movieStatus: row.movieStatus,
+      },
+      serverNow: toIso(row.serverNow),
+    };
+  }
+
   async function getSeatMapData(showtimeId) {
     const showtime = await readShowtimeSummary(db, showtimeId);
     if (!showtime) return null;
@@ -457,6 +487,7 @@ export function createPostgresSeatReservationStore(db) {
 
   return {
     initializeShowtimeSeatsForPublish,
+    readShowtimeAccessMetadata,
     getSeatMapData,
     withTransaction(callback) {
       return db.transaction((trx) => callback(createTxHandle(trx)));

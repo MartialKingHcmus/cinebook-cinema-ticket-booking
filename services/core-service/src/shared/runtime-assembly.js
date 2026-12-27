@@ -39,6 +39,8 @@ import { createRoomsRepository } from '../modules/rooms/rooms.repository.js';
 import { createAdminRoomsRouter } from '../modules/rooms/rooms.routes.js';
 import { createRoomsService } from '../modules/rooms/rooms.service.js';
 import {
+  createSeatAvailabilityBus,
+  createSeatAvailabilityWsServer,
   createSeatReservationsModule,
   createTv2PricingProvider,
 } from '../modules/seat-reservations/index.js';
@@ -164,6 +166,13 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
   const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
   const enableMockPaymentProxy = isEnvFlagEnabled(env.ENABLE_CORE_MOCK_PAYMENT_PROXY);
+  const enableSeatAvailabilityWs = isEnvFlagEnabled(env.ENABLE_TV4_SEAT_AVAILABILITY_WS);
+
+  if (enableSeatAvailabilityWs && !enableSeatReservations) {
+    throw new Error(
+      'Core startup blocked: ENABLE_TV4_SEAT_AVAILABILITY_WS requires ENABLE_TV4_SEAT_RESERVATIONS',
+    );
+  }
 
   if (enableBookingSweeper && !enableBookings) {
     throw new Error(
@@ -341,12 +350,66 @@ export async function loadCoreRuntimeEntrypointOptions(
     });
   }
 
+  const rawTrustedProxyIps =
+    typeof env.WS_TRUSTED_PROXY_IPS === 'string' ? env.WS_TRUSTED_PROXY_IPS.trim() : '';
+  const trustedProxyIps = rawTrustedProxyIps
+    ? rawTrustedProxyIps
+        .split(',')
+        .map((ip) => ip.trim())
+        .filter(Boolean)
+    : [];
+
+  const wsConfig = enableSeatAvailabilityWs
+    ? Object.freeze({
+        enableSeatAvailabilityWs: true,
+        trustedProxyIps: Object.freeze(trustedProxyIps),
+      })
+    : undefined;
+
   return Object.freeze({
     authConfig,
     featureConfig,
     notificationClient,
     workerConfig,
+    ...(wsConfig ? { wsConfig } : {}),
   });
+}
+
+export function attachCoreSeatAvailabilityWs({
+  server,
+  lifecycle,
+  app,
+  settings,
+  logger,
+  trustedProxyIps,
+} = {}) {
+  if (!server || !lifecycle || !app) {
+    throw new TypeError('attachCoreSeatAvailabilityWs requires server, lifecycle, and app');
+  }
+  const assembly = app.locals?.coreFeatureAssembly;
+  const srService = assembly?.seatReservationsModule?.service;
+  const availabilityBus = assembly?.availabilityBus;
+  if (!srService || !availabilityBus) {
+    throw new Error(
+      'Core startup blocked: ENABLE_TV4_SEAT_AVAILABILITY_WS requires mounted seatReservations module',
+    );
+  }
+  const resolvedTrustedProxyIps =
+    trustedProxyIps !== undefined
+      ? trustedProxyIps
+      : typeof process.env.WS_TRUSTED_PROXY_IPS === 'string'
+        ? process.env.WS_TRUSTED_PROXY_IPS
+        : [];
+  const wsServer = createSeatAvailabilityWsServer({
+    bus: availabilityBus,
+    checkShowtimeAccess: (showtimeId, options) =>
+      srService.checkShowtimeAccessForWs(showtimeId, options),
+    allowedOrigins: [settings?.webOrigin].filter(Boolean),
+    trustedProxyIps: resolvedTrustedProxyIps,
+    logger,
+  });
+  wsServer.attachToServer(server, { lifecycle });
+  return wsServer;
 }
 
 export function attachCoreBookingSweeper({
@@ -482,6 +545,7 @@ export function mountCoreProtectedFeatureRouters({
   database,
   authModule,
   featureConfig = {},
+  logger,
 } = {}) {
   if (!app || !database || !authModule?.middlewares) {
     throw new TypeError('mountCoreProtectedFeatureRouters requires app, database, and authModule');
@@ -497,8 +561,13 @@ export function mountCoreProtectedFeatureRouters({
   const mounted = [];
   let bookingsModule = null;
   let srModule = null;
+  const hasSeatReservations =
+    Boolean(featureConfig.seatReservations) && featureConfig.seatReservations.enabled !== false;
+  const availabilityBus =
+    featureConfig.availabilityBus ??
+    (hasSeatReservations ? createSeatAvailabilityBus({ logger }) : null);
 
-  if (featureConfig.seatReservations && featureConfig.seatReservations.enabled !== false) {
+  if (hasSeatReservations) {
     const srConfig = featureConfig.seatReservations;
     if (typeof srConfig.holdSecret !== 'string' || srConfig.holdSecret.trim().length < 32) {
       throw new TypeError(
@@ -538,6 +607,7 @@ export function mountCoreProtectedFeatureRouters({
       ipHashPepper: srConfig.ipHashPepper ?? srConfig.holdSecret,
       holdKeyVersion: srConfig.holdKeyVersion ?? 1,
       cookieSecure: srConfig.cookieSecure,
+      availabilityBus,
     });
   }
 
@@ -695,6 +765,7 @@ export function mountCoreProtectedFeatureRouters({
       notifyPolicy: 'gov-d09',
       enableMockPaymentProxy: bConfig.enableMockPaymentProxy === true,
       nodeEnv: bConfig.nodeEnv,
+      availabilityBus,
     });
     app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));
     app.use('/internal', ...withRouteBase('/internal', bookingsModule.webhookRouter));
@@ -710,6 +781,7 @@ export function mountCoreProtectedFeatureRouters({
         ? createRefundService({
             store: createPostgresBookingStore(database),
             paymentClient: abConfig.paymentClient,
+            availabilityBus,
           })
         : null);
     if (!refundService || typeof refundService.requestCancellation !== 'function') {
@@ -758,6 +830,8 @@ export function mountCoreProtectedFeatureRouters({
   return Object.freeze({
     mounted: Object.freeze(mounted),
     bookingsModule,
+    seatReservationsModule: srModule,
+    availabilityBus,
     reportsContext,
     deferredBlockers: DEFERRED_INTEGRATION_BLOCKERS,
   });

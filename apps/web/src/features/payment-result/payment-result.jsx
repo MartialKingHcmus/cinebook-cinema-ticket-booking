@@ -69,7 +69,7 @@ async function readBooking(code, signal) {
     paymentUrl: sandboxPaymentUrl(booking.paymentUrl, code) ?? continuation(booking.paymentUrl),
   };
 }
-function ContinuePayment({ path, expiresAt }) {
+function ContinuePayment({ bookingCode, path, expiresAt }) {
   const [expired, setExpired] = useState(false);
   const deadline = Date.parse(expiresAt);
   useEffect(() => {
@@ -95,17 +95,19 @@ function ContinuePayment({ path, expiresAt }) {
     );
   }
   if (expired || !(deadline > Date.now())) return null;
+  const directPath =
+    path + (path.includes('?') ? '&' : '?') + 'bookingCode=' + encodeURIComponent(bookingCode);
   return (
     <Button asChild className="min-h-11 md:col-span-2">
-      <a
-        href={path}
+      <Link
+        to={directPath}
         referrerPolicy="no-referrer"
         onClick={(event) => {
           if (Date.now() >= deadline) event.preventDefault();
         }}
       >
         Tiếp tục thanh toán
-      </a>
+      </Link>
     </Button>
   );
 }
@@ -204,7 +206,17 @@ export function PaymentResult() {
       </div>
       <div className="grid gap-3 p-5 md:grid-cols-2 md:px-8">
         {status === 'PENDING_PAYMENT' && paymentUrl && expiresAt && (
-          <ContinuePayment key={bookingCode + expiresAt} path={paymentUrl} expiresAt={expiresAt} />
+          <ContinuePayment
+            bookingCode={bookingCode}
+            key={bookingCode + expiresAt}
+            path={paymentUrl}
+            expiresAt={expiresAt}
+          />
+        )}
+        {status === 'CONFIRMED' && (
+          <Button asChild>
+            <Link to={'/bookings/' + bookingCode}>Xem vé</Link>
+          </Button>
         )}
         <Button className="min-h-11" loading={query.isFetching} onClick={() => query.refetch()}>
           <RefreshCw className="mr-2" size={16} aria-hidden="true" />

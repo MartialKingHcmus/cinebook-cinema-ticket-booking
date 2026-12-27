@@ -1,107 +1,131 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from './auth-context.js';
-import { apiRequest } from '../lib/api-client.js';
-import { LoadingState } from '../components/async-state.jsx';
+import { AuthRuntimeProvider } from '../features/auth/auth-provider.jsx';
+import { MemberAuthBridge } from './feature-auth-adapters.jsx';
 
-// Only remember whether to try the HttpOnly cookie on a fresh page load.
-const sessionHint = 'cinebook:session';
-function hasSession() {
-  try {
-    return localStorage.getItem(sessionHint) === '1';
-  } catch {
-    return false;
-  }
-}
-function rememberSession(active) {
-  try {
-    if (active) localStorage.setItem(sessionHint, '1');
-    else localStorage.removeItem(sessionHint);
-  } catch {
-    /* Storage may be unavailable. The active session stays in memory. */
-  }
+function createQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 }
 
-let restoring;
-function restoreSession() {
-  if (!restoring) {
-    const refresh = () => apiRequest('/auth/refresh', { method: 'POST' });
-    restoring = (
-      navigator.locks ? navigator.locks.request(sessionHint, refresh) : refresh()
-    ).finally(() => {
-      restoring = undefined;
-    });
+function createSessionScope() {
+  const secureCrypto = globalThis.crypto;
+  if (!secureCrypto?.getRandomValues) {
+    throw new Error('Secure randomness is required to create a session cache scope.');
   }
-  return restoring;
+
+  const bytes = secureCrypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function AppProviders({ children }) {
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }),
-  );
-  const [accessToken, setAccessToken] = useState(null);
-  const [user, setUser] = useState(null);
-  const [cacheScope, setCacheScope] = useState('');
-  const [loading, setLoading] = useState(hasSession);
+function normalizeAccessToken(accessToken) {
+  if (accessToken == null) return null;
+  if (typeof accessToken !== 'string' || accessToken.trim() === '') {
+    throw new TypeError('An access token must be a non-empty string.');
+  }
+  return accessToken;
+}
 
-  const accept = useCallback(
-    (data) => {
-      if (!data?.accessToken || !data?.user?.id || !Array.isArray(data.user.roles))
-        throw new Error('Phản hồi đăng nhập không hợp lệ.');
-      queryClient.clear();
-      setAccessToken(data.accessToken);
-      setUser(data.user);
-      setCacheScope(crypto.randomUUID());
-      rememberSession(true);
-      return data.user;
-    },
-    [queryClient],
-  );
+function SessionBoundary({ children }) {
+  return children;
+}
 
-  useEffect(() => {
-    if (!loading) return;
-    let active = true;
-    restoreSession()
-      .then(({ data }) => {
-        if (active) accept(data);
-      })
-      .catch((error) => {
-        if (active && error.status === 401) rememberSession(false);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
+export function AppProviders({ children, initializeAuth = true }) {
+  const [session, setSession] = useState(() => ({
+    accessToken: null,
+    sessionScope: null,
+    queryClient: createQueryClient(),
+  }));
+  const sessionRef = useRef(session);
+
+  const transitionSession = useCallback((accessToken, { force = false } = {}) => {
+    const normalizedToken = normalizeAccessToken(accessToken);
+    const current = sessionRef.current;
+    if (!force && current.accessToken === normalizedToken) return;
+
+    const next = {
+      accessToken: normalizedToken,
+      sessionScope: normalizedToken ? createSessionScope() : null,
+      queryClient: createQueryClient(),
     };
-  }, [loading, accept]);
 
-  const login = useCallback(
-    async (credentials) => {
-      const { data } = await apiRequest('/auth/login', { method: 'POST', body: credentials });
-      return accept(data);
+    sessionRef.current = next;
+    void current.queryClient.cancelQueries();
+    current.queryClient.clear();
+    setSession(next);
+  }, []);
+
+  const setAccessToken = useCallback(
+    (nextAccessToken) => {
+      const currentToken = sessionRef.current.accessToken;
+      const resolvedToken =
+        typeof nextAccessToken === 'function' ? nextAccessToken(currentToken) : nextAccessToken;
+      transitionSession(resolvedToken);
     },
-    [accept],
+    [transitionSession],
   );
-  const logout = useCallback(async () => {
-    try {
-      await apiRequest('/auth/logout', { method: 'POST' });
-    } finally {
-      rememberSession(false);
-      queryClient.clear();
-      setAccessToken(null);
-      setUser(null);
-      setCacheScope('');
+
+  const refreshAccessToken = useCallback((accessToken) => {
+    const normalizedToken = normalizeAccessToken(accessToken);
+    if (!normalizedToken) {
+      throw new TypeError('A refreshed session requires an access token.');
     }
-  }, [queryClient]);
-  const auth = useMemo(
-    () => ({ accessToken, setAccessToken, user, cacheScope, login, logout }),
-    [accessToken, user, cacheScope, login, logout],
+    const current = sessionRef.current;
+    if (!current.accessToken) {
+      throw new TypeError('A session must be initialized before its token can be refreshed.');
+    }
+    if (current.accessToken === normalizedToken) return;
+    const next = { ...current, accessToken: normalizedToken };
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+
+  // This only establishes the in-memory token/cache boundary. It does not validate
+  // JWT claims or roles; call it only after an accepted Auth endpoint succeeds.
+  const startSession = useCallback(
+    (accessToken) => {
+      const normalizedToken = normalizeAccessToken(accessToken);
+      if (!normalizedToken) {
+        throw new TypeError('A session requires an access token from an accepted Auth response.');
+      }
+      transitionSession(normalizedToken, { force: true });
+    },
+    [transitionSession],
   );
-  if (loading) return <LoadingState label="Đang khôi phục phiên đăng nhập…" />;
+
+  const endSession = useCallback(
+    () => transitionSession(null, { force: true }),
+    [transitionSession],
+  );
+
+  const auth = useMemo(
+    () => ({
+      accessToken: session.accessToken,
+      sessionScope: session.sessionScope,
+      setAccessToken,
+      refreshAccessToken,
+      startSession,
+      endSession,
+    }),
+    [
+      endSession,
+      refreshAccessToken,
+      session.accessToken,
+      session.sessionScope,
+      setAccessToken,
+      startSession,
+    ],
+  );
+
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
+    <QueryClientProvider client={session.queryClient}>
+      <AuthContext.Provider value={auth}>
+        <AuthRuntimeProvider initialize={initializeAuth}>
+          <MemberAuthBridge>
+            <SessionBoundary key={session.sessionScope ?? 'anonymous'}>{children}</SessionBoundary>
+          </MemberAuthBridge>
+        </AuthRuntimeProvider>
+      </AuthContext.Provider>
     </QueryClientProvider>
   );
 }

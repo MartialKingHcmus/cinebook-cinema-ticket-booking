@@ -2,20 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Film, Menu, Search, Ticket, UserRound, X, Popcorn } from 'lucide-react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { ThemeControl } from './theme-provider.jsx';
-import { useAuth } from './auth-context.js';
+import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 import { isCinemaSeason } from './cinema-season.js';
 import { FestivalScene } from '../routes/festival-scene.jsx';
 import { TetMotionContext } from './tet-motion-context.js';
 import { navigationFor, canOpen } from './navigation.js';
 
-export function AppShell() {
+export function Shell({ backoffice: isBackofficeProp = false } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, accessToken, logout } = useAuth();
+  const auth = useAuthRuntime();
+  const user = auth?.user ?? null;
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
   const dialog = useRef(null);
   const [q, setQ] = useState('');
   const home = location.pathname === '/' || location.pathname === '/login';
-  const backoffice = /^\/(admin|manager|staff)(\/|$)/.test(location.pathname);
+  const backoffice = isBackofficeProp || /^\/(admin|manager|staff)(\/|$)/.test(location.pathname);
   const navigation = navigationFor(user);
   const { home: destination, links, operations, workOnly, personal } = navigation;
   const season = isCinemaSeason();
@@ -41,7 +43,7 @@ export function AppShell() {
         150,
       );
   }, [location.hash]);
-  if (accessToken && !canOpen(navigation, location.pathname)) {
+  if (isAuthenticated && !canOpen(navigation, location.pathname)) {
     return <Navigate to={destination} replace />;
   }
   function search(event) {
@@ -49,7 +51,7 @@ export function AppShell() {
     navigate('/movies' + (q.trim() ? '?q=' + encodeURIComponent(q.trim()) : ''));
   }
   async function signOut() {
-    await logout().catch(() => {});
+    await auth?.logout?.().catch(() => {});
     navigate('/', { replace: true });
   }
   return (
@@ -124,7 +126,7 @@ export function AppShell() {
                   <Ticket size={19} aria-hidden="true" /> <span>Đặt vé</span>
                 </Link>
               )}
-              {accessToken ? (
+              {isAuthenticated ? (
                 <button
                   type="button"
                   onClick={signOut}
@@ -253,4 +255,12 @@ export function AppShell() {
       </div>
     </TetMotionContext.Provider>
   );
+}
+
+export function AppShell() {
+  return <Shell />;
+}
+
+export function BackofficeShell({ role }) {
+  return <Shell backoffice role={role} />;
 }

@@ -26,6 +26,12 @@ export const cinemaQueryKeys = {
     'list',
     params,
   ],
+  adminCinemas: (params = {}, accessToken) => [
+    'tv2-cinemas',
+    getAuthCacheScope(accessToken),
+    'admin-list',
+    params,
+  ],
 };
 
 function buildSearchParams(params) {
@@ -51,12 +57,12 @@ export function updateCluster(clusterId, body, accessToken) {
   return apiRequest(`/admin/cinema-clusters/${clusterId}`, { method: 'PATCH', body, accessToken });
 }
 
-export function listAdminCinemas(params = {}, accessToken) {
-  return apiRequest(`/admin/cinemas${buildSearchParams(params)}`, { accessToken });
+export function listCinemas(params = {}, accessToken) {
+  return apiRequest('/cinemas' + buildSearchParams(params), { accessToken });
 }
 
-export function listCinemas(params = {}, accessToken) {
-  return apiRequest(`/cinemas${buildSearchParams(params)}`, { accessToken });
+export function listAdminCinemas(params = {}, accessToken, { signal } = {}) {
+  return apiRequest('/admin/cinemas' + buildSearchParams(params), { accessToken, signal });
 }
 
 export function createCinema(body, accessToken) {
