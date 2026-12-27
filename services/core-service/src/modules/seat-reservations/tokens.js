@@ -68,7 +68,7 @@ export function computeCustomerAdvisoryLockKey(userId, showtimeId) {
 }
 
 export function computeShowtimeHoldAdvisoryLockKey(showtimeId) {
-  const digest = createHash('sha256').update(String(showtimeId)).digest();
+  const digest = createHash('sha256').update(String(showtimeId).toLowerCase()).digest();
   const key = digest.readInt32BE(0);
   return { namespace: SHOWTIME_HOLD_LOCK_NAMESPACE, key };
 }

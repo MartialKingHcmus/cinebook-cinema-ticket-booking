@@ -8,6 +8,7 @@ import {
   createTv2PricingProvider,
   issueGuestSessionCookie,
 } from '../src/modules/seat-reservations/index.js';
+import { computeShowtimeHoldAdvisoryLockKey } from '../src/modules/seat-reservations/tokens.js';
 import { createPricingRepository } from '../src/modules/pricing/pricing.repository.js';
 import { createPricingService } from '../src/modules/pricing/pricing.service.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
@@ -1855,5 +1856,31 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         });
       });
     }, 20000);
+
+    it('uses the same PG17 advisory lock for lowercase and uppercase showtime UUIDs', async () => {
+      await withFreshShowtime(async ({ db, fixtures }) => {
+        const lowercaseLock = computeShowtimeHoldAdvisoryLockKey(fixtures.showtimeId);
+        const uppercaseLock = computeShowtimeHoldAdvisoryLockKey(fixtures.showtimeId.toUpperCase());
+
+        expect(uppercaseLock).toEqual(lowercaseLock);
+
+        await db.transaction(async (trx) => {
+          await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [
+            lowercaseLock.namespace,
+            lowercaseLock.key,
+          ]);
+
+          const {
+            rows: [tryUppercaseLock],
+          } = await db.transaction((probeTrx) =>
+            probeTrx.raw('SELECT pg_try_advisory_xact_lock(?, ?) AS acquired', [
+              uppercaseLock.namespace,
+              uppercaseLock.key,
+            ]),
+          );
+          expect(tryUppercaseLock.acquired).toBe(false);
+        });
+      });
+    }, 15000);
   },
 );
