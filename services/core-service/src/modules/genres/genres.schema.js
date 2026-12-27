@@ -140,7 +140,7 @@ export function registerAdminGenreOpenApi(registry) {
     operationId: 'createGenre',
     tags: ['Genres'],
     summary: 'Create a genre (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       body: {
         required: true,
@@ -194,7 +194,7 @@ export function registerAdminGenreOpenApi(registry) {
     operationId: 'patchGenre',
     tags: ['Genres'],
     summary: 'Update a genre (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: genreIdParamsSchema,
       body: {
@@ -253,7 +253,7 @@ export function registerAdminGenreOpenApi(registry) {
     operationId: 'deleteGenre',
     tags: ['Genres'],
     summary: 'Delete an unused genre (Admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: genreIdParamsSchema,
     },

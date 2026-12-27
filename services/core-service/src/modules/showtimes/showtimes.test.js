@@ -326,7 +326,7 @@ describe('showtimes Zod schemas & DTO allowlists', () => {
       ]),
     );
     expect(doc.paths['/api/v1/showtimes'].get.security).toEqual([]);
-    expect(doc.paths['/api/v1/manager/showtimes'].post.security).toEqual([{ BearerAuth: [] }]);
+    expect(doc.paths['/api/v1/manager/showtimes'].post.security).toEqual([{ bearerAuth: [] }]);
   });
 
   describe('publishShowtime F01 clock boundary & F02 capacity snapshot invariant', () => {
