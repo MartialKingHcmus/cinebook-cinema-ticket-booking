@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Combo Family Party">
+  <defs>
+    <linearGradient id="bg-fam" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="20" fill="url(#bg-fam)" />
+  <path d="M28 66h40l-5 58H33z" fill="#F59E0B" />
+  <path d="M92 66h40l-5 58H97z" fill="#F59E0B" />
+  <circle cx="40" cy="57" r="8" fill="#FEF3C7" />
+  <circle cx="54" cy="55" r="9" fill="#FFFBEB" />
+  <circle cx="106" cy="57" r="8" fill="#FEF3C7" />
+  <circle cx="120" cy="55" r="9" fill="#FFFBEB" />
+  <rect x="70" y="76" width="20" height="48" rx="4" fill="#38BDF8" />
+  <text x="80" y="146" text-anchor="middle" fill="#DBEAFE" font-family="sans-serif" font-size="12" font-weight="700">FAMILY</text>
+</svg>
+
