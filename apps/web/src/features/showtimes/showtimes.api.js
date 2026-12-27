@@ -225,8 +225,35 @@ export function fetchPublicCinemasForFilter() {
   return apiRequest('/cinemas?page=1&pageSize=100');
 }
 
-// Manager scope note (DEFERRED until UI.5/TV2 auth-scoped endpoints are wired):
-// accepts accessToken so the server can apply cluster scope once TV1 mounts auth.
+// Role-scoped Manager/Admin cinema & room endpoints exposed by TV1 runtime assembly (PR #84).
+// Cluster scope is derived strictly on the server from the authenticated actor; never pass clusterIds.
+export function fetchManagerCinemas(accessToken, { page = 1, pageSize = 100, status } = {}) {
+  return apiRequest(
+    `/manager/cinemas${buildQuery({
+      page,
+      pageSize,
+      status: status || undefined,
+    })}`,
+    { accessToken },
+  );
+}
+
+export function fetchManagerRooms(
+  cinemaId,
+  accessToken,
+  { page = 1, pageSize = 100, status } = {},
+) {
+  return apiRequest(
+    `/manager/cinemas/${encodeURIComponent(cinemaId)}/rooms${buildQuery({
+      page,
+      pageSize,
+      status: status || undefined,
+    })}`,
+    { accessToken },
+  );
+}
+
+// Public cinema rooms helper preserved for backward compatibility; Manager flows MUST use fetchManagerRooms.
 export function fetchRoomsByCinema(cinemaId, { accessToken } = {}) {
   return apiRequest(`/cinemas/${encodeURIComponent(cinemaId)}/rooms?page=1&pageSize=100`, {
     accessToken,

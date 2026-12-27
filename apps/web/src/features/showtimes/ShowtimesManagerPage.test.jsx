@@ -2,7 +2,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { normalizeAuthCacheScope, showtimeQueryKeys } from './showtimes.api.js';
+import {
+  fetchManagerCinemas,
+  fetchManagerRooms,
+  normalizeAuthCacheScope,
+  showtimeQueryKeys,
+} from './showtimes.api.js';
 import { ShowtimesManagerPage } from './ShowtimesManagerPage.jsx';
 
 const MOVIE_ID = '10000000-0000-4000-8000-000000000001';
@@ -545,5 +550,41 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     expect(screen.getByRole('button', { name: 'Tạo suất nháp' }).disabled).toBe(true);
     expect(requestedUrls.some((url) => url.includes('/cinemas'))).toBe(false);
     expect(mutationCalls).toHaveLength(2);
+  });
+
+  it('fetches role-scoped manager cinemas and rooms via /manager endpoints without client clusterIds (PR #84 contract)', async () => {
+    const calls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      calls.push({ url: String(url), headers: init?.headers });
+      if (String(url).includes('/manager/cinemas/')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: ROOM_ID, cinemaId: CINEMA_ID, name: 'Phòng IMAX 01', status: 'ACTIVE' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-mr' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: CINEMA_ID, name: 'Cinebook Nguyễn Trãi', status: 'ACTIVE' }],
+          meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-mc' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const cinemasRes = await fetchManagerCinemas('mgr-token-84', { status: 'ACTIVE' });
+    const roomsRes = await fetchManagerRooms(CINEMA_ID, 'mgr-token-84', { status: 'ACTIVE' });
+
+    expect(cinemasRes.data).toHaveLength(1);
+    expect(roomsRes.data).toHaveLength(1);
+    expect(calls[0].url).toContain('/manager/cinemas?page=1&pageSize=100&status=ACTIVE');
+    expect(calls[0].url).not.toContain('clusterIds');
+    expect(calls[0].headers.Authorization).toBe('Bearer mgr-token-84');
+    expect(calls[1].url).toContain(
+      `/manager/cinemas/${CINEMA_ID}/rooms?page=1&pageSize=100&status=ACTIVE`,
+    );
+    expect(calls[1].headers.Authorization).toBe('Bearer mgr-token-84');
   });
 });
