@@ -4,6 +4,7 @@ import {
   errorResponseSchema,
 } from '@cinebook/contracts';
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+import { registerNotificationsOpenApi } from '../modules/notifications/notifications.openapi.js';
 
 export function createOpenApi() {
   const registry = new OpenAPIRegistry();
@@ -39,6 +40,7 @@ export function createOpenApi() {
       429: { description: 'Rate limit', content: { 'application/json': { schema: error } } },
     },
   });
+  registerNotificationsOpenApi(registry, { error });
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
     openapi: '3.1.0',
     info: {

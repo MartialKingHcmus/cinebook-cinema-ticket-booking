@@ -3,7 +3,7 @@
   "info": {
     "title": "Cinebook Notification and Booking Operations Draft",
     "version": "0.1.0-draft",
-    "description": "TV1 decided the baseline. Provider and consumer review pending for M02 and M04. Design only."
+    "description": "Generated Notification OpenAPI supersedes the draft notification endpoints, including strict POST /internal/notifications/email payloads and template-specific Idempotency-Key rules. Booking operations remain separate."
   },
   "servers": [
     {
