@@ -35,19 +35,23 @@ function toShowtimeSeatDto(tv2Seat, index) {
 }
 
 describe('EXT-03 Seat Geometry Compatibility (TV2 layout -> TV4 SeatPovPreview)', () => {
-  it('produces distinct, finite POV metrics and valid SVG geometry across front-left, center, and back-right seats including VIP, COUPLE, and aisle gaps', () => {
+  it('passes real showtimeSeats layout (sparse aisle, INACTIVE seat, VIP, COUPLE) to POV helpers and produces distinct, finite SVG geometry', () => {
     const totalRows = 6;
     const totalCols = 10;
     let layout = buildDefaultSeatGrid(totalRows, totalCols);
 
-    // Simulate center aisle by removing column index 4 (sparse positionX gap, no extra DB metadata needed)
+    // 1. Sparse aisle gap: remove column index 4 (no extra DB metadata needed)
     layout = layout.filter((seat) => seat.positionX !== 4);
 
-    // Mark row C center-right as VIP
+    // 2. Mark row C center-right as VIP
     const vipTarget = layout.find((s) => s.seatCode === 'C06');
     layout = setSingleSeatType(layout, vipTarget, 'VIP');
 
-    // Pair adjacent seats F01 + F02 as COUPLE
+    // 3. Mark seat B06 INACTIVE (physically blocked, must not obstruct POV as an active seat)
+    const inactiveTarget = layout.find((s) => s.seatCode === 'B06');
+    layout = toggleSeatStatusAtomic(layout, inactiveTarget);
+
+    // 4. Pair adjacent seats F01 + F02 as COUPLE
     const coupleLeft = layout.find((s) => s.seatCode === 'F01');
     const coupleRight = layout.find((s) => s.seatCode === 'F02');
     layout = pairCoupleSeats(layout, coupleLeft, coupleRight, COUPLE_GROUP_ID);
@@ -55,15 +59,29 @@ describe('EXT-03 Seat Geometry Compatibility (TV2 layout -> TV4 SeatPovPreview)'
     const showtimeSeats = layout.map(toShowtimeSeatDto);
     const groupedRows = groupSeatsByRow(showtimeSeats);
     expect(groupedRows.map((r) => r.rowLabel)).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
+    // Confirm sparse aisle column 4 is genuinely absent and INACTIVE seat is projected as BLOCKED
+    expect(showtimeSeats.some((s) => s.positionX === 4)).toBe(false);
+    const projectedInactive = showtimeSeats.find((s) => s.seatCode === 'B06');
+    expect(projectedInactive?.physicalStatus).toBe('INACTIVE');
+    expect(projectedInactive?.status).toBe('BLOCKED');
 
     const frontLeft = showtimeSeats.find((s) => s.seatCode === 'A01');
     const centerVip = showtimeSeats.find((s) => s.seatCode === 'C06');
     const backRight = showtimeSeats.find((s) => s.seatCode === 'F10');
     const coupleSeat = showtimeSeats.find((s) => s.seatCode === 'F01');
+    const couplePartner = showtimeSeats.find((s) => s.seatCode === 'F02');
 
-    const mFrontLeft = computeSeatPovMetrics(frontLeft, totalCols, totalRows);
-    const mCenterVip = computeSeatPovMetrics(centerVip, totalCols, totalRows);
-    const mBackRight = computeSeatPovMetrics(backRight, totalCols, totalRows);
+    // Verify COUPLE geometry invariants directly on projected showtimeSeats
+    expect(coupleSeat?.seatGroupId).toBe(COUPLE_GROUP_ID);
+    expect(couplePartner?.seatGroupId).toBe(COUPLE_GROUP_ID);
+    expect(coupleSeat?.positionY).toBe(couplePartner?.positionY);
+    expect(Math.abs(couplePartner.positionX - coupleSeat.positionX)).toBe(1);
+
+    // Pass `showtimeSeats` into computeSeatPovMetrics & buildPovSceneGeometry so TV4 PR #97's
+    // real-layout branch (sparse aisle, INACTIVE exclusion, COUPLE bench) is exercised directly.
+    const mFrontLeft = computeSeatPovMetrics(frontLeft, totalCols, totalRows, showtimeSeats);
+    const mCenterVip = computeSeatPovMetrics(centerVip, totalCols, totalRows, showtimeSeats);
+    const mBackRight = computeSeatPovMetrics(backRight, totalCols, totalRows, showtimeSeats);
 
     expect(mFrontLeft.zoneLabel).toBe('Góc nhìn chếch trái');
     expect(mCenterVip.zoneLabel).toBe('Tầm nhìn trung tâm');
@@ -78,6 +96,7 @@ describe('EXT-03 Seat Geometry Compatibility (TV2 layout -> TV4 SeatPovPreview)'
         seat: target,
         maxCol: totalCols,
         maxRow: totalRows,
+        seats: showtimeSeats,
         selectedSeatCoords: [target],
       });
       expect(scene.viewBox).toBe('0 0 640 360');
