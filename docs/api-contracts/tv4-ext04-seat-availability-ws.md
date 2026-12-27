@@ -6,7 +6,10 @@
 - **Feature flag đồng bộ BE/FE (mặc định fail-closed tắt):**
   - Backend: `ENABLE_TV4_SEAT_AVAILABILITY_WS=false` (yêu cầu `ENABLE_TV4_SEAT_RESERVATIONS=true`).
   - Frontend: `VITE_SEAT_AVAILABILITY_WS_ENABLED=false` (khi tắt, `SeatMapPage` tuyệt đối không mở socket/reconnect mà chỉ dùng REST polling 5 giây).
-  - URL Reverse Proxy: khi `VITE_WS_BASE_URL` để trống và `VITE_API_BASE_URL=/api/v1`, FE tự nối same-origin `ws(s)://<host>/ws/v1/showtimes/:showtimeId/seats` qua Nginx.
+  - Cấu hình cặp URL REST/WS khi chạy Docker Compose (`infra/docker/nginx.conf` hiện chỉ proxy `/ws/v1/`, **không** proxy `/api/v1/`):
+    - Giữ **`VITE_API_BASE_URL=http://localhost:3001/api/v1`** trỏ thẳng Core để REST snapshot và polling fallback 5 giây luôn nhận JSON (cả khi WS bật lẫn khi WS tắt).
+    - Đặt **`VITE_WS_BASE_URL=http://localhost:5173`** (origin frontend Nginx) để WebSocket upgrade đi qua route `location ^~ /ws/v1/` của Nginx.
+    - **Không** đặt `VITE_API_BASE_URL=/api/v1` trừ khi TV1 đồng thời bổ sung route reverse proxy `/api/v1/` trong Nginx (nếu thiếu proxy REST, request `/api/v1/*` sẽ rơi vào SPA fallback `index.html` trả `200 text/html`).
 
 ## 1. Phạm vi & kiến trúc
 

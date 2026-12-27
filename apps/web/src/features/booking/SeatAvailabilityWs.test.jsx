@@ -117,15 +117,16 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
   it('WS-02: disables WebSocket by default and uses REST 5-second polling without opening a socket', async () => {
     const { FakeWebSocket, instances } = createFakeWebSocketRegistry();
     vi.stubGlobal('WebSocket', FakeWebSocket);
+    const seenUrls = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify(buildSeatMap()), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json', ETag: '"disabled-1"' },
-          }),
-      ),
+      vi.fn(async (url) => {
+        seenUrls.push(String(url));
+        return new Response(JSON.stringify(buildSeatMap()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"disabled-1"' },
+        });
+      }),
     );
 
     expect(isSeatAvailabilityWsEnabled(undefined)).toBe(false);
@@ -134,19 +135,37 @@ describe('EXT-04 Frontend WebSocket Seat Availability', () => {
     expect(isSeatAvailabilityWsEnabled('true')).toBe(true);
     expect(isSeatAvailabilityWsEnabled('1')).toBe(true);
 
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     renderSeatMap();
     await screen.findByRole('button', { name: /Ghế A01/i });
     expect(instances).toHaveLength(0);
     expect(screen.getByTestId('ws-availability-status').textContent).toContain('Đồng bộ 5 giây');
+    expect(seenUrls[0]).toBe(`http://localhost:3001/api/v1/showtimes/${SHOWTIME_A}/seats`);
+
+    await act(async () => {
+      vi.advanceTimersByTime(SEAT_MAP_POLL_INTERVAL_MS + 100);
+    });
+    await waitFor(() => {
+      expect(seenUrls.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(seenUrls[1]).toBe(`http://localhost:3001/api/v1/showtimes/${SHOWTIME_A}/seats`);
   });
 
-  it('WS-01: resolves WebSocket URLs for direct dev, same-origin Docker Nginx, HTTPS, and explicit wsBaseUrl', () => {
+  it('WS-01: resolves WebSocket URLs for direct dev, Docker Nginx WS origin with Core REST, HTTPS, and explicit wsBaseUrl', () => {
     expect(
       resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
         apiBaseUrl: 'http://localhost:3001/api/v1',
         wsBaseUrl: '',
       }),
     ).toBe(`ws://localhost:3001/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+
+    // Docker Compose pairing: REST stays on Core (3001) while WS upgrades via frontend Nginx (5173)
+    expect(
+      resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
+        apiBaseUrl: 'http://localhost:3001/api/v1',
+        wsBaseUrl: 'http://localhost:5173',
+      }),
+    ).toBe(`ws://localhost:5173/ws/v1/showtimes/${SHOWTIME_A}/seats`);
 
     expect(
       resolveSeatAvailabilityWsUrl(SHOWTIME_A, {
