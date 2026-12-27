@@ -1,6 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import { Film, Menu, Search, Ticket, UserRound, X, Popcorn } from 'lucide-react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import {
+  Menu,
+  Search,
+  Ticket,
+  UserRound,
+  X,
+  Popcorn,
+  House,
+  Film,
+  CalendarDays,
+  ScanLine,
+  BarChart3,
+  Users,
+  Building2,
+  Tags,
+  Armchair,
+  ClipboardList,
+  BadgeDollarSign,
+  LogIn,
+  LogOut,
+  TicketCheck,
+  CalendarClock,
+  Clapperboard,
+} from 'lucide-react';
 import { ThemeControl } from './theme-provider.jsx';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 import { isCinemaSeason } from './cinema-season.js';
@@ -8,26 +31,137 @@ import { FestivalScene } from '../routes/festival-scene.jsx';
 import { TetMotionContext } from './tet-motion-context.js';
 import { navigationFor, canOpen } from './navigation.js';
 
+const menuIcons = {
+  '/': House,
+  '/movies': Film,
+  '/showtimes': CalendarDays,
+  '/account/bookings': TicketCheck,
+  '/bookings': Search,
+  '/staff/check-ins': ScanLine,
+  '/manager/reports': BarChart3,
+  '/manager/showtimes': CalendarClock,
+  '/admin/showtimes': CalendarClock,
+  '/admin/reports': BarChart3,
+  '/manager/bookings': ClipboardList,
+  '/admin/movies': Clapperboard,
+  '/admin/genres': Tags,
+  '/admin/cinemas': Building2,
+  '/admin/rooms': Armchair,
+  '/admin/combos': Popcorn,
+  '/admin/pricing': BadgeDollarSign,
+  '/admin/bookings': ClipboardList,
+  '/admin/users': Users,
+  '/profile': UserRound,
+  '/login': LogIn,
+};
+
+function Brand() {
+  return <img src="/cinebook-tet.svg" alt="Cinebook" width="1224" height="336" />;
+}
+
+function FestivalHeader() {
+  return (
+    <div className="tet-lanterns" aria-hidden="true">
+      {[0, 1].map((side) => (
+        <div className="tet-garland" key={side}>
+          <i />
+          <i />
+          <i />
+          <i />
+          <svg
+            viewBox="0 0 150 36"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          >
+            <path d="M2 27h49c12 0 12-13 3-13-7 0-7 8-1 8H26c-9 0-9-11 0-11h9c6-13 24-12 29 0 11-6 21 2 20 10h44M64 27h39m-59 5h28m25-17h44m-25 5h31" />
+          </svg>
+          <b />
+          <b />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MenuLinks({ links, operations, profile, authenticated, close, onLogout }) {
+  const tickets = (path) => path === '/bookings' || path === '/account/bookings';
+  const groups = [
+    [
+      'Khám phá',
+      links.filter(([path]) => !tickets(path) && !operations.some(([op]) => op === path)),
+    ],
+    ['Đặt vé', links.filter(([path]) => tickets(path))],
+    ['Vận hành', operations.filter(([path]) => !tickets(path))],
+    [
+      'Tài khoản',
+      authenticated ? (profile ? [['/profile', 'Hồ sơ']] : []) : [['/login', 'Đăng nhập']],
+    ],
+  ];
+  return (
+    <nav aria-label="Menu chính">
+      {groups.map(([title, items]) => {
+        const logout = title === 'Tài khoản' && authenticated;
+        if (!items.length && !logout) return null;
+        return (
+          <section key={title}>
+            <h3>{title}</h3>
+            <ul>
+              {items.map(([to, label]) => {
+                const Icon = menuIcons[to] ?? Ticket;
+                return (
+                  <li key={to}>
+                    <NavLink to={to} end={to === '/'} onClick={close}>
+                      <Icon size={19} aria-hidden="true" />
+                      {label}
+                    </NavLink>
+                  </li>
+                );
+              })}
+              {logout && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close();
+                      onLogout();
+                    }}
+                  >
+                    <LogOut size={19} aria-hidden="true" />
+                    Đăng xuất
+                  </button>
+                </li>
+              )}
+            </ul>
+          </section>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function Shell({ backoffice: isBackofficeProp = false } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const auth = useAuthRuntime();
-  const user = auth?.user ?? null;
-  const isAuthenticated = Boolean(auth?.isAuthenticated);
+  const isAuthenticated = auth.status !== 'initializing' && auth.isAuthenticated && !!auth.user;
+  const user = isAuthenticated ? auth.user : null;
   const dialog = useRef(null);
   const [q, setQ] = useState('');
   const home = location.pathname === '/' || location.pathname === '/login';
   const backoffice = isBackofficeProp || /^\/(admin|manager|staff)(\/|$)/.test(location.pathname);
   const navigation = navigationFor(user);
-  const { home: destination, links, operations, workOnly, personal } = navigation;
+  const { home: destination, links, operations, workOnly, history, profile } = navigation;
   const season = isCinemaSeason();
   const [motionOverride, setMotionOverride] = useState(null);
   const [systemReduced, setSystemReduced] = useState(
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true,
   );
   const motionEnabled = motionOverride ?? !systemReduced;
   useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!media) return;
     const update = () => setSystemReduced(media.matches);
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
@@ -71,13 +205,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
           Đến nội dung chính
         </a>
         <header className="cine-header">
-          {season && (
-            <div className="tet-lanterns" aria-hidden="true">
-              {Array.from({ length: 13 }, (_, index) => (
-                <i key={index} />
-              ))}
-            </div>
-          )}
+          {season && <FestivalHeader />}
           <nav aria-label="Điều hướng chính" className="cine-header-nav">
             <div className="cine-header-left">
               <button
@@ -110,10 +238,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
               )}
             </div>
             <Link to={destination} className="cine-logo">
-              <Film aria-hidden="true" size={28} />
-              <span>
-                Cine<span>book</span>
-              </span>
+              <Brand />
             </Link>
             <div className="cine-header-right">
               {!workOnly && (
@@ -122,7 +247,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
                 </Link>
               )}
               {!workOnly && (
-                <Link to="/movies" className="cine-book-action sweep">
+                <Link to="/movies" className="cine-book-action sweep" aria-label="Đặt vé">
                   <Ticket size={19} aria-hidden="true" /> <span>Đặt vé</span>
                 </Link>
               )}
@@ -156,7 +281,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
           <div className="cine-menu-body">
             <div className="flex items-center justify-between">
               <h2 id="cine-menu-heading" className="cine-logo">
-                <Film size={26} aria-hidden="true" /> Cinebook
+                <Brand />
               </h2>
               <button
                 className="cine-menu-trigger"
@@ -187,29 +312,31 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
                 </button>
               </form>
             )}
-            <ul>
-              {links.map(([to, label], i) => (
-                <li key={to + i}>
-                  <NavLink to={to} end={to === '/'} onClick={() => dialog.current?.close()}>
-                    {label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-            {season && (
-              <button
-                type="button"
-                className="tet-motion-toggle"
-                aria-pressed={motionEnabled}
-                onClick={() => setMotionOverride(!motionEnabled)}
-              >
-                {motionEnabled ? 'Tắt hiệu ứng hoa mai' : 'Bật hiệu ứng hoa mai'}
-              </button>
-            )}
-            <ThemeControl />
+            <MenuLinks
+              links={links}
+              operations={operations}
+              profile={profile}
+              authenticated={isAuthenticated}
+              close={() => dialog.current?.close()}
+              onLogout={signOut}
+            />
+            <section className="cine-preferences">
+              <h3>Tuỳ chỉnh</h3>
+              <ThemeControl />
+              {season && (
+                <button
+                  type="button"
+                  className="tet-motion-toggle"
+                  aria-pressed={motionEnabled}
+                  onClick={() => setMotionOverride(!motionEnabled)}
+                >
+                  {motionEnabled ? 'Tắt hiệu ứng hoa mai' : 'Bật hiệu ứng hoa mai'}
+                </button>
+              )}
+            </section>
           </div>
         </dialog>
-        {(backoffice || workOnly) && (
+        {(backoffice || workOnly) && operations.length > 0 && (
           <aside className="cine-ops-nav content-container" aria-label="Điều hướng vận hành">
             {operations.map(([to, label], i) => (
               <NavLink key={to + i} to={to}>
@@ -220,6 +347,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
         )}
         <main
           id="main-content"
+          tabIndex={-1}
           className={home ? 'cine-main' : 'cine-main content-container py-10 sm:py-14'}
         >
           <Outlet />
@@ -229,7 +357,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             <div className="content-container cine-footer-grid">
               <div>
                 <Link className="cine-logo" to="/">
-                  <Film size={27} aria-hidden="true" /> Cinebook
+                  <Brand />
                 </Link>
                 <p>Đặt vé xem phim trực tuyến.</p>
               </div>
@@ -241,7 +369,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
               <div>
                 <h2>Vé của bạn</h2>
                 <Link to="/bookings">Tra cứu đơn đặt</Link>
-                {personal && <Link to="/account/bookings">Vé của tôi</Link>}
+                {history && <Link to="/account/bookings">Vé của tôi</Link>}
               </div>
             </div>
             <div className="content-container cine-footer-bottom">

@@ -1,3 +1,4 @@
+import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useState } from 'react';
 import { MovieBackdrop } from './MovieBackdrop.jsx';
 import { displayMovieDuration } from './movie-presentation.js';
@@ -8,7 +9,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/async-sta
 import { MovieTrailer } from './MovieTrailer.jsx';
 import { Badge } from '../../components/ui/feedback.jsx';
 import { ShowtimesDiscoverySection } from '../showtimes/ShowtimesDiscoverySection.jsx';
-import { MOVIE_STATUS_LABELS, fetchPublicMovie, movieQueryKeys } from './movies.api.js';
+import { fetchPublicMovie, movieQueryKeys } from './movies.api.js';
 
 function isSafeHttpUrl(url) {
   if (!url) return false;
@@ -75,7 +76,6 @@ export function MovieDetailPage({
     );
   }
 
-  const statusLabel = MOVIE_STATUS_LABELS[movie.status] ?? movie.status;
   const releaseLabel = formatReleaseDate(movie.releaseDate);
   const showPoster = Boolean(movie.posterUrl) && !imageError;
   const safeTrailerUrl = isSafeHttpUrl(movie.trailerUrl) ? movie.trailerUrl : null;
@@ -125,7 +125,7 @@ export function MovieDetailPage({
           <h1 className="display-wide min-w-0 self-center text-2xl font-extrabold sm:text-4xl md:self-start lg:text-5xl">{movie.title}</h1>
           <div className="col-span-2 min-w-0 space-y-4 md:col-span-1">
             <div className="cine-detail-facts flex flex-wrap items-center gap-2.5 text-metadata">
-              <Badge>{statusLabel}</Badge>
+              <MovieStatusBadge status={movie.status} />
               {movie.ageRating && (
                 <Badge className="border border-border bg-background text-foreground">
                   {movie.ageRating}

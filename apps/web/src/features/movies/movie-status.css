@@ -1,0 +1,27 @@
+.movie-status {
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+}
+.movie-status[data-status='now_showing'] {
+  color: #116243;
+}
+.movie-status[data-status='coming_soon'] {
+  color: #764604;
+}
+[data-theme='dark'] .movie-status[data-status='now_showing'] {
+  color: #88ebbd;
+}
+[data-theme='dark'] .movie-status[data-status='coming_soon'] {
+  color: #ffcf70;
+}
+.movie-status[data-status='hidden'] {
+  color: #53505a;
+}
+[data-theme='dark'] .movie-status[data-status='hidden'] {
+  color: #d6d1d6;
+}

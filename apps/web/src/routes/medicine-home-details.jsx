@@ -17,12 +17,21 @@ export function TicketDivider() {
   return <div className="ticket-divider" aria-hidden="true"><span /></div>;
 }
 
+// Shared cap height and baseline keep all five ranks aligned with the poster.
+const rankPaths = [
+  'M6 26 39 2H72V122H93V150H10V122H39V42L6 63Z',
+  'M3 150V125L54 67Q81 31 49 31Q33 31 33 52H2Q2 2 50 2Q98 2 98 44Q98 66 79 86L47 121H98V150Z',
+  'M3 45Q5 2 51 2C104 2 110 56 78 73C113 87 105 150 50 150Q3 150 2 104H34C35 130 66 128 66 106Q66 87 40 90V62Q65 64 65 45C65 24 35 24 34 45Z',
+  'M1 92 49 2H88V91H99V120H88V150H56V120H1ZM32 91H56V44Z',
+  'M8 2H94V31H36L34 56C61 39 98 54 98 99Q98 150 49 150Q5 150 2 108H34C38 131 66 127 66 100C66 74 42 72 34 88L3 84Z',
+];
+
 export function RankedMovies({movies}) {
   const preferred = PICKS.flatMap(id => movies.find(movie => movie.id === id) ?? []);
   const picked = [...preferred, ...movies.filter(movie => !preferred.includes(movie))].slice(0, 5);
   return <section aria-labelledby="rank-h" className="band band-dusk cine-ranks">
     <CinemaSectionDivider id="rank-h" title="Đề xuất phim" />
-    <ol>{picked.map((movie,i)=>{const content=<><div className="cine-rank-visual"><svg className="rank-digit" viewBox="0 0 160 200" aria-hidden="true"><text x="0" y="192">{i+1}</text><text x="0" y="192" className="rank-fill">{i+1}</text></svg><div className="rank-poster">{movie.posterUrl?<img src={movie.posterUrl} alt="" loading="lazy"/>:<Film aria-hidden="true"/>}</div></div><div className="cine-rank-label"><h3>{movie.title}</h3><p>{movie.genres?.[0]?.name}</p></div></>;
+    <ol>{picked.map((movie,i)=>{const content=<><div className="cine-rank-visual"><svg className="rank-digit" viewBox="0 0 100 152" aria-hidden="true" fillRule="evenodd"><path d={rankPaths[i]}/><path d={rankPaths[i]} className="rank-fill"/></svg><div className="rank-poster">{movie.posterUrl?<img src={movie.posterUrl} alt="" loading="lazy"/>:<Film aria-hidden="true"/>}</div></div><div className="cine-rank-label"><h3>{movie.title}</h3><p>{movie.genres?.[0]?.name}</p></div></>;
       return <li key={movie.id}><Link className="rank cine-rank-link" to={'/movies/'+movie.id}>{content}</Link></li>;})}</ol>
   </section>;
 }

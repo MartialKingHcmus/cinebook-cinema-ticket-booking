@@ -69,7 +69,7 @@ export function lionPath(width, height, size) {
   const radius = Math.min(width * 0.21, height * 0.24);
   const shift = radius * 0.7;
   const bottom = cy + radius;
-  const landing = [width * (mobile ? 0.81 : 0.79), height - size * 0.39];
+  const landing = [width * (mobile ? 0.81 : 0.79), height - size * 0.72];
   const touchdown = [landing[0] - size, landing[1]];
   return track([
     ...bezier([

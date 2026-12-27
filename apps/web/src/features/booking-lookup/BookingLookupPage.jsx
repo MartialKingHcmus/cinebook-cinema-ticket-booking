@@ -69,7 +69,7 @@ function getCancelErrorMessage(error) {
   }
 }
 
-function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal }) {
+function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal, checkIn }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
@@ -296,7 +296,7 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal 
       )}
 
       <div className="flex flex-wrap gap-3 border-t border-border pt-4">
-        {workOnly && (
+        {checkIn && (
           <Button asChild>
             <Link to={'/staff/check-ins?showtimeId=' + encodeURIComponent(booking.showtime.id)}>
               Soát vé suất này
@@ -407,8 +407,8 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal 
 export function BookingLookupPage() {
   const { bookingCode: paramCode } = useParams();
   const navigate = useNavigate();
-  const { accessToken, user } = useAuth();
-  const { workOnly, personal } = navigationFor(user);
+  const { accessToken, user, bookingNavigation } = useAuth();
+  const { workOnly, personal, checkIn } = bookingNavigation ?? navigationFor(user);
 
   const normalizedCode = paramCode ? bookingCodeSchema.safeParse(paramCode).data : undefined;
 
@@ -464,6 +464,7 @@ export function BookingLookupPage() {
           key={normalizedCode}
           workOnly={workOnly}
           personal={personal}
+          checkIn={checkIn}
           normalizedCode={normalizedCode}
           accessToken={accessToken}
         />

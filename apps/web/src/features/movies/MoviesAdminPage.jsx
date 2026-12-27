@@ -1,3 +1,4 @@
+import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Image, Plus, X } from 'lucide-react';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -14,7 +15,7 @@ import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
-import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
 import { Input, Textarea } from '../../components/ui/fields.jsx';
 import {
   dropdownControlClass,
@@ -891,7 +892,7 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                           {movie.durationMinutes} phút
                         </TableCell>
                         <TableCell>
-                          <Badge>{MOVIE_STATUS_LABELS[movie.status] ?? movie.status}</Badge>
+                          <MovieStatusBadge status={movie.status} />
                         </TableCell>
                         <TableCell className="text-metadata text-muted-foreground">
                           {(movie.genres ?? []).map((g) => g.name).join(', ') || '—'}

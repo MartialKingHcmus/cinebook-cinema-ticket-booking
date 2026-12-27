@@ -55,26 +55,37 @@ function measureBeam(host, canvas, mouth, card) {
   };
 }
 
+// Ease the final approach to zero velocity without slowing the loop.
+function travel(progress) {
+  const coast = progress + 0.12 * Math.sin(progress * Math.PI);
+  const t = Math.max(0, (progress - 0.84) / 0.16);
+  return coast + (1 - coast) * t * t;
+}
+
 function drawTeam(ctx, path, size, elapsed, hover) {
   const progress = Math.min(elapsed / rideDuration, 1);
-  const distance = path.total * (progress + 0.12 * Math.sin(progress * Math.PI));
+  const distance = path.total * travel(progress);
   const moving = progress < 1;
+  const stride = Math.min(1, (1 - progress) / 0.12);
+  const bounce = Math.sin(Math.PI * Math.max(0, (progress - 0.94) / 0.06)) ** 2;
   const poses = [0, 1].map((index) => {
     const [x, y, angle] = path.at(distance - index * size * 0.88);
     const phase = elapsed / 93 - index * 1.5;
-    const hop = moving ? Math.abs(Math.sin(phase)) * size * 0.13 : hover ? 6 : 0;
+    const hop = moving
+      ? size * (Math.abs(Math.sin(phase)) * 0.13 * stride + 0.036 * bounce)
+      : hover
+        ? 6
+        : 0;
     return {
       x,
       y: y - hop + index * size * 0.055,
-      angle: angle + (moving ? 0.08 * Math.cos(phase) : 0),
+      angle: angle + (moving ? 0.08 * Math.cos(phase) * stride : 0),
     };
   });
   for (let i = 1; i <= 7; i++) {
     const age = progress - i * 0.103;
     if (age < 0 || age > 0.23) continue;
-    const [x, y] = path.at(
-      path.total * (progress - age + 0.12 * Math.sin((progress - age) * Math.PI)),
-    );
+    const [x, y] = path.at(path.total * travel(progress - age));
     ctx.save();
     ctx.translate(x + age * 75, y + age * age * 3400);
     ctx.rotate(age * 10);
