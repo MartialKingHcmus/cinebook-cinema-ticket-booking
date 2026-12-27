@@ -405,7 +405,7 @@ export function registerManagerShowtimeOpenApi(registry) {
     operationId: 'listManagerShowtimes',
     tags: ['Showtimes'],
     summary: 'List showtimes within manager cluster scope (or all for admin)',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       query: z.object({
         movieId: z.string().uuid().optional(),
@@ -461,7 +461,7 @@ export function registerManagerShowtimeOpenApi(registry) {
     operationId: 'createShowtime',
     tags: ['Showtimes'],
     summary: 'Create a draft showtime with room lock and overlap protection',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       body: {
         required: true,
@@ -519,7 +519,7 @@ export function registerManagerShowtimeOpenApi(registry) {
     operationId: 'getManagerShowtime',
     tags: ['Showtimes'],
     summary: 'Get showtime details within manager scope',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: showtimeIdParamsSchema,
     },
@@ -562,7 +562,7 @@ export function registerManagerShowtimeOpenApi(registry) {
     operationId: 'patchShowtime',
     tags: ['Showtimes'],
     summary: 'Update a draft showtime with lock ordering and overlap protection',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: showtimeIdParamsSchema,
       body: {
@@ -621,7 +621,7 @@ export function registerManagerShowtimeOpenApi(registry) {
     operationId: 'publishShowtime',
     tags: ['Showtimes'],
     summary: 'Publish a draft showtime to on_sale with capacity snapshot',
-    security: [{ BearerAuth: [] }],
+    security: [{ bearerAuth: [] }],
     request: {
       params: showtimeIdParamsSchema,
       body: {

@@ -86,7 +86,7 @@ function createAdminTestApp({ moviesService, genresService }) {
 }
 
 describe('Movie & Genre HTTP routes contract (no-DB Supertest)', () => {
-  it('exposes the 4 public TV3 paths in /openapi.json and does not mount admin routes in production app.js yet', async () => {
+  it('exposes public and admin TV3 catalog paths in /openapi.json while keeping admin HTTP routes unmounted without authConfig', async () => {
     const app = createApp({ database: { raw: async () => [] }, settings });
     const openapiRes = await request(app).get('/openapi.json');
     expect(openapiRes.status).toBe(200);
@@ -96,8 +96,14 @@ describe('Movie & Genre HTTP routes contract (no-DB Supertest)', () => {
     );
     expect(openapiRes.body.paths['/api/v1/movies/{movieId}']?.get?.operationId).toBe('getMovie');
     expect(openapiRes.body.paths['/api/v1/genres']?.get?.operationId).toBe('listGenres');
-    expect(openapiRes.body.paths['/api/v1/admin/movies']).toBeUndefined();
-    expect(openapiRes.body.paths['/api/v1/admin/genres']).toBeUndefined();
+    expect(openapiRes.body.paths['/api/v1/admin/movies']?.get?.operationId).toBe('listAdminMovies');
+    expect(openapiRes.body.paths['/api/v1/admin/movies']?.post?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect(openapiRes.body.paths['/api/v1/admin/genres']?.post?.operationId).toBe('createGenre');
+    expect(openapiRes.body.paths['/api/v1/admin/genres']?.post?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
 
     // Admin routes must NOT be mounted without TV1 runtime auth
     const adminProbe = await request(app).get('/api/v1/admin/movies');
