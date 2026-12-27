@@ -12,9 +12,28 @@ Các module chạy độc lập trong test. Chưa mount route, chưa bật lịc
 
 ### Mock Payment qua Core proxy
 
-POST /internal/payments/{paymentId}/mock-result chỉ dùng trong development hoặc test với cờ bật rõ ràng. Router chưa gắn vào server. Giả định để review là credential Bearer demo riêng có hạn sử dụng tối đa 15 phút (`demo-grant.js` dùng `PAYMENT_DEMO_GRANT_SECRET` tách biệt hoàn toàn với API key, webhook secret và JWT), ràng buộc với đúng paymentId. Không truyền API key Core hay bí mật cho SPA. Browser chỉ gọi Core. TV1 cung cấp middleware requireCore của M06.5 cho đúng POST mock-result, xác thực X-Api-Key và X-Request-Id. Payment yêu cầu đồng thời danh tính core-service qua API key và Authorization Bearer chứa grant. Grant đơn lẻ trả 401 trước khi chuyển trạng thái.
+TV1 gắn router vào `internalRouter` đã được Payment phục vụ dưới `/internal`. Chỉ bật trong development/test sau khi Core có proxy kiểm tra quyền sở hữu. Mặc định tắt. Trong production cả hai đường dẫn đều trả 404.
 
-TV4 và TV1 xác minh chủ booking hoặc phiên guest, đối chiếu paymentId với booking trước khi cấp grant và khi chuyển tiếp kết quả. Đề xuất Payment cấp grant qua API nội bộ chỉ cho Core, chờ thống nhất contract trước khi đăng ký. Không đưa grant vào URL. Chưa gắn endpoint hoặc UI.
+```js
+internalRouter.use(
+  '/payments',
+  createDemoRouter({
+    db,
+    enabled: demoEnabled,
+    nodeEnv,
+    apiKey,
+    previousApiKey,
+    demoSecret,
+  }),
+);
+```
+
+Truyền `enabled` kiểu boolean, `apiKey` từ `CORE_TO_PAYMENT_API_KEY` và `demoSecret` từ `PAYMENT_DEMO_GRANT_SECRET` riêng của Payment (ít nhất 32 ký tự, khác API key hiện tại và trước đó, webhook secret và JWT). Nếu chỉ truyền `verifyGrant` và `requireCore` như #68 thì không có đường cấp grant. Khi có `demoSecret`, router tạo middleware M06.5 với allowlist chỉ gồm hai POST bên dưới và dùng cùng bí mật để ký và xác minh.
+
+1. Core xác minh chủ booking hoặc phiên guest, tra paymentId từ booking. Gọi `POST /internal/payments/{paymentId}/demo-grant` với `X-Api-Key`, `X-Request-Id` UUID v4/v7, không query, không body hoặc JSON `{}`. Không nhận TTL từ client.
+2. HTTP 200 với `Cache-Control: no-store`. Đọc `data.paymentId`, `data.demoGrant`, `data.expiresAt` (UTC). Chỉ cấp cho PENDING. Hạn là mốc sớm hơn giữa hạn thanh toán và 15 phút tính theo đồng hồ DB sau khi khóa giao dịch. Cấp grant không đổi trạng thái hay tạo webhook.
+3. Core kiểm tra quyền khi chuyển tiếp, dùng cùng hai header M06.5 và thêm `Authorization: Bearer <demoGrant>` cho `POST /internal/payments/{paymentId}/mock-result`. Body JSON chỉ có `status` bằng `SUCCEEDED` hoặc `FAILED`. Khi mất phản hồi, gửi lại cùng kết quả với grant còn hạn hoặc tra cứu trạng thái trước khi xin cấp lại. Không ghi grant vào log, URL hay phản hồi cho trình duyệt. Webhook vẫn là nguồn xác nhận thanh toán cho Booking.
+4. Cấp grant trả 400 khi sai request ID, tham số hoặc query, 401 khi sai API key, 404 khi không có payment hoặc demo bị tắt, 409 với `PAYMENT_EXPIRED` hoặc `PAYMENT_CONFLICT`, 422 khi gửi field ngoài contract. Xem [OpenAPI](../../../../../docs/api-contracts/tv5-payment-openapi.draft.json) và [mẫu phản hồi](../../../../../docs/api-contracts/examples/tv5-demo-grant.json).
 
 Body chỉ nhận status SUCCEEDED hoặc FAILED. Thành công trả data.outcome RECORDED hoặc REPLAY. Không trả raw event. Thiếu quyền hoặc hết hạn trả 401, sai giao dịch 403, không tồn tại 404, giao dịch hết hạn hoặc đổi kết quả 409. Xem tests/demo-http.test.js. Booking chỉ được xác nhận qua webhook.
 

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { parseBody, parseParams, parseQuery } from '@cinebook/contracts/http-validation';
 import { sendErrorResponse } from '@cinebook/contracts/http-errors';
 import { sendSuccess } from '@cinebook/contracts/http-responses';
-import { simulatePayment } from './gateway.service.js';
+import { createDemoGrantVerifier } from './demo-grant.js';
+import { createRequireApiKeyMiddleware } from '../../shared/service-auth.js';
+import { issueDemoGrant, simulatePayment } from './gateway.service.js';
 
 export const demoParams = z.strictObject({ paymentId: z.uuid() });
 export const demoBody = z.strictObject({ status: z.enum(['SUCCEEDED', 'FAILED']) });
@@ -27,12 +29,21 @@ function extractSingleBearerToken(req) {
   return match ? match[1] : null;
 }
 
-// verifyGrant must validate a demo-only credential and return a trusted payment binding.
+export const demoGrantResponse = z.strictObject({
+  paymentId: z.uuid(),
+  demoGrant: z.string().min(1),
+  expiresAt: z.iso.datetime(),
+});
+export const demoGrantBody = z.strictObject({});
+
 export function createDemoRouter({
   db,
   enabled = false,
   nodeEnv = process.env.NODE_ENV,
   verifyGrant,
+  demoSecret,
+  apiKey,
+  previousApiKey,
   requireCore,
 }) {
   const router = Router();
@@ -42,10 +53,23 @@ export function createDemoRouter({
     process.env.NODE_ENV === 'production'
   )
     return router;
+  // Receiver-only installations keep the injected verifier. Issuance always uses M06.5.
+  if (demoSecret !== undefined) {
+    verifyGrant = createDemoGrantVerifier({ secret: demoSecret, nodeEnv });
+    if ([apiKey, previousApiKey].includes(demoSecret))
+      throw new TypeError('Use a dedicated demo grant secret');
+    requireCore = createRequireApiKeyMiddleware({
+      apiKey,
+      previousApiKey,
+      allowedEndpoints: [
+        { method: 'POST', pattern: /^\/internal\/payments\/[^/]+\/(?:demo-grant|mock-result)$/ },
+      ],
+    });
+  }
   if (typeof verifyGrant !== 'function') throw new TypeError('Missing demo verifier');
   if (typeof requireCore !== 'function')
     throw new TypeError('Missing Core authentication middleware');
-  router.post('/:paymentId/mock-result', requireCore, async (req, res) => {
+  function checkCore(req, res, next) {
     const auth = req.internalAuth;
     if (!auth?.authenticated || auth.service !== 'core-service' || auth.mechanism !== 'api-key') {
       return sendErrorResponse(
@@ -56,6 +80,19 @@ export function createDemoRouter({
         'Authenticated Core service required',
       );
     }
+    next();
+  }
+  if (demoSecret !== undefined) {
+    router.post('/:paymentId/demo-grant', requireCore, checkCore, async (req, res) => {
+      const { paymentId } = parseParams(demoParams, req.params);
+      parseQuery(z.strictObject({}), req.query);
+      parseBody(demoGrantBody, req.body === undefined ? {} : req.body);
+      const result = await issueDemoGrant(db, paymentId, { secret: demoSecret, nodeEnv });
+      if (result.outcome !== 'ISSUED') return sendDemoFailure(res, req, result.outcome);
+      return sendSuccess(res, req, demoGrantResponse.parse(result.data), { noStore: true });
+    });
+  }
+  router.post('/:paymentId/mock-result', requireCore, checkCore, async (req, res) => {
     const token = extractSingleBearerToken(req);
     let candidate = null;
     if (token) {
@@ -74,17 +111,21 @@ export function createDemoRouter({
     parseQuery(z.strictObject({}), req.query);
     const { status } = parseBody(demoBody, req.body);
     const { outcome } = await simulatePayment(db, { paymentId, status });
-    if (outcome === 'NOT_FOUND')
-      return sendErrorResponse(res, req, 404, 'PAYMENT_NOT_FOUND', 'Payment not found');
-    if (outcome === 'EXPIRED' || outcome === 'CONFLICT')
-      return sendErrorResponse(
-        res,
-        req,
-        409,
-        outcome === 'EXPIRED' ? 'PAYMENT_EXPIRED' : 'PAYMENT_CONFLICT',
-        'Payment cannot accept this result',
-      );
+    if (outcome === 'NOT_FOUND' || outcome === 'EXPIRED' || outcome === 'CONFLICT')
+      return sendDemoFailure(res, req, outcome);
     return sendSuccess(res, req, { outcome }, { noStore: true });
   });
   return router;
+}
+
+function sendDemoFailure(res, req, outcome) {
+  if (outcome === 'NOT_FOUND')
+    return sendErrorResponse(res, req, 404, 'PAYMENT_NOT_FOUND', 'Payment not found');
+  return sendErrorResponse(
+    res,
+    req,
+    409,
+    outcome === 'EXPIRED' ? 'PAYMENT_EXPIRED' : 'PAYMENT_CONFLICT',
+    'Payment cannot accept this operation',
+  );
 }

@@ -497,3 +497,100 @@ export async function startServiceServer({
     throw error;
   }
 }
+
+export function createPollingWorkerLoop({
+  name = 'worker',
+  tick,
+  pollIntervalMs = 5_000,
+  maxBurstIterations = 25,
+  isBusyResult = (result) => result !== 'IDLE' && result !== 0 && result !== false,
+  onIdle = null,
+  logger,
+  isShuttingDown = () => false,
+} = {}) {
+  if (typeof tick !== 'function') {
+    throw new TypeError('createPollingWorkerLoop requires a tick function');
+  }
+  const intervalMs = assertPositiveBoundedInt(pollIntervalMs, 100, 3_600_000, 'pollIntervalMs');
+  const maxBurst = assertPositiveBoundedInt(maxBurstIterations, 1, 500, 'maxBurstIterations');
+
+  let running = false;
+  let stopped = false;
+  let timer = null;
+  let inFlightPromise = null;
+  let stopPromise = null;
+
+  function scheduleNext(delayMs = intervalMs) {
+    if (!running || stopped || isShuttingDown()) {
+      return;
+    }
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      void runCycle();
+    }, delayMs);
+    timer.unref?.();
+  }
+
+  async function runCycle() {
+    if (!running || stopped || isShuttingDown() || inFlightPromise) {
+      return;
+    }
+    inFlightPromise = (async () => {
+      let iterations = 0;
+      try {
+        while (!stopped && !isShuttingDown() && iterations < maxBurst) {
+          iterations += 1;
+          const result = await tick();
+          if (!isBusyResult(result)) {
+            onIdle?.(result);
+            break;
+          }
+        }
+      } catch (error) {
+        logger?.warn?.(
+          { worker: name, err: toSafeDiagnosticError(error) },
+          'background worker tick failed',
+        );
+      } finally {
+        inFlightPromise = null;
+        if (!stopped && !isShuttingDown()) {
+          scheduleNext(iterations >= maxBurst ? 100 : intervalMs);
+        }
+      }
+    })();
+    return inFlightPromise;
+  }
+
+  return Object.freeze({
+    name,
+    isRunning: () => running && !stopped,
+    start({ immediate = false } = {}) {
+      if (stopped || running) {
+        return;
+      }
+      running = true;
+      if (immediate) {
+        void runCycle();
+      } else {
+        scheduleNext(intervalMs);
+      }
+    },
+    triggerNow: () => runCycle(),
+    async stop() {
+      if (stopPromise) {
+        return stopPromise;
+      }
+      stopped = true;
+      running = false;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      stopPromise = inFlightPromise ? inFlightPromise.catch(() => {}) : Promise.resolve();
+      return stopPromise;
+    },
+  });
+}

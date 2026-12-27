@@ -1,3 +1,5 @@
+import grantExample from '../../../docs/api-contracts/examples/tv5-demo-grant.json';
+import { demoGrantResponse } from '../src/modules/payments/demo.routes.js';
 import { it, expect } from 'vitest';
 import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
 import { payment as fixture } from '../../../docs/api-contracts/examples/tv5-review.json';
@@ -58,4 +60,14 @@ it('keeps only v4/v7 IDs in the response metadata', () => {
   for (const requestId of ['req_legacy', '123e4567-e89b-12d3-a456-426614174000']) {
     expect(success.safeParse({ ...response, meta: { requestId } }).success).toBe(false);
   }
+});
+
+it('documents the Core-only issuance contract without a browser or bearer credential', () => {
+  const op = draft.paths['/internal/payments/{paymentId}/demo-grant'].post;
+  expect(op.security).toEqual([{ coreApiKey: [] }]);
+  expect(op.parameters).toContainEqual(
+    expect.objectContaining({ in: 'header', name: 'X-Request-Id', required: true }),
+  );
+  demoGrantResponse.parse(grantExample.success.data);
+  errorResponseSchema.parse(grantExample.expired);
 });

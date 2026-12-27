@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as showtimesMigration from '../src/db/migrations/202612140011_create_showtimes.js';
+import { findOverlappingShowtime } from '../src/modules/showtimes/showtimes.repository.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
 const migrations = new Map(
@@ -562,6 +563,102 @@ describeDatabaseSuite('TV3 PostgreSQL 17 – Showtimes C11 (ERD-T04..T10, T13)',
 
         const rowsInA2 = await db('showtimes').where({ room_id: ids.roomA2 });
         expect(rowsInA2).toHaveLength(1);
+      });
+    });
+
+    it('uses ex_showtimes_room_occupied GiST index in findOverlappingShowtime while preserving half-open and excludeShowtimeId semantics (DB-PERF-01 Q7e)', async () => {
+      await withSchema(async ({ db, name }) => {
+        await db.migrate.latest(migrationOptions(name));
+        await seedRealPrerequisites(db);
+
+        // Seed 600 non-overlapping showtimes across 3 rooms so the planner prefers the GiST index over Seq Scan.
+        const baseMs = Date.UTC(2027, 0, 1, 0, 0, 0);
+        const roomList = [
+          { roomId: ids.roomA1, cinemaId: ids.cinemaA },
+          { roomId: ids.roomA2, cinemaId: ids.cinemaA },
+          { roomId: ids.roomB1, cinemaId: ids.cinemaB },
+        ];
+        const rows = [];
+        for (let day = 0; day < 50; day += 1) {
+          for (const { roomId, cinemaId } of roomList) {
+            for (let slot = 0; slot < 4; slot += 1) {
+              const startMs = baseMs + day * 86_400_000 + slot * 4 * 3_600_000;
+              const endMs = startMs + 120 * 60_000;
+              const occupiedMs = endMs + 15 * 60_000;
+              rows.push(
+                makeShowtime({
+                  cinema_id: cinemaId,
+                  room_id: roomId,
+                  format: '2D',
+                  start_at: new Date(startMs).toISOString(),
+                  end_at: new Date(endMs).toISOString(),
+                  occupied_until_at: new Date(occupiedMs).toISOString(),
+                }),
+              );
+            }
+          }
+        }
+        await db.batchInsert('showtimes', rows, 200);
+        await db.raw('ANALYZE showtimes');
+
+        const target = rows[0]; // roomA1: [2027-01-01T00:00:00Z, 2027-01-01T02:15:00Z)
+
+        // 1. Inside buffer overlap (1 second before occupied_until_at) -> detects conflict
+        const overlap = await findOverlappingShowtime(db, {
+          roomId: target.room_id,
+          startAt: '2027-01-01T02:14:59.000Z',
+          occupiedUntilAt: '2027-01-01T03:59:59.000Z',
+        });
+        expect(overlap?.id).toBe(target.id);
+
+        // 2. Exact touching boundary at occupied_until_at -> no overlap
+        const touching = await findOverlappingShowtime(db, {
+          roomId: target.room_id,
+          startAt: '2027-01-01T02:15:00.000Z',
+          occupiedUntilAt: '2027-01-01T04:00:00.000Z',
+        });
+        expect(touching).toBeUndefined();
+
+        // 3. excludeShowtimeId ignores self during PATCH
+        const excludedSelf = await findOverlappingShowtime(db, {
+          roomId: target.room_id,
+          startAt: target.start_at,
+          occupiedUntilAt: target.occupied_until_at,
+          excludeShowtimeId: target.id,
+        });
+        expect(excludedSelf).toBeUndefined();
+
+        // 4. Reversed/empty window returns undefined cleanly without PG range error
+        const emptyWindow = await findOverlappingShowtime(db, {
+          roomId: target.room_id,
+          startAt: '2027-01-01T02:15:00.000Z',
+          occupiedUntilAt: '2027-01-01T02:15:00.000Z',
+        });
+        expect(emptyWindow).toBeUndefined();
+
+        // 5. Capture actual SQL emitted by findOverlappingShowtime and verify GiST Index Scan plan
+        let captured = null;
+        const onQuery = (q) => {
+          captured = { sql: q.sql, bindings: q.bindings };
+        };
+        db.on('query', onQuery);
+        try {
+          await findOverlappingShowtime(db, {
+            roomId: target.room_id,
+            startAt: '2027-01-01T02:14:59.000Z',
+            occupiedUntilAt: '2027-01-01T03:59:59.000Z',
+          });
+        } finally {
+          db.off('query', onQuery);
+        }
+
+        const rawKnexSql = captured.sql.replace(/\$\d+/g, '?');
+        const { rows: planRows } = await db.raw(
+          `EXPLAIN (ANALYZE, BUFFERS) ${rawKnexSql}`,
+          captured.bindings,
+        );
+        const planText = planRows.map((r) => r['QUERY PLAN']).join('\n');
+        expect(planText).toContain('ex_showtimes_room_occupied');
       });
     });
   });

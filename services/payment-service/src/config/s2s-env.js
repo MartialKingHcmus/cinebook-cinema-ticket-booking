@@ -60,11 +60,10 @@ export async function loadPaymentS2sConfig(
           .string()
           .trim()
           .min(32, 'API key must be at least 32 characters'),
-        CORE_TO_PAYMENT_API_KEY_PREVIOUS: z
-          .string()
-          .trim()
-          .min(32, 'Previous API key must be at least 32 characters')
-          .optional(),
+        CORE_TO_PAYMENT_API_KEY_PREVIOUS: z.preprocess(
+          (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+          z.string().trim().min(32, 'Previous API key must be at least 32 characters').optional(),
+        ),
       })
       .safeParse(env);
     if (!res.success) {
@@ -99,4 +98,51 @@ export async function loadPaymentS2sConfig(
   }
 
   return Object.freeze(config);
+}
+
+const DEFAULT_WEBHOOK_BACKOFF_MS = [5_000, 15_000, 60_000, 180_000];
+
+export function loadPaymentWorkerConfig(env = process.env) {
+  const parsed = z
+    .object({
+      PAYMENT_WEBHOOK_POLL_INTERVAL_MS: z.coerce
+        .number()
+        .int()
+        .min(100)
+        .max(3_600_000)
+        .default(5000),
+      PAYMENT_WEBHOOK_TIMEOUT_MS: z.coerce.number().int().min(500).max(5000).default(5000),
+      PAYMENT_WEBHOOK_LEASE_MS: z.coerce.number().int().min(1000).max(2147483647).default(30_000),
+      PAYMENT_WEBHOOK_WINDOW_MS: z.coerce
+        .number()
+        .int()
+        .min(5000)
+        .max(2147483647)
+        .default(15 * 60_000),
+    })
+    .safeParse(env);
+  if (!parsed.success) {
+    throw new Error(formatSafeEnvValidationError('Payment Webhook Worker', parsed.error));
+  }
+  const d = parsed.data;
+  if (d.PAYMENT_WEBHOOK_LEASE_MS <= d.PAYMENT_WEBHOOK_TIMEOUT_MS) {
+    throw new Error(
+      'Payment Webhook Worker config invalid: PAYMENT_WEBHOOK_LEASE_MS must exceed PAYMENT_WEBHOOK_TIMEOUT_MS',
+    );
+  }
+  const totalBackoff = DEFAULT_WEBHOOK_BACKOFF_MS.reduce((acc, v) => acc + v, 0);
+  if (totalBackoff >= d.PAYMENT_WEBHOOK_WINDOW_MS) {
+    throw new Error(
+      'Payment Webhook Worker config invalid: PAYMENT_WEBHOOK_WINDOW_MS must exceed retry backoff budget',
+    );
+  }
+  return Object.freeze({
+    pollIntervalMs: d.PAYMENT_WEBHOOK_POLL_INTERVAL_MS,
+    schedule: Object.freeze({
+      backoffMs: Object.freeze([...DEFAULT_WEBHOOK_BACKOFF_MS]),
+      windowMs: d.PAYMENT_WEBHOOK_WINDOW_MS,
+      timeoutMs: d.PAYMENT_WEBHOOK_TIMEOUT_MS,
+      leaseMs: d.PAYMENT_WEBHOOK_LEASE_MS,
+    }),
+  });
 }

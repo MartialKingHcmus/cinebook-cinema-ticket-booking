@@ -876,7 +876,7 @@ export async function parseEd25519PublicKeyMap(jsonString, importSpkiFn, label =
     }
     let key;
     try {
-      key = await importSpkiFn(pem);
+      key = await importSpkiFn(pem.replace(/\\n/g, '\n'));
     } catch {
       throw new Error(`${label} config invalid at S2S_ED25519_PUBLIC_KEYS_JSON: invalid SPKI PEM`);
     }
