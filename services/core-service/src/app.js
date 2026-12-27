@@ -191,6 +191,7 @@ export function createApp({
         database,
         authModule: resolvedAuthModule,
         featureConfig: featureConfig ?? {},
+        logger: appLogger,
       });
     }
   }

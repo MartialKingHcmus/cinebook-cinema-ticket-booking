@@ -7,23 +7,36 @@
  * into TV1's shared Playwright harness / accepted Docker Compose verification flow (G4).
  * Do NOT create a separate standalone runner; plug this spec into TV1's shared harness.
  *
- * Repeatability, isolation & cleanup verification design:
+ * Repeatability, isolation & cleanup verification design (TV4-E2E-04):
+ *   - MUST run ONLY against an isolated ephemeral Docker Compose / CI database (never shared dev
+ *     or production).
  *   - Separates frontend origin (`E2E_BASE_URL` / `WEB_BASE_URL`, default `http://localhost:5173`)
  *     from Core API origin (`E2E_API_BASE_URL` / `CORE_API_BASE_URL`, default `http://localhost:3001`),
  *     normalizing `/api/v1` so callers may pass either the bare origin or the `/api/v1` prefix.
  *   - Verifies pre-flight API authentication (`requireApiToken`) BEFORE creating mutating fixtures.
  *   - Uses unique run suffixes (timestamp + random bytes) for synthetic guest emails.
- *   - Releases active holds and cancels/refunds created bookings in `finally`/teardown, throwing
- *     explicit `[SCENARIO_FAILURE]` vs `[CLEANUP_FAILURE]` errors so cleanup never fails silently.
- *   - Never logs sensitive tokens (`accessToken`, `holdToken`, `qrToken`) or raw guest emails.
- *   - Never hardcodes secrets or demo passwords; auth-required scenarios skip explicitly with a
- *     descriptive reason when their environment variables are unset.
+ *   - Active seat holds (`Test 1–3`) are released via UI or fallback `DELETE /seat-holds/:holdId`
+ *     (`X-Hold-Token`) in `finally` and polled back to `AVAILABLE`.
+ *   - Refundable `CONFIRMED` bookings (`Test 4`, `Test 6`, and `Test 7` if aborted before check-in)
+ *     are cancelled/refunded via UI or fallback `POST /bookings/:bookingCode/cancel` in `finally`;
+ *     audit/ledger rows remain immutable per governance.
+ *   - `PAYMENT_FAILED` guest bookings (`Test 5`) auto-release their seat to `AVAILABLE`, while the
+ *     failed booking row persists as an immutable record with a unique synthetic email.
+ *   - Near-term check-in `showtimes`, their booking, and `CHECKED_IN` tickets (`Test 7`) cannot be
+ *     hard-deleted via runtime APIs (immutable audit/check-in history). Running `Test 7` twice on
+ *     the same non-reset DB may hit `409 SHOWTIME_OVERLAP` on the room's check-in window, which
+ *     throws `[FIXTURE_ISOLATION_FAILURE]` clearly instead of masking stale state.
+ *   - Throws explicit `[SCENARIO_FAILURE]` vs `[CLEANUP_FAILURE]` errors so cleanup never fails
+ *     silently, never logs sensitive tokens (`accessToken`, `holdToken`, `qrToken`) or raw emails,
+ *     and skips auth/WS suites explicitly when required environment variables are unset.
  *
  * Environment variables (all optional unless noted for specific suites):
- *   - E2E_BASE_URL / WEB_BASE_URL           (default: http://localhost:5173)
- *   - E2E_API_BASE_URL / CORE_API_BASE_URL  (default: http://localhost:3001)
- *   - E2E_SHOWTIME_ID                       (optional override for on_sale showtime UUID)
- *   - E2E_WS_ENABLED                        (`true`/`1` enables EXT-04 WebSocket suite)
+ *   - E2E_BASE_URL / WEB_BASE_URL               (default: http://localhost:5173)
+ *   - E2E_API_BASE_URL / CORE_API_BASE_URL      (default: http://localhost:3001)
+ *   - E2E_SHOWTIME_ID                           (optional override for on_sale showtime UUID)
+ *   - ENABLE_TV4_SEAT_AVAILABILITY_WS           (`true`/`1` — backend EXT-04 WS feature flag)
+ *   - VITE_SEAT_AVAILABILITY_WS_ENABLED         (`true`/`1` — frontend EXT-04 WS feature flag;
+ *                                                BOTH flags must be enabled for Test 3)
  *   - E2E_CUSTOMER_EMAIL / E2E_CUSTOMER_PASSWORD (falls back to CORE_SEED_DEMO_PASSWORD when email is set)
  *   - E2E_STAFF_EMAIL    / E2E_STAFF_PASSWORD    (falls back to CORE_SEED_DEMO_PASSWORD when email is set)
  *   - E2E_MANAGER_EMAIL  / E2E_MANAGER_PASSWORD  (falls back to CORE_SEED_DEMO_PASSWORD when email is set)
@@ -62,7 +75,25 @@ const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
 const ADMIN_PASSWORD =
   process.env.E2E_ADMIN_PASSWORD || (ADMIN_EMAIL ? process.env.CORE_SEED_DEMO_PASSWORD || '' : '');
 
-const WS_ENABLED = process.env.E2E_WS_ENABLED === 'true' || process.env.E2E_WS_ENABLED === '1';
+function isTruthyEnv(value) {
+  return value === 'true' || value === '1';
+}
+
+// EXT-04 WebSocket contract (docs/api-contracts/tv4-ext04-seat-availability-ws.md)
+const BACKEND_WS_ENABLED = isTruthyEnv(process.env.ENABLE_TV4_SEAT_AVAILABILITY_WS);
+const FRONTEND_WS_ENABLED = isTruthyEnv(process.env.VITE_SEAT_AVAILABILITY_WS_ENABLED);
+const WS_ENABLED = BACKEND_WS_ENABLED && FRONTEND_WS_ENABLED;
+const WS_EVENT_VERSION = 1;
+const WS_FORBIDDEN_FIELDS = Object.freeze([
+  'bookingCode',
+  'holdId',
+  'holdToken',
+  'userId',
+  'guestName',
+  'guestEmail',
+  'guestPhone',
+  'paymentId',
+]);
 
 // Deterministic demo fixture UUIDs from 02_tv2_cinema_room_seat.js & 06_tv3_showtime.js
 const DEMO_HCM_CINEMA_ID = '30000000-0000-4000-8000-000000000001';
@@ -293,6 +324,89 @@ async function waitForSeatAvailable(request, showtimeId, seatId, timeoutMs = 10_
   return false;
 }
 
+function createWsObserver(page) {
+  const openedUrls = [];
+  const connectedFrames = [];
+  const changedFrames = [];
+  const forbiddenFieldHits = [];
+
+  page.on('websocket', (ws) => {
+    openedUrls.push(ws.url());
+    ws.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object') return;
+      for (const forbidden of WS_FORBIDDEN_FIELDS) {
+        if (Object.hasOwn(parsed, forbidden)) {
+          forbiddenFieldHits.push({ type: parsed.type, field: forbidden });
+        }
+      }
+      if (parsed.type === 'seat_availability.connected') {
+        connectedFrames.push(parsed);
+      } else if (parsed.type === 'seat_availability.changed') {
+        changedFrames.push(parsed);
+      }
+    });
+  });
+
+  async function waitForConnected(expectedShowtimeId, timeoutMs = 5_000) {
+    const target = String(expectedShowtimeId).toLowerCase();
+    await expect
+      .poll(
+        () =>
+          connectedFrames.some(
+            (frame) =>
+              frame.version === WS_EVENT_VERSION &&
+              typeof frame.showtimeId === 'string' &&
+              frame.showtimeId.toLowerCase() === target,
+          ),
+        {
+          timeout: timeoutMs,
+          message: `Expected seat_availability.connected (version=${WS_EVENT_VERSION}) for showtime ${expectedShowtimeId}`,
+        },
+      )
+      .toBe(true);
+  }
+
+  async function waitForChanged({ showtimeId, reason, seatId, minCount = 1 }, timeoutMs = 2_500) {
+    const target = String(showtimeId).toLowerCase();
+    const targetSeat = seatId ? String(seatId).toLowerCase() : null;
+    await expect
+      .poll(
+        () =>
+          changedFrames.filter(
+            (frame) =>
+              frame.version === WS_EVENT_VERSION &&
+              typeof frame.showtimeId === 'string' &&
+              frame.showtimeId.toLowerCase() === target &&
+              (!reason || frame.reason === reason) &&
+              (!targetSeat ||
+                (Array.isArray(frame.seatIds) &&
+                  frame.seatIds.some((id) => String(id).toLowerCase() === targetSeat))),
+          ).length,
+        {
+          timeout: timeoutMs,
+          message: `Expected seat_availability.changed (reason=${reason}, showtimeId=${showtimeId})`,
+        },
+      )
+      .toBeGreaterThanOrEqual(minCount);
+  }
+
+  return {
+    openedUrls,
+    connectedFrames,
+    changedFrames,
+    forbiddenFieldHits,
+    waitForConnected,
+    waitForChanged,
+  };
+}
+
 function rethrowWithCleanup(scenarioErr, cleanupErrs) {
   if (cleanupErrs.length === 0) {
     if (scenarioErr) throw scenarioErr;
@@ -350,7 +464,9 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       await expect(povCard).toBeVisible();
       await expect(povCard.getByTestId('pov-seat-badge')).toBeVisible();
 
-      await page.getByRole('button', { name: 'Phóng to 3D' }).click();
+      await page
+        .getByRole('button', { name: 'Phóng to mô phỏng góc nhìn từ ghế', exact: true })
+        .click();
       const povDialog = page.getByRole('dialog');
       await expect(povDialog).toBeVisible();
       await page.keyboard.press('Escape');
@@ -532,13 +648,13 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
     rethrowWithCleanup(scenarioErr, cleanupErrs);
   });
 
-  test('propagates EXT-04 WebSocket hold/release updates within 2.5s and isolates unrelated showtimes', async ({
+  test('delivers EXT-04 WebSocket invalidation events without PII and isolates unrelated showtimes', async ({
     browser,
     request,
   }) => {
     test.skip(
       !WS_ENABLED,
-      'Set E2E_WS_ENABLED=true when ENABLE_WS_SEAT_AVAILABILITY=true is enabled on Core',
+      'Requires BOTH ENABLE_TV4_SEAT_AVAILABILITY_WS=true and VITE_SEAT_AVAILABILITY_WS_ENABLED=true',
     );
 
     const primary = await findBookableShowtime(request);
@@ -551,6 +667,19 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
     const pageOther = await contextOther.newPage();
+
+    const wsObserverB = createWsObserver(pageB);
+    const wsObserverOther = createWsObserver(pageOther);
+    const otherShowtimeCrossRefRequests = [];
+    const primaryLower = primary.showtimeId.toLowerCase();
+    const secondaryLower = secondary.showtimeId.toLowerCase();
+
+    pageOther.on('request', (req) => {
+      const pathname = new URL(req.url()).pathname.toLowerCase();
+      if (pathname.includes(`/showtimes/${primaryLower}`)) {
+        otherShowtimeCrossRefRequests.push(`${req.method()} ${pathname}`);
+      }
+    });
 
     let holdId = null;
     let holdToken = null;
@@ -568,7 +697,18 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       ).toBeVisible();
       await expect(pageOther.getByLabel('Sơ đồ ghế phòng chiếu')).toBeVisible();
 
-      // Browser A holds seat -> Browser B must receive WS invalidation faster than 5s REST polling
+      // Confirm real WS subscriptions completed on BOTH matching and unrelated showtimes
+      await Promise.all([
+        wsObserverB.waitForConnected(primary.showtimeId),
+        wsObserverOther.waitForConnected(secondary.showtimeId),
+      ]);
+      expect(
+        wsObserverOther.openedUrls.every((url) =>
+          new URL(url).pathname.toLowerCase().endsWith(`/ws/v1/showtimes/${secondaryLower}/seats`),
+        ),
+      ).toBe(true);
+
+      // Browser A holds seat -> Browser B MUST receive seat_availability.changed (HOLD_CREATED)
       await seatButtonLocator(pageA, targetSeat.seatCode, SEAT_STATUS_LABEL.AVAILABLE).click();
       const [holdRes] = await Promise.all([
         pageA.waitForResponse(
@@ -583,20 +723,51 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       holdId = holdBody?.data?.holdId ?? null;
       holdToken = holdBody?.data?.holdToken ?? null;
 
+      await wsObserverB.waitForChanged({
+        showtimeId: primary.showtimeId,
+        reason: 'HOLD_CREATED',
+        seatId: targetSeat.seatId,
+      });
       await expect(
         seatButtonLocator(pageB, targetSeat.seatCode, SEAT_STATUS_LABEL.HELD),
       ).toBeDisabled({ timeout: 2500 });
 
-      // Other showtime page remains healthy with no alert errors
-      await expect(pageOther.getByRole('alert')).toHaveCount(0);
-
-      // Browser A releases seat -> Browser B reflects AVAILABLE within 2.5s
+      // Browser A releases seat -> Browser B MUST receive seat_availability.changed (HOLD_RELEASED)
       await pageA.getByRole('button', { name: 'Hủy giữ ghế', exact: true }).click();
       holdId = null;
       holdToken = null;
+
+      await wsObserverB.waitForChanged({
+        showtimeId: primary.showtimeId,
+        reason: 'HOLD_RELEASED',
+        seatId: targetSeat.seatId,
+      });
       await expect(
         seatButtonLocator(pageB, targetSeat.seatCode, SEAT_STATUS_LABEL.AVAILABLE),
       ).toBeEnabled({ timeout: 2500 });
+
+      // Allow a brief settle window to catch any delayed cross-showtime WS leak
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      // Verify zero forbidden PII/secret fields on WS frames
+      expect(wsObserverB.forbiddenFieldHits).toEqual([]);
+      expect(wsObserverOther.forbiddenFieldHits).toEqual([]);
+
+      // Strong cross-showtime isolation oracle on unrelated showtime subscriber
+      const leakedFrames = wsObserverOther.changedFrames.filter(
+        (frame) =>
+          typeof frame.showtimeId === 'string' && frame.showtimeId.toLowerCase() === primaryLower,
+      );
+      expect(leakedFrames).toEqual([]);
+      expect(
+        wsObserverOther.connectedFrames.every(
+          (frame) =>
+            typeof frame.showtimeId === 'string' &&
+            frame.showtimeId.toLowerCase() === secondaryLower,
+        ),
+      ).toBe(true);
+      expect(otherShowtimeCrossRefRequests).toEqual([]);
+      await expect(pageOther.getByRole('alert')).toHaveCount(0);
     } catch (err) {
       scenarioErr = err;
     } finally {
@@ -955,10 +1126,17 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
     );
 
     const managerToken = await requireApiToken(request, MANAGER_EMAIL, MANAGER_PASSWORD, 'Manager');
-    await requireApiToken(request, CUSTOMER_EMAIL, CUSTOMER_PASSWORD, 'Customer');
+    const customerToken = await requireApiToken(
+      request,
+      CUSTOMER_EMAIL,
+      CUSTOMER_PASSWORD,
+      'Customer',
+    );
     await requireApiToken(request, STAFF_EMAIL, STAFF_PASSWORD, 'Staff');
 
-    // Create a within-60-minute published showtime under seeded HCM-CENTRAL cinema for check-in window
+    // Create a within-60-minute published showtime under seeded HCM-CENTRAL cinema for check-in window.
+    // Note: published showtimes and CHECKED_IN tickets are immutable audit artifacts and are NOT
+    // hard-deleted via runtime APIs — run on an isolated ephemeral Docker Compose/CI database.
     const moviesRes = await request.get(apiUrl('/movies?status=now_showing&pageSize=50'));
     expect(moviesRes.status()).toBe(200);
     const moviesBody = await moviesRes.json();
@@ -992,6 +1170,11 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
         startAt: soonStartAt,
       },
     });
+    if (createdShowRes.status() === 409) {
+      throw new Error(
+        `[FIXTURE_ISOLATION_FAILURE] Showtime window ${soonStartAt} overlaps an existing showtime on room ${room.id}; run Test 7 against a fresh ephemeral DB.`,
+      );
+    }
     expect(createdShowRes.status()).toBe(201);
     const createdShowBody = await createdShowRes.json();
     const checkInShowtimeId = createdShowBody?.data?.id;
@@ -1007,6 +1190,10 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
     const staffCtx = await browser.newContext();
     const custPage = await custCtx.newPage();
     const staffPage = await staffCtx.newPage();
+    let checkInBookingCode = null;
+    let ticketCheckedIn = false;
+    let scenarioErr = null;
+    const cleanupErrs = [];
 
     try {
       await loginViaUi(custPage, CUSTOMER_EMAIL, CUSTOMER_PASSWORD);
@@ -1026,6 +1213,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
         timeout: 20_000,
       });
 
+      checkInBookingCode = new URL(custPage.url()).searchParams.get('bookingCode');
       await custPage.getByRole('link', { name: 'Xem vé', exact: true }).first().click();
       await custPage.locator('a[href^="/tickets/"]').first().click();
       const qrToken = (await custPage.getByTestId('ticket-qr-token').innerText()).trim();
@@ -1048,6 +1236,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
         })(),
       ]);
       expect(firstCheckInRes.status()).toBe(200);
+      ticketCheckedIn = true;
       await expect(
         staffPage.getByText('Check-in thành công', { exact: true }).first(),
       ).toBeVisible();
@@ -1073,10 +1262,33 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       await staffPage.goto(`${BASE_URL}/staff/showtimes/${checkInShowtimeId}/attendees`);
       await expect(staffPage.getByLabel('Danh sách khách tham dự suất chiếu')).toBeVisible();
       await expect(staffPage.locator('tbody tr').first()).toBeVisible();
+    } catch (err) {
+      scenarioErr = err;
     } finally {
+      // Only cancel/refund the booking if check-in did NOT succeed; once CHECKED_IN, tickets and
+      // their showtime remain immutable audit artifacts on the ephemeral test DB.
+      if (checkInBookingCode && !ticketCheckedIn) {
+        try {
+          const res = await request.post(apiUrl(`/bookings/${checkInBookingCode}/cancel`), {
+            headers: { Authorization: `Bearer ${customerToken}` },
+            data: {},
+          });
+          if (![200, 409].includes(res.status())) {
+            cleanupErrs.push(
+              new Error(
+                `Pre-check-in cancel cleanup for ${checkInBookingCode} returned HTTP ${res.status()}`,
+              ),
+            );
+          }
+        } catch (err) {
+          cleanupErrs.push(err);
+        }
+      }
       await custCtx.close();
       await staffCtx.close();
     }
+
+    rethrowWithCleanup(scenarioErr, cleanupErrs);
   });
 
   test('loads scoped PII-masked bookings table on /manager/bookings and /admin/bookings', async ({

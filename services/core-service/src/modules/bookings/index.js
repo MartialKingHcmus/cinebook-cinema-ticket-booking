@@ -46,6 +46,7 @@ export function createBookingsModule({
   notifyPolicy = 'legacy',
   enableMockPaymentProxy = false,
   nodeEnv = process.env.NODE_ENV,
+  availabilityBus = null,
 }) {
   const store = createPostgresBookingStore(database);
   const resolvedPricingProvider =
@@ -55,7 +56,7 @@ export function createBookingsModule({
       pricingService:
         pricingService ?? createPricingService({ repository: createPricingRepository(database) }),
     });
-  const refundService = createRefundService({ store, paymentClient });
+  const refundService = createRefundService({ store, paymentClient, availabilityBus });
   const mockPaymentService =
     enableMockPaymentProxy === true
       ? createMockPaymentService({
@@ -70,6 +71,7 @@ export function createBookingsModule({
     pricingProvider: resolvedPricingProvider,
     paymentClient,
     holdSecret,
+    availabilityBus,
   });
   const webhookService = createWebhookService({
     store,
@@ -78,6 +80,7 @@ export function createBookingsModule({
     qrSecret,
     qrKeyVersion,
     notifyPolicy,
+    availabilityBus,
     onAsyncRefundNeeded: (job) => refundService.executeRefundAttempt(job),
     onSendBookingTicketsEmail: (emailRequest, { bookingId, idempotencyKey } = {}) =>
       notificationClient?.sendBookingTicketsEmail(emailRequest, {
@@ -92,6 +95,7 @@ export function createBookingsModule({
     qrSecret,
     qrKeyVersion,
     notifyPolicy,
+    availabilityBus,
   });
 
   const router = createBookingsRouter({
