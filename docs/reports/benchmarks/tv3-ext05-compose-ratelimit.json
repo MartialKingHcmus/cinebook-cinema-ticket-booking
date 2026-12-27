@@ -1,0 +1,106 @@
+{
+  "benchmark": "EXT-05-TV3-COMPOSE-VERIFICATION",
+  "mode": "compose-ratelimit",
+  "generatedAt": "2026-12-27T05:28:46.675Z",
+  "environment": {
+    "sourceCommitSha": "cc28a9164624911ddedbe5682a7bbf23620c22e3",
+    "sourceTreeDirty": true,
+    "nodeVersion": "v24.12.0",
+    "autocannonVersion": "9.0.0",
+    "platform": "win32 10.0.19045 (x64)",
+    "targetBaseUrl": "http://127.0.0.1:3001"
+  },
+  "expectedRateLimitPerMinute": 120,
+  "underCapComposeLatency": {
+    "note": "Executed against live Docker Compose core-service + core-db with default 120 req/min rate limiter enabled (100 total requests within 1 window -> 100% HTTP 200).",
+    "movies_list_c1_a50": {
+      "url": "http://127.0.0.1:3001/api/v1/movies?status=now_showing&page=1&pageSize=12",
+      "requestsTotal": 50,
+      "reqPerSec": 50,
+      "latencyAvgMs": 5.62,
+      "p50Ms": 5,
+      "p90Ms": 7,
+      "p97_5Ms": 12,
+      "p99Ms": 14,
+      "maxMs": 14,
+      "status2xx": 50,
+      "statusNon2xx": 0,
+      "statusCodeStats": {
+        "200": {
+          "count": 50
+        }
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "allRequestsSuccessful": true,
+      "passesAcceptanceAtP97_5": true,
+      "passesAcceptanceAtP99": true
+    },
+    "showtimes_list_c1_a50": {
+      "url": "http://127.0.0.1:3001/api/v1/showtimes?date=2027-06-15&status=on_sale&page=1&pageSize=20",
+      "requestsTotal": 50,
+      "reqPerSec": 50,
+      "latencyAvgMs": 5.44,
+      "p50Ms": 5,
+      "p90Ms": 6,
+      "p97_5Ms": 11,
+      "p99Ms": 35,
+      "maxMs": 35,
+      "status2xx": 50,
+      "statusNon2xx": 0,
+      "statusCodeStats": {
+        "200": {
+          "count": 50
+        }
+      },
+      "errors": 0,
+      "timeouts": 0,
+      "errorRatePct": 0,
+      "allRequestsSuccessful": true,
+      "passesAcceptanceAtP97_5": true,
+      "passesAcceptanceAtP99": true
+    }
+  },
+  "exactRateLimitBoundary": {
+    "url": "http://127.0.0.1:3001/api/v1/movies?status=now_showing&page=1&pageSize=12",
+    "totalSent": 130,
+    "status200Count": 120,
+    "first429AtRequest": 121,
+    "status429Count": 10,
+    "status5xxCount": 0,
+    "otherStatusCount": 0,
+    "first429ErrorCode": "RATE_LIMITED",
+    "sampleHeaders": {
+      "req_1": {
+        "status": 200,
+        "ratelimit": "\"120-in-1min\"; r=119; t=60",
+        "ratelimitPolicy": "\"120-in-1min\"; q=120; w=60; pk=:OWRkOTQyNzRjYTRm:",
+        "retryAfter": null,
+        "errorCode": null
+      },
+      "req_120": {
+        "status": 200,
+        "ratelimit": "\"120-in-1min\"; r=0; t=60",
+        "ratelimitPolicy": "\"120-in-1min\"; q=120; w=60; pk=:OWRkOTQyNzRjYTRm:",
+        "retryAfter": null,
+        "errorCode": null
+      },
+      "req_121": {
+        "status": 429,
+        "ratelimit": "\"120-in-1min\"; r=0; t=60",
+        "ratelimitPolicy": "\"120-in-1min\"; q=120; w=60; pk=:OWRkOTQyNzRjYTRm:",
+        "retryAfter": "60",
+        "errorCode": "RATE_LIMITED"
+      },
+      "req_130": {
+        "status": 429,
+        "ratelimit": "\"120-in-1min\"; r=0; t=60",
+        "ratelimitPolicy": "\"120-in-1min\"; q=120; w=60; pk=:OWRkOTQyNzRjYTRm:",
+        "retryAfter": "60",
+        "errorCode": "RATE_LIMITED"
+      }
+    },
+    "exactThresholdVerified": true
+  }
+}
