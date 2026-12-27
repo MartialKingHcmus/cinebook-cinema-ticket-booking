@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table.jsx';
-import { cinemaQueryKeys, listCinemas } from '../cinemas/cinemas.api.js';
+import { cinemaQueryKeys, listAdminCinemas } from '../cinemas/cinemas.api.js';
 import { SeatLayoutEditorPage } from '../seat-layout/SeatLayoutEditorPage.jsx';
 import { createRoom, listCinemaRooms, roomQueryKeys, updateRoom } from './rooms.api.js';
 
@@ -59,7 +59,7 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
 
   const cinemasQuery = useQuery({
     queryKey: cinemaQueryKeys.cinemas({ page: 1, pageSize: 100 }, accessToken),
-    queryFn: () => listCinemas({ page: 1, pageSize: 100 }, accessToken),
+    queryFn: () => listAdminCinemas({ page: 1, pageSize: 100 }, accessToken),
     enabled: !propCinemaId,
   });
 
