@@ -7,6 +7,7 @@ export { useBooking } from './booking-context.js';
 export { CheckoutPage } from './CheckoutPage.jsx';
 export { SeatMapPage } from './SeatMapPage.jsx';
 export { SeatPovPreview } from './SeatPovPreview.jsx';
+export { resolveSeatAvailabilityWsUrl, useSeatAvailabilitySocket } from './seat-availability-ws.js';
 export {
   bookingQueryKeys,
   createBooking,

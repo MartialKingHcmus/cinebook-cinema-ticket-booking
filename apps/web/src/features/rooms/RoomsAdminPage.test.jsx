@@ -35,12 +35,15 @@ function renderWithQuery(ui) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return { ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>), client };
 }
 
 describe('RoomsAdminPage', () => {
   it('supports standalone cinema selection, opening inline SeatLayoutEditorPage, and confirming status toggle', async () => {
+    const requestUrls = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      const requestUrl = String(url);
+      requestUrls.push(requestUrl);
       const u = String(url);
       if (u.includes('/seats')) {
         return new Response(
@@ -111,6 +114,13 @@ describe('RoomsAdminPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('option', { name: 'Cinebook Nguyễn Trãi' })).toBeTruthy();
     });
+    expect(requestUrls.some((url) => url.includes('/admin/cinemas'))).toBe(true);
+    expect(
+      requestUrls.some((url) => {
+        const path = new URL(url).pathname;
+        return path.endsWith('/cinemas') && !path.includes('/admin/cinemas');
+      }),
+    ).toBe(false);
 
     fireEvent.change(screen.getByLabelText('Chọn rạp chiếu'), { target: { value: CINEMA_ID } });
     expect(await screen.findByText('Phòng 01 - IMAX')).toBeTruthy();
@@ -139,15 +149,15 @@ describe('RoomsAdminPage', () => {
           JSON.stringify({
             error: {
               code: 'INTERNAL_ERROR',
-              message: 'Internal server error',
-              requestId: 'r-err',
+              message: 'unsafe backend detail sentinel',
+              requestId: '123e4567-e89b-42d3-a456-426614174000',
             },
           }),
           {
             status: 500,
             headers: {
               'Content-Type': 'application/json',
-              'X-Request-Id': 'r-err',
+              'X-Request-Id': '123e4567-e89b-42d3-a456-426614174000',
             },
           },
         );
@@ -161,9 +171,18 @@ describe('RoomsAdminPage', () => {
       );
     });
 
-    renderWithQuery(<RoomsAdminPage cinemaId={CINEMA_ID} accessToken="admin-jwt" />);
+    const errorView = renderWithQuery(
+      <RoomsAdminPage cinemaId={CINEMA_ID} accessToken="admin-jwt" />,
+    );
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+    expect(alert.textContent).toContain('Yêu cầu thất bại. Vui lòng thử lại.');
+    expect(alert.textContent).not.toContain('unsafe backend detail sentinel');
+    expect(
+      errorView.client
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.state.error)?.state.error,
+    ).toMatchObject({ status: 500, requestId: '123e4567-e89b-42d3-a456-426614174000' });
 
     shouldFailRooms = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));

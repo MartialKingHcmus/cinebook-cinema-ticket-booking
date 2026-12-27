@@ -1,4 +1,4 @@
-﻿import { randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { DomainError } from './errors.js';
 import { generateBookingCode, hashCreateBookingRequest, verifyHoldToken } from './crypto.js';
@@ -78,6 +78,7 @@ export function createCheckoutService({
   enableVnpay = false,
   paymentClient,
   holdSecret,
+  availabilityBus = null,
   onInternalError = () => {},
 }) {
   async function initiatePaymentForBooking(booking) {
@@ -258,6 +259,7 @@ export function createCheckoutService({
         const isExpired =
           lockedHold.status === 'EXPIRED' || Date.parse(lockedHold.expiresAt) <= now.getTime();
         if (lockedHold.status === 'RELEASED' || isExpired) {
+          let releasedSeatIds = [];
           if (lockedHold.status === 'ACTIVE') {
             await tx.expireHoldAndReleaseSeatsCas({
               showtimeId: lockedHold.showtimeId,
@@ -265,9 +267,15 @@ export function createCheckoutService({
               seatIds: lockedHold.seatIds,
               now,
             });
+            releasedSeatIds = lockedHold.seatIds;
           }
           // Commit cleanup first, then throw 409 HOLD_EXPIRED outside transaction.
-          return { holdExpiredCleanup: true };
+          return {
+            holdExpiredCleanup: true,
+            showtimeId: lockedHold.showtimeId,
+            releasedSeatIds,
+            occurredAt: now,
+          };
         }
 
         if (showtime.status !== 'on_sale' || Date.parse(showtime.startAt) <= now.getTime()) {
@@ -312,6 +320,7 @@ export function createCheckoutService({
 
         const finalNow = await tx.getClock();
         if (Date.parse(lockedHold.expiresAt) <= finalNow.getTime()) {
+          let releasedSeatIds = [];
           if (lockedHold.status === 'ACTIVE') {
             await tx.expireHoldAndReleaseSeatsCas({
               showtimeId: lockedHold.showtimeId,
@@ -319,8 +328,14 @@ export function createCheckoutService({
               seatIds: lockedHold.seatIds,
               now: finalNow,
             });
+            releasedSeatIds = lockedHold.seatIds;
           }
-          return { holdExpiredCleanup: true };
+          return {
+            holdExpiredCleanup: true,
+            showtimeId: lockedHold.showtimeId,
+            releasedSeatIds,
+            occurredAt: finalNow,
+          };
         }
 
         if (showtime.status !== 'on_sale' || Date.parse(showtime.startAt) <= finalNow.getTime()) {
@@ -389,6 +404,22 @@ export function createCheckoutService({
     }
 
     if (txOutcome.holdExpiredCleanup) {
+      if (txOutcome.releasedSeatIds?.length > 0) {
+        try {
+          availabilityBus?.publishSeatAvailabilityChanged({
+            showtimeId: txOutcome.showtimeId,
+            reason: 'HOLD_EXPIRED',
+            seatIds: txOutcome.releasedSeatIds,
+            occurredAt: txOutcome.occurredAt,
+          });
+        } catch (err) {
+          onInternalError('seat_availability_publish_failed', {
+            reason: 'HOLD_EXPIRED',
+            showtimeId: txOutcome.showtimeId,
+            errorMessage: err?.message,
+          });
+        }
+      }
       throw new DomainError(
         409,
         'HOLD_EXPIRED',

@@ -58,8 +58,8 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
   const [confirmTarget, setConfirmTarget] = useState(null);
 
   const cinemasQuery = useQuery({
-    queryKey: cinemaQueryKeys.cinemas({ page: 1, pageSize: 100 }, accessToken),
-    queryFn: () => listAdminCinemas({ page: 1, pageSize: 100 }, accessToken),
+    queryKey: cinemaQueryKeys.adminCinemas({ page: 1, pageSize: 100 }, accessToken),
+    queryFn: ({ signal }) => listAdminCinemas({ page: 1, pageSize: 100 }, accessToken, { signal }),
     enabled: !propCinemaId,
   });
 

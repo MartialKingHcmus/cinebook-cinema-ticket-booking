@@ -56,33 +56,37 @@ describe('TV4 staff check-in & attendees UI', () => {
   it('submits check-in successfully, clears qrToken input, and handles conflict/window errors', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          data: {
-            ticketCode: 'TK9F4K2M8A',
-            bookingCode: 'CBK9F4K2M8',
-            seatCode: 'C5',
-            customerName: 'Nguyễn Văn A',
-            status: 'CHECKED_IN',
-            checkedInAt: '2026-12-26T12:15:00.000Z',
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            data: {
+              ticketCode: 'TK9F4K2M8A',
+              bookingCode: 'CBK9F4K2M8',
+              seatCode: 'C5',
+              customerName: 'Nguyễn Văn A',
+              status: 'CHECKED_IN',
+              checkedInAt: '2026-12-26T12:15:00.000Z',
+            },
           },
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 409,
-        json: async () => ({
-          error: { code: 'TICKET_ALREADY_USED', message: 'Ticket already checked in' },
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 422,
-        json: async () => ({
-          error: { code: 'CHECKIN_WINDOW_CLOSED', message: 'Check-in window closed' },
-        }),
-      });
+          200,
+        ),
+      )
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            error: { code: 'TICKET_ALREADY_USED', message: 'Ticket already checked in' },
+          },
+          409,
+        ),
+      )
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            error: { code: 'CHECKIN_WINDOW_CLOSED', message: 'Check-in window closed' },
+          },
+          422,
+        ),
+      );
 
     renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
       initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
@@ -125,24 +129,26 @@ describe('TV4 staff check-in & attendees UI', () => {
   });
 
   it('shows attendees table filtered via URL params without leaking qrToken', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            ticketCode: 'TK1111AAAA',
-            bookingCode: 'CBK1111AAA',
-            bookingStatus: 'CONFIRMED',
-            ticketStatus: 'VALID',
-            seatCode: 'D4',
-            seatType: 'VIP',
-            customerName: 'Trần Thị B',
-            checkedInAt: null,
-          },
-        ],
-        meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
-      }),
-    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      apiResponse(
+        {
+          data: [
+            {
+              ticketCode: 'TK1111AAAA',
+              bookingCode: 'CBK1111AAA',
+              bookingStatus: 'CONFIRMED',
+              ticketStatus: 'VALID',
+              seatCode: 'D4',
+              seatType: 'VIP',
+              customerName: 'Trần Thị B',
+              checkedInAt: null,
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+        },
+        200,
+      ),
+    );
 
     renderWithProviders(
       [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
@@ -161,13 +167,14 @@ describe('TV4 staff check-in & attendees UI', () => {
   });
 
   it('handles 403 cluster scope denial clearly on attendees page', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: false,
-      status: 403,
-      json: async () => ({
-        error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
-      }),
-    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      apiResponse(
+        {
+          error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+        },
+        403,
+      ),
+    );
 
     renderWithProviders(
       [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
@@ -191,19 +198,21 @@ describe('TV4 staff check-in & attendees UI', () => {
       if (body.showtimeId === SHOWTIME_ID) {
         return promiseA;
       }
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
-          data: {
-            ticketCode: 'TKBBBB2222',
-            bookingCode: 'CBKBBBB222',
-            seatCode: 'B2',
-            customerName: 'Khách B',
-            status: 'CHECKED_IN',
-            checkedInAt: '2026-12-26T12:20:00.000Z',
+      return Promise.resolve(
+        apiResponse(
+          {
+            data: {
+              ticketCode: 'TKBBBB2222',
+              bookingCode: 'CBKBBBB222',
+              seatCode: 'B2',
+              customerName: 'Khách B',
+              status: 'CHECKED_IN',
+              checkedInAt: '2026-12-26T12:20:00.000Z',
+            },
           },
-        }),
-      });
+          200,
+        ),
+      );
     });
 
     const queryClient = new QueryClient({
@@ -233,19 +242,21 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(screen.getByLabelText(/Mã QR vé/i).value).toBe('');
 
     // Resolve stale check-in A — must NOT show on B, but invalidates A's attendees cache.
-    resolveCheckInA({
-      ok: true,
-      json: async () => ({
-        data: {
-          ticketCode: 'TKAAAA1111',
-          bookingCode: 'CBKAAAA111',
-          seatCode: 'A1',
-          customerName: 'Khách A Cũ',
-          status: 'CHECKED_IN',
-          checkedInAt: '2026-12-26T12:15:00.000Z',
+    resolveCheckInA(
+      apiResponse(
+        {
+          data: {
+            ticketCode: 'TKAAAA1111',
+            bookingCode: 'CBKAAAA111',
+            seatCode: 'A1',
+            customerName: 'Khách A Cũ',
+            status: 'CHECKED_IN',
+            checkedInAt: '2026-12-26T12:15:00.000Z',
+          },
         },
-      }),
-    });
+        200,
+      ),
+    );
 
     await waitFor(() => {
       expect(invalidateSpy).toHaveBeenCalledWith({
@@ -257,20 +268,22 @@ describe('TV4 staff check-in & attendees UI', () => {
 
   it('shows explicit messages for TICKET_WRONG_SHOWTIME and BOOKING_NOT_CONFIRMED', async () => {
     vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 422,
-        json: async () => ({
-          error: { code: 'TICKET_WRONG_SHOWTIME', message: 'Wrong showtime' },
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 409,
-        json: async () => ({
-          error: { code: 'BOOKING_NOT_CONFIRMED', message: 'Not confirmed' },
-        }),
-      });
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            error: { code: 'TICKET_WRONG_SHOWTIME', message: 'Wrong showtime' },
+          },
+          422,
+        ),
+      )
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            error: { code: 'BOOKING_NOT_CONFIRMED', message: 'Not confirmed' },
+          },
+          409,
+        ),
+      );
 
     renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
       initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
@@ -293,13 +306,15 @@ describe('TV4 staff check-in & attendees UI', () => {
   });
 
   it('syncs search input on ShowtimeAttendeesPage during Back/Forward navigation', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [],
-        meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
-      }),
-    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      apiResponse(
+        {
+          data: [],
+          meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
+        },
+        200,
+      ),
+    );
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const router = createMemoryRouter(
@@ -329,25 +344,27 @@ describe('TV4 staff check-in & attendees UI', () => {
     });
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
-      if (options?.headers?.Authorization === 'Bearer jwt-staff-a') {
-        return Promise.resolve({
-          ok: true,
-          json: async () => ({
-            data: [
-              {
-                ticketCode: 'TKCLUSTERA1',
-                bookingCode: 'CBKCLUSTERA',
-                bookingStatus: 'CONFIRMED',
-                ticketStatus: 'VALID',
-                seatCode: 'D4',
-                seatType: 'VIP',
-                customerName: 'Trần Thị B',
-                checkedInAt: null,
-              },
-            ],
-            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
-          }),
-        });
+      if (new Headers(options?.headers).get('Authorization') === 'Bearer jwt-staff-a') {
+        return Promise.resolve(
+          apiResponse(
+            {
+              data: [
+                {
+                  ticketCode: 'TKCLUSTERA1',
+                  bookingCode: 'CBKCLUSTERA',
+                  bookingStatus: 'CONFIRMED',
+                  ticketStatus: 'VALID',
+                  seatCode: 'D4',
+                  seatType: 'VIP',
+                  customerName: 'Trần Thị B',
+                  checkedInAt: null,
+                },
+              ],
+              meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+            },
+            200,
+          ),
+        );
       }
       return promiseStaffB;
     });
@@ -403,13 +420,14 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(screen.queryByText('Trần Thị B')).toBeNull();
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
 
-    resolveStaffB({
-      ok: false,
-      status: 403,
-      json: async () => ({
-        error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
-      }),
-    });
+    resolveStaffB(
+      apiResponse(
+        {
+          error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+        },
+        403,
+      ),
+    );
 
     expect(await screen.findByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
     expect(screen.queryByText('Trần Thị B')).toBeNull();
@@ -424,3 +442,27 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(serializedKeys).not.toContain('jwt-staff-b');
   });
 });
+
+const TEST_REQUEST_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+function apiResponse(payload, status = 200) {
+  let body;
+  if (payload && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+    body = {
+      ...payload,
+      meta: { ...(payload.meta ?? {}), requestId: TEST_REQUEST_ID },
+    };
+  } else if (payload?.error && typeof payload.error === 'object') {
+    body = { error: { ...payload.error, requestId: TEST_REQUEST_ID } };
+  } else {
+    throw new TypeError('Staff fixture must use a canonical API envelope.');
+  }
+
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Request-Id': TEST_REQUEST_ID,
+    },
+  });
+}

@@ -6,6 +6,51 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
 import { BookingLookupPage, getSafePaymentContinuation } from './index.js';
 
+const TEST_REQUEST_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+function canonicalApiResponse(payload, status = 200) {
+  let body;
+  if (payload && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+    body = {
+      ...payload,
+      meta: { ...(payload.meta ?? {}), requestId: TEST_REQUEST_ID },
+    };
+  } else if (payload?.error && typeof payload.error === 'object') {
+    body = { error: { ...payload.error, requestId: TEST_REQUEST_ID } };
+  } else {
+    throw new TypeError('Booking lookup fixture must use a canonical API envelope.');
+  }
+
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Request-Id': TEST_REQUEST_ID,
+    },
+  });
+}
+
+async function normalizeApiFixture(fixture) {
+  if (fixture instanceof Response) {
+    try {
+      return canonicalApiResponse(await fixture.clone().json(), fixture.status);
+    } catch {
+      return fixture;
+    }
+  }
+
+  if (!fixture || typeof fixture.json !== 'function') {
+    throw new TypeError('Booking lookup fetch fixture must provide a JSON payload.');
+  }
+  return canonicalApiResponse(await fixture.json(), fixture.status ?? 200);
+}
+
+function mockApiFetch(implementation) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+    return normalizeApiFixture(await implementation(...args));
+  });
+}
+
 const baseBooking = {
   bookingCode: 'CBK9F4K2M8',
   status: 'CONFIRMED',
@@ -103,29 +148,26 @@ describe('BookingLookupPage (T4-03)', () => {
   });
 
   it('displays masked booking summary and handles 202 MANUAL_REVIEW cancellation clearly', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url, init = {}) => {
-        if (init.method === 'POST' && url.endsWith('/bookings/CBK9F4K2M8/cancel')) {
-          expect(JSON.parse(init.body)).toEqual({ email: 'guest@example.com' });
-          return new Response(
-            JSON.stringify({
-              data: {
-                bookingCode: 'CBK9F4K2M8',
-                status: 'CONFIRMED',
-                refundStatus: 'MANUAL_REVIEW',
-                message: 'Refund requires manual reconciliation; automatic retry has stopped',
-              },
-            }),
-            { status: 202, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
-        return new Response(JSON.stringify({ data: baseBooking }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }),
-    );
+    mockApiFetch(async (url, init = {}) => {
+      if (init.method === 'POST' && url.endsWith('/bookings/CBK9F4K2M8/cancel')) {
+        expect(JSON.parse(init.body)).toEqual({ email: 'guest@example.com' });
+        return new Response(
+          JSON.stringify({
+            data: {
+              bookingCode: 'CBK9F4K2M8',
+              status: 'CONFIRMED',
+              refundStatus: 'MANUAL_REVIEW',
+              message: 'Refund requires manual reconciliation; automatic retry has stopped',
+            },
+          }),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ data: baseBooking }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
 
     renderLookup('/bookings/CBK9F4K2M8');
     expect(await screen.findByText('Mưa Đỏ')).toBeTruthy();
@@ -144,25 +186,22 @@ describe('BookingLookupPage (T4-03)', () => {
   it('refreshes booking state instead of replaying cancel on 409 REFUND_STATE_CONFLICT', async () => {
     let getCount = 0;
     let cancelCount = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url, init = {}) => {
-        if (init.method === 'POST') {
-          cancelCount += 1;
-          return new Response(
-            JSON.stringify({
-              error: { code: 'REFUND_STATE_CONFLICT', message: 'State changed' },
-            }),
-            { status: 409, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
-        getCount += 1;
-        return new Response(JSON.stringify({ data: baseBooking }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }),
-    );
+    mockApiFetch(async (_url, init = {}) => {
+      if (init.method === 'POST') {
+        cancelCount += 1;
+        return new Response(
+          JSON.stringify({
+            error: { code: 'REFUND_STATE_CONFLICT', message: 'State changed' },
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      getCount += 1;
+      return new Response(JSON.stringify({ data: baseBooking }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
 
     renderLookup('/bookings/CBK9F4K2M8', { accessToken: 'cust-jwt' });
     fireEvent.click(await screen.findByRole('button', { name: /Hủy đơn & Hoàn tiền/i }));
@@ -186,28 +225,25 @@ describe('BookingLookupPage (T4-03)', () => {
     };
     let getACount = 0;
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url, init = {}) => {
-        if (init.method === 'POST' && url.endsWith('/bookings/CBK9F4K2M8/cancel')) {
-          return cancelPromiseA;
-        }
-        if (url.endsWith('/bookings/CBKBBBB111')) {
-          return new Response(JSON.stringify({ data: bookingB }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        if (url.endsWith('/bookings/CBK9F4K2M8')) {
-          getACount += 1;
-          return new Response(JSON.stringify({ data: baseBooking }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        return new Response(null, { status: 404 });
-      }),
-    );
+    mockApiFetch(async (url, init = {}) => {
+      if (init.method === 'POST' && url.endsWith('/bookings/CBK9F4K2M8/cancel')) {
+        return cancelPromiseA;
+      }
+      if (url.endsWith('/bookings/CBKBBBB111')) {
+        return new Response(JSON.stringify({ data: bookingB }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/bookings/CBK9F4K2M8')) {
+        getACount += 1;
+        return new Response(JSON.stringify({ data: baseBooking }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
@@ -279,16 +315,13 @@ describe('BookingLookupPage (T4-03)', () => {
       bookingCode: 'CBKBBBB111',
       showtime: { ...baseBooking.showtime, movieTitle: 'Địa Đạo' },
     };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url) => {
-        const payload = url.endsWith('/bookings/CBKBBBB111') ? bookingB : baseBooking;
-        return new Response(JSON.stringify({ data: payload }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }),
-    );
+    mockApiFetch(async (url) => {
+      const payload = url.endsWith('/bookings/CBKBBBB111') ? bookingB : baseBooking;
+      return new Response(JSON.stringify({ data: payload }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const router = createMemoryRouter(

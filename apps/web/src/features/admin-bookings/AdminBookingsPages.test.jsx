@@ -9,6 +9,45 @@ import { ManagerBookingsPage } from './ManagerBookingsPage.jsx';
 const BOOKING_ID = '33333333-3333-4333-8333-333333333333';
 const CINEMA_ID = '44444444-4444-4444-8444-444444444444';
 const SHOWTIME_ID = '55555555-5555-4555-8555-555555555555';
+const TEST_REQUEST_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+function apiResponse(payload, status = 200) {
+  let body;
+  if (payload && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+    body = {
+      ...payload,
+      meta: { ...(payload.meta ?? {}), requestId: TEST_REQUEST_ID },
+    };
+  } else if (payload?.error && typeof payload.error === 'object') {
+    body = { error: { ...payload.error, requestId: TEST_REQUEST_ID } };
+  } else {
+    throw new TypeError('Admin bookings fixture must use a canonical API envelope.');
+  }
+
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Request-Id': TEST_REQUEST_ID,
+    },
+  });
+}
+
+function mockApiFetch(implementation) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+    const fixture = await implementation(...args);
+    if (!fixture || typeof fixture.json !== 'function') {
+      throw new TypeError('Admin bookings fetch fixture must provide a JSON payload.');
+    }
+    return apiResponse(await fixture.json(), fixture.status ?? 200);
+  });
+}
+
+function requestHeader(options, name) {
+  const headers = options?.headers;
+  if (typeof headers?.get === 'function') return headers.get(name);
+  return headers?.[name] ?? headers?.[name.toLowerCase()];
+}
 
 function renderPage(options = {}) {
   const initialEntry = options.initialEntry ?? '/manager/bookings';
@@ -63,7 +102,7 @@ describe('TV4 manager/admin bookings UI', () => {
   });
 
   it('loads redacted bookings list, opens detail, and handles 202 MANUAL_REVIEW cancel', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    const fetchSpy = mockApiFetch(async (url, options) => {
       if (options?.method === 'POST' && url.includes(`/admin/bookings/${BOOKING_ID}/cancel`)) {
         return {
           ok: true,
@@ -154,7 +193,7 @@ describe('TV4 manager/admin bookings UI', () => {
     let cancelCalls = 0;
     let listCalls = 0;
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    mockApiFetch(async (url, options) => {
       if (options?.method === 'POST' && url.includes(`/admin/bookings/${BOOKING_ID}/cancel`)) {
         cancelCalls += 1;
         return {
@@ -235,7 +274,7 @@ describe('TV4 manager/admin bookings UI', () => {
   });
 
   it('hides admin cancel control for MANAGER read-only role', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    mockApiFetch(async (url) => {
       if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
         return {
           ok: true,
@@ -297,7 +336,7 @@ describe('TV4 manager/admin bookings UI', () => {
     ['legacy singular role string only', { role: 'ADMIN' }],
     ['empty roles array', { roles: [] }],
   ])('hides admin cancel control when %s (fail closed)', async (_label, userValue) => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    mockApiFetch(async (url) => {
       if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
         return {
           ok: true,
@@ -360,7 +399,7 @@ describe('TV4 manager/admin bookings UI', () => {
       resolveCancelA = resolve;
     });
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    mockApiFetch(async (url, options) => {
       if (options?.method === 'POST' && url.includes(`/admin/bookings/${BOOKING_ID}/cancel`)) {
         return cancelPromiseA;
       }
@@ -499,13 +538,12 @@ describe('TV4 manager/admin bookings UI', () => {
   });
 
   it('syncs filterDraft inputs with URL params during Back/Forward navigation', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      apiResponse({
         data: [],
         meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 1 },
       }),
-    });
+    );
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const router = createMemoryRouter(
@@ -540,8 +578,8 @@ describe('TV4 manager/admin bookings UI', () => {
       resolveManagerB = resolve;
     });
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
-      if (options?.headers?.Authorization === 'Bearer jwt-manager-a') {
+    const fetchSpy = mockApiFetch((url, options) => {
+      if (requestHeader(options, 'Authorization') === 'Bearer jwt-manager-a') {
         if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
           return Promise.resolve({
             ok: true,
@@ -667,7 +705,7 @@ describe('TV4 manager/admin bookings UI', () => {
   });
 
   it('resets drawer and isolates cache when clusterIds scope changes within the same token', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const fetchSpy = mockApiFetch(async (url) => {
       if (url.includes(`/manager/bookings/${BOOKING_ID}`)) {
         return {
           ok: true,
