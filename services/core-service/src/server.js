@@ -7,6 +7,7 @@ import { createDbClient } from './db/client.js';
 import { logger } from './shared/logger.js';
 import {
   attachCoreBookingSweeper,
+  attachCoreSeatAvailabilityWs,
   attachShowtimeLifecycleWorker,
   loadCoreRuntimeEntrypointOptions,
 } from './shared/runtime-assembly.js';
@@ -26,6 +27,7 @@ export async function startServer({
   const runtimeOptions = (await resolveRuntimeOptionsFn(env)) ?? {};
   let sweeperLoop = null;
   let showtimeLifecycleLoop = null;
+  let createdApp = null;
 
   const started = await startServiceServer({
     service: 'core',
@@ -43,6 +45,7 @@ export async function startServer({
           : {}),
         ...(runtimeOptions.featureConfig ? { featureConfig: runtimeOptions.featureConfig } : {}),
       });
+      createdApp = app;
       if (runtimeOptions.workerConfig?.enableBookingSweeper) {
         const mountedBookings = app.locals?.coreFeatureAssembly?.bookingsModule;
         if (!mountedBookings?.sweeper) {
@@ -79,9 +82,43 @@ export async function startServer({
     afterInit,
   });
 
+  let attachedWsServer = null;
+  if (runtimeOptions.wsConfig?.enableSeatAvailabilityWs) {
+    if (!started?.server || !createdApp || !started?.lifecycle) {
+      await started?.stop?.('ws_attach_failed').catch(() => {});
+      throw new Error(
+        'Core startup blocked: ENABLE_TV4_SEAT_AVAILABILITY_WS requires initialized app, server, and lifecycle',
+      );
+    }
+    try {
+      attachedWsServer = attachCoreSeatAvailabilityWs({
+        server: started.server,
+        lifecycle: started.lifecycle,
+        app: createdApp,
+        settings: started.config,
+        trustedProxyIps: runtimeOptions.wsConfig.trustedProxyIps ?? [],
+        logger: appLogger,
+      });
+    } catch (error) {
+      await started.stop('ws_attach_failed').catch(() => {});
+      throw error;
+    }
+  }
+
   sweeperLoop?.start();
   showtimeLifecycleLoop?.start({ immediate: true });
-  return started;
+  if (!attachedWsServer) {
+    return started;
+  }
+  const originalStop = started.stop;
+  return Object.freeze({
+    ...started,
+    // Drain upgraded WebSocket sockets before lifecycle.shutdown() calls server.close().
+    stop: async (reason = 'stop') => {
+      await attachedWsServer.close();
+      return originalStop(reason);
+    },
+  });
 }
 
 const isEntrypoint =

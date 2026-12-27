@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Combo Nachos Cheese">
+  <defs>
+    <linearGradient id="bg-nacho" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#78350F" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="20" fill="url(#bg-nacho)" />
+  <polygon points="44,106 72,54 96,106" fill="#FBBF24" stroke="#92400E" stroke-width="3" />
+  <polygon points="68,110 96,60 122,110" fill="#FDE047" stroke="#92400E" stroke-width="3" />
+  <ellipse cx="80" cy="116" rx="46" ry="12" fill="#FEF3C7" opacity="0.9" />
+  <text x="80" y="146" text-anchor="middle" fill="#FEF3C7" font-family="sans-serif" font-size="12" font-weight="700">NACHOS</text>
+</svg>
+

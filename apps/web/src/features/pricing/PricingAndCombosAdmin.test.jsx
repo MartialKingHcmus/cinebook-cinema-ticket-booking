@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isSafeComboImageUrl } from '../combos/combos.api.js';
 import { CombosAdminPage } from '../combos/CombosAdminPage.jsx';
 import { PricingAdminPage } from './PricingAdminPage.jsx';
 
@@ -128,6 +129,7 @@ describe('PricingAdminPage & CombosAdminPage', () => {
               name: 'Combo Bap Nuoc 1',
               description: '1 Bắp lớn + 1 Nước ngọt lớn',
               priceVnd: 65000,
+              imageUrl: '/images/combos/combo-imax-vip.svg',
               status: 'ACTIVE',
               items: [{ id: 'i1', itemName: 'Bắp rang bơ lớn', quantity: 1 }],
             },
@@ -141,6 +143,9 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     renderWithQuery(<CombosAdminPage accessToken="tok" />);
 
     expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
+    const comboThumb = screen.getByRole('img', { name: 'Combo Bap Nuoc 1' });
+    expect(comboThumb.getAttribute('src')).toBe('/images/combos/combo-imax-vip.svg');
+    expect(comboThumb.getAttribute('loading')).toBe('lazy');
     expect(screen.getByRole('region', { name: 'Danh sách combo' })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tên combo'), { target: { value: 'Combo Trùng' } });
@@ -350,5 +355,52 @@ describe('PricingAdminPage & CombosAdminPage', () => {
 
     renderWithQuery(<CombosAdminPage accessToken="tok" />);
     expect(await screen.findByText('Chưa có combo')).toBeTruthy();
+  });
+
+  it('rejects protocol-relative, unsupported-scheme, traversal, and unapproved external combo image URLs (G3-01)', async () => {
+    expect(isSafeComboImageUrl('/images/combos/combo-imax-vip.svg')).toBe(true);
+    expect(isSafeComboImageUrl('//evil.example/combo.svg')).toBe(false);
+    expect(isSafeComboImageUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeComboImageUrl('data:image/svg+xml,<svg/>')).toBe(false);
+    expect(isSafeComboImageUrl('http://evil.example/combo.png')).toBe(false);
+    expect(isSafeComboImageUrl('https://evil.example/combo.png')).toBe(false);
+    expect(isSafeComboImageUrl('/images/combos/../secret.svg')).toBe(false);
+    expect(isSafeComboImageUrl('/other-path/combo.svg')).toBe(false);
+    expect(isSafeComboImageUrl('')).toBe(false);
+    expect(isSafeComboImageUrl(null)).toBe(false);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: '72000000-0000-4000-8000-000000000091',
+              name: 'Combo Protocol Relative',
+              description: 'Blocked',
+              priceVnd: 50000,
+              imageUrl: '//evil.example/pwn.svg',
+              status: 'ACTIVE',
+              items: [{ id: 'i-bad-1', itemName: 'Bắp', quantity: 1 }],
+            },
+            {
+              id: '72000000-0000-4000-8000-000000000092',
+              name: 'Combo Unsafe Scheme',
+              description: 'Blocked',
+              priceVnd: 50000,
+              imageUrl: 'javascript:alert(1)',
+              status: 'ACTIVE',
+              items: [{ id: 'i-bad-2', itemName: 'Nước', quantity: 1 }],
+            },
+          ],
+          meta: { page: 1, pageSize: 50, totalItems: 2, totalPages: 1, requestId: 'c-bad' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    renderWithQuery(<CombosAdminPage accessToken="tok" />);
+    expect(await screen.findByText('Combo Protocol Relative')).toBeTruthy();
+    expect(screen.getByText('Combo Unsafe Scheme')).toBeTruthy();
+    expect(screen.queryByRole('img')).toBeNull();
   });
 });

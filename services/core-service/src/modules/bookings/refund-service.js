@@ -1,4 +1,4 @@
-﻿import { DomainError } from './errors.js';
+import { DomainError } from './errors.js';
 
 const CANCEL_CUTOFF_MS = 2 * 60 * 60 * 1000;
 const PENDING_RETRY_MIN_AGE_MS = 15 * 1000;
@@ -23,6 +23,7 @@ export function createRefundService({
   paymentClient,
   refundSlaMs = DEFAULT_REFUND_SLA_MS,
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
+  availabilityBus = null,
 }) {
   async function resolvePaymentIdIfMissing({
     bookingId,
@@ -69,7 +70,7 @@ export function createRefundService({
   }
 
   async function applyRefundSuccess({ bookingId, attempt, refundResponse }) {
-    return store.withTransaction(async (tx) => {
+    const result = await store.withTransaction(async (tx) => {
       const unlocked = await tx.readBookingSummaryUnlocked(bookingId);
       if (!unlocked) return { applied: false, alreadySucceeded: false, booking: null };
 
@@ -98,7 +99,17 @@ export function createRefundService({
           refundedAmountVnd: refundResponse.amountVnd,
           now,
         });
-        return { applied: true, alreadySucceeded: false, booking: completed };
+        return {
+          applied: true,
+          alreadySucceeded: false,
+          booking: completed,
+          releasedEvent: {
+            showtimeId: booking.showtimeId,
+            reason: 'BOOKING_CANCELLED',
+            seatIds,
+            occurredAt: now,
+          },
+        };
       }
 
       const booking = await tx.lockBookingForUpdate(bookingId);
@@ -120,6 +131,20 @@ export function createRefundService({
       });
       return { applied: true, alreadySucceeded: false, booking: completed };
     });
+
+    if (result.applied && result.releasedEvent) {
+      try {
+        availabilityBus?.publishSeatAvailabilityChanged(result.releasedEvent);
+      } catch {
+        // Best-effort post-commit notification must never disrupt refund completion.
+      }
+    }
+
+    return {
+      applied: result.applied,
+      alreadySucceeded: result.alreadySucceeded,
+      booking: result.booking,
+    };
   }
 
   async function applyDefiniteRejection({ bookingId, attempt, reasonCode }) {
