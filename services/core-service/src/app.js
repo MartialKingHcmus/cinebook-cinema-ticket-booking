@@ -104,15 +104,6 @@ export function createApp({
       },
     }),
   );
-  app.use(
-    rateLimit({
-      windowMs: 60_000,
-      limit: 120,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      handler: createRateLimitExceededHandler(),
-    }),
-  );
   app.get('/health', (req, res) => sendSuccess(res, req, { status: 'ok', service: 'core' }));
   app.get('/ready', async (req, res) => {
     try {
@@ -126,6 +117,17 @@ export function createApp({
       return sendErrorResponse(res, req, 503, 'SERVICE_UNAVAILABLE', 'Service is not ready');
     }
   });
+  const globalRateLimitWindowMs = settings?.globalRateLimit?.windowMs ?? 60_000;
+  const globalRateLimitMax = settings?.globalRateLimit?.max ?? 120;
+  app.use(
+    rateLimit({
+      windowMs: globalRateLimitWindowMs,
+      limit: globalRateLimitMax,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      handler: createRateLimitExceededHandler(),
+    }),
+  );
   const openapi = createOpenApi();
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));

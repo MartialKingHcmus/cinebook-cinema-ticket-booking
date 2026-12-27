@@ -79,6 +79,8 @@ jobs:
           MAIL_FROM=no-reply@cinebook.local
           ENABLE_COMPOSE_AUTO_DEMO_SEED=true
           CORE_SEED_DEMO_PASSWORD=$SEED_PW
+          CORE_ALLOW_E2E_RATE_LIMIT_BUDGET=true
+          CORE_GLOBAL_RATE_LIMIT_MAX=400
           EOF
           node -e "import('./scripts/generate-local-env.mjs').then(async (m) => { const fs = await import('node:fs'); const s = await m.buildLocalDemoSecretsEnv(); const patched = s.replace('ENABLE_PAYMENT_DEMO_MODE=false','ENABLE_PAYMENT_DEMO_MODE=true').replace('ENABLE_CORE_MOCK_PAYMENT_PROXY=false','ENABLE_CORE_MOCK_PAYMENT_PROXY=true'); fs.appendFileSync('.env', '\n' + patched + '\n'); });"
           echo "CORE_SEED_DEMO_PASSWORD=$SEED_PW" >> "$GITHUB_ENV"

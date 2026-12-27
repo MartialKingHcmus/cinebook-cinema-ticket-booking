@@ -138,6 +138,7 @@ export function buildPartialFailureSummary({
   currentStage = 'unknown',
   lastApiCall = null,
   partialFlowData = null,
+  diagnostics = null,
 } = {}) {
   const flows = {};
   const existingFlows = summary?.flows && typeof summary.flows === 'object' ? summary.flows : {};
@@ -172,6 +173,61 @@ export function buildPartialFailureSummary({
       }
     : null;
 
+  let sanitizedDiagnostics = null;
+  if (diagnostics && typeof diagnostics === 'object') {
+    const sanitizeList = (list, limit = 15) =>
+      Array.isArray(list)
+        ? list.slice(-limit).map((item) => sanitizeDiagnosticText(item, 240))
+        : [];
+    const errorResponses = Array.isArray(diagnostics.httpDiagnostics?.errorResponses)
+      ? diagnostics.httpDiagnostics.errorResponses.slice(-20).map((entry) => ({
+          method: sanitizeDiagnosticText(entry?.method ?? 'GET', 16),
+          path: sanitizeApiPath(entry?.path),
+          status: typeof entry?.status === 'number' ? entry.status : null,
+          requestId:
+            typeof entry?.requestId === 'string' && entry.requestId.length > 0
+              ? sanitizeDiagnosticText(entry.requestId, 120)
+              : null,
+        }))
+      : [];
+    sanitizedDiagnostics = {
+      domState:
+        diagnostics.domState && typeof diagnostics.domState === 'object'
+          ? {
+              sanitizedPathname: sanitizeApiPath(diagnostics.domState.sanitizedPathname),
+              visibleHeadings: sanitizeList(diagnostics.domState.visibleHeadings, 10),
+              routeBoundaryState: sanitizeDiagnosticText(
+                diagnostics.domState.routeBoundaryState ?? 'unknown',
+                80,
+              ),
+              loading: Boolean(diagnostics.domState.loading),
+              errorState: Boolean(diagnostics.domState.errorState),
+              emptyState: Boolean(diagnostics.domState.emptyState),
+            }
+          : null,
+      pageErrors: sanitizeList(diagnostics.pageErrors, 15),
+      consoleErrors: sanitizeList(diagnostics.consoleErrors, 15),
+      requestFailed: Array.isArray(diagnostics.requestFailed)
+        ? diagnostics.requestFailed.slice(-15).map((entry) => ({
+            method: sanitizeDiagnosticText(entry?.method ?? 'GET', 16),
+            path: sanitizeApiPath(entry?.path),
+            reason: sanitizeDiagnosticText(entry?.reason ?? 'failed', 120),
+          }))
+        : [],
+      httpDiagnostics: {
+        totalApiResponses:
+          typeof diagnostics.httpDiagnostics?.totalApiResponses === 'number'
+            ? diagnostics.httpDiagnostics.totalApiResponses
+            : 0,
+        rateLimitedCount429:
+          typeof diagnostics.httpDiagnostics?.rateLimitedCount429 === 'number'
+            ? diagnostics.httpDiagnostics.rateLimitedCount429
+            : 0,
+        errorResponses,
+      },
+    };
+  }
+
   return {
     ...summary,
     status: 'FAIL',
@@ -185,6 +241,7 @@ export function buildPartialFailureSummary({
       expected: sanitizeExpectedActual(error?.expected),
       actual: sanitizeExpectedActual(error?.actual),
       lastApiCall: sanitizedLastApi,
+      ...(sanitizedDiagnostics ? { diagnostics: sanitizedDiagnostics } : {}),
     },
   };
 }
@@ -448,28 +505,113 @@ function chooseSafeNonOrphanSeat(seats) {
   return candidates[0].seat;
 }
 
-async function openFreshContext(browser) {
+async function openFreshContext(browser, onApiEvent = null) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
   const events = [];
   const pageErrors = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const consoleErrors = [];
+  const requestFailed = [];
+  page.on('pageerror', (err) => pageErrors.push(sanitizeDiagnosticText(err.message, 240)));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(sanitizeDiagnosticText(msg.text(), 240));
+    }
+  });
+  page.on('requestfailed', (req) => {
+    try {
+      const u = new URL(req.url());
+      requestFailed.push({
+        method: req.method(),
+        path: sanitizeApiPath(u.pathname),
+        reason: sanitizeDiagnosticText(req.failure()?.errorText || 'request_failed', 120),
+      });
+    } catch {
+      requestFailed.push({
+        method: req.method(),
+        path: null,
+        reason: sanitizeDiagnosticText(req.failure()?.errorText || 'request_failed', 120),
+      });
+    }
+  });
   page.on('response', (res) => {
     const url = new URL(res.url());
     if (url.pathname.startsWith('/api/') && res.request().method() !== 'OPTIONS') {
       const reqHeaders = res.request().headers();
       const resHeaders = res.headers();
-      events.push({
+      const event = {
         status: res.status(),
         method: res.request().method(),
         path: normalizePath(res.url()),
         hasAuthHeader: hasAuthorizationHeader(reqHeaders),
         requestId: resHeaders['x-request-id'] || null,
-      });
+      };
+      events.push(event);
+      if (typeof onApiEvent === 'function') {
+        onApiEvent(event);
+      }
     }
   });
-  return { context, page, events, pageErrors };
+  return { context, page, events, pageErrors, consoleErrors, requestFailed };
+}
+
+async function collectFailureDiagnostics(activeCtx) {
+  if (!activeCtx) return null;
+  let domState = null;
+  try {
+    if (activeCtx.page && !activeCtx.page.isClosed()) {
+      domState = await activeCtx.page.evaluate(() => {
+        const headingEls = Array.from(document.querySelectorAll('h1, h2, h3')).filter((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        const visibleHeadings = headingEls
+          .slice(0, 10)
+          .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        const bodyText = (document.body?.innerText || '').replace(/\s+/g, ' ');
+        const hasAlert = Boolean(document.querySelector('[role="alert"]'));
+        const hasBusy =
+          Boolean(document.querySelector('[aria-busy="true"]')) || /Đang tải/.test(bodyText);
+        const hasErrorBoundary = /Đã xảy ra lỗi|Không thể tải trang|ErrorBoundary/i.test(bodyText);
+        const hasEmptyState = /Không tìm thấy|Chưa có dữ liệu|Không có kết quả/i.test(bodyText);
+        return {
+          sanitizedPathname: window.location.pathname,
+          visibleHeadings,
+          routeBoundaryState: hasErrorBoundary
+            ? 'error-boundary'
+            : hasAlert
+              ? 'alert-visible'
+              : 'normal',
+          loading: hasBusy,
+          errorState: hasAlert || hasErrorBoundary,
+          emptyState: hasEmptyState,
+        };
+      });
+    }
+  } catch {
+    domState = null;
+  }
+  const events = Array.isArray(activeCtx.events) ? activeCtx.events : [];
+  return {
+    domState,
+    pageErrors: activeCtx.pageErrors ?? [],
+    consoleErrors: activeCtx.consoleErrors ?? [],
+    requestFailed: activeCtx.requestFailed ?? [],
+    httpDiagnostics: {
+      totalApiResponses: events.length,
+      rateLimitedCount429: events.filter((e) => e.status === 429).length,
+      errorResponses: events.filter((e) => e.status >= 400).slice(-20),
+    },
+  };
+}
+
+async function navigateAdminSidebar(page, linkLabel, expectedPathname) {
+  const nav = page.getByRole('navigation', { name: 'Điều hướng điều hành' });
+  await nav.getByRole('link', { name: linkLabel, exact: true }).click();
+  await page.waitForURL((u) => u.pathname === expectedPathname);
+  await page.waitForLoadState('networkidle');
 }
 
 async function uiLogin(page, email, password) {
@@ -545,6 +687,27 @@ async function run() {
   let currentFlow = 'initialBundleNetworkTrace';
   let currentStage = 'startup';
   let activePartialFlowData = null;
+  let activeBrowserCtx = null;
+  let totalBrowserApiResponses = 0;
+  let totalRateLimit429Count = 0;
+  let totalAuthRefreshRequests = 0;
+  const openTrackedContext = async () => {
+    const ctx = await openFreshContext(browser, (ev) => {
+      totalBrowserApiResponses += 1;
+      if (ev.status === 429) totalRateLimit429Count += 1;
+      if (ev.method === 'POST' && ev.path === '/api/v1/auth/refresh') {
+        totalAuthRefreshRequests += 1;
+      }
+    });
+    activeBrowserCtx = ctx;
+    return ctx;
+  };
+  const closeTrackedContext = async (ctx) => {
+    await ctx.context.close();
+    if (activeBrowserCtx === ctx) {
+      activeBrowserCtx = null;
+    }
+  };
   lastApiCall = null;
 
   try {
@@ -554,26 +717,33 @@ async function run() {
     currentFlow = 'initialBundleNetworkTrace';
     currentStage = 'cold-load-home';
     {
-      const { context, page, pageErrors } = await openFreshContext(browser);
+      const tracked = await openTrackedContext();
+      const { page, pageErrors } = tracked;
       const assetRequests = [];
-      page.on('response', async (res) => {
+      const assetPromises = [];
+      page.on('response', (res) => {
         const u = new URL(res.url());
         if (u.origin === new URL(BASE_URL).origin && /\.(js|css)(\?|$)/.test(u.pathname)) {
-          try {
-            const buf = await res.body();
-            assetRequests.push({
-              path: u.pathname,
-              ext: u.pathname.endsWith('.css') ? 'css' : 'js',
-              status: res.status(),
-              rawBytes: buf.length,
-              gzipBytes: gzipSync(buf).length,
-            });
-          } catch {
-            // ignore preflight/cancelled
-          }
+          assetPromises.push(
+            (async () => {
+              try {
+                const buf = await res.body();
+                assetRequests.push({
+                  path: u.pathname,
+                  ext: u.pathname.endsWith('.css') ? 'css' : 'js',
+                  status: res.status(),
+                  rawBytes: buf.length,
+                  gzipBytes: gzipSync(buf).length,
+                });
+              } catch {
+                // ignore preflight/cancelled
+              }
+            })(),
+          );
         }
       });
       await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
+      await Promise.allSettled(assetPromises);
       const jsFiles = assetRequests.filter((a) => a.ext === 'js');
       const cssFiles = assetRequests.filter((a) => a.ext === 'css');
       const totalInitialJsGzipBytes = jsFiles.reduce((acc, a) => acc + a.gzipBytes, 0);
@@ -593,7 +763,7 @@ async function run() {
         totalInitialCssGzipBytes,
         within250KbLimit: true,
       };
-      await context.close();
+      await closeTrackedContext(tracked);
     }
 
     // -------------------------------------------------------------------------
@@ -602,7 +772,8 @@ async function run() {
     currentFlow = 'flow1Tv1AuthAndRbac';
     currentStage = 'guard-redirect-and-register';
     {
-      const { context, page, events, pageErrors } = await openFreshContext(browser);
+      const tracked = await openTrackedContext();
+      const { page, events, pageErrors } = tracked;
       await page.goto(`${BASE_URL}/admin/cinemas`, { waitUntil: 'networkidle' });
       await page.waitForURL('**/login*');
 
@@ -644,7 +815,7 @@ async function run() {
         syntheticAccountVerified: true,
         sessionReloaded: true,
       };
-      await context.close();
+      await closeTrackedContext(tracked);
     }
 
     // -------------------------------------------------------------------------
@@ -681,10 +852,11 @@ async function run() {
     let showtimeFuture;
 
     {
-      const { context, page, pageErrors } = await openFreshContext(browser);
+      const tracked = await openTrackedContext();
+      const { page, events, pageErrors, consoleErrors, requestFailed } = tracked;
       await uiLogin(page, 'admin@example.test', DEMO_PASSWORD);
 
-      // Step 1 & 2: Create Cluster and Cinema in /admin/cinemas + reload link verification
+      // Step 1 & 2: Enter Backoffice /admin/cinemas, create Cluster and Cinema + reload link verification
       await page.goto(`${BASE_URL}/admin/cinemas`, { waitUntil: 'networkidle' });
       await page.getByText('Quản lý Cụm rạp & Rạp chiếu').first().waitFor();
       await page.fill('#cluster-code', b43Ids.clusterCode);
@@ -747,7 +919,7 @@ async function run() {
 
       // Preserved existing combo lifecycle assertions
       currentStage = 'b43-combo-lifecycle';
-      await page.goto(`${BASE_URL}/admin/combos`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(page, 'Combo', '/admin/combos');
       await page.fill('#combo-name', b43Ids.comboName);
       await page.fill('#combo-price', '65000');
       await page.fill('#combo-desc', 'Automated E2E verification combo');
@@ -768,7 +940,7 @@ async function run() {
 
       // Step 3: Create Room under B43 cinemaId + Seat Layout (4x6 -> 5x6 + VIP E01 - A06 = 24 seats)
       currentStage = 'b43-room-seat-layout';
-      await page.goto(`${BASE_URL}/admin/rooms`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(page, 'Phòng chiếu', '/admin/rooms');
       const cinemaSelect = page.getByLabel('Chọn rạp chiếu');
       await cinemaSelect
         .locator(`option[value="${b43Trace.cinemaId}"]`)
@@ -851,7 +1023,7 @@ async function run() {
 
       // Step 4: Create CINEMA-scoped 2D pricing rules for BOTH NORMAL and VIP seat types
       currentStage = 'b43-pricing-rules';
-      await page.goto(`${BASE_URL}/admin/pricing`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(page, 'Giá vé', '/admin/pricing');
       const createCinemaPricingRule = async ({ name, seatTypeCode, priceVnd, traceKey }) => {
         await page.fill('#rule-name', name);
         await page.locator('#rule-scope').selectOption('CINEMA');
@@ -903,7 +1075,7 @@ async function run() {
 
       // Step 5: Create Genre and public now_showing Movie linked to genreId
       currentStage = 'b43-genre-movie';
-      await page.goto(`${BASE_URL}/admin/genres`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(page, 'Thể loại', '/admin/genres');
       await page.getByLabel('Tên thể loại').fill(b43Ids.genreName);
       await page.getByLabel('Slug').fill(b43Ids.genreSlug);
       const [genreRes] = await Promise.all([
@@ -923,7 +1095,7 @@ async function run() {
       assert.ok((genresRead.payload.data || []).some((g) => g.id === b43Trace.genreId));
       recordTraceReq('readGenres', genresRead.status, genresRead.payload);
 
-      await page.goto(`${BASE_URL}/admin/movies`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(page, 'Phim', '/admin/movies');
       const createMovieForm = page.locator('form', {
         has: page.getByRole('heading', { name: 'Thêm phim mới', exact: true }),
       });
@@ -965,7 +1137,7 @@ async function run() {
 
       // Step 6: Create & publish future showtime via /admin/showtimes UI
       currentStage = 'b43-showtime-publish-discovery';
-      await page.goto(`${BASE_URL}/admin/showtimes`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(page, 'Suất chiếu', '/admin/showtimes');
       const createShowtimeForm = page.locator('form', {
         has: page.getByRole('heading', { name: 'Tạo suất chiếu nháp mới', exact: true }),
       });
@@ -1073,10 +1245,14 @@ async function run() {
         status: 'PASS',
         comboLifecycle: 'PASS',
         persistedSeatCountAfterReload: 24,
+        browserApiResponseCount: events.length,
+        rateLimited429Count: events.filter((e) => e.status === 429).length,
+        consoleErrorCount: consoleErrors.length,
+        requestFailedCount: requestFailed.length,
         b43CatalogTrace: b43Trace,
       };
       activePartialFlowData = null;
-      await context.close();
+      await closeTrackedContext(tracked);
     }
 
     // -------------------------------------------------------------------------
@@ -1150,7 +1326,8 @@ async function run() {
     currentFlow = 'flow3CustomerBookingPaymentQrMailpitCancelRefund';
     currentStage = 'customer-booking-payment-qr-refund';
     {
-      const { context, page, pageErrors } = await openFreshContext(browser);
+      const tracked = await openTrackedContext();
+      const { page, pageErrors } = tracked;
       await uiLogin(page, 'demo@example.test', DEMO_PASSWORD);
 
       const seatsData = (await apiJson(`/showtimes/${showtimeFuture.id}/seats`)).payload.data
@@ -1203,7 +1380,7 @@ async function run() {
         bookingCode,
         seatCode: safeSeat.seatCode,
       };
-      await context.close();
+      await closeTrackedContext(tracked);
     }
 
     // -------------------------------------------------------------------------
@@ -1213,7 +1390,8 @@ async function run() {
     currentStage = 'guest-success-b46';
     let guestSuccessResult;
     {
-      const { context, page, events, pageErrors } = await openFreshContext(browser);
+      const tracked = await openTrackedContext();
+      const { page, events, pageErrors } = tracked;
       const seatsBefore = (await apiJson(`/showtimes/${showtimeFuture.id}/seats`)).payload.data
         .seatMap.seats;
       const guestSeat = chooseSafeNonOrphanSeat(seatsBefore);
@@ -1289,15 +1467,11 @@ async function run() {
         mailpitTimestamp: mailMsg?.Date ?? mailMsg?.Created ?? null,
       };
       assert.equal(pageErrors.length, 0);
-      await context.close();
+      await closeTrackedContext(tracked);
 
       // Fresh unauthenticated context: direct lookup/reload + negative wrong-email + matching-email QR
-      const {
-        context: freshCtx,
-        page: freshPage,
-        events: freshEvents,
-        pageErrors: freshErrors,
-      } = await openFreshContext(browser);
+      const freshTracked = await openTrackedContext();
+      const { page: freshPage, events: freshEvents, pageErrors: freshErrors } = freshTracked;
       await freshPage.goto(`${BASE_URL}/bookings/${guestSuccessBookingCode}`, {
         waitUntil: 'networkidle',
       });
@@ -1349,7 +1523,7 @@ async function run() {
         'Guest ticket access must not send Authorization header',
       );
       assert.equal(freshErrors.length, 0);
-      await freshCtx.close();
+      await closeTrackedContext(freshTracked);
 
       guestSuccessResult = {
         status: 'PASS',
@@ -1370,7 +1544,8 @@ async function run() {
     currentStage = 'guest-failure';
     let guestFailureResult;
     {
-      const { context, page, events, pageErrors } = await openFreshContext(browser);
+      const tracked = await openTrackedContext();
+      const { page, events, pageErrors } = tracked;
       const seatsBefore = (await apiJson(`/showtimes/${showtimeFuture.id}/seats`)).payload.data
         .seatMap.seats;
       const guestSeat = chooseSafeNonOrphanSeat(seatsBefore);
@@ -1446,7 +1621,7 @@ async function run() {
         authorizationHeaderAbsent: true,
         seatReleasedToAvailable: true,
       };
-      await context.close();
+      await closeTrackedContext(tracked);
     }
 
     summary.flows.flow4GuestFailedPaymentAndLookup = {
@@ -1462,7 +1637,8 @@ async function run() {
     currentStage = 'manager-reports-and-staff-checkin';
     {
       // Create confirmed customer ticket on within-60-minute showtimeCheckIn via real browser flow
-      const { context: custCtx, page: custPage } = await openFreshContext(browser);
+      const custTracked = await openTrackedContext();
+      const { page: custPage } = custTracked;
       await uiLogin(custPage, 'demo@example.test', DEMO_PASSWORD);
       const seatsCheckIn = (await apiJson(`/showtimes/${showtimeCheckIn.id}/seats`)).payload.data
         .seatMap.seats;
@@ -1487,33 +1663,25 @@ async function run() {
       await custPage.getByRole('link', { name: 'Xem vé', exact: true }).first().click();
       await custPage.locator('a[href^="/tickets/"]').first().click();
       const checkInQr = (await custPage.getByTestId('ticket-qr-token').innerText()).trim();
-      await custCtx.close();
+      await closeTrackedContext(custTracked);
 
       // Manager Reports & Manager Showtimes scoped check
-      const {
-        context: mgrCtx,
-        page: mgrPage,
-        events: mgrEvents,
-        pageErrors: mgrErrors,
-      } = await openFreshContext(browser);
+      const mgrTracked = await openTrackedContext();
+      const { page: mgrPage, events: mgrEvents, pageErrors: mgrErrors } = mgrTracked;
       await uiLogin(mgrPage, 'manager@example.test', DEMO_PASSWORD);
       await mgrPage.goto(`${BASE_URL}/manager/showtimes`, { waitUntil: 'networkidle' });
       assert.ok(mgrEvents.some((e) => e.path === '/api/v1/manager/cinemas' && e.status === 200));
-      await mgrPage.goto(`${BASE_URL}/manager/reports`, { waitUntil: 'networkidle' });
+      await navigateAdminSidebar(mgrPage, 'Báo cáo', '/manager/reports');
       await mgrPage.getByText('Doanh thu thuần', { exact: true }).first().waitFor();
       assert.ok(
         mgrEvents.some((e) => e.path.startsWith('/api/v1/reports/overview') && e.status === 200),
       );
       assert.equal(mgrErrors.length, 0);
-      await mgrCtx.close();
+      await closeTrackedContext(mgrTracked);
 
       // Staff Check-in 200 + duplicate conflict 409
-      const {
-        context: staffCtx,
-        page: staffPage,
-        events: staffEvents,
-        pageErrors: staffErrors,
-      } = await openFreshContext(browser);
+      const staffTracked = await openTrackedContext();
+      const { page: staffPage, events: staffEvents, pageErrors: staffErrors } = staffTracked;
       await uiLogin(staffPage, 'staff@example.test', DEMO_PASSWORD);
       await staffPage.goto(`${BASE_URL}/staff/check-ins`, { waitUntil: 'networkidle' });
       await staffPage.fill('[name="showtimeId"]', showtimeCheckIn.id);
@@ -1541,7 +1709,7 @@ async function run() {
       );
       assert.ok(staffEvents.some((e) => e.path === '/api/v1/staff/check-ins' && e.status === 200));
       assert.equal(staffErrors.length, 0);
-      await staffCtx.close();
+      await closeTrackedContext(staffTracked);
 
       summary.flows.flow5ManagerReportsAndStaffCheckIn = {
         status: 'PASS',
@@ -1552,9 +1720,20 @@ async function run() {
       };
     }
 
+    summary.httpTelemetry = {
+      totalBrowserApiResponses,
+      rateLimit429Count: totalRateLimit429Count,
+      authRefreshRequests: totalAuthRefreshRequests,
+    };
     summary.status = 'ALL_5_FLOWS_PASS';
     console.log(JSON.stringify(summary, null, 2));
   } catch (err) {
+    const diagnostics = await collectFailureDiagnostics(activeBrowserCtx);
+    summary.httpTelemetry = {
+      totalBrowserApiResponses,
+      rateLimit429Count: totalRateLimit429Count,
+      authRefreshRequests: totalAuthRefreshRequests,
+    };
     const failureSummary = buildPartialFailureSummary({
       summary,
       error: err,
@@ -1562,6 +1741,7 @@ async function run() {
       currentStage,
       lastApiCall,
       partialFlowData: typeof activePartialFlowData === 'function' ? activePartialFlowData() : null,
+      diagnostics,
     });
     console.log(JSON.stringify(failureSummary, null, 2));
     throw err;

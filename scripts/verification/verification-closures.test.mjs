@@ -287,6 +287,53 @@ describe('B43/B46 verification runner pure helpers', () => {
     assert.ok(out.failure.message.includes('[REDACTED]'));
     assert.ok(out.failure.message.includes('[EMAIL_REDACTED]'));
   });
+
+  it('includes sanitized diagnostics (DOM state, 429 count, errors) in partial failure summary', () => {
+    const out = buildPartialFailureSummary({
+      summary: { status: 'RUNNING', flows: {} },
+      error: new Error('Timeout waiting for heading'),
+      currentFlow: 'flow2Tv2AdminCatalogAndSeatLayout',
+      currentStage: 'b43-showtime-publish-discovery',
+      diagnostics: {
+        domState: {
+          sanitizedPathname: '/movies/11111111-1111-4111-8111-111111111111',
+          visibleHeadings: ['Quá nhiều yêu cầu'],
+          routeBoundaryState: 'alert-visible',
+          loading: false,
+          errorState: true,
+          emptyState: false,
+        },
+        pageErrors: ['Boom token=supersecret123'],
+        consoleErrors: ['Failed to load resource: 429 qa-leak@example.test'],
+        requestFailed: [
+          {
+            method: 'GET',
+            path: '/api/v1/movies/11111111-1111-4111-8111-111111111111?token=hide',
+            reason: 'net::ERR_ABORTED',
+          },
+        ],
+        httpDiagnostics: {
+          totalApiResponses: 12,
+          rateLimitedCount429: 3,
+          errorResponses: [
+            {
+              method: 'GET',
+              path: '/api/v1/movies/11111111-1111-4111-8111-111111111111',
+              status: 429,
+              requestId: 'req-429-test-1',
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(out.failure.diagnostics.domState.sanitizedPathname, '/movies/:id');
+    assert.equal(out.failure.diagnostics.domState.routeBoundaryState, 'alert-visible');
+    assert.equal(out.failure.diagnostics.httpDiagnostics.rateLimitedCount429, 3);
+    assert.equal(out.failure.diagnostics.httpDiagnostics.errorResponses[0].status, 429);
+    assert.equal(out.failure.diagnostics.pageErrors[0].includes('supersecret123'), false);
+    assert.equal(out.failure.diagnostics.consoleErrors[0].includes('qa-leak@example.test'), false);
+    assert.equal(out.failure.diagnostics.requestFailed[0].path.includes('hide'), false);
+  });
 });
 
 describe('E2E-B43-02/03 disambiguated semantic locator contracts', () => {
