@@ -12,7 +12,7 @@
      - Xây dựng script tái hiện `services/core-service/scripts/tv3-http-benchmark.mjs` (không sửa `app.js`, không tắt rate limit mặc định `120 req/min`, không thêm dependency vào lockfile chung).
      - Chạy đủ warm-up `5s` + **3 lượt × 15s × 3 mức tải (`c = 1, 10, 30`)** trên dataset tổng hợp 2,000 phim / 12,000 suất (PostgreSQL 17.12 cô lập) cho 5 endpoint công khai TV3 → **0% lỗi** trên cả 45 lượt đo, **5/5 endpoint đạt `p97.5 < 200 ms`** (`6–188 ms`), xuất raw JSON và báo cáo đầy đủ.
      - Kiểm chứng thực tế rate limit mặc định trên Docker Compose `http://127.0.0.1:3001`: trả `429 RATE_LIMITED` sạch (`2,189` × `429`, `0` × `5xx`, `0` socket error).
-  3. **Kịch bản Playwright E2E TV3 (`apps/web/e2e/tv3-movie-showtime.spec.js`):**
+  3. **Kịch bản Playwright E2E TV3 (`e2e/tv3-movie-showtime.spec.js`):**
      - Soạn đầy đủ 4 luồng theo §4.3: tìm phim + URL sync, autocomplete bàn phím, lọc lịch chiếu + handoff SeatMap, và Manager publish `draft → on_sale` qua `ConfirmDialog`.
 
 - **PR / commit / develop base:**
@@ -28,20 +28,20 @@
   - **Static Gates:** `prettier`, `eslint`, `docs:build`, `docs:check`, `openapi:check`, `npm run build -w @cinebook/web` → đều `PASS` (exit 0).
   - **EXT-05 Autocannon HTTP Benchmark:** `45/45` measured runs `PASS` (0% error rate, 5/5 endpoint đạt `p97.5 < 200 ms`; chi tiết `showtimes_by_movie @ c=30` có `p99 = 232 ms` trên baseline chưa áp 6 candidate index).
   - **NOT RUN:**
-    - `apps/web/e2e/tv3-movie-showtime.spec.js` — **NOT RUN** (chờ TV1 hoàn tất UI.8 root router publication và thiết lập Playwright harness dùng chung ở G4).
+    - `e2e/tv3-movie-showtime.spec.js` — **NOT RUN** (chờ TV1 hoàn tất UI.8 root router publication và thiết lập Playwright harness dùng chung ở G4).
     - G3 Showcase Dataset / Poster / Landing Page — **DEFERRED** theo §1 & §6 (chỉ triển khai sau khi Tech Lead nghiệm thu G1 Local Demo).
 
 - **Evidence / tài liệu:**
   - `docs/reports/tv3-performance-benchmark.md` (DB-PERF-01 EXPLAIN ANALYZE 21 truy vấn + N+1 $O(1)$ proof + xác nhận PR #76 GiST).
   - `docs/reports/tv3-ext05-http-benchmark.md` + `docs/reports/benchmarks/tv3-ext05-http-results.json` + `docs/reports/benchmarks/tv3-ext05-compose-ratelimit.json`.
-  - `apps/web/e2e/tv3-movie-showtime.spec.js`.
+  - `e2e/tv3-movie-showtime.spec.js`.
   - `docs/database/tv3-erd.md`, `services/core-service/src/modules/{movies,genres,showtimes}/README.md`.
 
 - **Contract cần phối hợp:**
   - **Với TV1:**
     1. Khi mount `/manager/showtimes` ở UI.8 publication, có thể nối trực tiếp `fetchManagerCinemas` / `fetchManagerRooms` đã export từ `apps/web/src/features/showtimes/index.js` vào props `listManagerCinemas` / `listManagerRooms`.
     2. Chốt tiêu chí percentile chính thức cho mục tiêu `< 200 ms` (báo cáo EXT-05 đã cung cấp đủ `p50`, `p90`, `p97.5 ≥ p95`, `p99`) và quyết định có mở PR migration 6 candidate index DB-PERF-01 hay giữ baseline.
-    3. Tích hợp `apps/web/e2e/tv3-movie-showtime.spec.js` khi dựng Playwright harness chung ở G4.
+    3. Tích hợp `e2e/tv3-movie-showtime.spec.js` khi dựng Playwright harness chung ở G4.
   - **Với TV4:** giữ nguyên UUID và cấu trúc `06_tv3_showtime.js` để không ảnh hưởng `07_tv4_showtime_seats.js`; dùng cùng phương pháp `1/10/30` connections × 3 lượt × 15s + warm-up cho EXT-05 SeatMap (`< 100 ms`).
 
 - **Blocker thực tế:**
