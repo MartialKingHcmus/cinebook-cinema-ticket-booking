@@ -656,6 +656,7 @@ export function SeatMapPage() {
             seat={focusedSeat}
             maxCol={maxCol}
             maxRow={maxRow}
+            seats={seats}
             selectedSeats={selectedSeats}
             movieTitle={showtime?.movieTitle || ''}
           />
