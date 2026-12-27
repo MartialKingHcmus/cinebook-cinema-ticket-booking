@@ -1,4 +1,4 @@
-import { registerVnpayIpnOpenApi } from '../src/shared/openapi.js';
+import { paymentCreationContract, registerVnpayIpnOpenApi } from '../src/shared/openapi.js';
 import {
   demoParams,
   demoBody,
@@ -8,7 +8,7 @@ import {
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
-import { creation, refund } from '../src/modules/payments/ledger.schema.js';
+import { refund } from '../src/modules/payments/ledger.schema.js';
 import {
   createSuccessResponseSchema,
   errorResponseSchema,
@@ -108,7 +108,7 @@ const inputs = [
   {
     operationId: 'createPayment',
     path: entry,
-    body: creation,
+    body: paymentCreationContract,
     key: '^payment:booking:[a-f0-9-]{36}$',
     output: paid,
   },

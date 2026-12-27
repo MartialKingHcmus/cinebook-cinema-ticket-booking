@@ -11,6 +11,14 @@ import { creation } from '../modules/payments/ledger.schema.js';
 import { vnpayIpnQuery } from '../modules/payments/vnpay.js';
 import { vnpayIpnResponse } from '../modules/payments/vnpay.routes.js';
 
+export const paymentCreationContract = creation.openapi({
+  description:
+    'Omit both provider and customerIp for MOCK. VNPAY Sandbox requires a trusted IPv4 or IPv6 address and at least 5000 VND.',
+  dependentRequired: { provider: ['customerIp'], customerIp: ['provider'] },
+  if: { properties: { provider: { type: 'string', const: 'VNPAY' } }, required: ['provider'] },
+  then: { properties: { amountVnd: { type: 'integer', minimum: 5000 } } },
+});
+
 function registerVnpayPaths(registry, error) {
   registry.registerComponent('securitySchemes', 'coreApiKey', {
     type: 'apiKey',
@@ -28,7 +36,7 @@ function registerVnpayPaths(registry, error) {
       paymentUrl: z.url(),
     }),
   );
-  const request = { 'application/json': { schema: creation } };
+  const request = { 'application/json': { schema: paymentCreationContract } };
   const response = { 'application/json': { schema: payment } };
   registry.registerPath({
     method: 'post',

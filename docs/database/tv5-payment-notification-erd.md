@@ -1,5 +1,7 @@
 # ERD Payment và Notification (TV5)
 
+> **EXT-01, đề xuất riêng ngoài MVP.** P05 thêm cột `payment_transactions.provider text NOT NULL DEFAULT 'MOCK'` với CHECK cho phép `MOCK` và `VNPAY`. Mỗi giao dịch vẫn thuộc một booking.
+
 **Database Design Baseline v1 · owner TV5 cho cả 7 bảng.** TV1 chọn để triển khai migration; TV4/TV1 review điểm giao, schema runtime và PostgreSQL chưa được kiểm chứng ở baseline này. Sơ đồ, quan hệ logic và migration order ở [ERD tổng](system-erd-and-order.md). Contract wire ở [TV4–TV5](../api-contracts/tv4-tv5-booking-payment-notification.md).
 
 Ký hiệu: cột không có `?` là NOT NULL. UUID do service cấp, không có default. Cột nullable mặc định NULL, cột bắt buộc mặc định không có nếu không ghi khác. `CT` = DEFAULT CURRENT_TIMESTAMP. Mọi FK là ON DELETE RESTRICT, ON UPDATE NO ACTION. Cập nhật updated_at ở service.

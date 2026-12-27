@@ -7,6 +7,8 @@ import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway
 import { paymentFacts } from '../src/modules/payments/ledger.service.js';
 import { buildVnpayCheckoutUrl } from '../src/modules/payments/vnpay.js';
 import { createPaymentInternalRouter } from '../src/shared/runtime-assembly.js';
+import * as providerMigration from '../src/db/migrations/202612270001_add_payment_provider.js';
+import { createOpenApi } from '../src/shared/openapi.js';
 import { describePaymentDatabase } from './payment-database.js';
 
 const config = { tmnCode: 'CINEBOOK', hashSecret: randomBytes(32).toString('hex') };
@@ -84,6 +86,25 @@ describe('VNPAY configuration and checkout', () => {
     expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_HASH_SECRET: 'invalid' })).toThrow();
   });
 
+  it('publishes the paired opt-in fields and case-insensitive hex constraints', () => {
+    const { paths } = createOpenApi();
+    const schema = paths['/internal/payments'].post.requestBody.content['application/json'].schema;
+    expect(schema.dependentRequired).toEqual({
+      provider: ['customerIp'],
+      customerIp: ['provider'],
+    });
+    expect(schema.then.properties.amountVnd.minimum).toBe(5000);
+    for (const [name, length] of [
+      ['vnp_TxnRef', 32],
+      ['vnp_SecureHash', 128],
+    ]) {
+      const param = paths[ipn].get.parameters.find((item) => item.name === name);
+      const pattern = new RegExp(param.schema.pattern);
+      expect(pattern.test('Aa'.repeat(length / 2))).toBe(true);
+      expect(pattern.test('G'.repeat(length))).toBe(false);
+    }
+  });
+
   it('signs the VNPAY sandbox URL with server amount, UTC+7 dates and a result route', () => {
     const url = new URL(
       buildVnpayCheckoutUrl(
@@ -133,6 +154,39 @@ describePaymentDatabase('VNPAY internal API and IPN against PostgreSQL 17', (get
     ).toBe('MOCK');
   });
 
+  it.each(['MOCK', 'VNPAY'])('rejects switching away from %s on retry', async (first) => {
+    const db = getDb();
+    const api = buildApp(db);
+    const vnpay = payload();
+    const mock = { ...vnpay, provider: undefined, customerIp: undefined };
+    const [original, changed] = first === 'MOCK' ? [mock, vnpay] : [vnpay, mock];
+    const created = await create(api, original).expect(201);
+    const conflict = await create(api, changed).expect(409);
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    const replay = await create(api, original).expect(200);
+    expect(replay.body.data).toEqual(created.body.data);
+    expect(
+      await db('payment_transactions').where({ booking_id: vnpay.bookingId }).select('provider'),
+    ).toEqual([{ provider: first }]);
+  });
+
+  it('preserves MOCK capture time across the ledger and event', async () => {
+    const db = getDb();
+    const created = await create(buildApp(db), {
+      ...payload(),
+      provider: undefined,
+      customerIp: undefined,
+      amountVnd: 4999,
+    }).expect(201);
+    const { paymentId } = created.body.data;
+    const { event } = await simulatePayment(db, { paymentId, status: 'SUCCEEDED' });
+    const row = await db('payment_transactions').where({ id: paymentId }).first();
+    const stored = await db('payment_events').where({ transaction_id: paymentId }).first();
+    expect(row.captured_at.toISOString()).toBe(event.occurredAt);
+    expect(row.updated_at).toEqual(row.captured_at);
+    expect(stored.occurred_at).toEqual(row.captured_at);
+  });
+
   it('validates merchant, signature, amount and provider and emits one event for repeated IPNs', async () => {
     const db = getDb();
     const api = buildApp(db);
@@ -153,6 +207,9 @@ describePaymentDatabase('VNPAY internal API and IPN against PostgreSQL 17', (get
       [sign(fields).replace('vnp_Amount=9500000', 'vnp_Amount=9600000'), '97'],
       [sign({ ...fields, vnp_TmnCode: 'OTHERPAY' }), '97'],
       [sign({ ...fields, vnp_Amount: '9600000' }), '04'],
+      [sign({ ...fields, vnp_PayDate: '20260230000000' }), '99'],
+      [sign({ ...fields, vnp_PayDate: '20000101000000' }), '99'],
+      [sign({ ...fields, vnp_PayDate: '20990101000000' }), '99'],
       [sign({ ...fields, vnp_TxnRef: randomUUID().replaceAll('-', '') }), '01'],
       [sign({ ...fields, vnp_ResponseCode: '07', vnp_TransactionStatus: '07' }), '99'],
     ]) {
@@ -232,5 +289,27 @@ describePaymentDatabase('VNPAY internal API and IPN against PostgreSQL 17', (get
     expect((await db('payment_transactions').where({ id: late.paymentId }).first()).status).toBe(
       'SUCCEEDED',
     );
+  });
+});
+
+describePaymentDatabase('P05 rollback on an isolated ledger', (getDb) => {
+  it('preserves MOCK records and refuses to lose the VNPAY provider', async () => {
+    const db = getDb();
+    const api = buildApp(db);
+    const mock = await create(api, {
+      ...payload(),
+      provider: undefined,
+      customerIp: undefined,
+    }).expect(201);
+    const id = mock.body.data.paymentId;
+    await providerMigration.down(db);
+    expect(await db.schema.hasColumn('payment_transactions', 'provider')).toBe(false);
+    await providerMigration.up(db);
+    expect((await db('payment_transactions').where({ id }).first()).provider).toBe('MOCK');
+    const vnpay = await create(api, payload()).expect(201);
+    await expect(providerMigration.down(db)).rejects.toThrow('Cannot drop payment provider');
+    expect(
+      (await db('payment_transactions').where({ id: vnpay.body.data.paymentId }).first()).provider,
+    ).toBe('VNPAY');
   });
 });

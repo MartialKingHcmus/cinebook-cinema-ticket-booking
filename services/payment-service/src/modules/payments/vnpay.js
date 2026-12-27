@@ -60,13 +60,13 @@ export function buildVnpayCheckoutUrl(config, payment, { webOrigin, customerIp }
 
 export const vnpayIpnQuery = z.object({
   vnp_TmnCode: z.string().regex(/^[a-zA-Z0-9]{8}$/),
-  vnp_TxnRef: z.string().regex(/^[a-f0-9]{32}$/i),
+  vnp_TxnRef: z.string().regex(/^[a-fA-F0-9]{32}$/),
   vnp_Amount: z.string().regex(/^\d{1,12}$/),
   vnp_ResponseCode: z.string().regex(/^\d{2}$/),
   vnp_TransactionStatus: z.string().regex(/^\d{2}$/),
   vnp_TransactionNo: z.string().regex(/^\d{1,32}$/),
   vnp_PayDate: z.string().regex(dateDigits).optional(),
-  vnp_SecureHash: z.string().regex(/^[a-f0-9]{128}$/i),
+  vnp_SecureHash: z.string().regex(/^[a-fA-F0-9]{128}$/),
 });
 
 export function verifyVnpayIpn(config, query) {

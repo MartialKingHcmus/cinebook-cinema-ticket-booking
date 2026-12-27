@@ -430,7 +430,29 @@
                   }
                 },
                 "required": ["bookingReference", "bookingId", "amountVnd", "currency", "expiresAt"],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "description": "Omit both provider and customerIp for MOCK. VNPAY Sandbox requires a trusted IPv4 or IPv6 address and at least 5000 VND.",
+                "dependentRequired": {
+                  "provider": ["customerIp"],
+                  "customerIp": ["provider"]
+                },
+                "if": {
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "VNPAY"
+                    }
+                  },
+                  "required": ["provider"]
+                },
+                "then": {
+                  "properties": {
+                    "amountVnd": {
+                      "type": "integer",
+                      "minimum": 5000
+                    }
+                  }
+                }
               }
             }
           }
@@ -2112,7 +2134,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[a-f0-9]{32}$/i"
+              "pattern": "^[a-fA-F0-9]{32}$"
             },
             "required": true,
             "name": "vnp_TxnRef",
@@ -2166,7 +2188,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[a-f0-9]{128}$/i"
+              "pattern": "^[a-fA-F0-9]{128}$"
             },
             "required": true,
             "name": "vnp_SecureHash",
