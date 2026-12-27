@@ -7,7 +7,17 @@ function focusFallback(ref) {
 }
 
 // Pass a ref to a focusable fallback that stays mounted when the trigger may disappear.
-function Modal({ open, onClose, title, children, drawer, returnFocusRef }) {
+function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  drawer,
+  returnFocusRef,
+  wide = false,
+  footer,
+  busy = false,
+}) {
   const ref = useRef(null);
   const titleId = useId();
   useLayoutEffect(() => {
@@ -53,17 +63,23 @@ function Modal({ open, onClose, title, children, drawer, returnFocusRef }) {
       className={cn(
         'fixed max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg rounded-dialog bg-surface text-foreground shadow-[var(--elevation-overlay)] backdrop:bg-black/60 open:flex open:flex-col',
         drawer ? 'inset-y-0 left-auto right-0 m-0 h-dvh max-h-dvh' : 'm-auto',
+        wide && 'max-w-4xl',
       )}
     >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 p-4">
         <h2 id={titleId} className="min-w-0 wrap-anywhere text-heading-sm font-bold">
           {title}
         </h2>
-        <Button type="button" variant="outline" onClick={onClose}>
+        <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Đóng
         </Button>
       </header>
       <div className="overflow-y-auto overscroll-contain p-4 wrap-anywhere">{children}</div>
+      {footer && (
+        <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border p-4">
+          {footer}
+        </footer>
+      )}
     </dialog>
   );
 }

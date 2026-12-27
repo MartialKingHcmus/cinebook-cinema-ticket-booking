@@ -590,6 +590,57 @@
 .cine-app[data-motion='off'] .tet-night .tet-fireworks i {
   animation: none;
 }
-.tet-parade[data-motion='on'] .tet-dance:enabled {
-  pointer-events: auto;
+
+/* TV5 Brand SVG logo sizing & responsive header alignment */
+.cine-logo img {
+  width: 220px;
+  height: auto;
+}
+[data-theme='light'] .cine-logo img {
+  content: url('/cinebook-tet.svg#light');
+}
+.cine-sidebar-mobile-head .cine-logo img,
+.cine-footer .cine-logo img {
+  width: 170px;
+}
+.cine-rank-label h3 {
+  min-height: 2lh;
+}
+@media (max-width: 1150px) {
+  .cine-header-right {
+    gap: 10px;
+  }
+  .cine-header .cine-logo img {
+    width: 180px;
+  }
+  .cine-header-left .cine-search {
+    width: min(160px, 100%);
+  }
+}
+@media (max-width: 850px) {
+  .cine-header-left .cine-search,
+  .cine-account span,
+  .cine-snacks {
+    display: none;
+  }
+  .cine-header-nav .cine-account,
+  .cine-header-nav .cine-book-action {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  .cine-header-nav .cine-book-action span {
+    display: none;
+  }
+}
+@media (max-width: 639px) {
+  .cine-header-nav {
+    grid-template-columns: auto 1fr auto;
+  }
+  .cine-header .cine-logo {
+    justify-self: center;
+  }
+  .cine-header .cine-logo img {
+    width: clamp(130px, 43vw, 176px);
+  }
 }

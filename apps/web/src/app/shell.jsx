@@ -5,20 +5,23 @@ import {
   BarChart3,
   Building2,
   CalendarClock,
-  CalendarRange,
+  CalendarDays,
   Clapperboard,
   ClipboardList,
   Film,
-  Home,
+  House,
+  LogIn,
+  LogOut,
   Menu,
   Moon,
   Popcorn,
-  QrCode,
+  ScanLine,
   Search,
   Sparkles,
   Sun,
   Tags,
   Ticket,
+  TicketCheck,
   UserRound,
   Users,
   X,
@@ -30,29 +33,109 @@ import { isCinemaSeason } from './cinema-season.js';
 import { FestivalScene } from '../routes/festival-scene.jsx';
 import { TetLanternGarland } from '../routes/TetLanternGarland.jsx';
 import { TetMotionContext } from './tet-motion-context.js';
-import { canOpen, iconKeyForPath, navigationFor } from './navigation.js';
+import { canOpen, navigationFor } from './navigation.js';
 
-const SIDEBAR_ICONS = {
-  home: Home,
-  movies: Clapperboard,
-  showtimes: CalendarClock,
-  lookup: Search,
-  'my-bookings': Ticket,
-  'check-in': QrCode,
-  reports: BarChart3,
-  'manager-showtimes': CalendarRange,
-  bookings: ClipboardList,
-  genres: Tags,
-  cinemas: Building2,
-  rooms: Armchair,
-  combos: Popcorn,
-  pricing: BadgeDollarSign,
-  users: Users,
+const menuIcons = {
+  '/': House,
+  '/movies': Film,
+  '/showtimes': CalendarDays,
+  '/account/bookings': TicketCheck,
+  '/bookings': Search,
+  '/staff/check-ins': ScanLine,
+  '/manager/reports': BarChart3,
+  '/manager/showtimes': CalendarClock,
+  '/admin/showtimes': CalendarClock,
+  '/admin/reports': BarChart3,
+  '/manager/bookings': ClipboardList,
+  '/admin/movies': Clapperboard,
+  '/admin/genres': Tags,
+  '/admin/cinemas': Building2,
+  '/admin/rooms': Armchair,
+  '/admin/combos': Popcorn,
+  '/admin/pricing': BadgeDollarSign,
+  '/admin/bookings': ClipboardList,
+  '/admin/users': Users,
+  '/profile': UserRound,
+  '/login': LogIn,
 };
 
-function NavIcon({ path }) {
-  const IconComponent = SIDEBAR_ICONS[iconKeyForPath(path)] ?? Film;
-  return <IconComponent size={20} className="cine-sidebar-icon" aria-hidden="true" />;
+function Brand() {
+  return <img src="/cinebook-tet.svg" alt="Cinebook" width="1224" height="336" />;
+}
+
+function SidebarLinks({ links, operations, profile, authenticated, close, onLogout }) {
+  const tickets = (path) => path === '/bookings' || path === '/account/bookings';
+  const groups = [
+    [
+      'Khám phá',
+      links.filter(([path]) => !tickets(path) && !operations.some(([op]) => op === path)),
+    ],
+    ['Đặt vé', links.filter(([path]) => tickets(path))],
+    ['Vận hành', operations.filter(([path]) => !tickets(path))],
+    [
+      'Tài khoản',
+      authenticated ? (profile ? [['/profile', 'Hồ sơ']] : []) : [['/login', 'Đăng nhập']],
+    ],
+  ];
+
+  const visibleGroups = groups.filter(
+    ([title, items]) => items.length > 0 || (title === 'Tài khoản' && authenticated),
+  );
+
+  return (
+    <nav className="cine-sidebar-scroll" aria-label="Menu chính">
+      {visibleGroups.map(([title, items], groupIdx) => {
+        const logout = title === 'Tài khoản' && authenticated;
+        return (
+          <section key={title} className="cine-sidebar-group">
+            {groupIdx > 0 && <div className="cine-sidebar-divider" aria-hidden="true" />}
+            <h3 className="cine-sidebar-section-title">{title}</h3>
+            <ul className="cine-sidebar-list">
+              {items.map(([to, label]) => {
+                const Icon = menuIcons[to] ?? Ticket;
+                return (
+                  <li key={to}>
+                    <NavLink
+                      to={to}
+                      end={to === '/'}
+                      title={label}
+                      onClick={close}
+                      className={({ isActive }) =>
+                        `cine-sidebar-link ${isActive ? 'is-active' : ''}`
+                      }
+                    >
+                      <span className="cine-sidebar-icon-slot">
+                        <Icon size={20} className="cine-sidebar-icon" aria-hidden="true" />
+                      </span>
+                      <span className="cine-sidebar-label">{label}</span>
+                    </NavLink>
+                  </li>
+                );
+              })}
+              {logout && (
+                <li>
+                  <button
+                    type="button"
+                    title="Đăng xuất"
+                    className="cine-sidebar-link"
+                    onClick={() => {
+                      close();
+                      onLogout();
+                    }}
+                  >
+                    <span className="cine-sidebar-icon-slot">
+                      <LogOut size={20} className="cine-sidebar-icon" aria-hidden="true" />
+                    </span>
+                    <span className="cine-sidebar-label">Đăng xuất</span>
+                  </button>
+                </li>
+              )}
+            </ul>
+          </section>
+        );
+      })}
+    </nav>
+  );
 }
 
 export function Shell({ backoffice: isBackofficeProp = false } = {}) {
@@ -66,7 +149,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
   const [q, setQ] = useState('');
   const home = location.pathname === '/' || location.pathname === '/login';
   const navigation = navigationFor(user);
-  const { home: destination, sections, workOnly, personal } = navigation;
+  const { home: destination, links, operations, workOnly, history, profile } = navigation;
   const season = isCinemaSeason();
   const [motionOverride, setMotionOverride] = useState(null);
   const [systemReduced, setSystemReduced] = useState(
@@ -177,10 +260,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             </div>
 
             <Link to={destination} className="cine-logo">
-              <Film aria-hidden="true" size={28} />
-              <span>
-                Cine<span>book</span>
-              </span>
+              <Brand />
             </Link>
 
             <div className="cine-header-right">
@@ -190,7 +270,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
                 </Link>
               )}
               {!workOnly && (
-                <Link to="/movies" className="cine-book-action sweep">
+                <Link to="/movies" className="cine-book-action sweep" aria-label="Đặt vé">
                   <Ticket size={19} aria-hidden="true" /> <span>Đặt vé</span>
                 </Link>
               )}
@@ -214,7 +294,6 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
           </nav>
         </header>
 
-        {/* Mobile backdrop when drawer is open */}
         {mobileMenuOpen && (
           <div
             className="cine-sidebar-backdrop"
@@ -223,14 +302,14 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
           />
         )}
 
-        {/* Unified Hover-Expandable Sidebar (Customer, Staff, Manager & Admin) */}
+        {/* Unified Floating Hover Sidebar (Customer, Staff, Manager & Admin) */}
         <aside
           className={`cine-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`}
           aria-label="Thanh điều hướng bên trái"
         >
           <div className="cine-sidebar-mobile-head">
             <span className="cine-logo">
-              <Film size={22} aria-hidden="true" /> Cinebook
+              <Brand />
             </span>
             <button
               type="button"
@@ -257,34 +336,14 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             </form>
           )}
 
-          <nav className="cine-sidebar-scroll" aria-label="Danh mục trang">
-            {(sections ?? []).map((section, sectionIdx) => (
-              <div key={section.id} className="cine-sidebar-group">
-                {sectionIdx > 0 && <div className="cine-sidebar-divider" aria-hidden="true" />}
-                <p className="cine-sidebar-section-title">{section.title}</p>
-                <ul className="cine-sidebar-list">
-                  {section.items.map(([to, label], itemIdx) => (
-                    <li key={to + itemIdx}>
-                      <NavLink
-                        to={to}
-                        end={to === '/'}
-                        title={label}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={({ isActive }) =>
-                          `cine-sidebar-link ${isActive ? 'is-active' : ''}`
-                        }
-                      >
-                        <span className="cine-sidebar-icon-slot">
-                          <NavIcon path={to} />
-                        </span>
-                        <span className="cine-sidebar-label">{label}</span>
-                      </NavLink>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </nav>
+          <SidebarLinks
+            links={links}
+            operations={operations}
+            profile={profile}
+            authenticated={isAuthenticated}
+            close={() => setMobileMenuOpen(false)}
+            onLogout={signOut}
+          />
 
           {/* Quick 1-click Icon Toggles (Tet Effects + Light/Dark Theme) */}
           <div className="cine-sidebar-footer">
@@ -329,6 +388,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
 
         <main
           id="main-content"
+          tabIndex={-1}
           className={home ? 'cine-main' : 'cine-main content-container py-10 sm:py-14'}
         >
           <Outlet />
@@ -339,7 +399,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             <div className="content-container cine-footer-grid">
               <div>
                 <Link className="cine-logo" to="/">
-                  <Film size={27} aria-hidden="true" /> Cinebook
+                  <Brand />
                 </Link>
                 <p>Đặt vé xem phim trực tuyến.</p>
               </div>
@@ -351,7 +411,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
               <div>
                 <h2>Vé của bạn</h2>
                 <Link to="/bookings">Tra cứu đơn đặt</Link>
-                {personal && <Link to="/account/bookings">Vé của tôi</Link>}
+                {history && <Link to="/account/bookings">Vé của tôi</Link>}
               </div>
             </div>
             <div className="content-container cine-footer-bottom">

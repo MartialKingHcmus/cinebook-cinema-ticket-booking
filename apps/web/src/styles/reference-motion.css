@@ -261,28 +261,28 @@
 @utility hero-shade {
   background:
     linear-gradient(90deg, var(--color-house) 22%, color-mix(in srgb, var(--color-house) 90%, transparent) 38%, transparent 70%),
-    linear-gradient(0deg, rgb(11 26 28 / 0.75), transparent 36%);
+    linear-gradient(0deg, rgb(47 27 32 / 0.75), transparent 36%);
   @media (width < 80rem) {
     background:
       linear-gradient(90deg, var(--color-house) 22%, color-mix(in srgb, var(--color-house) 88%, transparent) 52%, transparent 84%),
-      linear-gradient(0deg, rgb(11 26 28 / 0.75), transparent 36%);
+      linear-gradient(0deg, rgb(47 27 32 / 0.75), transparent 36%);
   }
   @media (width < 64rem) {
-    background: linear-gradient(0deg, var(--color-house) 30%, rgb(11 26 28 / 0.86) 62%, rgb(11 26 28 / 0.3));
+    background: linear-gradient(0deg, var(--color-house) 30%, rgb(47 27 32 / 0.86) 62%, rgb(47 27 32 / 0.3));
   }
 }
 @utility hero-shade-hot {
   background:
-    linear-gradient(90deg, rgb(11 26 28 / 0.9) 4%, rgb(11 26 28 / 0.62) 42%, rgb(11 26 28 / 0.5) 100%),
-    linear-gradient(0deg, rgb(11 26 28 / 0.8), transparent 46%);
+    linear-gradient(90deg, rgb(47 27 32 / 0.9) 4%, rgb(47 27 32 / 0.62) 42%, rgb(47 27 32 / 0.5) 100%),
+    linear-gradient(0deg, rgb(47 27 32 / 0.8), transparent 46%);
 }
 /* An offer or event: dark only under the words, the lit sign stays as bright as it is. */
 @utility hero-shade-campaign {
   background:
-    linear-gradient(90deg, var(--color-house) 10%, rgb(11 26 28 / 0.82) 34%, transparent 54%),
-    linear-gradient(0deg, rgb(11 26 28 / 0.7), transparent 30%);
+    linear-gradient(90deg, var(--color-house) 10%, rgb(47 27 32 / 0.82) 34%, transparent 54%),
+    linear-gradient(0deg, rgb(47 27 32 / 0.7), transparent 30%);
   @media (width < 64rem) {
-    background: linear-gradient(0deg, var(--color-house) 42%, rgb(11 26 28 / 0.92) 68%, transparent 75%);
+    background: linear-gradient(0deg, var(--color-house) 42%, rgb(47 27 32 / 0.92) 68%, transparent 75%);
   }
 }
 /* Moonlit snow at the foot of the hero. */
@@ -356,12 +356,12 @@
   }
 }
 @utility neon-teal {
-  color: #e9fffc;
+  color: #fff1e6;
   text-shadow:
     0 0 1px #fff,
-    0 0 9px #7de9e2,
-    0 0 26px #22b5b5,
-    0 0 60px rgb(20 160 170 / 0.8);
+    0 0 9px #ffa986,
+    0 0 26px #d4503a,
+    0 0 60px rgb(184 41 27 / 0.8);
   animation-delay: 280ms;
 }
 @keyframes neon {
@@ -477,14 +477,14 @@
   }
 }
 @utility band-teal {
-  --band-light: radial-gradient(60% 70% at 18% 40%, rgb(46 150 150 / 0.2), transparent 70%);
+  --band-light: radial-gradient(60% 70% at 18% 40%, rgb(184 41 27 / 0.2), transparent 70%);
 }
 @utility band-nebula {
-  --band-light: linear-gradient(90deg, rgb(11 26 28 / 0.2), rgb(11 26 28 / 0.5)), url(/reference-medi-cine/art/nebula.webp) 50% 42% / cover;
+  --band-light: linear-gradient(90deg, rgb(47 27 32 / 0.2), rgb(47 27 32 / 0.5)), url(/reference-medi-cine/art/nebula.webp) 50% 42% / cover;
   --band-opacity: 0.22;
 }
 @utility band-bokeh {
-  --band-light: linear-gradient(rgb(11 26 28 / 0.55) 0 0), url(/reference-medi-cine/art/hero-bokeh.webp) 50% 50% / cover;
+  --band-light: linear-gradient(rgb(47 27 32 / 0.55) 0 0), url(/reference-medi-cine/art/hero-bokeh.webp) 50% 50% / cover;
   --band-opacity: 0.26;
 }
 
@@ -497,22 +497,23 @@
 /* An outlined digit behind each poster; the filled copy is uncovered from the bottom up. */
 @utility rank-digit {
   position: absolute;
-  bottom: -0.35rem;
+  bottom: 0;
   left: 0;
-  width: 66%;
+  width: 46%;
   overflow: visible;
-  font: 800 206px / 1 var(--font-display);
-  letter-spacing: -0.06em;
-  & text {
+  & path {
     fill: none;
-    stroke: var(--color-seat-line);
+    stroke: var(--primary);
     stroke-width: 3;
+    stroke-linejoin: round;
   }
   & .rank-fill {
-    fill: var(--color-lamp);
+    fill: var(--primary);
     stroke: none;
     clip-path: inset(100% 0 0 0);
-    transition: clip-path 550ms var(--ease-enter);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: clip-path 550ms var(--ease-enter);
+    }
   }
   @media (hover: hover) {
     .rank:hover & .rank-fill {

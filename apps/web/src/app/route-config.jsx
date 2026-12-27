@@ -1,3 +1,4 @@
+import { routeRoles } from './navigation.js';
 import { applyRouteReadiness } from './route-readiness-routes.js';
 import { RouteFrame } from './route-frame.jsx';
 import { AppShell } from './shell.jsx';
@@ -33,7 +34,7 @@ const guestBookingRoutes = [
 }));
 
 function RequireCustomer() {
-  return <RequireAuth roles={['customer']} />;
+  return <RequireAuth roles={routeRoles.history} />;
 }
 
 const bookingHistoryRoute = {
@@ -102,15 +103,15 @@ function AdminUserShell() {
 }
 
 function RequireAdmin() {
-  return <RequireAuth roles={['admin']} />;
+  return <RequireAuth roles={routeRoles.admin} />;
 }
 
 function RequireManager() {
-  return <RequireAuth roles={['manager', 'admin']} />;
+  return <RequireAuth roles={routeRoles.manager} />;
 }
 
 function RequireStaff() {
-  return <RequireAuth roles={['staff']} />;
+  return <RequireAuth roles={routeRoles.staff} />;
 }
 
 function StaffShell() {

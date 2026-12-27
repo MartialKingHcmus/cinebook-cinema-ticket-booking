@@ -25,9 +25,25 @@ it('uses manager tools for a manager with staff access', () => {
 it('separates admin tools from personal booking history', () => {
   const admin = navigationFor({ roles: ['staff', 'manager', 'admin'] });
   expect(admin.home).toBe('/');
-  expect(admin.links.filter(([path]) => path === '/manager/reports')).toHaveLength(1);
+  expect(admin.links.filter(([path]) => path === '/admin/reports')).toHaveLength(1);
   expect(canOpen(admin, '/account/bookings')).toBe(false);
   expect(canOpen(navigationFor({ roles: ['admin', 'customer'] }), '/account/bookings')).toBe(true);
   expect(navigationFor({ roles: ['customer'] }).home).toBe('/');
   expect(canOpen(navigationFor(null), '/tickets/123')).toBe(true);
 });
+
+it('keeps guest proof accessible without offering a private history', () => {
+  const guest = navigationFor(null);
+  expect(guest.history).toBe(false);
+  expect(guest.links.flat()).not.toContain('/account/bookings');
+  expect(canOpen(guest, '/tickets/proof')).toBe(true);
+});
+it.each(['admin', 'manager', 'customer'])(
+  'requires staff permission for %s to see check-in',
+  (role) => {
+    const nav = navigationFor({ roles: [role] });
+    expect(nav.links.flat()).not.toContain('/staff/check-ins');
+    expect(canOpen(nav, '/staff/showtimes/123/attendees')).toBe(false);
+    expect(navigationFor({ roles: [role, 'staff'] }).checkIn).toBe(true);
+  },
+);

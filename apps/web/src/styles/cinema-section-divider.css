@@ -43,7 +43,7 @@
 }
 .cinema-rail-frame .cine-rail-controls {
   position: absolute;
-  inset: 38% -18px auto;
+  inset: 38% -14px auto;
   z-index: 2;
   pointer-events: none;
   justify-content: space-between;
