@@ -294,8 +294,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
         {safeContinueUrl && (
           <Button asChild>
             <Link
-              state={{ bookingCode: booking.bookingCode }}
-              to={safeContinueUrl}
+              to={safeContinueUrl + '&bookingCode=' + encodeURIComponent(booking.bookingCode)}
               referrerPolicy="no-referrer"
             >
               Tiếp tục thanh toán

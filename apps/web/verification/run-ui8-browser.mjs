@@ -47,7 +47,11 @@ const sourceManifest = await Promise.all(
 const plan = scenarios.map((scenario) => ({
   ...scenario,
   readiness: ROUTE_GROUP_READINESS[scenario.group],
-  businessChecks: 'NOT RUN',
+  verificationType: 'ROUTE_SMOKE_ONLY',
+  routeSmoke: 'PLANNED',
+  businessFlow: 'NOT RUN',
+  roleBoundary: 'ROUTE_ENTRY_ONLY',
+  clusterScopeAuthorization: 'NOT RUN',
 }));
 if (!process.argv.includes('--run')) {
   console.log(
@@ -221,14 +225,28 @@ async function browserRun(test) {
 
 for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) {
   if (scenario.requires && config.candidateKind !== scenario.requires) {
-    results.push({ group: scenario.group, status: 'BLOCKED_CANDIDATE', businessChecks: 'NOT RUN' });
+    results.push({
+      group: scenario.group,
+      status: 'BLOCKED_CANDIDATE',
+      verificationType: 'ROUTE_SMOKE_ONLY',
+      businessFlow: 'NOT RUN',
+      roleBoundary: 'NOT RUN',
+      clusterScopeAuthorization: 'NOT RUN',
+    });
     continue;
   }
   let routes;
   try {
     routes = resolveScenarioPaths(scenario, config.resources);
   } catch {
-    results.push({ group: scenario.group, status: 'BLOCKED_RESOURCE', businessChecks: 'NOT RUN' });
+    results.push({
+      group: scenario.group,
+      status: 'BLOCKED_RESOURCE',
+      verificationType: 'ROUTE_SMOKE_ONLY',
+      businessFlow: 'NOT RUN',
+      roleBoundary: 'NOT RUN',
+      clusterScopeAuthorization: 'NOT RUN',
+    });
     continue;
   }
   for (const persona of [
@@ -297,12 +315,15 @@ for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) 
             persona,
             routeIndex: i,
             status: pass ? 'ROUTE_SMOKE_PASS' : 'FAIL',
+            verificationType: 'ROUTE_SMOKE_ONLY',
+            routeSmoke: pass ? 'PASS' : 'FAIL',
+            roleBoundary: 'ROUTE_ENTRY_ONLY',
+            clusterScopeAuthorization: 'NOT RUN',
             browser,
             state,
             network: network.slice(mark),
             screenshot,
-            businessChecks: 'NOT RUN',
-            scopeChecks: 'NOT RUN',
+            businessFlow: 'NOT RUN',
           });
         }
       });
@@ -312,7 +333,11 @@ for (const scenario of scenarios.filter(({ group }) => groups.includes(group))) 
         persona,
         status: 'FAIL',
         reason: error.message,
-        businessChecks: 'NOT RUN',
+        verificationType: 'ROUTE_SMOKE_ONLY',
+        routeSmoke: 'FAIL',
+        roleBoundary: 'NOT RUN',
+        clusterScopeAuthorization: 'NOT RUN',
+        businessFlow: 'NOT RUN',
       });
     }
     await writeFile(
@@ -339,8 +364,9 @@ console.log(
       routeSmokePass: results.filter((r) => r.status === 'ROUTE_SMOKE_PASS').length,
       failures: results.filter((r) => r.status === 'FAIL').length,
       blocked: results.filter((r) => r.status.startsWith('BLOCKED')).length,
-      businessE2E: 'NOT RUN',
-      scopeE2E: 'NOT RUN',
+      verificationType: 'ROUTE_SMOKE_ONLY',
+      businessFlowE2E: 'NOT RUN',
+      clusterScopeAuthorization: 'NOT RUN',
     },
     null,
     2,

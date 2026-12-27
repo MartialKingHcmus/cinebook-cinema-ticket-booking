@@ -45,6 +45,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
   sessionRef.current = session;
   const tokenRef = useRef(session.accessToken);
   tokenRef.current = session.accessToken;
+  const sessionTokensRef = useRef(new Set(session.accessToken ? [session.accessToken] : []));
   const generationRef = useRef(0);
   const refreshPromiseRef = useRef(null);
   const channelRef = useRef(null);
@@ -66,6 +67,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
     const hadAccessToken = Boolean(tokenRef.current);
     coordinationErrorRef.current = failure;
     ++generationRef.current;
+    sessionTokensRef.current.clear();
     tokenRef.current = null;
     sessionRef.current.endSession();
     setState(anonymousState('coordination-unavailable', failure));
@@ -103,6 +105,11 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
     if (newSession) sessionRef.current.startSession(response.accessToken);
     else if (tokenRef.current) sessionRef.current.refreshAccessToken(response.accessToken);
     else sessionRef.current.startSession(response.accessToken);
+    if (newSession || !tokenRef.current) sessionTokensRef.current.clear();
+    sessionTokensRef.current.add(response.accessToken);
+    while (sessionTokensRef.current.size > 4) {
+      sessionTokensRef.current.delete(sessionTokensRef.current.values().next().value);
+    }
     tokenRef.current = response.accessToken;
     const expiresAt = Date.now() + response.expiresIn * 1000;
     setState({ status: 'authenticated', user: response.user, expiresAt, busy: false, error: null });
@@ -163,6 +170,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
 
   const logout = useCallback(async () => {
     ++generationRef.current;
+    sessionTokensRef.current.clear();
     tokenRef.current = null;
     sessionRef.current.endSession();
     setState(anonymousState('anonymous'));
@@ -196,6 +204,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
         markCoordinationUnavailable(error);
       } else {
         ++generationRef.current;
+        sessionTokensRef.current.clear();
         tokenRef.current = null;
         sessionRef.current.endSession();
         setState(anonymousState('expired', error));
@@ -207,15 +216,31 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
 
   useEffect(
     () =>
-      registerAuthRecoveryHandler(async ({ accessToken }) => {
-        if (tokenRef.current !== accessToken) return tokenRef.current;
-        try {
-          return await refreshSession({ expectedAccessToken: accessToken });
-        } catch (error) {
-          expireSession(error);
-          return null;
-        }
-      }),
+      registerAuthRecoveryHandler(
+        async ({ accessToken }) => {
+          if (tokenRef.current !== accessToken) return tokenRef.current;
+          try {
+            return await refreshSession({ expectedAccessToken: accessToken });
+          } catch (error) {
+            expireSession(error);
+            return null;
+          }
+        },
+        {
+          getSessionSnapshot: () => ({
+            sessionScope: sessionRef.current.sessionScope,
+            generation: generationRef.current,
+          }),
+          isSessionCurrent: (snapshot, accessToken) =>
+            Boolean(
+              snapshot &&
+              snapshot.sessionScope &&
+              snapshot.sessionScope === sessionRef.current.sessionScope &&
+              snapshot.generation === generationRef.current &&
+              sessionTokensRef.current.has(accessToken),
+            ),
+        },
+      ),
     [expireSession, refreshSession],
   );
 
@@ -240,11 +265,13 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
       channel.onmessage = (event) => {
         if (event.data?.type === 'logout') {
           ++generationRef.current;
+          sessionTokensRef.current.clear();
           tokenRef.current = null;
           sessionRef.current.endSession();
           setState(anonymousState('anonymous'));
         } else if (event.data?.type === 'session-replaced') {
           const replacementGeneration = ++generationRef.current;
+          sessionTokensRef.current.clear();
           tokenRef.current = null;
           sessionRef.current.endSession();
           setState(anonymousState('initializing'));

@@ -190,9 +190,10 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
 
   const handoffPath = resolveSafePaymentPath(paymentUrl, BOOKING_CODE);
   expect(handoffPath).toBe(`/payment/mock?paymentId=${PAYMENT_ID}`);
+  const directHandoffPath = handoffPath + '&bookingCode=' + encodeURIComponent(BOOKING_CODE);
   expect(JSON.parse((await screen.findByTestId('handoff')).textContent)).toEqual([
-    handoffPath,
-    { bookingCode: BOOKING_CODE },
+    directHandoffPath,
+    null,
   ]);
 
   cleanup();
@@ -218,7 +219,7 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
       },
       paymentResultRoute,
     ],
-    { initialEntries: [handoffPath] },
+    { initialEntries: [directHandoffPath] },
   );
   const paymentClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -323,7 +324,9 @@ it('aligns continuation URL validation between BookingLookup (#62) and PaymentRe
   );
 
   const continueLink = await screen.findByRole('link', { name: 'Tiếp tục thanh toán' });
-  expect(continueLink.getAttribute('href')).toBe(expectedPath);
+  expect(continueLink.getAttribute('href')).toBe(
+    expectedPath + '&bookingCode=' + encodeURIComponent(BOOKING_CODE),
+  );
   expect(continueLink.getAttribute('referrerpolicy')).toBe('no-referrer');
 });
 

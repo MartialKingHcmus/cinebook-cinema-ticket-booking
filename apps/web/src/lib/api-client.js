@@ -7,16 +7,63 @@ const REQUEST_ID_UUID_V4_OR_V7_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LEGACY_REQUEST_ID_REGEX = /^req_[A-Za-z0-9._-]{4,60}$/;
 const SAFE_AUTH_REPLAY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-let authRecoveryRegistration = null;
+const authRecoveryRegistrations = new Set();
 
-export function registerAuthRecoveryHandler(handler) {
+function authSessionChangedError() {
+  return new ApiError({
+    status: 0,
+    code: 'AUTH_SESSION_CHANGED',
+    message: 'Phiên đăng nhập đã thay đổi. Vui lòng thử lại thao tác.',
+  });
+}
+
+function captureAuthSession(accessToken) {
+  if (!accessToken) return null;
+  const registrations = [...authRecoveryRegistrations];
+  const scoped = registrations.filter(
+    (registration) =>
+      typeof registration.getSessionSnapshot === 'function' &&
+      typeof registration.isSessionCurrent === 'function',
+  );
+
+  for (const registration of scoped) {
+    const snapshot = registration.getSessionSnapshot();
+    if (registration.isSessionCurrent(snapshot, accessToken)) {
+      return { registration, snapshot, accessToken, scoped: true };
+    }
+  }
+  if (scoped.length > 0) return { stale: true };
+  const registration = registrations.at(-1);
+  return registration ? { registration, accessToken, scoped: false } : null;
+}
+
+function assertAuthSessionCurrent(binding, signal, accessToken = binding?.accessToken) {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+  }
+  if (!binding) return;
+  if (binding.stale) throw authSessionChangedError();
+  if (
+    binding.scoped &&
+    (!authRecoveryRegistrations.has(binding.registration) ||
+      !binding.registration.isSessionCurrent(binding.snapshot, accessToken))
+  ) {
+    throw authSessionChangedError();
+  }
+}
+
+export function registerAuthRecoveryHandler(handler, session = {}) {
   if (typeof handler !== 'function') {
     throw new TypeError('Auth recovery handler must be a function.');
   }
-  const registration = { handler };
-  authRecoveryRegistration = registration;
+  const registration = {
+    handler,
+    getSessionSnapshot: session.getSessionSnapshot,
+    isSessionCurrent: session.isSessionCurrent,
+  };
+  authRecoveryRegistrations.add(registration);
   return () => {
-    if (authRecoveryRegistration === registration) authRecoveryRegistration = null;
+    authRecoveryRegistrations.delete(registration);
   };
 }
 
@@ -410,34 +457,42 @@ export async function apiRequestResult(
  */
 export async function apiRequest(path, options = {}) {
   const { _authRetryAttempted = false, ...requestOptions } = options;
+  const binding = captureAuthSession(requestOptions.accessToken);
+  assertAuthSessionCurrent(binding, requestOptions.signal);
   try {
     const result = await apiRequestResult(path, requestOptions);
+    assertAuthSessionCurrent(binding, requestOptions.signal);
     return result.data;
   } catch (error) {
+    assertAuthSessionCurrent(binding, requestOptions.signal);
     const method = String(requestOptions.method || 'GET').toUpperCase();
     if (
       error?.status !== 401 ||
       !requestOptions.accessToken ||
-      requestOptions.signal?.aborted ||
       _authRetryAttempted ||
-      !authRecoveryRegistration
+      !binding?.registration
     ) {
       throw error;
     }
 
-    const registration = authRecoveryRegistration;
+    const registration = binding.registration;
     const nextAccessToken = await registration.handler({
       accessToken: requestOptions.accessToken,
       method,
       path,
+      sessionScope: binding.snapshot?.sessionScope,
+      generation: binding.snapshot?.generation,
     });
-    if (!nextAccessToken || authRecoveryRegistration !== registration) throw error;
+    assertAuthSessionCurrent(binding, requestOptions.signal);
+    if (!nextAccessToken) throw error;
 
     if (!SAFE_AUTH_REPLAY_METHODS.has(method)) throw error;
-    return apiRequest(path, {
+    assertAuthSessionCurrent(binding, requestOptions.signal, nextAccessToken);
+    const replay = await apiRequestResult(path, {
       ...requestOptions,
       accessToken: nextAccessToken,
-      _authRetryAttempted: true,
     });
+    assertAuthSessionCurrent(binding, requestOptions.signal, nextAccessToken);
+    return replay.data;
   }
 }

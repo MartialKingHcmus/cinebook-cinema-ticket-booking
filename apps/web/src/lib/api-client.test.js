@@ -9,6 +9,36 @@ import {
 
 let unregisterAuthRecovery;
 
+function registerScopedRecovery(initialToken = 'token-a') {
+  const state = {
+    sessionScope: 'scope-a',
+    generation: 1,
+    accessToken: initialToken,
+    validTokens: new Set([initialToken]),
+  };
+  const recovery = vi.fn(async () => state.accessToken);
+  unregisterAuthRecovery = registerAuthRecoveryHandler(recovery, {
+    getSessionSnapshot: () => ({
+      sessionScope: state.sessionScope,
+      generation: state.generation,
+    }),
+    isSessionCurrent: (snapshot, accessToken) =>
+      snapshot?.sessionScope === state.sessionScope &&
+      snapshot?.generation === state.generation &&
+      state.validTokens.has(accessToken),
+  });
+  return {
+    state,
+    recovery,
+    replaceSession(sessionScope, accessToken) {
+      state.sessionScope = sessionScope;
+      state.generation += 1;
+      state.accessToken = accessToken;
+      state.validTokens = new Set([accessToken]);
+    },
+  };
+}
+
 function response(status, body, headers = {}) {
   return {
     status,
@@ -41,6 +71,138 @@ afterEach(() => {
 });
 
 describe('apiRequest shared M06.1 wire behavior', () => {
+  it.each([false, true])(
+    'rejects an old account GET after session replacement (AbortSignal supplied: %s)',
+    async (withSignal) => {
+      const { state, recovery } = registerScopedRecovery();
+      const pending = Promise.withResolvers();
+      const fetchMock = vi.fn(() => pending.promise);
+      vi.stubGlobal('fetch', fetchMock);
+      const controller = new AbortController();
+      const request = apiRequest('/users/me', {
+        accessToken: 'token-a',
+        ...(withSignal ? { signal: controller.signal } : {}),
+      });
+
+      state.sessionScope = 'scope-b';
+      state.generation += 1;
+      state.accessToken = 'token-b';
+      state.validTokens = new Set(['token-b']);
+      pending.resolve(
+        response(401, {
+          error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_expired' },
+        }),
+      );
+
+      await expect(request).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' });
+      expect(recovery).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][1].headers.get('Authorization')).toBe('Bearer token-a');
+    },
+  );
+
+  it('does not return a late successful response after logout while the fetch ignores cancellation', async () => {
+    const { state } = registerScopedRecovery();
+    const pending = Promise.withResolvers();
+    const fetchMock = vi.fn(() => pending.promise);
+    vi.stubGlobal('fetch', fetchMock);
+    const request = apiRequest('/users/me', { accessToken: 'token-a' });
+
+    state.sessionScope = null;
+    state.generation += 1;
+    state.accessToken = null;
+    state.validTokens.clear();
+    pending.resolve(response(200, success({ id: 'user-a' })));
+
+    await expect(request).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the original session binding when same-session refresh updates its token', async () => {
+    const binding = registerScopedRecovery();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(401, {
+          error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_expired' },
+        }),
+      )
+      .mockResolvedValueOnce(response(200, success({ id: 'user-a' })));
+    vi.stubGlobal('fetch', fetchMock);
+    binding.recovery.mockImplementationOnce(async () => {
+      binding.state.accessToken = 'token-a2';
+      binding.state.validTokens.add('token-a2');
+      return 'token-a2';
+    });
+
+    await expect(apiRequest('/users/me', { accessToken: 'token-a' })).resolves.toEqual(
+      success({ id: 'user-a' }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].headers.get('Authorization')).toBe('Bearer token-a2');
+    expect(binding.state.sessionScope).toBe('scope-a');
+  });
+
+  it('does not replay with a replacement account token when the session changes during refresh', async () => {
+    const binding = registerScopedRecovery();
+    const pendingRefresh = Promise.withResolvers();
+    const fetchMock = vi.fn().mockResolvedValue(
+      response(401, {
+        error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_expired' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    binding.recovery.mockReturnValueOnce(pendingRefresh.promise);
+    const request = apiRequest('/users/me', { accessToken: 'token-a' });
+    await vi.waitFor(() => expect(binding.recovery).toHaveBeenCalledTimes(1));
+
+    binding.replaceSession('scope-b', 'token-b');
+    pendingRefresh.resolve('token-b');
+    await expect(request).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a foreign recovery token before dispatching the replay', async () => {
+    const binding = registerScopedRecovery();
+    binding.recovery.mockResolvedValueOnce('token-b');
+    const fetchMock = vi.fn().mockResolvedValue(
+      response(401, {
+        error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_expired' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(apiRequest('/users/me', { accessToken: 'token-a' })).rejects.toMatchObject({
+      code: 'AUTH_SESSION_CHANGED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a replay response that arrives after its original session was replaced', async () => {
+    const binding = registerScopedRecovery();
+    const pendingReplay = Promise.withResolvers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(401, {
+          error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_expired' },
+        }),
+      )
+      .mockImplementationOnce(() => pendingReplay.promise);
+    vi.stubGlobal('fetch', fetchMock);
+    binding.recovery.mockImplementationOnce(async () => {
+      binding.state.accessToken = 'token-a2';
+      binding.state.validTokens.add('token-a2');
+      return 'token-a2';
+    });
+    const request = apiRequest('/users/me', { accessToken: 'token-a' });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    binding.replaceSession('scope-b', 'token-b');
+    pendingReplay.resolve(response(200, success({ id: 'user-a' })));
+    await expect(request).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' });
+    expect(fetchMock.mock.calls[1][1].headers.get('Authorization')).toBe('Bearer token-a2');
+  });
+
   it('refreshes once and replays a safe read with the new in-memory token', async () => {
     const recovery = vi.fn().mockResolvedValue('new-memory-token');
     unregisterAuthRecovery = registerAuthRecoveryHandler(recovery);

@@ -217,8 +217,11 @@ export function MyBookingsPage() {
                             {safePaymentUrl && (
                               <Button asChild variant="primary">
                                 <Link
-                                  state={{ bookingCode: booking.bookingCode }}
-                                  to={safePaymentUrl}
+                                  to={
+                                    safePaymentUrl +
+                                    '&bookingCode=' +
+                                    encodeURIComponent(booking.bookingCode)
+                                  }
                                   rel="noopener noreferrer"
                                   referrerPolicy="no-referrer"
                                 >

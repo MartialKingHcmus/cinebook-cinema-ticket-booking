@@ -115,7 +115,8 @@ export function LoginPage() {
   const onSubmit = form.handleSubmit(async (values) => {
     setFormMessage(null);
     try {
-      await auth.login(values);
+      const user = await auth.login(values);
+      if (!user) return;
       navigate(safeReturnTo(location.state?.from), { replace: true });
     } catch (error) {
       setServerErrors(error, form.setError, setFormMessage);

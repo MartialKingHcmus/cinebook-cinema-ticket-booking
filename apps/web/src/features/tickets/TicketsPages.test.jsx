@@ -421,7 +421,9 @@ describe('TV4 tickets & customer history UI', () => {
 
     const continueLinks = screen.getAllByRole('link', { name: /Thanh toán tiếp/i });
     expect(continueLinks).toHaveLength(1);
-    expect(continueLinks[0].getAttribute('href')).toBe(`/payment/mock?paymentId=${validId}`);
+    expect(continueLinks[0].getAttribute('href')).toBe(
+      `/payment/mock?paymentId=${validId}&bookingCode=CBKVALID01`,
+    );
     expect(continueLinks[0].getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 

@@ -1,18 +1,38 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MockPaymentRoute } from './mock-payment-route.jsx';
 import { paymentTransport, parseMockPaymentEntry } from './mock-payment-entry.js';
 import { AuthContext } from './auth-context.js';
 
 const id = '123e4567-e89b-42d3-a456-426614174000';
+function response(status, body) {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: new Headers({ 'Content-Type': 'application/json' }),
+    text: async () => JSON.stringify(body),
+  };
+}
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 it('accepts the canonical existing paymentId entry', () => {
   expect(parseMockPaymentEntry('?paymentId=' + id)).toEqual({ paymentId: id });
+});
+it('parses a reload-safe booking/payment continuation without location state', () => {
+  expect(parseMockPaymentEntry('?paymentId=' + id + '&bookingCode=CBK12345')).toEqual({
+    paymentId: id,
+    bookingCode: 'CBK12345',
+  });
+  expect(parseMockPaymentEntry('?paymentId=' + id + '&bookingCode=bad')).toBeNull();
+  expect(
+    parseMockPaymentEntry('?paymentId=' + id + '&bookingCode=CBK12345&bookingCode=CBK54321'),
+  ).toBeNull();
 });
 it.each([
   '',
@@ -38,6 +58,103 @@ it('keeps the route usable but makes zero network calls or payment actions witho
   expect(screen.queryByRole('button')).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['Customer', 'customer', true],
+  ['Guest', null, false],
+  ['Manager', 'manager', false],
+  ['Staff', 'staff', false],
+])(
+  'supports direct/reloaded Mock Payment for %s without leaking non-customer access tokens',
+  async (_label, role, usesCustomerToken) => {
+    const accessToken = role ? `${role}-memory-token` : null;
+    const auth = {
+      accessToken,
+      sessionScope: role ? `${role}-scope` : null,
+      isAuthenticated: Boolean(role),
+      authStatus: role ? 'authenticated' : 'anonymous',
+      user: role ? { id: 'fixture-user', roles: [role] } : null,
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+    const expiry = new Date(Date.now() + 60_000).toISOString();
+    const fetchMock = vi.fn(async (url, init = {}) => {
+      const parsed = new URL(url);
+      if (
+        parsed.pathname.endsWith('/bookings/CBK12345') &&
+        (!init.method || init.method === 'GET')
+      ) {
+        return response(200, {
+          data: {
+            bookingCode: 'CBK12345',
+            totalVnd: 85000,
+            status: 'PENDING_PAYMENT',
+            expiresAt: expiry,
+            paymentUrl: window.location.origin + '/payment/mock?paymentId=' + id,
+          },
+          meta: { requestId: 'req_payment_continuation' },
+        });
+      }
+      if (parsed.pathname.endsWith('/bookings/CBK12345/mock-payment')) {
+        return response(200, {
+          data: {
+            bookingCode: 'CBK12345',
+            paymentId: id,
+            bookingStatus: 'PENDING_PAYMENT',
+            outcome: 'SUCCEEDED',
+            alreadyRecorded: false,
+          },
+          meta: { requestId: 'req_payment_recorded' },
+        });
+      }
+      throw new Error('Unexpected request: ' + parsed.pathname);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={auth}>
+          <MemoryRouter initialEntries={[`/payment/mock?paymentId=${id}&bookingCode=CBK12345`]}>
+            <Routes>
+              <Route path="/payment/mock" element={<MockPaymentRoute />} />
+              <Route path="/payment/result" element={<p>Payment result</p>} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    if (!usesCustomerToken) {
+      const email = await screen.findByLabelText('Email đã dùng khi đặt vé');
+      fireEvent.change(email, { target: { value: 'guest@example.test' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
+    }
+    const paymentButton = await screen.findByRole('button', {
+      name: 'Giả lập thanh toán thành công',
+    });
+    fireEvent.click(paymentButton);
+    await waitFor(() => expect(screen.getByText('Payment result')).toBeTruthy());
+
+    const getRequest = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        new URL(url).pathname.endsWith('/bookings/CBK12345') &&
+        (!init.method || init.method === 'GET'),
+    );
+    const postRequest = fetchMock.mock.calls.find(([url]) =>
+      new URL(url).pathname.endsWith('/bookings/CBK12345/mock-payment'),
+    );
+    expect(getRequest[1].headers.get('Authorization')).toBeNull();
+    expect(postRequest[1].headers.get('Authorization')).toBe(
+      usesCustomerToken ? `Bearer ${accessToken}` : null,
+    );
+    expect(JSON.parse(postRequest[1].body)).toEqual(
+      usesCustomerToken
+        ? { status: 'SUCCEEDED' }
+        : { status: 'SUCCEEDED', email: 'guest@example.test' },
+    );
+  },
+);
 
 const code = 'CBK12345';
 const details = {

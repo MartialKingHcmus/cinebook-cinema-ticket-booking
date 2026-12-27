@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
@@ -45,6 +45,10 @@ export function AdminUsersPage() {
   const rawStatus = searchParams.get('status') ?? '';
   const statusFilter = STATUS_OPTIONS.includes(rawStatus) ? rawStatus : '';
   const [selectedId, setSelectedId] = useState(null);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const sessionScopeRef = useRef(auth.sessionScope);
+  sessionScopeRef.current = auth.sessionScope;
   const [roles, setRoles] = useState([]);
   const [clusterAssignments, setClusterAssignments] = useState([]);
   const [message, setMessage] = useState(null);
@@ -61,7 +65,7 @@ export function AdminUsersPage() {
   function updateFilters(patch) {
     const next = { q: search, status: statusFilter, page, ...patch };
     const params = new URLSearchParams();
-    if (next.q.trim()) params.set('q', next.q.trim().slice(0, 100));
+    if (next.q) params.set('q', next.q.slice(0, 100));
     if (next.status) params.set('status', next.status);
     if (next.page > 1) params.set('page', String(next.page));
     setSearchParams(params);
@@ -100,46 +104,82 @@ export function AdminUsersPage() {
     setMessage(authErrorMessage(error));
     setIsError(true);
   }
-  function invalidateUsers() {
-    void queryClient.invalidateQueries({ queryKey: ['auth', auth.sessionScope, 'admin-users'] });
-    if (selectedId) {
+  function invalidateUsers(sessionScope, targetUserId) {
+    void queryClient.invalidateQueries({ queryKey: ['auth', sessionScope, 'admin-users'] });
+    if (targetUserId) {
       void queryClient.invalidateQueries({
-        queryKey: authQueryKeys.adminUser(auth.sessionScope, selectedId),
+        queryKey: authQueryKeys.adminUser(sessionScope, targetUserId),
       });
       void queryClient.invalidateQueries({
-        queryKey: authQueryKeys.adminUserClusters(auth.sessionScope, selectedId),
+        queryKey: authQueryKeys.adminUserClusters(sessionScope, targetUserId),
       });
     }
   }
 
   const statusMutation = useMutation({
-    mutationFn: (status) => authApi.updateAdminUserStatus(selectedId, { status }, auth.accessToken),
-    onSuccess: () => {
+    mutationFn: ({ targetUserId, status, accessToken }) =>
+      authApi.updateAdminUserStatus(targetUserId, { status }, accessToken),
+    onSuccess: (_data, variables) => {
+      invalidateUsers(variables.sessionScope, variables.targetUserId);
+      if (
+        selectedIdRef.current !== variables.targetUserId ||
+        sessionScopeRef.current !== variables.sessionScope
+      )
+        return;
       clearMessage();
       setMessage('Đã cập nhật trạng thái. Phiên của người dùng có thể đã bị thu hồi.');
-      invalidateUsers();
     },
-    onError: fail,
+    onError: (error, variables) => {
+      if (
+        selectedIdRef.current === variables.targetUserId &&
+        sessionScopeRef.current === variables.sessionScope
+      )
+        fail(error);
+    },
   });
   const rolesMutation = useMutation({
-    mutationFn: (body) => authApi.updateAdminUserRoles(selectedId, body, auth.accessToken),
-    onSuccess: () => {
+    mutationFn: ({ targetUserId, body, accessToken }) =>
+      authApi.updateAdminUserRoles(targetUserId, body, accessToken),
+    onSuccess: (_data, variables) => {
+      invalidateUsers(variables.sessionScope, variables.targetUserId);
+      if (
+        selectedIdRef.current !== variables.targetUserId ||
+        sessionScopeRef.current !== variables.sessionScope
+      )
+        return;
       clearMessage();
       setMessage('Đã cập nhật vai trò. Phiên của người dùng đã được thu hồi theo contract.');
-      invalidateUsers();
     },
-    onError: fail,
+    onError: (error, variables) => {
+      if (
+        selectedIdRef.current === variables.targetUserId &&
+        sessionScopeRef.current === variables.sessionScope
+      )
+        fail(error);
+    },
   });
   const clustersMutation = useMutation({
-    mutationFn: (body) => authApi.updateAdminUserClusters(selectedId, body, auth.accessToken),
-    onSuccess: () => {
+    mutationFn: ({ targetUserId, body, accessToken }) =>
+      authApi.updateAdminUserClusters(targetUserId, body, accessToken),
+    onSuccess: (_data, variables) => {
+      invalidateUsers(variables.sessionScope, variables.targetUserId);
+      if (
+        selectedIdRef.current !== variables.targetUserId ||
+        sessionScopeRef.current !== variables.sessionScope
+      )
+        return;
       clearMessage();
       setMessage(
         'Đã thay tập phân công cụm rạp. Phiên của người dùng đã được thu hồi theo contract.',
       );
-      invalidateUsers();
     },
-    onError: fail,
+    onError: (error, variables) => {
+      if (
+        selectedIdRef.current === variables.targetUserId &&
+        sessionScopeRef.current === variables.sessionScope
+      )
+        fail(error);
+    },
   });
 
   const users = usersQuery.data?.data ?? [];
@@ -151,7 +191,12 @@ export function AdminUsersPage() {
     clearMessage();
     const parsed = adminUserRolesSchema.safeParse({ roles });
     if (!parsed.success) return fail({ message: 'Chọn ít nhất một vai trò hợp lệ.' });
-    rolesMutation.mutate(parsed.data);
+    rolesMutation.mutate({
+      targetUserId: selectedId,
+      sessionScope: auth.sessionScope,
+      accessToken: auth.accessToken,
+      body: parsed.data,
+    });
   }
 
   function submitClusters(event) {
@@ -160,7 +205,12 @@ export function AdminUsersPage() {
     const parsed = clusterAssignmentsSchema.safeParse(clusterAssignments);
     if (!parsed.success)
       return fail({ message: parsed.error.issues[0]?.message ?? 'Phân công không hợp lệ.' });
-    clustersMutation.mutate({ assignments: parsed.data });
+    clustersMutation.mutate({
+      targetUserId: selectedId,
+      sessionScope: auth.sessionScope,
+      accessToken: auth.accessToken,
+      body: { assignments: parsed.data },
+    });
   }
 
   return (
@@ -303,7 +353,14 @@ export function AdminUsersPage() {
                     type="button"
                     variant="outline"
                     disabled={statusMutation.isPending || detailQuery.data.status === 'ACTIVE'}
-                    onClick={() => statusMutation.mutate('ACTIVE')}
+                    onClick={() =>
+                      statusMutation.mutate({
+                        targetUserId: selectedId,
+                        sessionScope: auth.sessionScope,
+                        accessToken: auth.accessToken,
+                        status: 'ACTIVE',
+                      })
+                    }
                   >
                     Kích hoạt
                   </Button>
@@ -311,7 +368,14 @@ export function AdminUsersPage() {
                     type="button"
                     variant="destructive"
                     disabled={statusMutation.isPending || detailQuery.data.status === 'LOCKED'}
-                    onClick={() => statusMutation.mutate('LOCKED')}
+                    onClick={() =>
+                      statusMutation.mutate({
+                        targetUserId: selectedId,
+                        sessionScope: auth.sessionScope,
+                        accessToken: auth.accessToken,
+                        status: 'LOCKED',
+                      })
+                    }
                   >
                     Khóa tài khoản
                   </Button>

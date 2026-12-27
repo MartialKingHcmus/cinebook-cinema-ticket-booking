@@ -147,7 +147,9 @@ export function CheckoutPage() {
       }
       const nextUrl = resolveSafePaymentPath(booking.payment?.paymentUrl, booking.bookingCode);
       if (nextUrl.startsWith('/payment/mock')) {
-        navigate(nextUrl, { replace: true, state: { bookingCode: booking.bookingCode } });
+        navigate(nextUrl + '&bookingCode=' + encodeURIComponent(booking.bookingCode), {
+          replace: true,
+        });
       } else {
         navigate(nextUrl);
       }

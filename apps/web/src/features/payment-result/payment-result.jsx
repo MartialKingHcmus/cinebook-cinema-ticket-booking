@@ -75,11 +75,12 @@ function ContinuePayment({ bookingCode, path, expiresAt }) {
     return () => clearTimeout(timer);
   }, [deadline]);
   if (expired || !(deadline > Date.now())) return null;
+  const directPath =
+    path + (path.includes('?') ? '&' : '?') + 'bookingCode=' + encodeURIComponent(bookingCode);
   return (
     <Button asChild className="min-h-11 md:col-span-2">
       <Link
-        state={{ bookingCode }}
-        to={path}
+        to={directPath}
         referrerPolicy="no-referrer"
         onClick={(event) => {
           if (Date.now() >= deadline) event.preventDefault();

@@ -13,11 +13,23 @@ import {
 import { PaymentMock } from '../features/payment-result/payment-mock.jsx';
 import { useAuth } from './auth-context.js';
 
+import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
+
 export function MockPaymentRoute() {
+  return (
+    <PublicBookingBoundary>
+      <PaymentContinuation />
+    </PublicBookingBoundary>
+  );
+}
+
+function PaymentContinuation() {
   const [params] = useSearchParams();
   const entry = parseMockPaymentEntry(params);
   const auth = useAuth();
-  const code = bookingCodeSchema.safeParse(useLocation().state?.bookingCode).data;
+  const location = useLocation();
+  const stateCode = bookingCodeSchema.safeParse(location.state?.bookingCode).data;
+  const code = entry?.bookingCode ?? stateCode;
   if (entry) {
     if (
       !code ||

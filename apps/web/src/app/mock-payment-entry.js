@@ -1,18 +1,24 @@
 import { z } from 'zod';
 
-// Current member continuation URL is /payment/mock?paymentId=<UUID>.
-// Resolve only via the public Core booking read and outcome proxy.
+// The paymentId is issued by the payment contract; bookingCode is a public reference,
+// not guest proof. Core still verifies the booking/payment binding and guest email.
 const paymentId = z.uuid();
+const bookingCodeSchema = z.string().regex(/^CBK[A-Z0-9]{4,13}$/);
 export function parseMockPaymentEntry(search) {
   const params = new URLSearchParams(search);
-  if ([...params.keys()].some((key) => key !== 'paymentId')) return null;
+  if ([...params.keys()].some((key) => !['paymentId', 'bookingCode'].includes(key))) return null;
   const ids = params.getAll('paymentId');
   if (ids.length !== 1) return null;
   const parsed = paymentId.safeParse(ids[0]);
-  return parsed.success ? { paymentId: parsed.data } : null;
+  if (!parsed.success) return null;
+  const codes = params.getAll('bookingCode');
+  if (codes.length > 1) return null;
+  if (codes.length === 0) return { paymentId: parsed.data };
+  const code = bookingCodeSchema.safeParse(codes[0]);
+  return code.success ? { paymentId: parsed.data, bookingCode: code.data } : null;
 }
 
-export const bookingCodeSchema = z.string().regex(/^CBK[A-Z0-9]{4,13}$/);
+export { bookingCodeSchema };
 const receipt = z.object({
   bookingCode: bookingCodeSchema,
   bookingStatus: z.string().min(1),

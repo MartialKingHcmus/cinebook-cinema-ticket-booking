@@ -5,7 +5,31 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AppProviders } from '../../app/providers.jsx';
 import { AuthRuntimeContext } from './auth-runtime-context.jsx';
-import { ChangePasswordPage, RegisterPage, VerifyEmailPage } from './auth-pages.jsx';
+import { LoginPage, ChangePasswordPage, RegisterPage, VerifyEmailPage } from './auth-pages.jsx';
+
+it('does not redirect a superseded login', async () => {
+  const login = vi.fn().mockResolvedValue(null);
+  const router = createMemoryRouter(
+    [
+      { path: '/login', element: <LoginPage /> },
+      { path: '/', element: <p>Home</p> },
+    ],
+    { initialEntries: ['/login'] },
+  );
+  render(
+    <AuthRuntimeContext.Provider value={{ login }}>
+      <RouterProvider router={router} />
+    </AuthRuntimeContext.Provider>,
+  );
+  fireEvent.change(document.getElementById('login-email'), {
+    target: { value: 'user@example.test' },
+  });
+  fireEvent.change(document.getElementById('login-password'), { target: { value: 'fixture' } });
+  fireEvent.submit(document.querySelector('form'));
+  await waitFor(() => expect(login).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('button', { name: /^.*$/ }).disabled).toBe(false));
+  expect(router.state.location.pathname).toBe('/login');
+});
 
 function response(status, data) {
   return {

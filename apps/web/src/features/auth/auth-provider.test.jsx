@@ -72,6 +72,7 @@ function AuthProbe() {
   return (
     <>
       <output data-testid="auth-status">{auth.status}</output>
+      <output data-testid="auth-error">{auth.error?.code ?? 'none'}</output>
       <output data-testid="auth-token">{auth.accessToken ?? 'none'}</output>
       <output data-testid="auth-scope">{auth.sessionScope ?? 'none'}</output>
       <button
@@ -208,6 +209,59 @@ it('single-flights concurrent safe reads through one refresh and replays each on
   expect(screen.getByTestId('auth-scope').textContent).toBe(originalSessionScope);
 });
 
+it('never refreshes or replays a pending account A GET after login replaces the session with B', async () => {
+  installLocks();
+  const pendingReads = [];
+  let loginCount = 0;
+  const fetchMock = vi.fn((url, init) => {
+    if (url.endsWith('/auth/login')) {
+      loginCount += 1;
+      return Promise.resolve(response(200, envelope(tokenResponse(`memory-token-${loginCount}`))));
+    }
+    if (url.endsWith('/users/me')) {
+      return new Promise((resolve) => pendingReads.push({ resolve, init }));
+    }
+    if (url.endsWith('/auth/logout'))
+      return Promise.resolve({
+        status: 204,
+        ok: true,
+        headers: new Headers(),
+        text: async () => '',
+      });
+    if (url.endsWith('/auth/refresh'))
+      return Promise.resolve(response(200, envelope(tokenResponse('unexpected-refreshed-token'))));
+    throw new Error('Unexpected Auth request: ' + url);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  mount();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+  await waitFor(() => expect(screen.getByTestId('auth-token').textContent).toBe('memory-token-1'));
+  const scopeA = screen.getByTestId('auth-scope').textContent;
+  fireEvent.click(screen.getByRole('button', { name: 'Run safe reads' }));
+  await waitFor(() => expect(pendingReads).toHaveLength(2));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+  await waitFor(() => expect(screen.getByTestId('auth-token').textContent).toBe('memory-token-2'));
+  expect(screen.getByTestId('auth-scope').textContent).not.toBe(scopeA);
+  for (const pending of pendingReads) {
+    pending.resolve(
+      response(401, {
+        error: { code: 'UNAUTHENTICATED', message: 'expired', requestId: 'req_session_swap' },
+      }),
+    );
+  }
+
+  await waitFor(() =>
+    expect(screen.getByTestId('operation-result').textContent).toBe('AUTH_SESSION_CHANGED'),
+  );
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(0);
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/users/me'))).toHaveLength(2);
+  expect(
+    pendingReads.every(({ init }) => init.headers.get('Authorization') === 'Bearer memory-token-1'),
+  ).toBe(true);
+});
+
 it('refreshes the session after a mutation 401 but never replays that mutation', async () => {
   installLocks();
   const fetchMock = vi.fn(async (url, init) => {
@@ -280,6 +334,31 @@ it('does not restore a session when logout wins a race with an in-flight refresh
   );
   await waitFor(() => expect(screen.getByTestId('auth-status').textContent).toBe('anonymous'));
   expect(screen.getByTestId('auth-token').textContent).toBe('none');
+});
+
+it('keeps local logout complete and reports a server logout failure without restoring the token', async () => {
+  installLocks();
+  const fetchMock = vi.fn(async (url) => {
+    if (url.endsWith('/auth/login'))
+      return response(200, envelope(tokenResponse('memory-token-a')));
+    if (url.endsWith('/auth/logout'))
+      return response(503, {
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'offline', requestId: 'req_logout_offline' },
+      });
+    throw new Error('Unexpected Auth request: ' + url);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Login' }));
+  await waitFor(() => expect(screen.getByTestId('auth-token').textContent).toBe('memory-token-a'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+  await waitFor(() =>
+    expect(screen.getByTestId('auth-error').textContent).toBe('SERVICE_UNAVAILABLE'),
+  );
+  expect(screen.getByTestId('auth-status').textContent).toBe('anonymous');
+  expect(screen.getByTestId('auth-token').textContent).toBe('none');
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/logout'))).toHaveLength(1);
 });
 
 it('marks a refresh-token reuse response as an expired and revoked session', async () => {

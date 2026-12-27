@@ -18,10 +18,10 @@ function response(status, data, meta = {}) {
   };
 }
 
-function mount() {
+function mount(initialEntry = '/admin/users?q=manager%40example.test&status=ACTIVE') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: '/admin/users', element: <AdminUsersPage /> }], {
-    initialEntries: ['/admin/users?q=manager%40example.test&status=ACTIVE'],
+    initialEntries: [initialEntry],
   });
   render(
     <QueryClientProvider client={queryClient}>
@@ -101,6 +101,118 @@ it('loads URL-scoped admin users and opens details through the M07 contract', as
     ).toBe(true);
   });
   queryClient.clear();
+});
+
+it('keeps the raw multiword name search in the URL while trimming only the API query', async () => {
+  let requestedQuery;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith('/admin/users')) {
+        requestedQuery = parsed.searchParams.get('q');
+        return response(
+          200,
+          [
+            {
+              id: userId,
+              email: 'an@example.test',
+              fullName: 'Nguyễn Văn An',
+              status: 'ACTIVE',
+              roles: ['manager'],
+            },
+          ],
+          { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+        );
+      }
+      throw new Error('Unexpected fixture URL: ' + parsed.pathname);
+    }),
+  );
+
+  mount('/admin/users?q=%20Nguy%E1%BB%85n%20V%C4%83n%20An%20&page=2&status=ACTIVE');
+  const input = screen.getByLabelText('Tìm email hoặc tên');
+  expect(input.value).toBe(' Nguyễn Văn An ');
+  expect(await screen.findByText('Nguyễn Văn An')).toBeTruthy();
+  expect(requestedQuery).toBe('Nguyễn Văn An');
+  fireEvent.change(input, { target: { value: 'Tran ' } });
+  expect(input.value).toBe('Tran ');
+  fireEvent.change(input, { target: { value: 'Tran Van ' } });
+  await waitFor(() => expect(requestedQuery).toBe('Tran Van'));
+  expect(input.value).toBe('Tran Van ');
+});
+
+it('does not show a completed mutation result under a different selected user', async () => {
+  const secondId = 'b0d0e1c2-2733-45ae-b87e-3aef75f1a572';
+  const pendingStatus = Promise.withResolvers();
+  const fetchMock = vi.fn(async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/admin/users/' + userId + '/status') && init.method === 'PATCH')
+      return pendingStatus.promise;
+    if (parsed.pathname.endsWith('/admin/users'))
+      return response(
+        200,
+        [
+          {
+            id: userId,
+            email: 'first@example.test',
+            fullName: 'First User',
+            status: 'ACTIVE',
+            roles: ['manager'],
+          },
+          {
+            id: secondId,
+            email: 'second@example.test',
+            fullName: 'Second User',
+            status: 'ACTIVE',
+            roles: ['staff'],
+          },
+        ],
+        { page: 1, pageSize: 20, totalItems: 2, totalPages: 1 },
+      );
+    if (parsed.pathname.endsWith('/clusters'))
+      return response(200, { userId: parsed.pathname, items: [] });
+    if (parsed.pathname.endsWith('/admin/users/' + userId))
+      return response(200, {
+        id: userId,
+        email: 'first@example.test',
+        fullName: 'First User',
+        phone: null,
+        status: 'ACTIVE',
+        roles: ['manager'],
+      });
+    if (parsed.pathname.endsWith('/admin/users/' + secondId))
+      return response(200, {
+        id: secondId,
+        email: 'second@example.test',
+        fullName: 'Second User',
+        phone: null,
+        status: 'ACTIVE',
+        roles: ['staff'],
+      });
+    throw new Error('Unexpected fixture URL: ' + parsed.pathname);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  mount();
+  await screen.findByText('First User');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Mở' })[0]);
+  await screen.findByRole('button', { name: 'Khóa tài khoản' });
+  fireEvent.click(screen.getByRole('button', { name: 'Khóa tài khoản' }));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          new URL(url).pathname.endsWith('/admin/users/' + userId + '/status') &&
+          init.method === 'PATCH',
+      ),
+    ).toBe(true),
+  );
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Mở' })[1]);
+  await screen.findByText('second@example.test');
+  pendingStatus.resolve(response(200, { id: userId, status: 'LOCKED' }));
+  await waitFor(() => expect(screen.queryByText(/Đã cập nhật trạng thái/)).toBeNull());
+  expect(screen.getAllByText('second@example.test').length).toBeGreaterThan(0);
 });
 
 it('submits structured cluster assignment rows through the existing replace-set endpoint', async () => {
