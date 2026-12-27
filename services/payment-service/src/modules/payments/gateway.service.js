@@ -12,6 +12,7 @@ const decisionSchema = z.strictObject({
 export function simulatePayment(db, input) {
   const { paymentId, status } = decisionSchema.parse(input);
   return withLockedPayment(db, paymentId, (payment, now) => {
+    if (payment.provider === 'VNPAY') return { outcome: 'NOT_FOUND' };
     if (payment.status !== 'PENDING') {
       return { outcome: payment.status === status ? 'REPLAY' : 'CONFLICT' };
     }
@@ -35,6 +36,7 @@ export function simulatePayment(db, input) {
 // Sample the DB clock after locking, just as for mock-result. Issuing a grant never emits an event.
 export function issueDemoGrant(db, paymentId, { secret, nodeEnv }) {
   return withLockedPayment(db, paymentId, (payment, now) => {
+    if (payment.provider === 'VNPAY') return { outcome: 'NOT_FOUND' };
     if (payment.status !== 'PENDING') return { outcome: 'CONFLICT' };
     if (now >= payment.expires_at) return { outcome: 'EXPIRED' };
     const issuedAt = now.getTime();
@@ -50,4 +52,33 @@ export function issueDemoGrant(db, paymentId, { secret, nodeEnv }) {
     });
     return { outcome: 'ISSUED', data: { paymentId: payment.id, demoGrant, expiresAt } };
   });
+}
+
+export async function recordVnpayPayment(db, notification) {
+  const { paymentId, amount, providerReference, status, capturedAt } = notification;
+  const result = await withLockedPayment(db, paymentId, (payment, now) => {
+    if (payment.provider !== 'VNPAY') return { outcome: '01' };
+    if (payment.amount_vnd * 100 !== amount) return { outcome: '04' };
+    if (payment.status !== 'PENDING') return { outcome: '02' };
+    if (!status) return { outcome: '99' };
+    if (status === 'SUCCEEDED') {
+      const createdSecond = Math.floor(payment.created_at.getTime() / 1000) * 1000;
+      if (capturedAt.getTime() < createdSecond || capturedAt.getTime() > now.getTime() + 60_000)
+        return { outcome: '99' };
+    }
+    return {
+      outcome: '00',
+      event: {
+        eventId: randomUUID(),
+        eventType: status === 'SUCCEEDED' ? 'PAYMENT_SUCCEEDED' : 'PAYMENT_FAILED',
+        occurredAt: (status === 'SUCCEEDED' ? capturedAt : now).toISOString(),
+        bookingReference: payment.booking_reference,
+        paymentId,
+        status,
+        amountVnd: payment.amount_vnd,
+        providerReference,
+      },
+    };
+  });
+  return result.outcome === 'NOT_FOUND' ? { outcome: '01' } : result;
 }

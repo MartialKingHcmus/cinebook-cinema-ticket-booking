@@ -4,6 +4,8 @@ OpenAPI nền hiện chỉ mô tả `/health` và `/ready` của ba service. Cá
 
 ## Gói contract để review
 
+- [VNPAY Sandbox TV5](tv5-vnpay-sandbox.md) và [ví dụ JSON](examples/tv5-vnpay-sandbox.json). Contract chọn provider và IPN, chờ TV1 và TV4 review.
+
 - [TV1 Auth/User/RBAC contract](tv1-auth-api.md), [OpenAPI Draft](tv1-openapi.draft.json), [mock success/error](examples/tv1-examples.json): 17 operation, middleware interface, cookie/refresh/role/cluster scope; **Proposed**, chưa có Auth runtime. TV1 chọn self-register → verify → admin gán role/cluster cho nhân sự; TV5 còn review email.
 - [Endpoint registry và permission matrix](endpoint-registry.md): 87 dòng phương thức/path TV1–TV5 (gồm một route demo-only đang BLOCKED), role theo từng route, credential/service boundary, owner/consumer và trạng thái review. Các DTO TV4/TV5 còn chờ duyệt.
 - [TV2 contract](tv2-api-contract.md), [OpenAPI Draft](tv2-openapi.draft.json), [mock](examples/tv2-examples.json): rạp, phòng, ghế, giá, combo; TV1/TV3/TV4/TV5 review điểm giao.

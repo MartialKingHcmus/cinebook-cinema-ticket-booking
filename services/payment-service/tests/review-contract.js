@@ -1,3 +1,4 @@
+import { registerVnpayIpnOpenApi } from '../src/shared/openapi.js';
 import {
   demoParams,
   demoBody,
@@ -224,6 +225,7 @@ registry.registerPath({
     500: demoFailure('Unexpected error'),
   },
 });
+registerVnpayIpnOpenApi(registry, errorResponseSchema);
 export const draft = new OpenApiGeneratorV31(registry.definitions).generateDocument({
   openapi: '3.1.0',
   info: { title: 'Cinebook payment review only', version: '0.1.0-draft' },

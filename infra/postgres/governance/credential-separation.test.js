@@ -929,12 +929,12 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16, Payment P01-P03, and Notification N01-N04', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16, Payment P01-P04, and Notification N01-N04', async (t) => {
     if (!requireCluster(t)) return;
 
     const specs = [
       ['core', coreDb, 30, 9, 16],
-      ['payment', paymentDb, 4, 0, 3],
+      ['payment', paymentDb, 4, 0, 4],
       ['notification', notificationDb, 3, 0, 4],
     ];
 

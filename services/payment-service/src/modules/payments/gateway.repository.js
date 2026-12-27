@@ -10,19 +10,20 @@ export function withLockedPayment(db, id, decide) {
     if (!result.event) return result;
 
     const { event } = result;
+    const occurredAt = new Date(event.occurredAt);
     await trx('payment_transactions')
       .where({ id })
       .update({
         status: event.status,
         provider_reference: event.providerReference,
-        captured_at: event.status === 'SUCCEEDED' ? now : null,
+        captured_at: event.status === 'SUCCEEDED' ? occurredAt : null,
         updated_at: now,
       });
     await trx('payment_events').insert({
       event_id: event.eventId,
       transaction_id: id,
       event_type: event.eventType,
-      occurred_at: now,
+      occurred_at: occurredAt,
       payload: event,
     });
     await trx('webhook_deliveries').insert({

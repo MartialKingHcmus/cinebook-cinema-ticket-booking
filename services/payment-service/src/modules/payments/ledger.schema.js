@@ -1,15 +1,28 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 const reference = z.string().min(1).max(16).regex(/^\S+$/);
 const amount = z.int().positive().max(2147483647);
 const id = z.uuid().toLowerCase();
-export const creation = z.strictObject({
-  bookingReference: reference,
-  bookingId: id,
-  amountVnd: amount,
-  currency: z.literal('VND'),
-  expiresAt: z.iso.datetime().transform((value) => new Date(value).toISOString()),
-  description: z.string().optional(),
-});
+export const creation = z
+  .strictObject({
+    bookingReference: reference,
+    bookingId: id,
+    amountVnd: amount,
+    currency: z.literal('VND'),
+    expiresAt: z.iso.datetime().transform((value) => new Date(value).toISOString()),
+    description: z.string().optional(),
+    provider: z.literal('VNPAY').optional(),
+    customerIp: z
+      .string()
+      .min(3)
+      .max(45)
+      .refine((value) => isIP(value) !== 0)
+      .optional(),
+  })
+  .refine((value) => Boolean(value.provider) === Boolean(value.customerIp), {
+    path: ['customerIp'],
+    message: 'Supply client IP for VNPAY only',
+  });
 export const lookup = z.union([
   z.strictObject({ paymentId: id }),
   z.strictObject({ bookingReference: reference }),

@@ -5,11 +5,13 @@ import * as transactions from '../src/db/migrations/202612130001_create_payment_
 import * as eventsAndRefunds from '../src/db/migrations/202612130002_create_payment_events_and_refunds_tables.js';
 import * as deliveries from '../src/db/migrations/202612130003_create_webhook_deliveries_table.js';
 
+import * as provider from '../src/db/migrations/202612270001_add_payment_provider.js';
+
 const ENV_NAME = 'PAYMENT_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_payment_test';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const connection = process.env[ENV_NAME];
-const migrations = [transactions, eventsAndRefunds, deliveries];
+const migrations = [transactions, eventsAndRefunds, deliveries, provider];
 
 function validateConnectionUrl(value) {
   if (!value) {

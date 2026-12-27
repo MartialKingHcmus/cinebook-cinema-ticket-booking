@@ -3,6 +3,8 @@ import { z } from 'zod';
 import * as schema from './ledger.schema.js';
 import { insertPayment, findPayment, recordRefund, readFacts } from './ledger.repository.js';
 
+import { buildVnpayCheckoutUrl, VNPAY_MIN_VND } from './vnpay.js';
+
 const conflict = { status: 409, code: 'IDEMPOTENCY_CONFLICT' };
 const missing = { status: 404, code: 'PAYMENT_NOT_FOUND' };
 // Hash only the validated, flat request fields, independently of JSON property order.
@@ -23,9 +25,19 @@ function snapshot(row) {
   };
 }
 
-export async function createPayment(db, input, key, webOrigin) {
+export async function createPayment(db, input, key, webOrigin, vnpay) {
   const body = schema.creation.parse(input);
   const idempotencyKey = z.literal('payment:booking:' + body.bookingId).parse(key);
+  if (body.provider === 'VNPAY') {
+    if (!vnpay) return { status: 503, code: 'SERVICE_UNAVAILABLE' };
+    if (body.amountVnd < VNPAY_MIN_VND)
+      return {
+        status: 422,
+        code: 'VALIDATION_ERROR',
+        details: [{ path: 'amountVnd', issue: 'Below VNPAY minimum amount' }],
+      };
+    if (Date.parse(body.expiresAt) <= Date.now()) return { status: 409, code: 'PAYMENT_EXPIRED' };
+  }
   const origin = new URL(webOrigin);
   if (
     !['http:', 'https:'].includes(origin.protocol) ||
@@ -43,8 +55,22 @@ export async function createPayment(db, input, key, webOrigin) {
     expires_at: body.expiresAt,
     idempotency_key: idempotencyKey,
     request_hash: hash,
+    ...(body.provider && { provider: body.provider }),
   });
   if (!payment || payment.request_hash !== hash) return conflict;
+  if (payment.provider === 'VNPAY') {
+    const data = snapshot(payment);
+    return {
+      status: created ? 201 : 200,
+      data: {
+        ...data,
+        paymentUrl: buildVnpayCheckoutUrl(vnpay, payment, {
+          webOrigin,
+          customerIp: body.customerIp,
+        }),
+      },
+    };
+  }
   const url = new URL('/payment/mock', origin);
   url.searchParams.set('paymentId', payment.id);
   return { status: created ? 201 : 200, data: { ...snapshot(payment), paymentUrl: url.href } };
@@ -70,6 +96,7 @@ export async function refundPayment(db, input, key, { simulateRejection = false 
       payment.status !== 'SUCCEEDED'
     )
       return conflict;
+    if (payment.provider === 'VNPAY') return { status: 409, code: 'REFUND_REJECTED' };
     return {
       insert: {
         id: randomUUID(),

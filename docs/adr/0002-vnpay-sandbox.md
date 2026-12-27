@@ -1,0 +1,26 @@
+# ADR-0002 — Tích hợp VNPAY Sandbox
+
+- Trạng thái **Pending**
+- Owner **TV5 — Huỳnh Vĩnh An**
+- Nguồn **Đề gốc mục 2 và 4.2**
+
+## Bối cảnh
+
+Đề đồ án xếp tích hợp cổng thanh toán thành hạng mục mở rộng. Cinebook dùng Payment Service riêng, bảng giao dịch và hàng đợi webhook gửi Core. Booking và ghế do Core quản lý.
+
+## Đề xuất
+
+Thêm VNPAY 2.1.0 Sandbox vào Payment. Core chọn provider khi tạo giao dịch qua API nội bộ. Dùng số tiền VND do Core tính, mã giao dịch của Payment, thời điểm tạo và hết hạn của giao dịch để tạo URL. Đối chiếu IPN theo chữ ký, merchant, mã giao dịch, provider của giao dịch và số tiền trước khi ghi nhận. Return URL trỏ trang kết quả của SPA. SPA tiếp tục đọc trạng thái đơn qua Core.
+
+IPN được xác nhận sau khi dữ liệu giao dịch, sự kiện và hàng đợi webhook đã commit cùng transaction. Payment worker chuyển sự kiện hiện có sang Core bằng contract HMAC hiện hành. Giao dịch xác nhận muộn vẫn được ghi nhận ở Payment để Core xử lý theo chính sách hết hạn ghế.
+
+## Phạm vi thử nghiệm
+
+Dùng terminal sandbox và điều kiện môi trường development/test. Chọn provider tường minh trên lệnh tạo. Giao dịch cũ mang mặc định `MOCK`. Chỉ hỗ trợ cùng thông tin merchant và khóa cho các giao dịch sandbox còn chờ xử lý.
+
+Checkout, router, Compose và ingress công khai cần TV1/TV4 gắn theo hợp đồng tích hợp. Hoàn tiền VNPAY và chủ động đối soát qua QueryDr là việc tiếp theo trước khi dùng thanh toán tiền thật. Refund endpoint từ chối dùng cơ chế hoàn tiền giả lập cho giao dịch VNPAY. Trường hợp đã thu tiền nhưng chưa xử lý xong được đối chiếu trên cổng merchant Sandbox.
+
+## Phương án đã xét
+
+- Tích hợp trực tiếp trong Core sẽ đưa chi tiết provider ra ngoài ranh giới Payment.
+- Tạo dịch vụ riêng cho provider làm tăng số kết nối và tác vụ vận hành trong khi Payment đã sở hữu ledger và worker.

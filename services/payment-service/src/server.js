@@ -50,6 +50,7 @@ export async function startServer({
             database,
             settings,
             internalConfig: runtimeOptions.internalConfig,
+            vnpayConfig: runtimeOptions.vnpayConfig,
           })
         : undefined;
       return createAppFn({
@@ -58,6 +59,7 @@ export async function startServer({
         logger: appLog,
         lifecycle,
         ...(internalRouter ? { internalRouter } : {}),
+        ...(runtimeOptions.vnpayConfig && { vnpayConfig: runtimeOptions.vnpayConfig }),
       });
     },
     logger: appLogger,

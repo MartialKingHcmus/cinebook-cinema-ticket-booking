@@ -418,6 +418,15 @@
                   },
                   "description": {
                     "type": "string"
+                  },
+                  "provider": {
+                    "type": "string",
+                    "enum": ["VNPAY"]
+                  },
+                  "customerIp": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 45
                   }
                 },
                 "required": ["bookingReference", "bookingId", "amountVnd", "currency", "expiresAt"],
@@ -2077,6 +2086,169 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DemoError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/vnpay/ipn": {
+      "get": {
+        "operationId": "notifyVnpayPayment",
+        "summary": "Receive a signed VNPAY Sandbox notification",
+        "description": "Provider callback. Include every VNPAY-supplied signed field. The response uses the VNPAY protocol.",
+        "security": [],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9]{8}$"
+            },
+            "required": true,
+            "name": "vnp_TmnCode",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$/i"
+            },
+            "required": true,
+            "name": "vnp_TxnRef",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,12}$"
+            },
+            "required": true,
+            "name": "vnp_Amount",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{2}$"
+            },
+            "required": true,
+            "name": "vnp_ResponseCode",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{2}$"
+            },
+            "required": true,
+            "name": "vnp_TransactionStatus",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,32}$"
+            },
+            "required": true,
+            "name": "vnp_TransactionNo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{14}$"
+            },
+            "required": false,
+            "name": "vnp_PayDate",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{128}$/i"
+            },
+            "required": true,
+            "name": "vnp_SecureHash",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "VNPAY acknowledgement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "RspCode": {
+                      "type": "string",
+                      "enum": ["97", "99", "00", "01", "02", "04"]
+                    },
+                    "Message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["RspCode", "Message"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VNPAY Sandbox is disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code", "message", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code", "message", "requestId"]
+                    }
+                  },
+                  "required": ["error"]
                 }
               }
             }

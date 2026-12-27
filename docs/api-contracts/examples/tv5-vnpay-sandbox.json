@@ -1,0 +1,36 @@
+{
+  "createRequest": {
+    "headers": {
+      "Idempotency-Key": "payment:booking:cccccccc-3333-4444-8888-cccccccccccc",
+      "X-Request-Id": "bbbbbbbb-2222-4444-8888-bbbbbbbbbbbb"
+    },
+    "body": {
+      "bookingId": "cccccccc-3333-4444-8888-cccccccccccc",
+      "bookingReference": "CBKVNPAY1",
+      "currency": "VND",
+      "amountVnd": 95000,
+      "expiresAt": "2026-12-27T10:07:00Z",
+      "provider": "VNPAY",
+      "customerIp": "192.0.2.1"
+    }
+  },
+  "ipnProcessed": {
+    "RspCode": "00",
+    "Message": "Confirm Success"
+  },
+  "ipnRepeated": {
+    "RspCode": "02",
+    "Message": "Order already confirmed"
+  },
+  "ipnAmountMismatch": {
+    "RspCode": "04",
+    "Message": "Invalid amount"
+  },
+  "providerUnavailable": {
+    "error": {
+      "code": "SERVICE_UNAVAILABLE",
+      "message": "Service temporarily unavailable",
+      "requestId": "bbbbbbbb-2222-4444-8888-bbbbbbbbbbbb"
+    }
+  }
+}

@@ -7,6 +7,7 @@ const DEFAULT_ERROR_MESSAGES = Object.freeze({
   VALIDATION_ERROR: 'Request validation failed',
   INVALID_API_KEY: 'Missing or invalid API key',
   INVALID_SERVICE_TOKEN: 'Service token is missing, expired or has invalid scope',
+  PAYMENT_EXPIRED: 'Payment window has expired',
   PAYMENT_NOT_FOUND: 'Payment not found',
   IDEMPOTENCY_CONFLICT: 'Idempotency key already used with different payload',
   REFUND_REJECTED: 'Payment cannot be refunded in current state',
