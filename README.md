@@ -40,16 +40,31 @@ Yêu cầu Node.js **22+**, npm và Docker Compose. Trên Windows PowerShell có
 git clone <repository-url>
 cd <repository-directory>
 npm ci
-cp .env.example .env
+npm run seed:init
 docker compose up --build -d
 docker compose ps
 ```
 
-Windows PowerShell: `Copy-Item .env.example .env`. File `.env.example` chỉ chứa mật khẩu **dev local**; đổi toàn bộ credential trước khi dùng môi trường chia sẻ. `.env` không commit. Trong Compose, DB chỉ bind vào `127.0.0.1`; mỗi service chỉ truy cập DB riêng qua private network. Cổng mặc định: web `5173`, Core `3001`, Payment `3002`, Notification `3003`, Mailpit UI `8025`, DB local `5433–5435`.
+### Nạp dữ liệu demo đầy đủ
+
+Sau khi Core và Payment hoàn tất migration (cả hai endpoint `/ready` trả HTTP 200), chạy từ **thư mục gốc** trên máy host:
+
+```bash
+npm run seed:run
+npm run seed:check
+```
+
+Lệnh đầu tự nạp các fixture Core 01–08 trên DB mới, sau đó tạo lịch chiếu, ghế, đơn, vé, combo và giao dịch MOCK trong Core và Payment. Lệnh thứ hai chỉ đọc để đối soát báo cáo Manager. Đăng nhập bằng `manager@example.test` với `CORE_SEED_DEMO_PASSWORD` trong `.env` của máy tạo dữ liệu.
+
+`npm run seed:init` tạo `.env` cho demo local với khóa riêng và các tính năng cần thiết. Lệnh này giữ nguyên file đã tồn tại. Nếu đã có `.env`, xem [điều kiện chạy và cách kiểm tra](scripts/manager-demo.md). Không chạy lại seed riêng của Core sau khi đã mở rộng phòng chiếu.
+
+### Cấu hình cơ sở và seed riêng cho từng service
+
+File `.env.example` chỉ chứa mật khẩu **dev local**; đổi toàn bộ credential trước khi dùng môi trường chia sẻ. `.env` không commit. Trong Compose, DB chỉ bind vào `127.0.0.1`; mỗi service chỉ truy cập DB riêng qua private network. Cổng mặc định: web `5173`, Core `3001`, Payment `3002`, Notification `3003`, Mailpit UI `8025`, DB local `5433–5435`.
 
 Kiểm tra: `http://localhost:5173`, tài liệu `http://localhost:5173/docs/index.html`, Swagger UI từng service tại `http://localhost:3001/docs`, `:3002/docs`, `:3003/docs`; OpenAPI JSON ở `/openapi.json`. `GET /health` báo process còn sống; `GET /ready` chỉ trả 200 khi DB truy cập được. Xem log: `docker compose logs -f core-service payment-service notification-service`. Dừng: `docker compose down` (giữ volume). Chỉ dùng `docker compose down -v` khi chủ động reset toàn bộ DB local.
 
-Compose hiện tại tự chạy migration khi service khởi động và dành cho local cách ly. Core demo seed chỉ chạy khi NODE_ENV là development hoặc test; Compose local đặt NODE_ENV=development. Trong development/test, CORE_SEED_DEMO_PASSWORD là bắt buộc và phải có ít nhất 12 ký tự, tối đa 72 byte UTF-8. Nạp password từ local secret store hoặc môi trường shell; không hardcode vào Compose hay commit. Production không tạo demo account, kể cả khi biến này được cấp nhầm. PowerShell kiểm tra và truyền password rõ ràng vào lệnh seed như sau:
+Phần này chỉ dành cho kiểm thử Core riêng trên DB chưa mở rộng. Compose hiện tại tự chạy migration khi service khởi động và dành cho local cách ly. Core demo seed chỉ chạy khi NODE_ENV là development hoặc test; Compose local đặt NODE_ENV=development. Trong development/test, CORE_SEED_DEMO_PASSWORD là bắt buộc và phải có ít nhất 12 ký tự, tối đa 72 byte UTF-8. Nạp password từ local secret store hoặc môi trường shell; không hardcode vào Compose hay commit. Production không tạo demo account, kể cả khi biến này được cấp nhầm. PowerShell kiểm tra và truyền password rõ ràng vào lệnh seed như sau:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:CORE_SEED_DEMO_PASSWORD)) { throw 'Load CORE_SEED_DEMO_PASSWORD from your local secret store first.' }
