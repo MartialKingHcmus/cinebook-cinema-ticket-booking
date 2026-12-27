@@ -195,6 +195,10 @@ export function registerMockPaymentOpenApi(registry) {
         description: 'Invalid bookingCode parameter',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Mock payment disabled, booking not found, or actor ownership mismatch',
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -264,6 +268,10 @@ export function registerBookingsOpenApi(registry) {
         description: 'Missing or invalid Idempotency-Key header',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Hold not found or not owned by caller',
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -321,6 +329,10 @@ export function registerBookingsOpenApi(registry) {
       400: {
         description: 'Invalid bookingCode parameter',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
       },
       404: {
         description: 'Booking not found or guest email mismatch',

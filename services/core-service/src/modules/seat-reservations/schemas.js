@@ -133,6 +133,10 @@ export function registerSeatReservationsOpenApi(registry) {
         description: 'Invalid showtimeId parameter',
         content: { 'application/json': { schema: validationErrorResponseSchema } },
       },
+      401: {
+        description: 'Invalid bearer authorization credentials',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
       404: {
         description: 'Showtime not found or not publicly visible',
         content: { 'application/json': { schema: errorResponseSchema } },

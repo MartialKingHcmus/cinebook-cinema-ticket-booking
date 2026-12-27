@@ -258,6 +258,142 @@ describe('orphan seat rule (no isolated single empty seat)', () => {
     ).not.toThrow();
   });
 
+  it('rejects replacing a hold when releasing an old-hold seat leaves it trapped between two non-requested occupied seats', () => {
+    const seats = [
+      mkSeat(1, { status: 'BOOKED' }),
+      mkSeat(2, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(3, { status: 'BOOKED' }),
+      mkSeat(1, {
+        seatId: '01937640-4444-7000-8000-000000000351',
+        seatCode: 'F01',
+        rowLabel: 'F',
+        displayOrder: 101,
+        positionY: 2,
+      }),
+    ];
+    expect(
+      findOrphanSeats({
+        requestedSeatIds: [seats[3].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      }).map((seat) => seat.seatCode),
+    ).toEqual(['A02']);
+    let caught;
+    try {
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[3].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
+      status: 422,
+      code: 'ORPHAN_SEAT_NOT_ALLOWED',
+      details: {
+        orphanSeatIds: [seats[1].seatId],
+        orphanSeatCodes: ['A02'],
+      },
+    });
+  });
+
+  it('rejects releasing an old-hold seat between a BOOKED seat and another active HELD seat even with no requested neighbors', () => {
+    const seats = [
+      mkSeat(1, {
+        status: 'HELD',
+        currentHoldId: 'hold-other',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(2, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(3, { status: 'BOOKED' }),
+      mkSeat(1, {
+        seatId: '01937640-4444-7000-8000-000000000361',
+        seatCode: 'F01',
+        rowLabel: 'F',
+        displayOrder: 101,
+        positionY: 2,
+      }),
+    ];
+    expect(() =>
+      validateNoOrphanSeats({
+        requestedSeatIds: [seats[3].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      }),
+    ).toThrowError(/isolated between occupied seats/);
+  });
+
+  it('allows releasing adjacent old-hold seats because they stay adjacent to each other', () => {
+    const seats = [
+      mkSeat(1, { status: 'BOOKED' }),
+      mkSeat(2, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(3, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T10:05:00.000Z',
+      }),
+      mkSeat(4, { status: 'BOOKED' }),
+      mkSeat(1, {
+        seatId: '01937640-4444-7000-8000-000000000371',
+        seatCode: 'F01',
+        rowLabel: 'F',
+        displayOrder: 101,
+        positionY: 2,
+      }),
+    ];
+    expect(
+      findOrphanSeats({
+        requestedSeatIds: [seats[4].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      }),
+    ).toEqual([]);
+  });
+
+  it('does not treat an already-expired old-hold seat as newly released', () => {
+    const seats = [
+      mkSeat(1, { status: 'BOOKED' }),
+      mkSeat(2, {
+        status: 'HELD',
+        currentHoldId: 'hold-self',
+        holdExpiresAt: '2026-12-27T09:59:00.000Z',
+      }),
+      mkSeat(3, { status: 'BOOKED' }),
+      mkSeat(1, {
+        seatId: '01937640-4444-7000-8000-000000000381',
+        seatCode: 'F01',
+        rowLabel: 'F',
+        displayOrder: 101,
+        positionY: 2,
+      }),
+    ];
+    expect(
+      findOrphanSeats({
+        requestedSeatIds: [seats[3].seatId],
+        showtimeSeats: seats,
+        replaceableHoldId: 'hold-self',
+        nowMs: NOW_MS,
+      }),
+    ).toEqual([]);
+  });
+
   it('allows filling an existing orphan seat between two BOOKED seats', () => {
     const seats = [
       mkSeat(1, { status: 'BOOKED' }),

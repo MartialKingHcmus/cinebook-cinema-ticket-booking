@@ -274,6 +274,73 @@ async function bootstrapGuestCookie(app, showtimeId) {
   return raw.split(';')[0];
 }
 
+async function insertSeatRow(db, fixtures, { rowLabel, positionY, count, startDisplayOrder = 20 }) {
+  const seatIds = [];
+  for (let n = 1; n <= count; n += 1) {
+    const seatId = randomUUID();
+    await db('seats').insert({
+      id: seatId,
+      room_id: fixtures.roomId,
+      seat_type_id: fixtures.vipTypeId,
+      row_label: rowLabel,
+      seat_number: n,
+      seat_code: `${rowLabel}0${n}`,
+      display_order: startDisplayOrder + n,
+      position_x: n - 1,
+      position_y: positionY,
+      status: 'ACTIVE',
+    });
+    await db('showtime_seats').insert({
+      showtime_id: fixtures.showtimeId,
+      seat_id: seatId,
+      status: 'AVAILABLE',
+    });
+    seatIds.push(seatId);
+  }
+  return seatIds;
+}
+
+async function markSeatsBooked(db, fixtures, seatIds) {
+  const showtime = await db('showtimes').where({ id: fixtures.showtimeId }).first();
+  expect(showtime).toBeTruthy();
+
+  for (const seatId of seatIds) {
+    const holdId = randomUUID();
+    const bookingId = randomUUID();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 7 * 60 * 1000);
+    await db('seat_holds').insert({
+      id: holdId,
+      showtime_id: fixtures.showtimeId,
+      actor_type: 'CUSTOMER',
+      user_id: fixtures.user2Id,
+      hold_key_version: 1,
+      status: 'CONVERTED',
+      created_at: now.toISOString(),
+      expires_at: expiresAt.toISOString(),
+    });
+    await db('bookings').insert({
+      id: bookingId,
+      booking_code: `TV4B${bookingId.replaceAll('-', '').slice(0, 11)}`,
+      hold_id: holdId,
+      user_id: fixtures.user2Id,
+      showtime_id: fixtures.showtimeId,
+      showtime_start_at: showtime.start_at,
+      showtime_end_at: showtime.end_at,
+      status: 'PENDING_PAYMENT',
+      subtotal_vnd: 115000,
+      total_vnd: 115000,
+      expires_at: expiresAt.toISOString(),
+    });
+    await db('showtime_seats').where({ showtime_id: fixtures.showtimeId, seat_id: seatId }).update({
+      status: 'BOOKED',
+      current_booking_id: bookingId,
+      current_hold_id: null,
+      hold_expires_at: null,
+    });
+  }
+}
+
 describe.skipIf(!databaseConfigured && !process.env.CI)(
   'TV4 Seat Reservations PostgreSQL 17 integration',
   () => {
@@ -296,7 +363,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             }),
           );
         }
-        await run({ db: schema.db, fixtures, ...testEnv });
+        await run({ db: schema.db, fixtures, schemaName: schema.name, ...testEnv });
       } finally {
         await schema.close();
       }
@@ -1370,5 +1437,423 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         }
       });
     });
+
+    it('rejects orphan-seat hold creation on PG17 with 422 and rolls back all writes', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const rowC = await insertSeatRow(db, fixtures, {
+          rowLabel: 'C',
+          positionY: 2,
+          count: 3,
+          startDisplayOrder: 20,
+        });
+
+        const orphanKey = randomUUID();
+        const res = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', orphanKey)
+          .send({ seatIds: [rowC[0], rowC[2]] });
+
+        expect(res.status).toBe(422);
+        expect(res.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+        expect(res.body.error.details).toEqual({
+          orphanSeatIds: [rowC[1]],
+          orphanSeatCodes: ['C02'],
+        });
+
+        expect(await db('seat_holds').where({ showtime_id: fixtures.showtimeId })).toHaveLength(0);
+        expect(
+          await db('seat_hold_items').where({ showtime_id: fixtures.showtimeId }),
+        ).toHaveLength(0);
+        expect(
+          await db('idempotency_keys').where({
+            operation: 'CREATE_HOLD',
+            idempotency_key: orphanKey,
+          }),
+        ).toHaveLength(0);
+        expect(
+          await db('booking_events').whereIn('event_type', [
+            'SEAT_HOLD_CREATED',
+            'SEAT_HOLD_RELEASED',
+          ]),
+        ).toHaveLength(0);
+        const seatRows = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId })
+          .whereIn('seat_id', rowC);
+        expect(seatRows).toHaveLength(3);
+        for (const seat of seatRows) {
+          expect(seat).toMatchObject({
+            status: 'AVAILABLE',
+            current_hold_id: null,
+            hold_expires_at: null,
+          });
+        }
+      });
+    }, 15000);
+
+    it('rejects hold replacement that would release an old-hold seat into an isolated gap on PG17 and preserves old hold', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const rowC = await insertSeatRow(db, fixtures, {
+          rowLabel: 'C',
+          positionY: 2,
+          count: 3,
+          startDisplayOrder: 20,
+        });
+        const rowD = await insertSeatRow(db, fixtures, {
+          rowLabel: 'D',
+          positionY: 3,
+          count: 2,
+          startDisplayOrder: 30,
+        });
+        await markSeatsBooked(db, fixtures, [rowC[0], rowC[2]]);
+
+        const initial = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [rowC[1]] });
+        expect(initial.status).toBe(201);
+        const oldHoldId = initial.body.data.holdId;
+        const oldHoldBefore = await db('seat_holds').where({ id: oldHoldId }).first();
+        const idempotencyBefore = await db('idempotency_keys').where({
+          operation: 'CREATE_HOLD',
+        });
+        const eventsBefore = await db('booking_events').orderBy('id', 'asc');
+
+        // Requesting D01 releases C02, which is trapped between non-requested BOOKED C01 and C03.
+        const rejectedKey = randomUUID();
+        const rejected = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', rejectedKey)
+          .send({ seatIds: [rowD[0]] });
+        expect(rejected.status).toBe(422);
+        expect(rejected.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+        expect(rejected.body.error.details).toEqual({
+          orphanSeatIds: [rowC[1]],
+          orphanSeatCodes: ['C02'],
+        });
+
+        const oldHoldAfterReject = await db('seat_holds').where({ id: oldHoldId }).first();
+        expect(oldHoldAfterReject.status).toBe('ACTIVE');
+        expect(new Date(oldHoldAfterReject.expires_at).toISOString()).toBe(
+          new Date(oldHoldBefore.expires_at).toISOString(),
+        );
+        const holdsAfterReject = await db('seat_holds').where({
+          showtime_id: fixtures.showtimeId,
+          user_id: fixtures.user1Id,
+        });
+        expect(holdsAfterReject).toHaveLength(1);
+        expect(await db('seat_hold_items').where({ hold_id: oldHoldId }).select('seat_id')).toEqual(
+          [{ seat_id: rowC[1] }],
+        );
+        expect(
+          await db('idempotency_keys').where({ operation: 'CREATE_HOLD' }).orderBy('id', 'asc'),
+        ).toEqual(idempotencyBefore);
+        expect(await db('idempotency_keys').where({ idempotency_key: rejectedKey })).toHaveLength(
+          0,
+        );
+        expect(await db('booking_events').orderBy('id', 'asc')).toEqual(eventsBefore);
+
+        const c02AfterReject = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: rowC[1] })
+          .first();
+        expect(c02AfterReject).toMatchObject({
+          status: 'HELD',
+          current_hold_id: oldHoldId,
+        });
+        const d01AfterReject = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: rowD[0] })
+          .first();
+        expect(d01AfterReject).toMatchObject({
+          status: 'AVAILABLE',
+          current_hold_id: null,
+          hold_expires_at: null,
+        });
+
+        // A valid replacement retaining C02 and adding D01 releases only the old hold row.
+        const validReplacement = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [rowC[1], rowD[0]] });
+        expect(validReplacement.status).toBe(201);
+        const newHoldId = validReplacement.body.data.holdId;
+        expect(newHoldId).not.toBe(oldHoldId);
+
+        expect((await db('seat_holds').where({ id: oldHoldId }).first()).status).toBe('RELEASED');
+        expect((await db('seat_holds').where({ id: newHoldId }).first()).status).toBe('ACTIVE');
+        const newItems = await db('seat_hold_items')
+          .where({ hold_id: newHoldId })
+          .select('seat_id');
+        expect(newItems.map((item) => item.seat_id).sort()).toEqual([rowC[1], rowD[0]].sort());
+        const replacementSeats = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId })
+          .whereIn('seat_id', [rowC[1], rowD[0]]);
+        expect(replacementSeats).toHaveLength(2);
+        for (const seat of replacementSeats) {
+          expect(seat).toMatchObject({
+            status: 'HELD',
+            current_hold_id: newHoldId,
+          });
+          expect(new Date(seat.hold_expires_at).toISOString()).toBe(
+            validReplacement.body.data.expiresAt,
+          );
+        }
+      });
+    }, 15000);
+
+    it('rolls back 422 validation rejections on replace and releases old seats on valid replacement on PG17', async () => {
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const initial = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA1Id] });
+        expect(initial.status).toBe(201);
+        const oldHoldId = initial.body.data.holdId;
+        const eventsBefore = await db('booking_events').orderBy('id', 'asc');
+        const idempotencyCountBefore = (
+          await db('idempotency_keys').where({ operation: 'CREATE_HOLD' })
+        ).length;
+
+        // Incomplete couple pair fails validation 422 and must not release old hold A01.
+        const invalidKey = randomUUID();
+        const invalidReplace = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', invalidKey)
+          .send({ seatIds: [fixtures.seatCouple1Id] });
+        expect(invalidReplace.status).toBe(422);
+        expect(invalidReplace.body.error.code).toBe('INVALID_COUPLE_GROUP');
+
+        expect((await db('seat_holds').where({ id: oldHoldId }).first()).status).toBe('ACTIVE');
+        expect(await db('idempotency_keys').where({ operation: 'CREATE_HOLD' })).toHaveLength(
+          idempotencyCountBefore,
+        );
+        expect(await db('idempotency_keys').where({ idempotency_key: invalidKey })).toHaveLength(0);
+        expect(await db('booking_events').orderBy('id', 'asc')).toEqual(eventsBefore);
+        expect(
+          await db('showtime_seats')
+            .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA1Id })
+            .first(),
+        ).toMatchObject({
+          status: 'HELD',
+          current_hold_id: oldHoldId,
+        });
+
+        // Valid replacement shifts from A01 to A02; releasing edge A01 is allowed.
+        const validReplace = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [fixtures.seatA2Id] });
+        expect(validReplace.status).toBe(201);
+        const newHoldId = validReplace.body.data.holdId;
+        expect(newHoldId).not.toBe(oldHoldId);
+
+        expect((await db('seat_holds').where({ id: oldHoldId }).first()).status).toBe('RELEASED');
+        expect((await db('seat_holds').where({ id: newHoldId }).first()).status).toBe('ACTIVE');
+        expect(
+          await db('showtime_seats')
+            .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA1Id })
+            .first(),
+        ).toMatchObject({
+          status: 'AVAILABLE',
+          current_hold_id: null,
+          hold_expires_at: null,
+        });
+        expect(
+          await db('showtime_seats')
+            .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA2Id })
+            .first(),
+        ).toMatchObject({
+          status: 'HELD',
+          current_hold_id: newHoldId,
+        });
+        expect(await db('seat_hold_items').where({ hold_id: newHoldId }).select('seat_id')).toEqual(
+          [{ seat_id: fixtures.seatA2Id }],
+        );
+      });
+    }, 15000);
+
+    it('keeps concurrent holds and orphan-checked replacements consistent on PG17', async () => {
+      // Force both transactions to reach their hold inserts close together. Without a
+      // showtime-scoped lock, both can validate A01/A03 against the all-AVAILABLE snapshot.
+      await withFreshShowtime(async ({ app, db, fixtures, schemaName }) => {
+        const functionName = 'delay_seat_hold_insert';
+        const triggerName = 'delay_seat_hold_insert_trigger';
+        await db.raw(
+          `CREATE FUNCTION ??() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             PERFORM pg_sleep(0.15);
+             RETURN NEW;
+           END;
+           $$`,
+          [`${schemaName}.${functionName}`],
+        );
+        await db.raw('CREATE TRIGGER ?? BEFORE INSERT ON ?? FOR EACH ROW EXECUTE FUNCTION ??()', [
+          triggerName,
+          `${schemaName}.seat_holds`,
+          `${schemaName}.${functionName}`,
+        ]);
+
+        const [leftHold, rightHold] = await Promise.all([
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user2Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA3Id] }),
+        ]);
+
+        expect([leftHold.status, rightHold.status].sort((a, b) => a - b)).toEqual([201, 422]);
+        const rejected = leftHold.status === 422 ? leftHold : rightHold;
+        expect(rejected.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+        expect(rejected.body.error.details.orphanSeatIds).toEqual([fixtures.seatA2Id]);
+
+        const activeHolds = await db('seat_holds').where({
+          showtime_id: fixtures.showtimeId,
+          status: 'ACTIVE',
+        });
+        expect(activeHolds).toHaveLength(1);
+        const seatRows = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId })
+          .whereIn('seat_id', [fixtures.seatA1Id, fixtures.seatA2Id, fixtures.seatA3Id])
+          .orderBy('seat_id');
+        expect(seatRows.filter((row) => row.status === 'HELD')).toHaveLength(1);
+        expect(seatRows.find((row) => row.seat_id === fixtures.seatA2Id).status).toBe('AVAILABLE');
+      });
+
+      // Two customers racing for the same seat: exactly one wins with 201 and the other gets 409.
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const [r1, r2] = await Promise.all([
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user2Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [fixtures.seatA1Id] }),
+        ]);
+        expect([r1.status, r2.status].sort((a, b) => a - b)).toEqual([201, 409]);
+        const winner = r1.status === 201 ? r1 : r2;
+        const loser = r1.status === 409 ? r1 : r2;
+        expect(loser.body.error.code).toBe('SEAT_CONFLICT');
+
+        const activeHolds = await db('seat_holds').where({
+          showtime_id: fixtures.showtimeId,
+          status: 'ACTIVE',
+        });
+        expect(activeHolds).toHaveLength(1);
+        expect(activeHolds[0].id).toBe(winner.body.data.holdId);
+        expect(
+          await db('showtime_seats')
+            .where({ showtime_id: fixtures.showtimeId, seat_id: fixtures.seatA1Id })
+            .first(),
+        ).toMatchObject({
+          status: 'HELD',
+          current_hold_id: winner.body.data.holdId,
+        });
+      });
+
+      // Concurrent orphan-checked replacement and an adjacent-row hold: rejected replace leaves old hold intact.
+      await withFreshShowtime(async ({ app, db, fixtures }) => {
+        const rowC = await insertSeatRow(db, fixtures, {
+          rowLabel: 'C',
+          positionY: 2,
+          count: 3,
+          startDisplayOrder: 20,
+        });
+        const rowD = await insertSeatRow(db, fixtures, {
+          rowLabel: 'D',
+          positionY: 3,
+          count: 2,
+          startDisplayOrder: 30,
+        });
+        await markSeatsBooked(db, fixtures, [rowC[0], rowC[2]]);
+
+        const initial = await request(app)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .set('X-Test-User-Id', fixtures.user1Id)
+          .set('Idempotency-Key', randomUUID())
+          .send({ seatIds: [rowC[1]] });
+        expect(initial.status).toBe(201);
+        const oldHoldId = initial.body.data.holdId;
+
+        const rejectedKey = randomUUID();
+        const [replaceRes, otherHoldRes] = await Promise.all([
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user1Id)
+            .set('Idempotency-Key', rejectedKey)
+            .send({ seatIds: [rowD[0]] }),
+          request(app)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .set('X-Test-User-Id', fixtures.user2Id)
+            .set('Idempotency-Key', randomUUID())
+            .send({ seatIds: [rowD[1]] }),
+        ]);
+
+        expect(otherHoldRes.status).toBe(201);
+        expect(replaceRes.status).toBe(422);
+        expect(replaceRes.body.error.code).toBe('ORPHAN_SEAT_NOT_ALLOWED');
+        expect(replaceRes.body.error.details).toEqual({
+          orphanSeatIds: [rowC[1]],
+          orphanSeatCodes: ['C02'],
+        });
+
+        const oldHold = await db('seat_holds').where({ id: oldHoldId }).first();
+        expect(oldHold.status).toBe('ACTIVE');
+        expect(await db('seat_hold_items').where({ hold_id: oldHoldId })).toHaveLength(1);
+        expect(await db('idempotency_keys').where({ idempotency_key: rejectedKey })).toHaveLength(
+          0,
+        );
+
+        const allHolds = await db('seat_holds').where({
+          showtime_id: fixtures.showtimeId,
+          status: 'ACTIVE',
+        });
+        expect(allHolds).toHaveLength(2);
+        expect(allHolds.map((h) => h.id).sort()).toEqual(
+          [oldHoldId, otherHoldRes.body.data.holdId].sort(),
+        );
+
+        const c02 = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: rowC[1] })
+          .first();
+        expect(c02).toMatchObject({ status: 'HELD', current_hold_id: oldHoldId });
+        const d02 = await db('showtime_seats')
+          .where({ showtime_id: fixtures.showtimeId, seat_id: rowD[1] })
+          .first();
+        expect(d02).toMatchObject({
+          status: 'HELD',
+          current_hold_id: otherHoldRes.body.data.holdId,
+        });
+        for (const seatId of [rowC[0], rowC[2]]) {
+          expect(
+            await db('showtime_seats')
+              .where({ showtime_id: fixtures.showtimeId, seat_id: seatId })
+              .first(),
+          ).toMatchObject({ status: 'BOOKED' });
+        }
+        expect(
+          await db('showtime_seats')
+            .where({ showtime_id: fixtures.showtimeId, seat_id: rowD[0] })
+            .first(),
+        ).toMatchObject({
+          status: 'AVAILABLE',
+          current_hold_id: null,
+          hold_expires_at: null,
+        });
+      });
+    }, 20000);
   },
 );

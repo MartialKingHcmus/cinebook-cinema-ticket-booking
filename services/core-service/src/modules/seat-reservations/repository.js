@@ -4,6 +4,7 @@ import {
   computeCustomerAdvisoryLockKey,
   computeGuestAdvisoryLockKey,
   computeGuestSessionAdvisoryLockKey,
+  computeShowtimeHoldAdvisoryLockKey,
 } from './tokens.js';
 
 const HOLD_TTL_MS = 7 * 60 * 1000;
@@ -155,6 +156,11 @@ export function createPostgresSeatReservationStore(db) {
 
       async acquireGuestSessionAdvisoryLock(guestSessionHash) {
         const { namespace, key } = computeGuestSessionAdvisoryLockKey(guestSessionHash);
+        await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [namespace, key]);
+      },
+
+      async acquireShowtimeHoldAdvisoryLock(showtimeId) {
+        const { namespace, key } = computeShowtimeHoldAdvisoryLockKey(showtimeId);
         await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [namespace, key]);
       },
 

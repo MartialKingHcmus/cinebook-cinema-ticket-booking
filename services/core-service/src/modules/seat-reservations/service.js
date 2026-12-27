@@ -302,6 +302,13 @@ export function createSeatReservationsService({
     const requestHash = hashCreateHoldRequest({ showtimeId, seatIds, replaceHoldId });
 
     return store.withTransaction(async (tx) => {
+      // Orphan-seat validation depends on the whole row, not only requested seat rows.
+      // Serialize hold mutations per showtime so each request validates against the prior
+      // transaction's committed seat state before creating another hold.
+      if (typeof tx.acquireShowtimeHoldAdvisoryLock === 'function') {
+        await tx.acquireShowtimeHoldAdvisoryLock(showtimeId);
+      }
+
       if (actorType === 'GUEST') {
         if (typeof tx.acquireGuestSessionAdvisoryLock === 'function') {
           await tx.acquireGuestSessionAdvisoryLock(guestSessionHash);

@@ -36,6 +36,19 @@ function isSellableActiveSeat(seat) {
   return seat && seat.physicalStatus === 'ACTIVE' && seat.status !== 'BLOCKED';
 }
 
+function isUnexpiredHold(seat, nowMs) {
+  if (seat.status !== 'HELD') return false;
+  if (seat.holdExpiresAt === null || seat.holdExpiresAt === undefined) return true;
+  const expMs = Date.parse(seat.holdExpiresAt);
+  return !Number.isFinite(expMs) || expMs > nowMs;
+}
+
+function isReplaceableHoldSeat(seat, replaceableHoldId) {
+  return (
+    replaceableHoldId !== null && seat.status === 'HELD' && seat.currentHoldId === replaceableHoldId
+  );
+}
+
 function isSeatOccupiedAfterHold(seat, { requestedSet, replaceableHoldId, nowMs }) {
   if (requestedSet.has(seat.seatId)) return true;
   if (seat.status === 'BOOKED') return true;
@@ -43,21 +56,30 @@ function isSeatOccupiedAfterHold(seat, { requestedSet, replaceableHoldId, nowMs 
     if (replaceableHoldId !== null && seat.currentHoldId === replaceableHoldId) {
       return false;
     }
-    if (seat.holdExpiresAt === null || seat.holdExpiresAt === undefined) {
-      return true;
-    }
-    const expMs = Date.parse(seat.holdExpiresAt);
-    return !Number.isFinite(expMs) || expMs > nowMs;
+    return isUnexpiredHold(seat, nowMs);
   }
   return false;
+}
+
+/**
+ * A seat owned by the hold being replaced was occupied before the replacement and becomes
+ * AVAILABLE after it. Expired holds and seats still requested do not count as newly released,
+ * because they were not effectively occupied before / remain occupied after the replacement.
+ */
+function isNewlyReleasedSeat(seat, { requestedSet, replaceableHoldId, nowMs }) {
+  if (requestedSet.has(seat.seatId)) return false;
+  if (!isReplaceableHoldSeat(seat, replaceableHoldId)) return false;
+  return isUnexpiredHold(seat, nowMs);
 }
 
 /**
  * Detects isolated ("orphan") AVAILABLE seats created by the requested selection:
  * within any contiguous active row segment (separated by BLOCKED/INACTIVE seats or aisles where
  * horizontal coordinate jumps > 1), a selection must not leave a single AVAILABLE seat trapped
- * directly between two occupied (SELECTED / BOOKED / active HELD) seats where at least one
- * neighbor belongs to `requestedSeatIds`.
+ * directly between two occupied (SELECTED / BOOKED / active HELD) seats when:
+ * - at least one of its neighbors belongs to `requestedSeatIds`, or
+ * - the seat itself is newly released by replacing a hold (it was held by `replaceableHoldId`
+ *   before the replacement and becomes AVAILABLE), even when neither neighbor was requested.
  */
 export function findOrphanSeats({
   requestedSeatIds = [],
@@ -105,7 +127,11 @@ export function findOrphanSeats({
     if (current.length > 0) blocks.push(current);
 
     for (const block of blocks) {
-      if (block.length < 3 || !block.some((seat) => requestedSet.has(seat.seatId))) {
+      const newlyReleased = block.map((seat) =>
+        isNewlyReleasedSeat(seat, { requestedSet, replaceableHoldId, nowMs }),
+      );
+      const hasRequested = block.some((seat) => requestedSet.has(seat.seatId));
+      if (block.length < 3 || (!hasRequested && !newlyReleased.some(Boolean))) {
         continue;
       }
       const occupied = block.map((seat) =>
@@ -114,9 +140,9 @@ export function findOrphanSeats({
       for (let i = 1; i < block.length - 1; i += 1) {
         if (occupied[i]) continue;
         if (!occupied[i - 1] || !occupied[i + 1]) continue;
-        const leftRequested = requestedSet.has(block[i - 1].seatId);
-        const rightRequested = requestedSet.has(block[i + 1].seatId);
-        if (leftRequested || rightRequested) {
+        const neighborRequested =
+          requestedSet.has(block[i - 1].seatId) || requestedSet.has(block[i + 1].seatId);
+        if (neighborRequested || newlyReleased[i]) {
           orphans.push(block[i]);
         }
       }
