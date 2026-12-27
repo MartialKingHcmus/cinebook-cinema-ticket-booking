@@ -353,13 +353,7 @@ export async function loadCoreRuntimeEntrypointOptions(
   });
 }
 
-export function attachCoreSeatAvailabilityWs({
-  server,
-  lifecycle,
-  app,
-  settings,
-  logger,
-} = {}) {
+export function attachCoreSeatAvailabilityWs({ server, lifecycle, app, settings, logger } = {}) {
   if (!server || !lifecycle || !app) {
     throw new TypeError('attachCoreSeatAvailabilityWs requires server, lifecycle, and app');
   }
