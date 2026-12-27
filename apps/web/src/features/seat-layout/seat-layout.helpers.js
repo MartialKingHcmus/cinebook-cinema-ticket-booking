@@ -33,6 +33,66 @@ export function buildDefaultSeatGrid(totalRows, totalCols) {
   return seats;
 }
 
+export function resizeSeatGrid(seats, totalRows, totalCols) {
+  if (!Number.isInteger(totalRows) || totalRows < 0 || totalRows > 50) {
+    throw new Error('Số hàng phải nằm trong khoảng 0–50.');
+  }
+  if (!Number.isInteger(totalCols) || totalCols < 0 || totalCols > 50) {
+    throw new Error('Số cột phải nằm trong khoảng 0–50.');
+  }
+  if (seats.some((seat) => seat.positionY >= totalRows || seat.positionX >= totalCols)) {
+    throw new Error('Hãy xóa các ghế nằm ngoài kích thước mới trước khi thu nhỏ lưới.');
+  }
+  return { totalRows, totalCols, seats: [...seats] };
+}
+
+export function addSeatAt(seats, positionX, positionY) {
+  if (
+    !Number.isInteger(positionX) ||
+    positionX < 0 ||
+    !Number.isInteger(positionY) ||
+    positionY < 0
+  ) {
+    throw new Error('Vị trí ghế không hợp lệ.');
+  }
+  if (seats.some((seat) => seat.positionX === positionX && seat.positionY === positionY)) {
+    throw new Error('Vị trí này đã có ghế.');
+  }
+
+  const rowLabel =
+    seats.find((seat) => seat.positionY === positionY)?.rowLabel ?? rowIndexToLabel(positionY);
+  const usedNumbers = new Set(
+    seats.filter((seat) => seat.rowLabel === rowLabel).map((seat) => seat.seatNumber),
+  );
+  let seatNumber = 1;
+  while (usedNumbers.has(seatNumber)) seatNumber += 1;
+
+  const displayOrder = Math.max(0, ...seats.map((seat) => seat.displayOrder ?? 0)) + 1;
+  return [
+    ...seats,
+    {
+      seatCode: `${rowLabel}${String(seatNumber).padStart(2, '0')}`,
+      rowLabel,
+      seatNumber,
+      displayOrder,
+      positionX,
+      positionY,
+      seatTypeCode: 'NORMAL',
+      seatGroupId: null,
+      status: 'ACTIVE',
+    },
+  ];
+}
+
+export function removeSeatAt(seats, targetSeat) {
+  if (targetSeat.seatTypeCode === 'COUPLE' && targetSeat.seatGroupId) {
+    return seats.filter((seat) => seat.seatGroupId !== targetSeat.seatGroupId);
+  }
+  return seats.filter(
+    (seat) => seat.positionX !== targetSeat.positionX || seat.positionY !== targetSeat.positionY,
+  );
+}
+
 export function toggleSeatStatusAtomic(seats, targetSeat) {
   const nextStatus = targetSeat.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
   if (targetSeat.seatTypeCode === 'COUPLE' && targetSeat.seatGroupId) {

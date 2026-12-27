@@ -32,7 +32,7 @@ function renderWithQuery(ui) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return { ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>), client };
 }
 
 describe('PricingAdminPage & CombosAdminPage', () => {
@@ -223,6 +223,77 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     });
   });
 
+  it('filters and reactivates an inactive combo through the Admin API, then refetches its status', async () => {
+    const requests = [];
+    let comboStatus = 'INACTIVE';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      const urlString = String(url);
+      requests.push({ url: urlString, method: init.method ?? 'GET' });
+      if (init.method === 'PATCH') {
+        comboStatus = JSON.parse(init.body).status;
+        return new Response(
+          JSON.stringify({
+            data: { id: '01937640-6666-7000-8000-000000000005', status: comboStatus },
+            meta: { requestId: 'combo-patch' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      const status = new URL(urlString).searchParams.get('status');
+      const matches = !status || status === comboStatus;
+      return new Response(
+        JSON.stringify({
+          data: matches
+            ? [
+                {
+                  id: '01937640-6666-7000-8000-000000000005',
+                  name: 'Combo Bap Nuoc 1',
+                  description: '1 Bắp lớn + 1 Nước ngọt lớn',
+                  priceVnd: 65000,
+                  status: comboStatus,
+                  items: [{ id: 'combo-item-1', itemName: 'Bắp rang bơ lớn', quantity: 1 }],
+                },
+              ]
+            : [],
+          meta: {
+            page: 1,
+            pageSize: 50,
+            totalItems: matches ? 1 : 0,
+            totalPages: 1,
+            requestId: 'combo-list',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(<CombosAdminPage accessToken="admin-jwt" />);
+    expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Lọc combo theo trạng thái'), {
+      target: { value: 'INACTIVE' },
+    });
+    await waitFor(() =>
+      expect(requests.some((request) => request.url.includes('status=INACTIVE'))).toBe(true),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở bán' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mở bán' }));
+
+    await waitFor(() => expect(requests.some((request) => request.method === 'PATCH')).toBe(true));
+    expect(await screen.findByText('Chưa có combo')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Lọc combo theo trạng thái'), {
+      target: { value: 'ACTIVE' },
+    });
+    expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
+    expect(requests.some((request) => request.url.includes('/admin/combos'))).toBe(true);
+    expect(
+      requests.some((request) => {
+        const path = new URL(request.url).pathname;
+        return path.endsWith('/combos') && !path.includes('/admin/combos');
+      }),
+    ).toBe(false);
+  });
+
   it('renders empty and error states on PricingAdminPage and CombosAdminPage', async () => {
     let shouldFailPricing = true;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
@@ -232,15 +303,15 @@ describe('PricingAdminPage & CombosAdminPage', () => {
             JSON.stringify({
               error: {
                 code: 'INTERNAL_ERROR',
-                message: 'Internal server error',
-                requestId: 'req-price-err',
+                message: 'unsafe backend detail sentinel',
+                requestId: '123e4567-e89b-42d3-a456-426614174000',
               },
             }),
             {
               status: 500,
               headers: {
                 'Content-Type': 'application/json',
-                'X-Request-Id': 'req-price-err',
+                'X-Request-Id': '123e4567-e89b-42d3-a456-426614174000',
               },
             },
           );
@@ -264,7 +335,14 @@ describe('PricingAdminPage & CombosAdminPage', () => {
 
     const pricingView = renderWithQuery(<PricingAdminPage accessToken="tok" />);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+    expect(alert.textContent).toContain('Yêu cầu thất bại. Vui lòng thử lại.');
+    expect(alert.textContent).not.toContain('unsafe backend detail sentinel');
+    expect(
+      pricingView.client
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.state.error)?.state.error,
+    ).toMatchObject({ status: 500, requestId: '123e4567-e89b-42d3-a456-426614174000' });
     shouldFailPricing = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByText('Chưa có quy tắc giá')).toBeTruthy();
