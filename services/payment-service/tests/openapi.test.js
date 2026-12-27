@@ -1,0 +1,153 @@
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
+import { payment as reviewFixture } from '../../../docs/api-contracts/examples/tv5-review.json';
+import grantFixture from '../../../docs/api-contracts/examples/tv5-demo-grant.json';
+import { createApp } from '../src/app.js';
+import { createOpenApi } from '../src/shared/openapi.js';
+import { demoGrantResponse } from '../src/modules/payments/demo.routes.js';
+import {
+  paymentFactsBatchRequestSchema,
+  paymentFactsEntrySchema,
+  paymentSnapshotSchema,
+} from '../src/modules/payments/payments.openapi.js';
+
+const settings = { webOrigin: 'http://localhost:5173' };
+
+function flattenOperations(doc) {
+  return Object.entries(doc.paths).flatMap(([path, methods]) =>
+    Object.entries(methods).map(([method, operation]) => ({ path, method, operation })),
+  );
+}
+
+describe('Payment OpenAPI 3.1 contract', () => {
+  const doc = createOpenApi();
+  const operations = flattenOperations(doc);
+
+  it('serves the exact generated document from GET /openapi.json', async () => {
+    const app = createApp({ database: { raw: async () => {} }, settings });
+    const response = await request(app).get('/openapi.json').expect(200);
+    expect(response.body).toEqual(JSON.parse(JSON.stringify(doc)));
+  });
+
+  it('registers all nine runtime operations with expected security schemes and headers', () => {
+    expect(operations).toHaveLength(9);
+    const byId = Object.fromEntries(operations.map((op) => [op.operation.operationId, op]));
+    expect(Object.keys(byId).sort()).toEqual(
+      [
+        'batchPaymentFacts',
+        'createPayment',
+        'getHealth',
+        'getReady',
+        'issuePaymentDemoGrant',
+        'lookupPaymentByBookingReference',
+        'lookupPaymentById',
+        'refundPayment',
+        'submitDemoPaymentResult',
+      ].sort(),
+    );
+
+    expect(doc.components.securitySchemes).toMatchObject({
+      coreApiKey: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
+      serviceBearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      demoGrant: { type: 'http', scheme: 'bearer' },
+    });
+
+    expect(byId.createPayment.operation.security).toEqual([{ coreApiKey: [] }]);
+    expect(byId.lookupPaymentByBookingReference.operation.security).toEqual([{ coreApiKey: [] }]);
+    expect(byId.lookupPaymentById.operation.security).toEqual([{ coreApiKey: [] }]);
+    expect(byId.refundPayment.operation.security).toEqual([{ coreApiKey: [] }]);
+    expect(byId.batchPaymentFacts.operation.security).toEqual([{ serviceBearer: [] }]);
+    expect(byId.issuePaymentDemoGrant.operation.security).toEqual([{ coreApiKey: [] }]);
+    expect(byId.submitDemoPaymentResult.operation.security).toEqual([
+      { coreApiKey: [], demoGrant: [] },
+    ]);
+
+    for (const opId of [
+      'createPayment',
+      'lookupPaymentByBookingReference',
+      'lookupPaymentById',
+      'refundPayment',
+      'batchPaymentFacts',
+      'issuePaymentDemoGrant',
+      'submitDemoPaymentResult',
+    ]) {
+      const headers = byId[opId].operation.parameters.filter((p) => p.in === 'header');
+      expect(headers).toContainEqual(
+        expect.objectContaining({ name: 'X-Request-Id', required: true }),
+      );
+      if (opId === 'createPayment' || opId === 'refundPayment') {
+        expect(headers).toContainEqual(
+          expect.objectContaining({ name: 'Idempotency-Key', required: true }),
+        );
+      }
+    }
+  });
+
+  it('declares validation and infrastructure error envelopes on internal endpoints', () => {
+    for (const { method, path, operation } of operations) {
+      if (!path.startsWith('/internal/')) continue;
+      for (const status of [400]) {
+        expect(operation.responses[status]?.content['application/json'].schema).toEqual({
+          $ref: '#/components/schemas/ValidationErrorResponse',
+        });
+      }
+      for (const status of [401, 403, 429, 500]) {
+        expect(operation.responses[status]?.content['application/json'].schema).toEqual({
+          $ref: '#/components/schemas/ErrorResponse',
+        });
+      }
+      if (method === 'post') {
+        expect(operation.responses[413]?.content['application/json'].schema).toEqual({
+          $ref: '#/components/schemas/ErrorResponse',
+        });
+        expect(operation.responses[422]?.content['application/json'].schema).toEqual({
+          $ref: '#/components/schemas/ValidationErrorResponse',
+        });
+      }
+    }
+    expect(doc.paths['/internal/payments/{paymentId}/demo-grant'].post.description).toMatch(
+      /disabled in production/i,
+    );
+    expect(doc.paths['/internal/payments/{paymentId}/mock-result'].post.description).toMatch(
+      /disabled in production/i,
+    );
+  });
+
+  it('validates published Payment review and demo-grant fixtures against OpenAPI schemas', () => {
+    const req = paymentFactsBatchRequestSchema.parse(reviewFixture.request);
+    expect(req.bookingReferences).toHaveLength(3);
+    for (const entry of reviewFixture.success.data) {
+      expect(paymentFactsEntrySchema.parse(entry)).toEqual(entry);
+    }
+    expect(demoGrantResponse.parse(grantFixture.success.data)).toEqual(grantFixture.success.data);
+    expect(errorResponseSchema.parse(grantFixture.expired)).toEqual(grantFixture.expired);
+    expect(
+      paymentSnapshotSchema.safeParse({
+        paymentId: grantFixture.success.data.paymentId,
+        bookingReference: 'CBK9F4K2M8',
+        amountVnd: 115000,
+        currency: 'VND',
+        status: 'PENDING',
+        createdAt: '2026-12-26T10:00:00.000Z',
+        extraField: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('matches actual malformed JSON (400) and payload-limit (413) runtime envelopes', async () => {
+    const app = createApp({ database: { raw: async () => {} }, settings });
+    const malformed = await request(app)
+      .post('/internal/payments')
+      .set('Content-Type', 'application/json')
+      .send('{bad');
+    expect(malformed.status).toBe(400);
+    expect(validationErrorResponseSchema.parse(malformed.body)).toEqual(malformed.body);
+
+    const oversized = await request(app)
+      .post('/internal/payments')
+      .send({ description: 'x'.repeat(1024 * 1024 + 1) });
+    expect(oversized.status).toBe(413);
+    expect(errorResponseSchema.parse(oversized.body)).toEqual(oversized.body);
+  });
+});
