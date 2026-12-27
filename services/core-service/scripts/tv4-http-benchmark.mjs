@@ -1055,15 +1055,16 @@ async function runIsolatedBenchmark(opts) {
     const guestCookieHeader = extractGuestCookieHeader(setCookies);
     const bootstrapBody = await bootstrapRes.json();
 
+    const bootstrapSeats = bootstrapBody?.data?.seatMap?.seats;
     if (
       bootstrapRes.status !== 200 ||
       !bootstrapCacheControl.includes('no-store') ||
       !guestCookieHeader ||
       !bootstrapEtag ||
-      bootstrapBody?.data?.seats?.length !== 160
+      bootstrapSeats?.length !== 160
     ) {
       throw new Error(
-        `Bootstrap preflight failed: status=${bootstrapRes.status}, cacheControl="${bootstrapCacheControl}", cookie=${Boolean(guestCookieHeader)}, etag=${Boolean(bootstrapEtag)}, seats=${bootstrapBody?.data?.seats?.length}`,
+        `Bootstrap preflight failed: status=${bootstrapRes.status}, cacheControl="${bootstrapCacheControl}", cookie=${Boolean(guestCookieHeader)}, etag=${Boolean(bootstrapEtag)}, seats=${bootstrapSeats?.length}`,
       );
     }
 
@@ -1093,7 +1094,7 @@ async function runIsolatedBenchmark(opts) {
     }
 
     const preflight = {
-      seatCount: bootstrapBody.data.seats.length,
+      seatCount: bootstrapSeats.length,
       bootstrapCacheControl,
       cookieCacheControl,
       etagPresent: Boolean(bootstrapEtag),
