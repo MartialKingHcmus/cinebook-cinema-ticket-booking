@@ -92,9 +92,9 @@ describe('Button compatibility & semantic variants (B10.A)', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    const homeLink = screen.getByRole('link', { name: 'Trang chủ' });
+    const homeLink = screen.getByRole('link', { name: 'Khám phá phim' });
     expect(homeLink.tagName).toBe('A');
-    expect(homeLink.getAttribute('href')).toBe('/');
+    expect(homeLink.getAttribute('href')).toBe('/movies');
     expect(homeLink.className).toContain('bg-primary');
     expect(homeLink.className).toContain('text-primary-foreground');
     expect(homeLink.className).not.toContain('text-white');

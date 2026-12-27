@@ -62,7 +62,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
   });
 
   const cinemasQuery = useQuery({
-    queryKey: cinemaQueryKeys.cinemas(
+    queryKey: cinemaQueryKeys.adminCinemas(
       {
         page: cinemasPage,
         pageSize: 50,
@@ -71,7 +71,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
       },
       accessToken,
     ),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listAdminCinemas(
         {
           page: cinemasPage,
@@ -80,6 +80,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
           status: cinemaStatusFilter || undefined,
         },
         accessToken,
+        { signal },
       ),
   });
 
