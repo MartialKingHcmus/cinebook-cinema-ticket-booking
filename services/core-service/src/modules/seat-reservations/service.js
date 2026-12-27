@@ -515,7 +515,11 @@ export function createSeatReservationsService({
   }
 
   async function createSeatHold(params) {
-    return runWithLockSetRetry(() => runCreateHoldAttempt(params));
+    const normalizedParams = {
+      ...params,
+      showtimeId: params.showtimeId.toLowerCase(),
+    };
+    return runWithLockSetRetry(() => runCreateHoldAttempt(normalizedParams));
   }
 
   async function releaseSeatHold({ holdId, userId, holdToken }) {

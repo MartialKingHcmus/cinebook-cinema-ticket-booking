@@ -485,7 +485,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         // Idempotent replay with same key returns 200, same holdId, and does NOT extend 7-min TTL.
         const replayed = await request(app)
-          .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+          .post(`/api/v1/showtimes/${fixtures.showtimeId.toUpperCase()}/seat-holds`)
           .set('X-Test-User-Id', fixtures.user1Id)
           .set('Idempotency-Key', key1)
           .send({ seatIds: [fixtures.seatA2Id, fixtures.seatA1Id] });
@@ -1700,7 +1700,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         const [leftHold, rightHold] = await Promise.all([
           request(app)
-            .post(`/api/v1/showtimes/${fixtures.showtimeId}/seat-holds`)
+            .post(`/api/v1/showtimes/${fixtures.showtimeId.toUpperCase()}/seat-holds`)
             .set('X-Test-User-Id', fixtures.user1Id)
             .set('Idempotency-Key', randomUUID())
             .send({ seatIds: [fixtures.seatA1Id] }),
