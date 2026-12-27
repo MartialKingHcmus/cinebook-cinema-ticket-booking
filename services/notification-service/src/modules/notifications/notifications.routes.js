@@ -1,20 +1,55 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { acceptsServiceToken } from '../../shared/service-auth.js';
+import { sendErrorResponse } from '@cinebook/contracts/http-errors';
+import { createTrustedInternalRequestIdMiddleware } from '@cinebook/contracts/request-context';
+import {
+  acceptsServiceToken,
+  createRequireServiceTokenMiddleware,
+} from '../../shared/service-auth.js';
 import { enqueueEmail, notificationStatus } from './queue.service.js';
 import { extractBearerToken, handle, readSingleHeader } from './notifications.controller.js';
 
 const notificationIdParamSchema = z.strictObject({ id: z.uuid() });
 
 // Candidate for /internal/notifications. No automatic registration in createApp.
-export function notificationRoutes({ db, keys, webOrigin, publicKey }) {
+// Adopts M06.5 createRequireServiceTokenMiddleware when publicKeys map is supplied,
+// while preserving single-key fallback for standalone TV5 tests.
+export function notificationRoutes({ db, keys, webOrigin, publicKeys, publicKey }) {
   const router = Router();
-  const authorize = (scope) => async (req) => {
-    const token = extractBearerToken(req);
-    return (await acceptsServiceToken({ publicKey, token, scope }))
-      ? null
-      : 'INVALID_SERVICE_TOKEN';
-  };
+  const hasPublicKeysMap =
+    publicKeys && typeof publicKeys === 'object' && Object.keys(publicKeys).length > 0;
+  const serviceTokenMw = hasPublicKeysMap
+    ? createRequireServiceTokenMiddleware({ publicKeys })
+    : null;
+  const authorize = (scope) =>
+    serviceTokenMw ?? [
+      async function authenticateLegacyToken(req, res, next) {
+        const token = extractBearerToken(req);
+        if (!(await acceptsServiceToken({ publicKey, token, scope }))) {
+          res.set('Cache-Control', 'no-store');
+          return sendErrorResponse(
+            res,
+            req,
+            401,
+            'INVALID_SERVICE_TOKEN',
+            'Service token is missing, expired or has invalid scope',
+          );
+        }
+        req.serviceAuth = Object.freeze({
+          authenticated: true,
+          issuer: 'core-service',
+          audience: 'notification-service',
+          scope,
+        });
+        req.internalAuth = Object.freeze({
+          authenticated: true,
+          service: 'core-service',
+          mechanism: 'ed25519-jwt',
+        });
+        return next();
+      },
+      createTrustedInternalRequestIdMiddleware({ requireHeader: true }),
+    ];
 
   router.post(
     '/email',

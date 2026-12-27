@@ -40,8 +40,14 @@ async function readUserRoles(trx, userId) {
 }
 
 async function lockAdminRoleGuard(trx) {
-  // Serialize admin lock/demotion mutations on the admin role row before locking user rows
-  // so concurrent transactions cannot race past the last-active-admin invariant or deadlock.
+  // Serialize admin lock/demotion mutations via transaction-scoped advisory lock before locking user rows
+  // so concurrent transactions cannot race past the last-active-admin invariant while keeping `roles` SELECT-only for cb_core_app.
+  if (typeof trx.raw === 'function') {
+    await trx.raw(
+      "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('cinebook:auth:admin_role_guard', 0))",
+    );
+    return;
+  }
   await trx('roles').where({ code: 'admin' }).forUpdate().first('id');
 }
 
@@ -576,6 +582,13 @@ export function createAuthRepository(database) {
     },
 
     async replaceUserRoles({ userId, roles, now = new Date() }) {
+      if (!Array.isArray(roles) || roles.length === 0 || new Set(roles).size !== roles.length) {
+        throw new AppError(
+          422,
+          'VALIDATION_ERROR',
+          'Roles must be a non-empty list of unique roles',
+        );
+      }
       return database.transaction(async (trx) => {
         await lockAdminRoleGuard(trx);
         const userRow = await trx('users').where({ id: userId }).forUpdate().first('id', 'status');
@@ -629,6 +642,17 @@ export function createAuthRepository(database) {
     },
 
     async replaceUserClusterAssignments({ userId, assignments, now = new Date() }) {
+      if (!Array.isArray(assignments)) {
+        throw new AppError(422, 'VALIDATION_ERROR', 'Assignments must be an array');
+      }
+      const seenAssignmentKeys = new Set();
+      for (const item of assignments) {
+        const pairKey = `${item?.clusterId}:${item?.assignmentRole}`;
+        if (seenAssignmentKeys.has(pairKey)) {
+          throw new AppError(422, 'VALIDATION_ERROR', 'Duplicate cluster and role assignment');
+        }
+        seenAssignmentKeys.add(pairKey);
+      }
       return database.transaction(async (trx) => {
         const userRow = await trx('users').where({ id: userId }).forUpdate().first('id');
         if (!userRow) {
@@ -654,17 +678,23 @@ export function createAuthRepository(database) {
           }
         }
 
-        await trx('user_cluster_assignments').where({ user_id: userId }).del();
+        // Deactivate existing assignments rather than hard DELETE so runtime operates within `RIU` (SELECT/INSERT/UPDATE) ACLs.
+        await trx('user_cluster_assignments')
+          .where({ user_id: userId, active: true })
+          .update({ active: false });
         if (assignments.length > 0) {
-          await trx('user_cluster_assignments').insert(
-            assignments.map((a) => ({
-              id: randomUUID(),
-              user_id: userId,
-              cluster_id: a.clusterId,
-              assignment_role: a.assignmentRole,
-              active: a.active,
-            })),
-          );
+          await trx('user_cluster_assignments')
+            .insert(
+              assignments.map((a) => ({
+                id: randomUUID(),
+                user_id: userId,
+                cluster_id: a.clusterId,
+                assignment_role: a.assignmentRole,
+                active: a.active,
+              })),
+            )
+            .onConflict(['user_id', 'cluster_id', 'assignment_role'])
+            .merge(['active']);
         }
         await revokeAllUserSessionsInTrx(trx, userId, now);
 

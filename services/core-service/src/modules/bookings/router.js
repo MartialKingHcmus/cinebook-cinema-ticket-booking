@@ -1,29 +1,26 @@
-﻿import express from 'express';
+import express from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import {
-  DomainError,
-  formatZodValidationDetails,
-  resolveRequestId,
-  sendErrorResponse,
-} from './errors.js';
+import { sendSuccess } from '@cinebook/contracts/http-responses';
+import { DomainError, formatZodValidationDetails, sendErrorResponse } from './errors.js';
 import {
   bookingCodeParamSchema,
   cancelBookingBodySchema,
   createBookingBodySchema,
   idempotencyKeyHeaderSchema,
+  mockPaymentBodySchema,
 } from './schemas.js';
 
 function noopOptionalAuth(_req, _res, next) {
   next();
 }
 
-function createDefaultCancelRateLimiter({ windowMs = 60_000, limit = 30 } = {}) {
+function createDefaultScopedRateLimiter(keyPrefix, { windowMs = 60_000, limit = 30 } = {}) {
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    keyGenerator: (req) => `booking-cancel:${ipKeyGenerator(req.ip || 'unknown')}`,
+    keyGenerator: (req) => `${keyPrefix}:${ipKeyGenerator(req.ip || 'unknown')}`,
     handler: (req, res) => {
       res.set('Cache-Control', 'no-store');
       return sendErrorResponse(res, req, 429, 'RATE_LIMITED', 'Too many requests');
@@ -31,21 +28,24 @@ function createDefaultCancelRateLimiter({ windowMs = 60_000, limit = 30 } = {}) 
   });
 }
 
-function resolveCancelLimiters(rateLimitMiddleware) {
+function resolveScopedLimiters(rateLimitMiddleware, keyPrefix) {
   if (rateLimitMiddleware === false) return [];
   if (typeof rateLimitMiddleware === 'function') return [rateLimitMiddleware];
   if (Array.isArray(rateLimitMiddleware)) return rateLimitMiddleware;
-  return [createDefaultCancelRateLimiter()];
+  return [createDefaultScopedRateLimiter(keyPrefix)];
 }
 
 export function createBookingsRouter({
   checkoutService,
   refundService,
+  mockPaymentService = null,
+  mockPaymentEnabled = false,
   optionalAuthenticate = noopOptionalAuth,
   rateLimitMiddleware,
 }) {
   const router = express.Router();
-  const cancelLimiters = resolveCancelLimiters(rateLimitMiddleware);
+  const cancelLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-cancel');
+  const mockPaymentLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-mock-payment');
 
   router.post('/bookings', optionalAuthenticate, async (req, res, next) => {
     try {
@@ -83,10 +83,9 @@ export function createBookingsRouter({
         holdToken: req.get('X-Hold-Token') ?? null,
       });
 
-      res.set('Cache-Control', 'no-store');
-      return res.status(result.replayed ? 200 : 201).json({
-        data: result.booking,
-        meta: { requestId: resolveRequestId(req) },
+      return sendSuccess(res, req, result.booking, {
+        status: result.replayed ? 200 : 201,
+        noStore: true,
       });
     } catch (error) {
       if (error instanceof DomainError) {
@@ -132,11 +131,7 @@ export function createBookingsRouter({
           email: parsedBody.data.email ?? null,
         });
 
-        res.set('Cache-Control', 'no-store');
-        return res.status(result.statusCode).json({
-          data: result.data,
-          meta: { requestId: resolveRequestId(req) },
-        });
+        return sendSuccess(res, req, result.data, { status: result.statusCode, noStore: true });
       } catch (error) {
         if (error instanceof DomainError) {
           return sendErrorResponse(
@@ -152,6 +147,62 @@ export function createBookingsRouter({
       }
     },
   );
+
+  if (mockPaymentEnabled === true && mockPaymentService) {
+    router.post(
+      '/bookings/:bookingCode/mock-payment',
+      ...mockPaymentLimiters,
+      optionalAuthenticate,
+      async (req, res, next) => {
+        try {
+          const parsedParams = bookingCodeParamSchema.safeParse(req.params);
+          if (!parsedParams.success) {
+            return sendErrorResponse(
+              res,
+              req,
+              400,
+              'INVALID_REQUEST',
+              'Invalid bookingCode parameter',
+              formatZodValidationDetails(parsedParams.error),
+            );
+          }
+
+          const parsedBody = mockPaymentBodySchema.safeParse(req.body);
+          if (!parsedBody.success) {
+            return sendErrorResponse(
+              res,
+              req,
+              422,
+              'VALIDATION_ERROR',
+              'Invalid mock payment request body',
+              formatZodValidationDetails(parsedBody.error),
+            );
+          }
+
+          const result = await mockPaymentService.submitMockPayment({
+            bookingCode: parsedParams.data.bookingCode,
+            status: parsedBody.data.status,
+            userId: req.user?.id ?? null,
+            email: parsedBody.data.email ?? null,
+          });
+
+          return sendSuccess(res, req, result, { status: 200, noStore: true });
+        } catch (error) {
+          if (error instanceof DomainError) {
+            return sendErrorResponse(
+              res,
+              req,
+              error.status,
+              error.code,
+              error.message,
+              error.details,
+            );
+          }
+          return next(error);
+        }
+      },
+    );
+  }
 
   return router;
 }
@@ -184,11 +235,7 @@ export function createPaymentWebhookRouter({ webhookService }) {
           rawBody,
           headers: req.headers,
         });
-        res.set('Cache-Control', 'no-store');
-        return res.status(200).json({
-          data: result,
-          meta: { requestId: resolveRequestId(req) },
-        });
+        return sendSuccess(res, req, result, { status: 200, noStore: true });
       } catch (error) {
         if (error instanceof DomainError) {
           return sendErrorResponse(

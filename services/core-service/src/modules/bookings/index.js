@@ -1,7 +1,8 @@
-﻿import { createPricingRepository } from '../pricing/pricing.repository.js';
+import { createPricingRepository } from '../pricing/pricing.repository.js';
 import { createPricingService } from '../pricing/pricing.service.js';
 import { createCheckoutService } from './checkout-service.js';
 import { createDatabasePricingProvider } from './pricing-provider.js';
+import { createMockPaymentService } from './mock-payment-service.js';
 import { createRefundService } from './refund-service.js';
 import { createPostgresBookingStore } from './repository.js';
 import { createBookingsRouter, createPaymentWebhookRouter } from './router.js';
@@ -12,6 +13,7 @@ export { DomainError, formatZodValidationDetails } from './errors.js';
 export { evaluateCheckoutPricing } from './pricing.js';
 export { createDatabasePricingProvider } from './pricing-provider.js';
 export { createCheckoutService } from './checkout-service.js';
+export { createMockPaymentService } from './mock-payment-service.js';
 export { createRefundService } from './refund-service.js';
 export { createWebhookService } from './webhook-service.js';
 export { createBookingSweeper } from './sweeper.js';
@@ -41,6 +43,9 @@ export function createBookingsModule({
   qrSecrets,
   qrSecret,
   qrKeyVersion = 1,
+  notifyPolicy = 'legacy',
+  enableMockPaymentProxy = false,
+  nodeEnv = process.env.NODE_ENV,
 }) {
   const store = createPostgresBookingStore(database);
   const resolvedPricingProvider =
@@ -51,6 +56,15 @@ export function createBookingsModule({
         pricingService ?? createPricingService({ repository: createPricingRepository(database) }),
     });
   const refundService = createRefundService({ store, paymentClient });
+  const mockPaymentService =
+    enableMockPaymentProxy === true
+      ? createMockPaymentService({
+          store,
+          paymentClient,
+          enabled: true,
+          nodeEnv,
+        })
+      : null;
   const checkoutService = createCheckoutService({
     store,
     pricingProvider: resolvedPricingProvider,
@@ -63,6 +77,7 @@ export function createBookingsModule({
     qrSecrets,
     qrSecret,
     qrKeyVersion,
+    notifyPolicy,
     onAsyncRefundNeeded: (job) => refundService.executeRefundAttempt(job),
     onSendBookingTicketsEmail: (emailRequest, { bookingId, idempotencyKey } = {}) =>
       notificationClient?.sendBookingTicketsEmail(emailRequest, {
@@ -76,11 +91,14 @@ export function createBookingsModule({
     qrSecrets,
     qrSecret,
     qrKeyVersion,
+    notifyPolicy,
   });
 
   const router = createBookingsRouter({
     checkoutService,
     refundService,
+    mockPaymentService,
+    mockPaymentEnabled: enableMockPaymentProxy === true,
     optionalAuthenticate,
     rateLimitMiddleware,
   });

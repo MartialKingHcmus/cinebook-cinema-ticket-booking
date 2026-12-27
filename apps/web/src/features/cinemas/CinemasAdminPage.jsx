@@ -22,8 +22,8 @@ import {
   cinemaQueryKeys,
   createCinema,
   createCluster,
+  listAdminCinemas,
   listAdminClusters,
-  listCinemas,
   updateCinema,
   updateCluster,
 } from './cinemas.api.js';
@@ -72,7 +72,7 @@ export function CinemasAdminPage({ accessToken } = {}) {
       accessToken,
     ),
     queryFn: () =>
-      listCinemas(
+      listAdminCinemas(
         {
           page: cinemasPage,
           pageSize: 50,

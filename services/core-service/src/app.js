@@ -92,7 +92,17 @@ export function createApp({
   );
   app.use(cookieParser());
   app.use(compression());
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        const pathname = req.originalUrl?.split('?')[0] ?? '';
+        if (/^\/internal\/payment-events\/?$/.test(pathname)) {
+          req.rawBody = buf;
+        }
+      },
+    }),
+  );
   app.use(
     rateLimit({
       windowMs: 60_000,
@@ -176,7 +186,7 @@ export function createApp({
       ...withRouteBase('/api/v1/admin/users', resolvedAuthModule.adminUsersRouter),
     );
     if (featureConfig !== false) {
-      mountCoreProtectedFeatureRouters({
+      app.locals.coreFeatureAssembly = mountCoreProtectedFeatureRouters({
         app,
         database,
         authModule: resolvedAuthModule,

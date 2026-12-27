@@ -143,8 +143,15 @@ describe('CinemasAdminPage', () => {
     });
 
     await waitFor(() => {
-      expect(requests.some((req) => req.url.includes('status=INACTIVE'))).toBe(true);
+      expect(
+        requests.some(
+          (req) => req.url.includes('/admin/cinemas') && req.url.includes('status=INACTIVE'),
+        ),
+      ).toBe(true);
     });
+    expect(
+      requests.some((req) => req.url.includes('/cinemas') && !req.url.includes('/admin/cinemas')),
+    ).toBe(false);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Kích hoạt' }));
     const dialog = screen.getByRole('dialog');
