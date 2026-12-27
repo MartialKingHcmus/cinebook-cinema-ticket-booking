@@ -1,7 +1,7 @@
 # TV4 — Playwright E2E Readiness & Tiến độ Giai đoạn Mở rộng
 
 - **Owner:** TV4 — Trần Lê Vũ Hoàng (`tlvhoang06`)
-- **Base nhánh `develop`:** `a2b3b5a` (đã gồm PR #90 UI.8, PR #95 OpenAPI fix, PR #98 EXT-05)
+- **Base nhánh `develop`:** `3ef735e` (đã gồm PR #90 UI.8, PR #95 OpenAPI fix, PR #97 EXT-03, PR #98 EXT-05)
 - **Tài liệu đối chiếu:** `CINEBOOK_KE_HOACH_BO_SUNG_VA_PHAN_CONG_TV1_TV5.md` (§4.4, §9), `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/reports/tv4-evidence-and-flux.md`
 - **File kịch bản E2E:** `e2e/tv4-booking-checkin.spec.js` (cùng quy ước thư mục `e2e/` với TV2 `e2e/tv2-admin-catalog.spec.js` và TV3 `e2e/tv3-movie-showtime.spec.js`, tách khỏi Vitest trong `apps/web/`)
 
@@ -45,12 +45,12 @@ Kịch bản không tạo runner độc lập, không sửa `package.json`, `com
 
 ## 3. Sổ cái bàn giao TV4 (MVP + Extensions)
 
-| Hạng mục                  | PR / Branch                                    | Trạng thái                                       |
-| ------------------------- | ---------------------------------------------- | ------------------------------------------------ |
-| EXT-05 SeatMap Benchmark  | PR #98 (`feat/tv4-ext05-seatmap-benchmark`)    | `MERGED` vào `develop` (`a2b3b5a`)               |
-| EXT-03 Seat POV Preview   | PR #97 (`feat/tv4-ext03-seat-pov`)             | `READY FOR REVIEW` / `HOLD` (chờ MVP Freeze)     |
-| EXT-04 WS Availability    | PR #94 (`feat/tv4-ext04-ws-seat-availability`) | `READY FOR REVIEW` / `HOLD` (chờ Ext Acceptance) |
-| Playwright E2E TV4 & Docs | `test/tv4-playwright-e2e-and-progress`         | `READY FOR REVIEW` (local commit; E2E `NOT RUN`) |
+| Hạng mục                  | PR / Branch                                    | Trạng thái                                     |
+| ------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| EXT-05 SeatMap Benchmark  | PR #98 (`feat/tv4-ext05-seatmap-benchmark`)    | `MERGED` vào `develop` (`a2b3b5a`)             |
+| EXT-03 Seat POV Preview   | PR #97 (`feat/tv4-ext03-seat-pov`)             | `MERGED` vào `develop` (`3ef735e`)             |
+| EXT-04 WS Availability    | PR #94 (`feat/tv4-ext04-ws-seat-availability`) | `READY FOR REVIEW` / `HOLD` (synced `ac167b5`) |
+| Playwright E2E TV4 & Docs | `test/tv4-playwright-e2e-and-progress`         | `READY FOR REVIEW` (E2E `NOT RUN`)             |
 
 ---
 
@@ -61,15 +61,15 @@ Kịch bản không tạo runner độc lập, không sửa `package.json`, `com
 
 - Đầu việc đã hoàn thành:
   - EXT-05 HTTP SeatMap Benchmark (`services/core-service/scripts/tv4-http-benchmark.mjs` + raw JSON clean-tree) đã merge vào `develop` (PR #98, `a2b3b5a`).
-  - EXT-03 Seat POV Preview (PR #97, `bb671fb`) đã sync `develop @ a2b3b5a`, kiểm thử 25/25 unit/component PASS, chờ Functional MVP Freeze.
-  - EXT-04 WebSocket Seat Availability (PR #94, `29e180b`) đã xử lý toàn bộ finding WS-01..WS-07 của TV1 & finding P1/P2 của TV5, giữ HOLD chờ Extension Acceptance.
+  - EXT-03 Seat POV Preview (PR #97) đã merge vào `develop` (`3ef735e`).
+  - EXT-04 WebSocket Seat Availability (PR #94, `ac167b5`) đã xử lý toàn bộ finding WS-01..WS-07 của TV1 & finding P1/P2 của TV5, đã sync `develop @ 3ef735e`, giữ HOLD chờ re-review/Extension Acceptance.
   - Bổ sung bộ kịch bản Playwright E2E TV4 (`e2e/tv4-booking-checkin.spec.js`, 8 kịch bản đầy đủ luồng Guest/Customer/Staff/Manager/Admin/Concurrency/WS) và báo cáo readiness này.
 - PR / commit / develop base:
-  - Base: `origin/develop @ a2b3b5a`.
+  - Base: `origin/develop @ 3ef735e`.
   - Branch hiện tại: `test/tv4-playwright-e2e-and-progress`.
 - Test thực tế / CI và kết quả (ghi riêng SKIP/NOT RUN):
   - `npx prettier --check e2e/tv4-booking-checkin.spec.js docs/reports/tv4-e2e-and-progress.md`: PASS.
-  - `npx eslint e2e/tv4-booking-checkin.spec.js`: PASS (0 errors, 0 warnings); `npx eslint apps services packages scripts infra e2e`: PASS (0 errors, 10 warnings có sẵn ở file ngoài phạm vi); `npm run docs:build` & `npm run docs:check`: PASS (48 Markdown files); `npm run build -w @cinebook/web`: PASS (2453 modules); `npm test -w @cinebook/web -- --maxWorkers=2`: PASS (48/48 files, 487/487 tests, không lẫn `e2e/`).
+  - `npx eslint e2e/tv4-booking-checkin.spec.js`: PASS (0 errors, 0 warnings); `npx eslint apps services packages scripts infra e2e`: PASS (0 errors, 10 warnings có sẵn ở file ngoài phạm vi); `npm run docs:build` & `npm run docs:check`: PASS (50 Markdown files sau khi sync PR #97); `npm run build -w @cinebook/web`: PASS (2453 modules); `npm test -w @cinebook/web -- --maxWorkers=2`: PASS (48/48 files, 487/487 tests, không lẫn `e2e/`).
   - `e2e/tv4-booking-checkin.spec.js` (8 kịch bản): NOT RUN (chờ tích hợp vào Playwright Docker Compose harness của TV1 ở G4).
 - Evidence / tài liệu: `e2e/tv4-booking-checkin.spec.js`, `docs/reports/tv4-e2e-and-progress.md`, `docs/reports/tv4-evidence-and-flux.md`, `docs/reports/tv4-ext05-http-benchmark.md`.
 - Contract cần phối hợp: TV1 (`@MartialKingHcmus`) gắn `e2e/tv4-booking-checkin.spec.js` vào Playwright Compose harness (G4) và xác nhận env vars cho kịch bản auth/WS.

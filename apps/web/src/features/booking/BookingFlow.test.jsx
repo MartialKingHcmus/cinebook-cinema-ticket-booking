@@ -678,7 +678,7 @@ describe('TV4 Booking UI flow', () => {
     ).toBe(true);
   });
 
-  it('updates 3D pinhole POV preview on seat focus and toggles the shared 3D zoom Dialog', async () => {
+  it('updates Seat POV preview on seat focus, supports modal zoom, and leaves seat selection unchanged', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -695,19 +695,26 @@ describe('TV4 Booking UI flow', () => {
 
     fireEvent.click(seatA01);
     expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
+    expect(seatA01.getAttribute('aria-pressed')).toBe('true');
 
-    const zoomBtn = screen.getByRole('button', { name: /Phóng to 3D/i });
+    const zoomBtn = screen.getByRole('button', { name: /Phóng to mô phỏng góc nhìn từ ghế/i });
+    expect(screen.queryByText(/Phóng to 3D/i)).toBeNull();
     zoomBtn.focus();
     fireEvent.click(zoomBtn);
     const dialog = screen.getByRole('dialog', { name: /Ghế A01/i });
     expect(dialog.tagName).toBe('DIALOG');
     expect(dialog.hasAttribute('open')).toBe(true);
 
+    const viewport = screen.getByTestId('pov-modal-viewport');
+    fireEvent.keyDown(viewport, { key: 'ArrowRight' });
+    expect(Number(viewport.dataset.lookX)).toBeGreaterThan(0);
+
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /Ghế A01/i })).toBeNull();
     });
     expect(document.activeElement).toBe(zoomBtn);
+    expect(seatA01.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('prunes unheld seat after AVAILABLE -> BLOCKED on refresh and allows holding valid seats only', async () => {
