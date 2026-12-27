@@ -6,17 +6,16 @@
  * into TV1's shared Playwright harness / accepted B43 runner on Docker Compose (G4).
  * Do NOT create a separate standalone runner; plug this spec into TV1's shared harness.
  *
- * Repeatability & isolation design (TV2-01, TV2-03, TV2-04):
+ * Repeatability, isolation & cleanup verification design (TV2-01, TV2-03, TV2-04, TV2-05):
  *   - Separates frontend web origin (`E2E_BASE_URL`, default `http://localhost:5173`) from
  *     Core API origin (`E2E_API_BASE_URL`, default `http://localhost:3001`) — never assumes
  *     the frontend origin proxies `/api/v1`.
- *   - Every mutating scenario generates a unique run suffix (timestamp + random hex) for newly
- *     created clusters, cinemas, rooms, pricing rules, and combos so repeated runs against a
- *     shared Docker Compose DB never collide on unique constraints (`code`, `name`).
- *   - Public catalog visibility checks query by `q` filter and paginate across `meta.totalPages`
- *     (`findPublicItemById`) instead of assuming newly created entities appear on page 1.
- *   - Created E2E fixtures are deactivated (`status: 'INACTIVE'`) in `finally` blocks via the
- *     authenticated admin API so repeated runs leave public catalogs clean.
+ *   - Every mutating scenario verifies cleanup authentication (`requireAdminApiToken`) BEFORE
+ *     creating any mutating fixtures, generates a unique run suffix (timestamp + random hex),
+ *     and verifies public catalog visibility using `q` filter + full pagination (`meta.totalPages`).
+ *   - Cleanup (`cleanupEntityStatus`) asserts HTTP 200 and persisted `status === 'INACTIVE'`,
+ *     never silently swallows network or HTTP errors, logs exact uncleaned `fixtureId`s, and
+ *     explicitly separates `[SCENARIO_FAILURE]` vs `[CLEANUP_FAILURE]` in thrown errors/evidence.
  *   - Negative Seat Layout protection (`409 SEAT_IN_USE`) targets the governed demo room
  *     `40000000-0000-4000-8000-000000000001` (`02_tv2_cinema_room_seat.js`), which has
  *     published showtimes and `showtime_seats` from seeds `06`/`07` — ensuring booking history
@@ -59,13 +58,27 @@ async function loginAsAdmin(page) {
   await expect(page).not.toHaveURL(/\/login$/);
 }
 
-async function getAdminApiToken(request) {
+/**
+ * Verifies Admin API authentication BEFORE creating any mutating fixtures (TV2-05)
+ * so cleanup credentials are guaranteed valid and never silently skipped.
+ */
+async function requireAdminApiToken(request) {
   const res = await request.post(`${API_BASE_URL}/api/v1/auth/login`, {
     data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
   });
-  if (res.status() !== 200) return null;
+  if (res.status() !== 200) {
+    throw new Error(
+      `[CLEANUP_AUTH_FAILURE] Pre-flight admin login failed (HTTP ${res.status()}) at ${API_BASE_URL}/api/v1/auth/login`,
+    );
+  }
   const body = await res.json();
-  return body?.data?.accessToken ?? null;
+  const token = body?.data?.accessToken;
+  if (typeof token !== 'string' || token.length === 0) {
+    throw new Error(
+      '[CLEANUP_AUTH_FAILURE] Pre-flight admin login response missing data.accessToken',
+    );
+  }
+  return token;
 }
 
 /**
@@ -90,14 +103,70 @@ async function findPublicItemById(request, endpointPath, targetId, { query = '' 
   return null;
 }
 
-async function cleanupEntityStatus(request, adminToken, patchPath) {
-  if (!adminToken) return;
-  await request
-    .patch(`${API_BASE_URL}${patchPath}`, {
+/**
+ * Deactivates a created E2E fixture via authenticated PATCH and verifies HTTP 200 + persisted
+ * `status === 'INACTIVE'` (TV2-05). Never swallows HTTP or network errors and always records
+ * the exact `fixtureId` on failure.
+ */
+async function cleanupEntityStatus(request, adminToken, { entityType, fixtureId, patchPath }) {
+  if (!adminToken) {
+    throw new Error(
+      `[CLEANUP_FAILURE] Missing adminToken while cleaning ${entityType} (id=${fixtureId}) at ${patchPath}`,
+    );
+  }
+  let res;
+  try {
+    res = await request.patch(`${API_BASE_URL}${patchPath}`, {
       headers: { Authorization: `Bearer ${adminToken}` },
       data: { status: 'INACTIVE' },
-    })
-    .catch(() => {});
+    });
+  } catch (err) {
+    throw new Error(
+      `[CLEANUP_FAILURE] Network error cleaning ${entityType} (id=${fixtureId}) at ${patchPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (res.status() !== 200) {
+    const bodyText = await res.text().catch(() => '<unreadable body>');
+    throw new Error(
+      `[CLEANUP_FAILURE] HTTP ${res.status()} cleaning ${entityType} (id=${fixtureId}) at ${patchPath}: ${bodyText}`,
+    );
+  }
+  const payload = await res.json();
+  const persistedStatus = payload?.data?.status;
+  if (persistedStatus !== 'INACTIVE') {
+    throw new Error(
+      `[CLEANUP_FAILURE] Expected persisted status=INACTIVE for ${entityType} (id=${fixtureId}) at ${patchPath}, got ${String(persistedStatus)}`,
+    );
+  }
+}
+
+/**
+ * Runs all registered cleanup tasks, collects every failure with exact fixture IDs, and
+ * throws an error that clearly separates `[SCENARIO_FAILURE]` vs `[CLEANUP_FAILURE]`.
+ */
+async function finalizeWithVerifiedCleanup(scenarioError, cleanupTasks) {
+  const cleanupErrors = [];
+  for (const task of cleanupTasks) {
+    try {
+      await task();
+    } catch (err) {
+      cleanupErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  if (scenarioError && cleanupErrors.length > 0) {
+    const scenarioMsg =
+      scenarioError instanceof Error ? scenarioError.message : String(scenarioError);
+    throw new Error(
+      `[SCENARIO_FAILURE] ${scenarioMsg}\n[CLEANUP_FAILURE] ${cleanupErrors.join(' | ')}`,
+    );
+  }
+  if (cleanupErrors.length > 0) {
+    throw new Error(`[CLEANUP_FAILURE] ${cleanupErrors.join(' | ')}`);
+  }
+  if (scenarioError) {
+    throw scenarioError;
+  }
 }
 
 test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
@@ -112,9 +181,10 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
     page,
     request,
   }) => {
+    const adminToken = await requireAdminApiToken(request);
     let createdClusterId = null;
     let createdCinemaId = null;
-    const adminToken = await getAdminApiToken(request);
+    let scenarioError = null;
 
     try {
       await loginAsAdmin(page);
@@ -214,26 +284,39 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
         query: tag,
       });
       expect(publicAfter?.id).toBe(createdCinema.id);
-    } finally {
-      if (createdCinemaId) {
-        await cleanupEntityStatus(request, adminToken, `/api/v1/admin/cinemas/${createdCinemaId}`);
-      }
-      if (createdClusterId) {
-        await cleanupEntityStatus(
-          request,
-          adminToken,
-          `/api/v1/admin/cinema-clusters/${createdClusterId}`,
-        );
-      }
+    } catch (err) {
+      scenarioError = err;
     }
+
+    const cleanupTasks = [];
+    if (createdCinemaId) {
+      cleanupTasks.push(() =>
+        cleanupEntityStatus(request, adminToken, {
+          entityType: 'cinema',
+          fixtureId: createdCinemaId,
+          patchPath: `/api/v1/admin/cinemas/${createdCinemaId}`,
+        }),
+      );
+    }
+    if (createdClusterId) {
+      cleanupTasks.push(() =>
+        cleanupEntityStatus(request, adminToken, {
+          entityType: 'cinema_cluster',
+          fixtureId: createdClusterId,
+          patchPath: `/api/v1/admin/cinema-clusters/${createdClusterId}`,
+        }),
+      );
+    }
+    await finalizeWithVerifiedCleanup(scenarioError, cleanupTasks);
   });
 
   test('2. Admin Room creation and valid Seat Layout save under governed DB ACL', async ({
     page,
     request,
   }) => {
+    const adminToken = await requireAdminApiToken(request);
     let createdRoomId = null;
-    const adminToken = await getAdminApiToken(request);
+    let scenarioError = null;
 
     try {
       await loginAsAdmin(page);
@@ -291,11 +374,21 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
       expect(coupleB1?.seatTypeCode).toBe('COUPLE');
       expect(coupleB1?.seatGroupId).toBeTruthy();
       expect(coupleB2?.seatGroupId).toBe(coupleB1?.seatGroupId);
-    } finally {
-      if (createdRoomId) {
-        await cleanupEntityStatus(request, adminToken, `/api/v1/admin/rooms/${createdRoomId}`);
-      }
+    } catch (err) {
+      scenarioError = err;
     }
+
+    const cleanupTasks = [];
+    if (createdRoomId) {
+      cleanupTasks.push(() =>
+        cleanupEntityStatus(request, adminToken, {
+          entityType: 'room',
+          fixtureId: createdRoomId,
+          patchPath: `/api/v1/admin/rooms/${createdRoomId}`,
+        }),
+      );
+    }
+    await finalizeWithVerifiedCleanup(scenarioError, cleanupTasks);
   });
 
   test('3. Seat Layout save blocks modification on referenced/published room with 409 SEAT_IN_USE', async ({
@@ -331,8 +424,9 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
     page,
     request,
   }) => {
+    const adminToken = await requireAdminApiToken(request);
     let createdRuleId = null;
-    const adminToken = await getAdminApiToken(request);
+    let scenarioError = null;
 
     try {
       await loginAsAdmin(page);
@@ -396,23 +490,30 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
       expect(quoteData.pricesBySeatType?.COUPLE?.groupPriceVnd).toBe(
         quoteData.pricesBySeatType?.COUPLE?.priceVnd * 2,
       );
-    } finally {
-      if (createdRuleId) {
-        await cleanupEntityStatus(
-          request,
-          adminToken,
-          `/api/v1/admin/pricing-rules/${createdRuleId}`,
-        );
-      }
+    } catch (err) {
+      scenarioError = err;
     }
+
+    const cleanupTasks = [];
+    if (createdRuleId) {
+      cleanupTasks.push(() =>
+        cleanupEntityStatus(request, adminToken, {
+          entityType: 'pricing_rule',
+          fixtureId: createdRuleId,
+          patchPath: `/api/v1/admin/pricing-rules/${createdRuleId}`,
+        }),
+      );
+    }
+    await finalizeWithVerifiedCleanup(scenarioError, cleanupTasks);
   });
 
   test('5. Admin Combo CRUD + INACTIVE filter and reactivation via /admin/combos', async ({
     page,
     request,
   }) => {
+    const adminToken = await requireAdminApiToken(request);
     let createdComboId = null;
-    const adminToken = await getAdminApiToken(request);
+    let scenarioError = null;
 
     try {
       await loginAsAdmin(page);
@@ -495,10 +596,20 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
         query: tag,
       });
       expect(publicAfter?.id).toBe(createdCombo.id);
-    } finally {
-      if (createdComboId) {
-        await cleanupEntityStatus(request, adminToken, `/api/v1/admin/combos/${createdComboId}`);
-      }
+    } catch (err) {
+      scenarioError = err;
     }
+
+    const cleanupTasks = [];
+    if (createdComboId) {
+      cleanupTasks.push(() =>
+        cleanupEntityStatus(request, adminToken, {
+          entityType: 'combo',
+          fixtureId: createdComboId,
+          patchPath: `/api/v1/admin/combos/${createdComboId}`,
+        }),
+      );
+    }
+    await finalizeWithVerifiedCleanup(scenarioError, cleanupTasks);
   });
 });
