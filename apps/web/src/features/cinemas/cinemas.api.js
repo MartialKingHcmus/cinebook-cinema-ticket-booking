@@ -51,6 +51,10 @@ export function updateCluster(clusterId, body, accessToken) {
   return apiRequest(`/admin/cinema-clusters/${clusterId}`, { method: 'PATCH', body, accessToken });
 }
 
+export function listAdminCinemas(params = {}, accessToken) {
+  return apiRequest(`/admin/cinemas${buildSearchParams(params)}`, { accessToken });
+}
+
 export function listCinemas(params = {}, accessToken) {
   return apiRequest(`/cinemas${buildSearchParams(params)}`, { accessToken });
 }
