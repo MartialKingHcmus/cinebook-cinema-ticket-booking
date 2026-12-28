@@ -7,22 +7,31 @@ export function withLockedPayment(db, id, decide) {
       rows: [{ now }],
     } = await trx.raw('select clock_timestamp() as now');
     const result = decide(payment, now);
+    if (result.reconciliationCode) {
+      await trx('payment_transactions').where({ id }).update({
+        reconciliation_code: result.reconciliationCode,
+        provider_reference: result.providerReference,
+        updated_at: now,
+      });
+    }
     if (!result.event) return result;
 
     const { event } = result;
+    const occurredAt = new Date(event.occurredAt);
     await trx('payment_transactions')
       .where({ id })
       .update({
         status: event.status,
+        reconciliation_code: null,
         provider_reference: event.providerReference,
-        captured_at: event.status === 'SUCCEEDED' ? now : null,
+        captured_at: event.status === 'SUCCEEDED' ? occurredAt : null,
         updated_at: now,
       });
     await trx('payment_events').insert({
       event_id: event.eventId,
       transaction_id: id,
       event_type: event.eventType,
-      occurred_at: now,
+      occurred_at: occurredAt,
       payload: event,
     });
     await trx('webhook_deliveries').insert({

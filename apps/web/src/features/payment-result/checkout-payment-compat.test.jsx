@@ -274,6 +274,97 @@ it('falls back safely to PaymentResult without continuation when paymentUrl is m
   expect(screen.queryByRole('link', { name: 'Tiếp tục thanh toán' })).toBeNull();
 });
 
+it.each([
+  'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+  'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html',
+])('binds redirects for %s to the exact gateway and this booking return URL', async (gateway) => {
+  const params = new URLSearchParams({
+    vnp_ReturnUrl: window.location.origin + '/payment/result?bookingCode=' + BOOKING_CODE,
+    vnp_TxnRef: 'a'.repeat(32),
+    vnp_SecureHash: 'b'.repeat(128),
+  });
+  const url = gateway + '?' + params;
+  for (const resolve of [resolveSafePaymentPath, getSafePaymentContinuation]) {
+    expect(resolve(url, BOOKING_CODE)).toBe(url);
+    for (const unsafe of [
+      url.replace('vn/', 'vn.evil.example/'),
+      url.replace(BOOKING_CODE, 'OTHER'),
+      url + '&vnp_ReturnUrl=evil',
+      url + '&vnp_returnurl=evil',
+      url + '&vnp_securehash=' + 'c'.repeat(128),
+      url + '&=1',
+      url + '&bad=%ZZ',
+      url + '&x=%0A',
+      url + '&x=%00',
+      url + '&x=%7f',
+      url + '\n',
+      url + ' ',
+      ' ' + url,
+      url + '&x=a\u0007b',
+      url.replace('vnp_TxnRef=', 'vnp_Txn\tRef='),
+      url.replace('vnp_ReturnUrl', 'vnp_%52eturnUrl'),
+      url.replace('a'.repeat(32), 'invalid'),
+      url + '#fragment',
+      url.slice(0, -1),
+    ]) {
+      expect(resolve(unsafe, BOOKING_CODE)).not.toBe(unsafe);
+    }
+  }
+  // A browser return claiming success cannot override a pending Core booking.
+  apiRequest.mockResolvedValue(
+    createBookingLookupPayload({
+      status: 'PENDING_PAYMENT',
+      paymentUrl: url,
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      tickets: [],
+      confirmedAt: null,
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter
+        initialEntries={[
+          '/payment/result?bookingCode=' +
+            BOOKING_CODE +
+            '&vnp_ResponseCode=00&vnp_TransactionStatus=00',
+        ]}
+      >
+        <PaymentResult />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(
+    (await screen.findByRole('link', { name: 'Tiếp tục thanh toán' })).getAttribute('href'),
+  ).toBe(url);
+});
+
+it.each([
+  'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+  'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html',
+])('does not render a malformed sandbox continuation for %s', async (gateway) => {
+  const params = new URLSearchParams({
+    vnp_ReturnUrl: window.location.origin + '/payment/result?bookingCode=' + BOOKING_CODE,
+    vnp_TxnRef: 'a'.repeat(32),
+    vnp_SecureHash: 'b'.repeat(128),
+  });
+  apiRequest.mockResolvedValue(
+    createBookingLookupPayload({
+      status: 'PENDING_PAYMENT',
+      paymentUrl: gateway + '?' + params + '&x=%0A',
+      tickets: [],
+      confirmedAt: null,
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/payment/result?bookingCode=' + BOOKING_CODE]}>
+        <PaymentResult />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('Đang chờ thanh toán')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Tiếp tục thanh toán' })).toBeNull();
+});
 it('aligns continuation URL validation between BookingLookup (#62) and PaymentResult', async () => {
   const canonicalUrl = `${window.location.origin}/payment/mock?paymentId=${PAYMENT_ID}`;
   const expectedPath = `/payment/mock?paymentId=${PAYMENT_ID}`;

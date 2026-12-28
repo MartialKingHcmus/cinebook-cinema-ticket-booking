@@ -1,3 +1,4 @@
+import { sandboxPaymentUrl } from '../payment-result/index.js';
 export const MAX_SELECTED_SEATS = 8;
 export const MAX_COMBO_QUANTITY = 20;
 export const SEAT_MAP_POLL_INTERVAL_MS = 5000;
@@ -810,6 +811,8 @@ export function buildPovSceneGeometry({
 }
 
 export function resolveSafePaymentPath(paymentUrl, bookingCode) {
+  const sandboxUrl = sandboxPaymentUrl(paymentUrl, bookingCode);
+  if (sandboxUrl) return sandboxUrl;
   if (paymentUrl && typeof paymentUrl === 'string' && URL.canParse(paymentUrl)) {
     const parsed = new URL(paymentUrl);
     const paymentId = parsed.searchParams.get('paymentId');

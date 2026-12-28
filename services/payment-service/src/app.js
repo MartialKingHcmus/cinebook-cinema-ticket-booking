@@ -1,3 +1,4 @@
+import { createVnpayRouter } from './modules/payments/vnpay.routes.js';
 import {
   createErrorMiddleware,
   createNotFoundHandler,
@@ -30,6 +31,7 @@ export function createApp({
   settings = loadConfig(),
   logger: appLogger = logger,
   internalRouter,
+  vnpayConfig,
   lifecycle,
   readinessTimeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
 } = {}) {
@@ -107,6 +109,10 @@ export function createApp({
   // Feature owners mount approved routers under /api/v1 or /internal here via TV1 review.
   if (internalRouter) {
     app.use('/internal', ...withRouteBase('/internal', internalRouter));
+  }
+  if (vnpayConfig) {
+    const path = '/api/v1/payments/vnpay';
+    app.use(path, ...withRouteBase(path, createVnpayRouter({ db: database, config: vnpayConfig })));
   }
   app.use(createNotFoundHandler());
   app.use(createErrorMiddleware({ service: 'payment', logger: appLogger }));

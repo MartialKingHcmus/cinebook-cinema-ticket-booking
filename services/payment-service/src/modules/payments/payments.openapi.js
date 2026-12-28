@@ -14,6 +14,17 @@ import {
 } from './ledger.schema.js';
 import { demoBody, demoGrantBody, demoGrantResponse, demoParams } from './demo.routes.js';
 
+import { vnpayIpnQuery, VNPAY_MIN_VND } from './vnpay.js';
+import { vnpayIpnResponse } from './vnpay.routes.js';
+
+export const paymentCreationContract = creation.openapi({
+  description:
+    'Omit both provider and customerIp for MOCK. VNPAY Sandbox requires a trusted IPv4 or IPv6 address and at least 5000 VND.',
+  dependentRequired: { provider: ['customerIp'], customerIp: ['provider'] },
+  if: { properties: { provider: { type: 'string', const: 'VNPAY' } }, required: ['provider'] },
+  then: { properties: { amountVnd: { type: 'integer', minimum: VNPAY_MIN_VND } } },
+});
+
 export { referenceSchema };
 
 export const traceIdSchema = z
@@ -168,7 +179,7 @@ export function registerPaymentsOpenApi(registry, { error } = {}) {
         'X-Request-Id': traceIdSchema,
         'Idempotency-Key': createIdempotencyKeySchema,
       }),
-      body: { required: true, content: json(creation) },
+      body: { required: true, content: json(paymentCreationContract) },
     },
     responses: {
       200: { description: 'Idempotent replay', content: json(okEnvelope(createdPayment)) },
@@ -176,12 +187,14 @@ export function registerPaymentsOpenApi(registry, { error } = {}) {
       400: validationFailure('Malformed request, missing or invalid headers'),
       401: failure('Missing or invalid API key'),
       403: failure('Endpoint is not authorized for API-key service access'),
-      409: failure('Idempotency key conflict or booking mismatch'),
+      409: failure(
+        'Idempotency key conflict, booking mismatch or expired VNPAY checkout (PAYMENT_EXPIRED)',
+      ),
       413: failure('Payload exceeds 1mb limit'),
       422: validationFailure('Request body validation failed'),
       429: failure('Rate limit exceeded'),
       500: failure('Internal server error'),
-      503: failure('Payment service temporarily unavailable'),
+      503: failure('Payment service temporarily unavailable or VNPAY Sandbox disabled'),
     },
   });
 
@@ -258,7 +271,9 @@ export function registerPaymentsOpenApi(registry, { error } = {}) {
       401: failure('Missing or invalid API key'),
       403: failure('Endpoint is not authorized for API-key service access'),
       404: failure('Payment not found'),
-      409: failure('Idempotency conflict, mismatched booking, or refund rejected'),
+      409: failure(
+        'Idempotency conflict, mismatched booking, refund rejected or VNPAY refund requires manual reconciliation (REFUND_MANUAL_REVIEW)',
+      ),
       413: failure('Payload exceeds 1mb limit'),
       422: validationFailure('Request body validation failed'),
       429: failure('Rate limit exceeded'),
@@ -355,6 +370,32 @@ export function registerPaymentsOpenApi(registry, { error } = {}) {
       422: validationFailure('Invalid simulated result payload'),
       429: failure('Rate limit exceeded'),
       500: failure('Internal server error'),
+    },
+  });
+
+  registerVnpayIpnOpenApi(registry, errorSchema);
+}
+
+export function registerVnpayIpnOpenApi(registry, error) {
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/payments/vnpay/ipn',
+    operationId: 'notifyVnpayPayment',
+    summary: 'Receive a signed VNPAY Sandbox notification',
+    description:
+      'Provider callback. Include every VNPAY-supplied signed field. The response uses the VNPAY protocol.',
+    security: [],
+    request: { query: vnpayIpnQuery },
+    responses: {
+      200: {
+        description: 'VNPAY acknowledgement',
+        content: { 'application/json': { schema: vnpayIpnResponse } },
+      },
+      404: {
+        description: 'VNPAY Sandbox is disabled',
+        content: { 'application/json': { schema: error } },
+      },
+      429: { description: 'Rate limited', content: { 'application/json': { schema: error } } },
     },
   });
 }

@@ -58,6 +58,8 @@ docker compose exec -e "CORE_SEED_DEMO_PASSWORD=$env:CORE_SEED_DEMO_PASSWORD" co
 
 [Chính sách quyền database và AI](docs/database/database-governance-and-security.md) ghi thay đổi Foundation cần triển khai trước khi cấp quyền shared. [Hướng dẫn Auth DB](docs/database/README.md#tv1-auth-db-foundation) ghi migration, seed và kiểm thử PostgreSQL.
 
+Xem [hướng dẫn chạy VNPAY Sandbox trên máy local khác](docs/testing/vnpay-sandbox-local.md) để cấu hình terminal thử nghiệm và IPN.
+
 ## Chạy ứng dụng ngoài Compose
 
 Khởi động riêng ba DB bằng `docker compose up -d core-db payment-db notification-db mailpit`, nạp `.env` vào shell hoặc dùng Node 22 `--env-file=.env` cho service. Trong các terminal riêng:

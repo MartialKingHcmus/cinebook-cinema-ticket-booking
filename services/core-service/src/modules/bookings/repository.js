@@ -35,6 +35,7 @@ function mapBookingRow(row, seatLines = [], comboLines = []) {
     notificationNextRetryAt: toIso(row.notification_next_retry_at),
     paymentId: row.payment_id,
     paymentUrl: row.payment_url,
+    vnpayCheckoutIp: row.vnpay_checkout_ip ?? null,
     notificationId: row.notification_id,
     subtotalVnd: row.subtotal_vnd,
     totalVnd: row.total_vnd,
@@ -225,6 +226,7 @@ export function createPostgresBookingStore(db) {
         expiresAt,
         subtotalVnd,
         totalVnd,
+        vnpayCheckoutIp,
         seatLines,
         comboLines,
         actorKey,
@@ -254,6 +256,7 @@ export function createPostgresBookingStore(db) {
             notification_status: 'NONE',
             subtotal_vnd: subtotalVnd,
             total_vnd: totalVnd,
+            vnpay_checkout_ip: vnpayCheckoutIp,
             expires_at: expiresAt,
             created_at: now,
             updated_at: now,
@@ -346,6 +349,7 @@ export function createPostgresBookingStore(db) {
           .update({
             payment_id: trx.raw('COALESCE(payment_id, ?)', [paymentId]),
             payment_url: trx.raw('COALESCE(payment_url, ?)', [paymentUrl]),
+            vnpay_checkout_ip: null,
             updated_at: trx.raw('clock_timestamp()'),
           })
           .returning('*');
@@ -397,7 +401,7 @@ export function createPostgresBookingStore(db) {
       }) {
         await trx('bookings')
           .where({ id: bookingId, status: 'PENDING_PAYMENT' })
-          .update({ status: 'PAYMENT_FAILED', updated_at: now });
+          .update({ status: 'PAYMENT_FAILED', vnpay_checkout_ip: null, updated_at: now });
         await trx('seat_holds')
           .where({ id: holdId })
           .whereIn('status', ['ACTIVE', 'CONVERTED'])
@@ -432,6 +436,7 @@ export function createPostgresBookingStore(db) {
       }) {
         await trx('bookings').where({ id: bookingId }).update({
           status: 'CONFIRMED',
+          vnpay_checkout_ip: null,
           confirmed_at: now,
           notification_status: 'NONE',
           notification_next_retry_at: notificationNextRetryAt,
@@ -485,6 +490,7 @@ export function createPostgresBookingStore(db) {
       }) {
         await trx('bookings').where({ id: bookingId }).update({
           status: nextBookingStatus,
+          vnpay_checkout_ip: null,
           refund_status: 'PENDING',
           refund_attempt: refundAttempt,
           refund_requested_at: now,
@@ -706,7 +712,7 @@ export function createPostgresBookingStore(db) {
       async expirePendingBookingAndHoldCas({ bookingId, holdId, showtimeId, seatIds, now }) {
         await trx('bookings')
           .where({ id: bookingId, status: 'PENDING_PAYMENT' })
-          .update({ status: 'EXPIRED', updated_at: now });
+          .update({ status: 'EXPIRED', vnpay_checkout_ip: null, updated_at: now });
         await trx('seat_holds')
           .where({ id: holdId })
           .whereIn('status', ['ACTIVE', 'CONVERTED'])

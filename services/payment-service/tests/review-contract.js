@@ -1,4 +1,8 @@
 import {
+  paymentCreationContract,
+  registerVnpayIpnOpenApi,
+} from '../src/modules/payments/payments.openapi.js';
+import {
   demoParams,
   demoBody,
   demoGrantBody,
@@ -7,7 +11,7 @@ import {
 // Draft only. Keep out of runtime routes until provider and consumer approval.
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import { z } from 'zod';
-import { creation, refund } from '../src/modules/payments/ledger.schema.js';
+import { refund } from '../src/modules/payments/ledger.schema.js';
 import {
   createSuccessResponseSchema,
   errorResponseSchema,
@@ -107,7 +111,7 @@ const inputs = [
   {
     operationId: 'createPayment',
     path: entry,
-    body: creation,
+    body: paymentCreationContract,
     key: '^payment:booking:[a-f0-9-]{36}$',
     output: paid,
   },
@@ -224,6 +228,7 @@ registry.registerPath({
     500: demoFailure('Unexpected error'),
   },
 });
+registerVnpayIpnOpenApi(registry, errorResponseSchema);
 export const draft = new OpenApiGeneratorV31(registry.definitions).generateDocument({
   openapi: '3.1.0',
   info: {

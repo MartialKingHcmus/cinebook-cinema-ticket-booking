@@ -114,6 +114,39 @@ describe('BookingLookupPage (T4-03)', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the signed Sandbox URL intact when continuing from Lookup', async () => {
+    const params = new URLSearchParams({
+      vnp_ReturnUrl:
+        window.location.origin + '/payment/result?bookingCode=' + baseBooking.bookingCode,
+      vnp_TxnRef: 'a'.repeat(32),
+      vnp_SecureHash: 'b'.repeat(128),
+    });
+    const paymentUrl = 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?' + params;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: {
+                ...baseBooking,
+                paymentUrl,
+                status: 'PENDING_PAYMENT',
+                expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              },
+              meta: { requestId: 'sandbox-lookup-test' },
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+
+    renderLookup('/bookings/' + baseBooking.bookingCode);
+    const link = await screen.findByRole('link', { name: 'Tiếp tục thanh toán' });
+    expect(link.getAttribute('href')).toBe(paymentUrl);
+    expect(link.getAttribute('referrerpolicy')).toBe('no-referrer');
+  });
+
   it('displays masked booking summary and handles 202 MANUAL_REVIEW cancellation clearly', async () => {
     mockApiFetch(async (url, init = {}) => {
       if (init.method === 'POST' && url.endsWith('/bookings/CBK9F4K2M8/cancel')) {

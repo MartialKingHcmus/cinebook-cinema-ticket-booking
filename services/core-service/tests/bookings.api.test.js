@@ -221,6 +221,7 @@ function createBookingMemoryStore(initialNow = '2026-12-18T08:00:00.000Z') {
                 notificationNextRetryAt: null,
                 paymentId: null,
                 paymentUrl: null,
+                vnpayCheckoutIp: data.vnpayCheckoutIp,
                 notificationId: null,
                 subtotalVnd: data.subtotalVnd,
                 totalVnd: data.totalVnd,
@@ -565,7 +566,7 @@ function buildWebhookHeaders(body, nowSeconds) {
   };
 }
 
-function createHarness(store, { paymentClient, notificationClient } = {}) {
+function createHarness(store, { paymentClient, notificationClient, enableVnpay } = {}) {
   const pricingProvider = {
     async resolveCheckoutPricing() {
       return {
@@ -592,6 +593,7 @@ function createHarness(store, { paymentClient, notificationClient } = {}) {
 
   const refundService = createRefundService({ store, paymentClient });
   const checkoutService = createCheckoutService({
+    enableVnpay,
     store,
     pricingProvider,
     paymentClient,
@@ -627,6 +629,74 @@ function createHarness(store, { paymentClient, notificationClient } = {}) {
 }
 
 describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
+  it('selects Sandbox on Core and ignores spoofed forwarding headers', async () => {
+    const store = createBookingMemoryStore();
+    const createPayment = vi.fn(async () => ({
+      paymentId: randomUUID(),
+      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+    }));
+    const { app } = createHarness(store, { paymentClient: { createPayment }, enableVnpay: true });
+    await request(app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Forwarded-For', '203.0.113.77')
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({
+        holdId: HOLD_ID,
+        acceptedTotalVnd: 230000,
+        comboItems: [],
+        contact: {
+          guestName: 'Nguyen Van A',
+          guestEmail: 'khachhang@example.com',
+          guestPhone: '0901234567',
+        },
+      })
+      .expect(201);
+    expect(createPayment.mock.calls[0][0]).toMatchObject({
+      provider: 'VNPAY',
+      customerIp: expect.stringMatching(/^(::ffff:)?127[.]0[.]0[.]1$|^::1$/),
+    });
+  });
+
+  it('stops automatic retries for late captures requiring provider reconciliation', async () => {
+    const store = createBookingMemoryStore();
+    const bookingId = randomUUID();
+    const bookingCode = 'CBKLATEACK1';
+    store.state.bookings.set(bookingId, {
+      id: bookingId,
+      bookingCode,
+      seatIds: [],
+      seatLines: [],
+      combos: [],
+      status: 'EXPIRED',
+      refundStatus: 'PENDING',
+      refundAttempt: 1,
+      refundRequestedAt: '2026-12-18T08:00:00.000Z',
+    });
+    const refundService = createRefundService({
+      store,
+      paymentClient: {
+        refundPayment: async () => {
+          throw new DomainError(409, 'REFUND_MANUAL_REVIEW', 'Manual reconciliation');
+        },
+      },
+    });
+    await refundService.executeRefundAttempt({
+      bookingId,
+      bookingCode,
+      paymentId: randomUUID(),
+      amountVnd: 230000,
+      attempt: 1,
+      reason: 'LATE_PAYMENT_AFTER_HOLD_EXPIRY',
+    });
+    expect(store.state.bookings.get(bookingId)).toMatchObject({
+      status: 'EXPIRED',
+      refundStatus: 'MANUAL_REVIEW',
+      refundNextRetryAt: null,
+      lastRefundError: 'REFUND_MANUAL_REVIEW',
+    });
+  });
+
   it('creates booking before payment HTTP call, recovers paymentId on 503 replay, and handles full webhook + STEP03B cancel flow', async () => {
     const store = createBookingMemoryStore();
     const guestHoldToken = deriveHoldToken(HOLD_ID, 1, HOLD_SECRET);

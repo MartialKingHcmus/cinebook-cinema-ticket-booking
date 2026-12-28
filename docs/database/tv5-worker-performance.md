@@ -1,5 +1,7 @@
 # DB-PERF-01 · Hàng đợi webhook và SMTP của TV5
 
+> **EXT-01, đề xuất riêng ngoài MVP.** P05 thêm provider cho giao dịch Payment sau P04. Số liệu hàng đợi dưới đây được đo trước P05 và không đánh giá hiệu năng VNPAY.
+
 ## Quyết định đề xuất
 
 Thêm hai B-tree riêng phần trên `next_retry_at`. P04 chỉ chứa các delivery `PENDING` của Payment. N05 chỉ chứa các email `QUEUED` của Notification. Mỗi index chiếm 40 KiB khi vừa tạo trên 1.000 dòng chờ trong 50.000 dòng. PK và unique hiện có phục vụ tra cứu theo ID hoặc chống trùng, không sắp xếp theo lịch thử lại.
