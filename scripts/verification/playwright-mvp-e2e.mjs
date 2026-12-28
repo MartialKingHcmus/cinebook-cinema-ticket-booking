@@ -787,6 +787,10 @@ async function run() {
       await page.fill('#register-name', 'E2E Runner Customer');
       await page.fill('#register-email', email);
       await page.fill('#register-password', password);
+      const confirmPasswordField = page.locator('#register-confirm-password');
+      if ((await confirmPasswordField.count()) > 0) {
+        await confirmPasswordField.fill(password);
+      }
       await page.getByRole('button', { name: 'Đăng ký' }).first().click();
       await page.getByText('Kiểm tra email', { exact: true }).first().waitFor();
 

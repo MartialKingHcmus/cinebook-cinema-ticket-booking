@@ -217,7 +217,13 @@ describeDatabaseSuite('TV3 PostgreSQL 17 – Movie & Genre API Integration (12 o
       expect(res.status).toBe(200);
       expect(res.body.data).toHaveLength(1);
       expect(res.body.meta).toMatchObject({ limit: 1, requestId: expect.any(String) });
-      expect(Object.keys(res.body.data[0]).sort()).toEqual(['id', 'posterUrl', 'slug', 'title']);
+      expect(Object.keys(res.body.data[0]).sort()).toEqual([
+        'backdropUrl',
+        'id',
+        'posterUrl',
+        'slug',
+        'title',
+      ]);
 
       const hiddenRes = await request(publicApp).get(
         `/api/v1/movies/suggestions?q=${encodeURIComponent('Góc phố cũ')}`,
