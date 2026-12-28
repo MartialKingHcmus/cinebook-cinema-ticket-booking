@@ -226,7 +226,7 @@ function BookingTicketPanel({
           onRetry={() => detailQuery.refetch()}
         />
       ) : selectedDetail ? (
-        <div className="relative grid overflow-hidden rounded-2xl border border-[var(--primary)]/45 bg-[var(--surface)] shadow-xl md:grid-cols-[1fr_16.5rem]">
+        <div className="relative grid rounded-2xl border border-[var(--primary)]/45 bg-[var(--surface)] shadow-xl md:grid-cols-[1fr_16.5rem]">
           {/* Left Main Cinema Ticket Body */}
           <div className="flex flex-col gap-4 p-5">
             {/* Ticket Top Strip */}
@@ -1062,7 +1062,7 @@ export function ManagerBookingsPage() {
                       return (
                         <li
                           key={row.id}
-                          className={`group relative overflow-hidden rounded-xl border transition-all ${
+                          className={`group relative rounded-xl border transition-all ${
                             isSelected
                               ? 'border-[var(--primary)] bg-[var(--surface-elevated)] shadow-md'
                               : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)]/50'
@@ -1070,7 +1070,7 @@ export function ManagerBookingsPage() {
                         >
                           <span
                             aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-1.5"
+                            className="absolute inset-y-0 left-0 w-1.5 rounded-l-xl"
                             style={{ backgroundColor: edgeColor }}
                           />
                           <div className="flex flex-wrap items-center justify-between gap-4 py-3.5 pl-5 pr-4">

@@ -134,6 +134,7 @@ export function Select({
   const triggerRef = useRef(null);
   const selectRef = useRef(null);
   const [open, setOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(false);
 
   const parsedOptions = useMemo(
     () => parseSelectOptions(options, children),
@@ -259,12 +260,28 @@ export function Select({
         aria-expanded={open}
         aria-invalid={error ? true : invalid}
         onClick={() => {
-          if (!disabled) setOpen((prev) => !prev);
+          if (disabled) return;
+          setOpen((prev) => {
+            const next = !prev;
+            if (next && triggerRef.current) {
+              const rect = triggerRef.current.getBoundingClientRect();
+              const spaceBelow = window.innerHeight - rect.bottom;
+              const spaceAbove = rect.top;
+              setOpenUpward(spaceBelow < 240 && spaceAbove > spaceBelow);
+            }
+            return next;
+          });
         }}
         onKeyDown={(event) => {
           if (disabled) return;
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
+            if (triggerRef.current) {
+              const rect = triggerRef.current.getBoundingClientRect();
+              const spaceBelow = window.innerHeight - rect.bottom;
+              const spaceAbove = rect.top;
+              setOpenUpward(spaceBelow < 240 && spaceAbove > spaceBelow);
+            }
             setOpen(true);
           }
         }}
@@ -291,7 +308,10 @@ export function Select({
         <div
           role="listbox"
           aria-label={ariaLabel || (typeof label === 'string' ? label : 'Danh sách lựa chọn')}
-          className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-border-interactive bg-surface p-1.5 shadow-2xl"
+          className={cn(
+            'absolute left-0 right-0 z-50 max-h-64 overflow-y-auto rounded-xl border border-border-interactive bg-surface p-1.5 shadow-2xl',
+            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
+          )}
           style={{ backgroundColor: 'var(--surface)' }}
         >
           {parsedOptions.length === 0 ? (

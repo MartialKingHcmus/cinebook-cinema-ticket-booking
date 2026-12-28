@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table.jsx';
+import { listAdminClusters } from '../cinemas/cinemas.api.js';
 import { useAuthRuntime } from './auth-runtime-context.jsx';
 import { authApi } from './auth.api.js';
 import { authErrorMessage } from './auth-errors.js';
@@ -51,6 +52,7 @@ export function AdminUsersPage() {
   sessionScopeRef.current = auth.sessionScope;
   const [roles, setRoles] = useState([]);
   const [clusterAssignments, setClusterAssignments] = useState([]);
+  const [manualClusterInput, setManualClusterInput] = useState(false);
   const [message, setMessage] = useState(null);
   const [isError, setIsError] = useState(false);
   const filters = {
@@ -87,6 +89,20 @@ export function AdminUsersPage() {
     enabled: Boolean(selectedId && auth.accessToken && auth.sessionScope),
     queryFn: ({ signal }) => authApi.getAdminUserClusters(selectedId, auth.accessToken, { signal }),
   });
+
+  const enableClusterDirectory =
+    import.meta.env.MODE !== 'test' && Boolean(auth.accessToken && auth.sessionScope);
+  const clusterDirectoryQuery = useQuery({
+    queryKey: ['auth', auth.sessionScope, 'admin-cluster-directory'],
+    enabled: enableClusterDirectory,
+    staleTime: 5 * 60_000,
+    queryFn: () => listAdminClusters({ page: 1, pageSize: 100 }, auth.accessToken),
+  });
+  const clusterOptions = useMemo(
+    () => (clusterDirectoryQuery.data?.data ?? []).map((item) => ({ id: item.id, name: item.name })),
+    [clusterDirectoryQuery.data],
+  );
+  const useClusterDropdown = clusterOptions.length > 0 && !manualClusterInput;
 
   useEffect(() => {
     if (!detailQuery.data) return;
@@ -251,7 +267,7 @@ export function AdminUsersPage() {
         </Button>
       </div>
       <InlineMessage message={message} error={isError} />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">
         <section
           className="min-w-0 rounded-card border border-border bg-surface p-4"
           aria-label="Danh sách người dùng"
@@ -328,7 +344,7 @@ export function AdminUsersPage() {
             />
           ) : null}
           {detailQuery.data ? (
-            <div className="grid gap-5">
+            <div className="grid min-w-0 gap-5">
               <dl className="grid gap-2 text-sm">
                 <div>
                   <dt className="font-semibold">Email</dt>
@@ -408,81 +424,117 @@ export function AdminUsersPage() {
                   {rolesMutation.isPending ? 'Đang lưu…' : 'Lưu vai trò'}
                 </Button>
               </form>
-              <form className="grid gap-3 border-t border-border pt-4" onSubmit={submitClusters}>
+              <form className="grid min-w-0 gap-3 border-t border-border pt-4" onSubmit={submitClusters}>
                 <h3 className="font-semibold">Phân công cụm rạp</h3>
-                <div className="grid gap-3">
+                <div className="grid min-w-0 gap-3">
                   {clusterAssignments.map((assignment, index) => (
                     <fieldset
                       key={`${assignment.clusterId || 'new'}-${index}`}
-                      className="grid gap-3 rounded-control border border-border p-3 sm:grid-cols-[minmax(12rem,1fr)_10rem_auto_auto] sm:items-end"
+                      className="grid min-w-0 w-full gap-3 rounded-control border border-border p-3"
                     >
                       <legend className="px-1 text-sm font-semibold">Phân công {index + 1}</legend>
-                      <div className="grid gap-1">
-                        <Input
-                          id={`cluster-id-${index}`}
-                          label="Mã cụm rạp (UUID)"
-                          value={assignment.clusterId}
-                          aria-describedby="cluster-assignment-help"
-                          onChange={(event) =>
-                            setClusterAssignments((current) =>
-                              current.map((item, itemIndex) =>
-                                itemIndex === index
-                                  ? { ...item, clusterId: event.target.value }
-                                  : item,
-                              ),
-                            )
-                          }
-                          autoComplete="off"
-                          spellCheck="false"
-                        />
+                      <div className="min-w-0">
+                        {useClusterDropdown ? (
+                          <Select
+                            id={`cluster-id-${index}`}
+                            label="Cụm rạp"
+                            value={assignment.clusterId}
+                            aria-describedby="cluster-assignment-help"
+                            onChange={(event) =>
+                              setClusterAssignments((current) =>
+                                current.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...item, clusterId: event.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="">Chọn cụm rạp…</option>
+                            {clusterOptions.map((cluster) => (
+                              <option key={cluster.id} value={cluster.id}>
+                                {cluster.name}
+                              </option>
+                            ))}
+                            {assignment.clusterId &&
+                              !clusterOptions.some((c) => c.id === assignment.clusterId) && (
+                                <option value={assignment.clusterId}>
+                                  Cụm rạp ({assignment.clusterId.slice(0, 8)}…)
+                                </option>
+                              )}
+                          </Select>
+                        ) : (
+                          <Input
+                            id={`cluster-id-${index}`}
+                            label="Mã cụm rạp (UUID)"
+                            value={assignment.clusterId}
+                            aria-describedby="cluster-assignment-help"
+                            onChange={(event) =>
+                              setClusterAssignments((current) =>
+                                current.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...item, clusterId: event.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                            autoComplete="off"
+                            spellCheck="false"
+                          />
+                        )}
                       </div>
-                      <div className="grid gap-1">
-                        <Select
-                          id={`cluster-role-${index}`}
-                          label="Vai trò tại cụm"
-                          value={assignment.assignmentRole}
-                          onChange={(event) =>
+                      <div className="flex flex-wrap items-end justify-between gap-3">
+                        <div className="min-w-[9.5rem] flex-1">
+                          <Select
+                            id={`cluster-role-${index}`}
+                            label="Vai trò tại cụm"
+                            value={assignment.assignmentRole}
+                            onChange={(event) =>
+                              setClusterAssignments((current) =>
+                                current.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...item, assignmentRole: event.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="staff">Nhân viên</option>
+                            <option value="manager">Quản lý</option>
+                          </Select>
+                        </div>
+                        <div className="shrink-0 whitespace-nowrap">
+                          <Checkbox
+                            label="Đang hoạt động"
+                            checked={assignment.active}
+                            onChange={(event) =>
+                              setClusterAssignments((current) =>
+                                current.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...item, active: event.target.checked }
+                                    : item,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="shrink-0"
+                          onClick={() =>
                             setClusterAssignments((current) =>
-                              current.map((item, itemIndex) =>
-                                itemIndex === index
-                                  ? { ...item, assignmentRole: event.target.value }
-                                  : item,
-                              ),
+                              current.filter((_, itemIndex) => itemIndex !== index),
                             )
                           }
                         >
-                          <option value="staff">Nhân viên</option>
-                          <option value="manager">Quản lý</option>
-                        </Select>
+                          Gỡ
+                        </Button>
                       </div>
-                      <Checkbox
-                        label="Đang hoạt động"
-                        checked={assignment.active}
-                        onChange={(event) =>
-                          setClusterAssignments((current) =>
-                            current.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? { ...item, active: event.target.checked }
-                                : item,
-                            ),
-                          )
-                        }
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() =>
-                          setClusterAssignments((current) =>
-                            current.filter((_, itemIndex) => itemIndex !== index),
-                          )
-                        }
-                      >
-                        Gỡ
-                      </Button>
                     </fieldset>
                   ))}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -495,10 +547,20 @@ export function AdminUsersPage() {
                   >
                     Thêm cụm rạp
                   </Button>
+                  {clusterOptions.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-primary hover:underline"
+                      onClick={() => setManualClusterInput((prev) => !prev)}
+                    >
+                      {manualClusterInput ? 'Chọn từ danh sách cụm rạp' : 'Nhập mã UUID thủ công'}
+                    </button>
+                  )}
                 </div>
                 <p id="cluster-assignment-help" className="text-sm text-muted-foreground">
-                  Nhập UUID từ danh mục cụm rạp đã được cung cấp. Auth contract chưa có API tra cứu
-                  danh sách cụm rạp; form này không tạo hoặc xác minh cụm rạp ở phía trình duyệt.
+                  {useClusterDropdown
+                    ? 'Chọn cụm rạp trực tiếp từ danh mục hệ thống (hoặc chuyển sang nhập UUID thủ công nếu cần).'
+                    : 'Nhập UUID từ danh mục cụm rạp đã được cung cấp. Form này không tạo cụm rạp mới.'}
                 </p>
                 <Button
                   type="submit"

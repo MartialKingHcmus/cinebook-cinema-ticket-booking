@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/async-sta
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Input } from '../../components/ui/fields.jsx';
+import { Dialog } from '../../components/ui/overlay.jsx';
 import {
   Table,
   TableBody,
@@ -96,12 +97,22 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
   }, []);
 
   const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    getValues,
-    formState: { errors },
+    register: registerCreate,
+    handleSubmit: handleCreateSubmit,
+    reset: resetCreate,
+    setValue: setCreateValue,
+    getValues: getCreateValues,
+    formState: { errors: createErrors },
+  } = useForm({
+    resolver: zodResolver(genreFormSchema),
+    defaultValues: { name: '', slug: '' },
+  });
+
+  const {
+    register: registerEdit,
+    handleSubmit: handleEditSubmit,
+    reset: resetEdit,
+    formState: { errors: editErrors },
   } = useForm({
     resolver: zodResolver(genreFormSchema),
     defaultValues: { name: '', slug: '' },
@@ -126,8 +137,12 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
         type: 'success',
         message: variables.genreId ? 'Đã cập nhật thể loại.' : 'Đã tạo thể loại mới.',
       });
-      setEditingGenre(null);
-      reset({ name: '', slug: '' });
+      if (variables.genreId) {
+        setEditingGenre(null);
+        resetEdit({ name: '', slug: '' });
+      } else {
+        resetCreate({ name: '', slug: '' });
+      }
       queryClient.invalidateQueries({ queryKey: ['tv3', 'genres'] });
     },
     onError: (error) => {
@@ -167,13 +182,13 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
     setEditingGenre(genre);
     setFeedback(null);
     setConfirmDeleteId(null);
-    reset({ name: genre.name, slug: genre.slug });
+    resetEdit({ name: genre.name, slug: genre.slug });
   }
 
   function cancelEdit() {
     setEditingGenre(null);
     setFeedback(null);
-    reset({ name: '', slug: '' });
+    resetEdit({ name: '', slug: '' });
   }
 
   const genres = hasAuthContext ? (genresQuery.data?.data ?? []) : [];
@@ -223,58 +238,54 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
             </div>
           )}
 
-          <form
-            onSubmit={handleSubmit((values) => {
-              if (!hasAuthContext) return;
-              setFeedback(null);
-              saveMutation.mutate({
-                values,
-                genreId: editingGenre?.id ?? null,
-                token: accessToken,
-                scope: cacheScope,
-              });
-            })}
-            noValidate
-            className="space-y-4 rounded-control border border-border bg-surface p-4"
-          >
-            <h2 className="text-base font-semibold text-foreground">
-              {editingGenre ? `Chỉnh sửa thể loại: ${editingGenre.name}` : 'Thêm thể loại mới'}
-            </h2>
+          {!editingGenre && (
+            <form
+              onSubmit={handleCreateSubmit((values) => {
+                if (!hasAuthContext) return;
+                setFeedback(null);
+                saveMutation.mutate({
+                  values,
+                  genreId: null,
+                  token: accessToken,
+                  scope: cacheScope,
+                });
+              })}
+              noValidate
+              className="space-y-4 rounded-control border border-border bg-surface p-4"
+            >
+              <h2 className="text-base font-semibold text-foreground">Thêm thể loại mới</h2>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Input
-                label="Tên thể loại"
-                type="text"
-                error={errors.name?.message}
-                {...register('name', {
-                  onBlur: () => {
-                    if (!editingGenre && !getValues('slug')) {
-                      setValue('slug', slugifyVietnamese(getValues('name')), {
-                        shouldValidate: true,
-                      });
-                    }
-                  },
-                })}
-              />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="Tên thể loại"
+                  type="text"
+                  error={createErrors.name?.message}
+                  {...registerCreate('name', {
+                    onBlur: () => {
+                      if (!getCreateValues('slug')) {
+                        setCreateValue('slug', slugifyVietnamese(getCreateValues('name')), {
+                          shouldValidate: true,
+                        });
+                      }
+                    },
+                  })}
+                />
 
-              <Input label="Slug" type="text" error={errors.slug?.message} {...register('slug')} />
-            </div>
+                <Input
+                  label="Slug"
+                  type="text"
+                  error={createErrors.slug?.message}
+                  {...registerCreate('slug')}
+                />
+              </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
-                {saveMutation.isPending
-                  ? 'Đang lưu…'
-                  : editingGenre
-                    ? 'Lưu thay đổi'
-                    : 'Tạo thể loại'}
-              </Button>
-              {editingGenre && (
-                <Button type="button" variant="outline" onClick={cancelEdit}>
-                  Hủy chỉnh sửa
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
+                  {saveMutation.isPending ? 'Đang lưu…' : 'Tạo thể loại'}
                 </Button>
-              )}
-            </div>
-          </form>
+              </div>
+            </form>
+          )}
 
           {genresQuery.isPending && <LoadingState label="Đang tải danh sách thể loại…" />}
           {genresQuery.isError && (
@@ -328,6 +339,59 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                 </TableBody>
               </Table>
             </div>
+          )}
+
+          {editingGenre && (
+            <Dialog
+              open
+              title={`Chỉnh sửa thể loại: ${editingGenre.name}`}
+              returnFocusRef={headingRef}
+              busy={saveMutation.isPending}
+              onClose={cancelEdit}
+            >
+              <form
+                onSubmit={handleEditSubmit((values) => {
+                  if (!hasAuthContext || !editingGenre) return;
+                  setFeedback(null);
+                  saveMutation.mutate({
+                    values,
+                    genreId: editingGenre.id,
+                    token: accessToken,
+                    scope: cacheScope,
+                  });
+                })}
+                noValidate
+                className="space-y-4"
+              >
+                <Input
+                  label="Tên thể loại"
+                  type="text"
+                  error={editErrors.name?.message}
+                  {...registerEdit('name')}
+                />
+
+                <Input
+                  label="Slug"
+                  type="text"
+                  error={editErrors.slug?.message}
+                  {...registerEdit('slug')}
+                />
+
+                <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saveMutation.isPending}
+                    onClick={cancelEdit}
+                  >
+                    Hủy chỉnh sửa
+                  </Button>
+                  <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
+                    {saveMutation.isPending ? 'Đang lưu…' : 'Lưu thay đổi'}
+                  </Button>
+                </div>
+              </form>
+            </Dialog>
           )}
 
           {confirmDeleteGenre && (

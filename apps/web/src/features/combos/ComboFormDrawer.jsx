@@ -3,7 +3,7 @@ import { useFieldArray, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button } from '../../components/ui/button.jsx';
 import { Input, Select, Textarea } from '../../components/ui/fields.jsx';
-import { Drawer } from '../../components/ui/overlay.jsx';
+import { Dialog } from '../../components/ui/overlay.jsx';
 import { isSafeComboImageUrl } from './combos.api.js';
 import {
   COMBO_IMAGE_OPTIONS,
@@ -83,7 +83,7 @@ export function ComboFormDrawer({
   const showPreview = isSafeComboImageUrl(imageUrlValue);
 
   return (
-    <Drawer
+    <Dialog
       open={open}
       onClose={handleClose}
       title={isEdit ? 'Chỉnh sửa combo' : 'Tạo combo mới'}
@@ -238,6 +238,6 @@ export function ComboFormDrawer({
           </Button>
         </div>
       </form>
-    </Drawer>
+    </Dialog>
   );
 }

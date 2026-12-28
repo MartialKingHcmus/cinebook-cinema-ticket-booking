@@ -1,4 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  BadgeCheck,
+  CheckCircle2,
+  KeyRound,
+  Mail,
+  Phone,
+  ShieldCheck,
+  Ticket,
+  UserRound,
+} from 'lucide-react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
@@ -545,10 +555,49 @@ export function ChangePasswordPage() {
   );
 }
 
+const PROFILE_ROLE_LABELS = {
+  admin: 'Quản trị viên',
+  manager: 'Quản lý rạp',
+  staff: 'Nhân viên soát vé',
+  customer: 'Thành viên',
+};
+
+const PROFILE_STATUS_META = {
+  ACTIVE: {
+    label: 'Đang hoạt động',
+    dot: 'bg-success-foreground',
+    tone: 'text-success-foreground border-success-foreground/40 bg-success-foreground/10',
+  },
+  PENDING_VERIFICATION: {
+    label: 'Chờ xác thực email',
+    dot: 'bg-warning-foreground',
+    tone: 'text-warning-foreground border-warning-foreground/40 bg-warning-foreground/10',
+  },
+  LOCKED: {
+    label: 'Tài khoản đã khóa',
+    dot: 'bg-destructive',
+    tone: 'text-destructive border-destructive/40 bg-destructive/10',
+  },
+};
+
+function getInitials(name, email) {
+  const cleaned = String(name || '').trim();
+  if (cleaned) {
+    const parts = cleaned.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return cleaned.slice(0, 2).toUpperCase();
+  }
+  return String(email || 'CB')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
 export function ProfilePage() {
   const auth = useAuthRuntime();
   const queryClient = useQueryClient();
-  const [formMessage, setFormMessage] = useState(null);
+  const [feedback, setFeedback] = useState(null);
   const profileQuery = useQuery({
     queryKey: authQueryKeys.profile(auth.sessionScope),
     enabled: Boolean(auth.accessToken && auth.sessionScope),
@@ -565,61 +614,226 @@ export function ProfilePage() {
     onSuccess: (profile) => {
       auth.replaceUser({ ...auth.user, fullName: profile.fullName });
       queryClient.setQueryData(authQueryKeys.profile(auth.sessionScope), profile);
-      setFormMessage('Đã lưu hồ sơ.');
+      form.reset({ fullName: profile.fullName, phone: profile.phone ?? '' });
+      setFeedback({ type: 'success', text: 'Đã lưu hồ sơ thành công.' });
     },
-    onError: (error) => setFormMessage(authErrorMessage(error)),
+    onError: (error) => setFeedback({ type: 'error', text: authErrorMessage(error) }),
   });
   const onSubmit = form.handleSubmit(({ phone, ...values }) => {
-    setFormMessage(null);
+    setFeedback(null);
     mutation.mutate({ ...values, phone: phone || null });
   });
   if (!auth.isAuthenticated) return <Navigate to="/login" replace />;
+
+  const profile = profileQuery.data;
+  const userRoles = (auth.user?.roles ?? []).map((r) => String(r).toLowerCase());
+  const roleLabels =
+    userRoles.length > 0
+      ? userRoles.map((r) => PROFILE_ROLE_LABELS[r] ?? r)
+      : [PROFILE_ROLE_LABELS.customer];
+  const statusMeta = PROFILE_STATUS_META[profile?.status] ?? {
+    label: profile?.status || 'Đang cập nhật',
+    dot: 'bg-muted-foreground',
+    tone: 'text-muted-foreground border-border bg-background/60',
+  };
+  const isCustomer = userRoles.includes('customer');
+
   return (
-    <AuthCard title="Hồ sơ cá nhân">
+    <section aria-labelledby="profile-page-heading" className="mx-auto w-full max-w-5xl space-y-6">
+      <header className="space-y-1.5 border-b border-border pb-5">
+        <h1
+          id="profile-page-heading"
+          className="font-display text-3xl font-bold leading-tight text-foreground"
+        >
+          Hồ sơ cá nhân
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Quản lý thông tin liên hệ hiển thị trên vé và bảo mật tài khoản Cinebook của bạn.
+        </p>
+      </header>
+
       {profileQuery.isLoading ? <LoadingState label="Đang tải hồ sơ…" /> : null}
       {profileQuery.isError ? <FormError error={authErrorMessage(profileQuery.error)} /> : null}
-      {profileQuery.data ? (
-        <>
-          <dl className="mb-5 grid gap-2 text-sm">
-            <div>
-              <dt className="font-semibold">Email</dt>
-              <dd>{profileQuery.data.email}</dd>
+
+      {profile ? (
+        <div className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
+          {/* Left Column: Cinebook Member Identity Pass */}
+          <aside
+            aria-label="Thẻ danh tính tài khoản"
+            className="overflow-hidden rounded-2xl border border-border bg-surface shadow-card"
+          >
+            <div className="h-2 w-full bg-gradient-to-r from-signature via-primary to-primary/60" />
+            <div className="space-y-5 p-6">
+              <div className="flex items-center gap-4">
+                <div
+                  aria-hidden="true"
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-primary/40 bg-primary/15 font-display text-xl font-bold text-primary"
+                >
+                  {getInitials(profile.fullName, profile.email)}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate font-display text-xl font-bold text-foreground">
+                    {profile.fullName || 'Thành viên Cinebook'}
+                  </h2>
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">{profile.email}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${statusMeta.tone}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
+                  {statusMeta.label}
+                </span>
+                {roleLabels.map((roleLabel) => (
+                  <span
+                    key={roleLabel}
+                    className="inline-flex items-center rounded-full border border-border bg-background/60 px-2.5 py-1 text-xs font-semibold text-foreground"
+                  >
+                    {roleLabel}
+                  </span>
+                ))}
+              </div>
+
+              <dl className="space-y-3 border-t border-dashed border-border pt-4 text-sm">
+                <div className="flex items-start gap-3">
+                  <Mail className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Email đăng nhập</dt>
+                    <dd className="break-all font-medium text-foreground">{profile.email}</dd>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Phone className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Số điện thoại</dt>
+                    <dd className="font-medium tabular-nums text-foreground">
+                      {profile.phone || 'Chưa cập nhật'}
+                    </dd>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Quyền truy cập</dt>
+                    <dd className="font-medium text-foreground">{roleLabels.join(', ')}</dd>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">Trạng thái tài khoản</dt>
+                    <dd className="font-medium text-foreground">{statusMeta.label}</dd>
+                  </div>
+                </div>
+              </dl>
+
+              {isCustomer && (
+                <div className="border-t border-border pt-4">
+                  <Button asChild variant="outline" className="w-full justify-center">
+                    <Link to="/account/bookings">
+                      <Ticket className="mr-2 h-4 w-4" aria-hidden="true" />
+                      Xem lịch sử đặt vé
+                    </Link>
+                  </Button>
+                </div>
+              )}
             </div>
-            <div>
-              <dt className="font-semibold">Vai trò</dt>
-              <dd>{auth.user?.roles?.join(', ')}</dd>
+          </aside>
+
+          {/* Right Column: Personal Info Form + Security Panel */}
+          <div className="space-y-6">
+            <div className="rounded-2xl border border-border bg-surface p-6 shadow-card">
+              <div className="mb-5 flex items-start gap-3 border-b border-border pb-4">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                  <UserRound className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-bold text-foreground">Thông tin cá nhân</h2>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    Họ tên và số điện thoại dùng khi xác nhận đặt vé hoặc hỗ trợ tại quầy.
+                  </p>
+                </div>
+              </div>
+
+              <form className="space-y-5" onSubmit={onSubmit} noValidate>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    id="profile-name"
+                    label="Họ và tên"
+                    autoComplete="name"
+                    placeholder="Nguyễn Minh Anh"
+                    {...form.register('fullName')}
+                    error={form.formState.errors.fullName?.message}
+                  />
+                  <Field
+                    id="profile-phone"
+                    label="Số điện thoại"
+                    type="tel"
+                    autoComplete="tel"
+                    placeholder="09xx xxx xxx"
+                    {...form.register('phone')}
+                    error={form.formState.errors.phone?.message}
+                  />
+                </div>
+
+                {feedback?.type === 'success' && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-2 rounded-control border border-success-foreground/50 bg-success-foreground/10 px-3.5 py-2.5 text-sm font-medium text-success-foreground"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{feedback.text}</span>
+                  </div>
+                )}
+                {feedback?.type === 'error' && <FormError error={feedback.text} />}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-border pt-4">
+                  {form.formState.isDirty && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={mutation.isPending}
+                      onClick={() => {
+                        form.reset({
+                          fullName: profile.fullName,
+                          phone: profile.phone ?? '',
+                        });
+                        setFeedback(null);
+                      }}
+                    >
+                      Hủy thay đổi
+                    </Button>
+                  )}
+                  <Button type="submit" disabled={mutation.isPending}>
+                    {mutation.isPending ? 'Đang lưu…' : 'Lưu hồ sơ'}
+                  </Button>
+                </div>
+              </form>
             </div>
-            <div>
-              <dt className="font-semibold">Trạng thái</dt>
-              <dd>{profileQuery.data.status}</dd>
+
+            <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-6 shadow-card sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-foreground">Mật khẩu & Bảo mật</h2>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    Đổi mật khẩu mới để bảo vệ tài khoản. Các phiên đăng nhập cũ sẽ tự động đăng
+                    xuất sau khi đổi.
+                  </p>
+                </div>
+              </div>
+              <Button asChild variant="outline" className="shrink-0">
+                <Link to="/change-password">Đổi mật khẩu</Link>
+              </Button>
             </div>
-          </dl>
-          <form className="grid gap-4" onSubmit={onSubmit} noValidate>
-            <Field
-              id="profile-name"
-              label="Họ và tên"
-              autoComplete="name"
-              {...form.register('fullName')}
-              error={form.formState.errors.fullName?.message}
-            />
-            <Field
-              id="profile-phone"
-              label="Số điện thoại"
-              type="tel"
-              autoComplete="tel"
-              {...form.register('phone')}
-              error={form.formState.errors.phone?.message}
-            />
-            <FormError error={formMessage} />
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? 'Đang lưu…' : 'Lưu hồ sơ'}
-            </Button>
-          </form>
-          <Link className="mt-5 inline-block underline" to="/change-password">
-            Đổi mật khẩu
-          </Link>
-        </>
+          </div>
+        </div>
       ) : null}
-    </AuthCard>
+    </section>
   );
 }
