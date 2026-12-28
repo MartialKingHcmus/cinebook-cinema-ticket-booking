@@ -73,6 +73,7 @@ export function toShowtimePublicDto(row, now) {
   return {
     id: row.id,
     movieId: row.movie_id,
+    movieTitle: row.movie_title,
     cinemaId: row.cinema_id,
     roomId: row.room_id,
     format: row.format,

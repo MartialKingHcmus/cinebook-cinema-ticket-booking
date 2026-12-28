@@ -11,6 +11,9 @@
     "packages/*"
   ],
   "scripts": {
+    "seed:init": "node scripts/init-demo-env.mjs",
+    "seed:run": "node --env-file=.env scripts/seed-manager-demo.mjs",
+    "seed:check": "npm run seed:run -- --check",
     "dev:web": "npm run dev -w @cinebook/web",
     "dev:core": "npm run dev -w @cinebook/core-service",
     "dev:payment": "npm run dev -w @cinebook/payment-service",

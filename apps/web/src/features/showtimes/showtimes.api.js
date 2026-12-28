@@ -191,6 +191,7 @@ export function fetchMovieShowtimes(
 export function fetchCinemaShowtimes(
   cinemaId,
   {
+    movieId,
     date,
     format,
     timeFrom,
@@ -204,6 +205,7 @@ export function fetchCinemaShowtimes(
 ) {
   return apiRequest(
     `/cinemas/${encodeURIComponent(cinemaId)}/showtimes${buildQuery({
+      movieId: movieId || undefined,
       date: date || undefined,
       format: format || undefined,
       timeFrom: date && timeFrom ? timeFrom : undefined,

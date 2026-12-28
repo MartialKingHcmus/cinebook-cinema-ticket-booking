@@ -56,6 +56,120 @@ function renderWithQuery(ui, client = createTestQueryClient()) {
 }
 
 describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
+  it('opens a modal for creating movies, selects existing genre IDs and submits the unchanged API payload', async () => {
+    let payload;
+    const requests = [];
+    const respond = (data) =>
+      Promise.resolve(
+        new Response(JSON.stringify(data), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      requests.push(String(url));
+      if (String(url).includes('/genres')) {
+        return respond({
+          data: [{ id: GENRE_ID, name: 'Sci-Fi', slug: 'sci-fi' }],
+          meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-genre' },
+        });
+      }
+      if (init.method === 'POST') {
+        payload = JSON.parse(init.body);
+        return respond({
+          data: { id: MOVIE_ID, ...payload, genres: [] },
+          meta: { requestId: 'r-create' },
+        });
+      }
+      return respond({
+        data: [],
+        meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0, requestId: 'r-movies' },
+      });
+    });
+
+    renderWithQuery(<MoviesAdminPage accessToken="jwt-admin" cacheScope="admin" />);
+    expect(screen.queryByLabelText('Tên phim')).toBeNull();
+    const statusFilter = screen.getByRole('combobox', { name: 'Lọc trạng thái' });
+    fireEvent.click(statusFilter);
+    fireEvent.click(screen.getByRole('option', { name: 'Đang ẩn' }));
+    expect(statusFilter.textContent).toContain('Đang ẩn');
+    await waitFor(() => expect(requests.some((url) => url.includes('status=hidden'))).toBe(true));
+    fireEvent.click(statusFilter);
+    fireEvent.keyDown(statusFilter, { key: 'Home' });
+    fireEvent.keyDown(statusFilter, { key: 'Enter' });
+    expect(statusFilter.textContent).toContain('Tất cả trạng thái');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phim mới' }));
+    expect(screen.getByRole('dialog', { name: 'Thêm phim mới' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tên phim'), { target: { value: 'Phim thử' } });
+    fireEvent.blur(screen.getByLabelText('Tên phim'));
+    const picker = screen.getByRole('combobox', { name: 'Thể loại' });
+    await waitFor(() => expect(picker.disabled).toBe(false));
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'không tồn tại' } });
+    expect(screen.queryByRole('option', { name: 'Sci-Fi' })).toBeNull();
+    fireEvent.keyDown(picker, { key: 'Enter' });
+    expect(screen.queryByRole('button', { name: /Bỏ thể loại/ })).toBeNull();
+    fireEvent.change(picker, { target: { value: 'sci' } });
+    expect(await screen.findByRole('option', { name: 'Sci-Fi' })).toBeTruthy();
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    fireEvent.keyDown(picker, { key: 'Enter' });
+    expect(screen.getByRole('button', { name: 'Bỏ thể loại Sci-Fi' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ thể loại Sci-Fi' }));
+    expect(screen.queryByRole('button', { name: 'Bỏ thể loại Sci-Fi' })).toBeNull();
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole('option', { name: 'Sci-Fi' }));
+    const age = screen.getByRole('combobox', { name: 'Phân loại độ tuổi' });
+    fireEvent.focus(age);
+    fireEvent.change(age, { target: { value: 'T16' } });
+    fireEvent.keyDown(age, { key: 'ArrowDown' });
+    fireEvent.keyDown(age, { key: 'Enter' });
+    expect(age.value).toBe('T16');
+    const status = screen.getByRole('combobox', { name: 'Trạng thái', exact: true });
+    fireEvent.click(status);
+    fireEvent.keyDown(status, { key: 'Home' });
+    fireEvent.keyDown(status, { key: 'Enter' });
+    expect(status.textContent).toContain('Đang chiếu');
+    fireEvent.click(screen.getByRole('button', { name: 'Tăng thời lượng' }));
+    expect(screen.getByLabelText('Thời lượng (phút)').value).toBe('121');
+    fireEvent.click(screen.getByRole('button', { name: 'Giảm thời lượng' }));
+    expect(screen.getByLabelText('Thời lượng (phút)').value).toBe('120');
+    fireEvent.change(screen.getByLabelText('Đường dẫn ảnh nền'), {
+      target: { value: '/reference-medi-cine/backdrops/avengers.webp' },
+    });
+    expect((await screen.findByAltText('Xem trước ảnh nền')).getAttribute('src')).toBe(
+      '/reference-medi-cine/backdrops/avengers.webp',
+    );
+    expect(screen.getByLabelText('Slug').value).toBe('phim-thu');
+    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'phim-thu-tuy-chinh' } });
+    fireEvent.change(screen.getByLabelText('Tên phim'), { target: { value: 'Phim thử' } });
+    const date = screen.getByLabelText('Ngày khởi chiếu');
+    fireEvent.change(date, { target: { value: '31/02/2027' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo phim' }));
+    await screen.findByText(/Ngày khởi chiếu phải hợp lệ/);
+    expect(payload).toBeUndefined();
+    fireEvent.change(date, { target: { value: '15/03/2027' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mở lịch khởi chiếu' }));
+    expect(screen.getByText('Tháng 3 / 2027')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tháng sau' }));
+    expect(screen.getByText('Tháng 4 / 2027')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /15 tháng 4, 2027/i }));
+    expect(date.value).toBe('15/04/2027');
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo phim' }));
+    await waitFor(() =>
+      expect(payload).toMatchObject({
+        title: 'Phim thử',
+        slug: 'phim-thu-tuy-chinh',
+        backdropUrl: '/reference-medi-cine/backdrops/avengers.webp',
+        durationMinutes: 120,
+        genreIds: [GENRE_ID],
+        ageRating: 'T16',
+        releaseDate: '2027-04-15',
+        status: 'now_showing',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('isolates admin movie query keys by explicit session cacheScope without hashing raw tokens (R47-F03)', () => {
     expect(normalizeCatalogCacheScope()).toBe('unauthenticated');
     const adminA = movieQueryKeys.adminList({ page: 1 }, 'actor-a');
@@ -509,19 +623,20 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     );
     expect(await screen.findByText('Phim Đang Ẩn')).toBeTruthy();
 
-    // Session A opens edit form + delete confirmation
+    // Session A opens an edit dialog; its draft must not leak to session B
     fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
     expect(screen.getByText('Chỉnh sửa phim: Phim Đang Ẩn')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tên phim'), { target: { value: 'Nháp Phim A' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
-    expect(screen.getByRole('button', { name: 'Xác nhận xóa' })).toBeTruthy();
 
     // Logout -> login as session B: no stale form values, no edit mode, no delete confirm
     rerenderWithQuery(<MoviesAdminPage />);
     rerenderWithQuery(<MoviesAdminPage accessToken="jwt-b" cacheScope="admin-b" />);
     expect(await screen.findByText('Phim Đang Ẩn')).toBeTruthy();
     expect(screen.queryByText('Chỉnh sửa phim: Phim Đang Ẩn')).toBeNull();
+    expect(screen.queryByLabelText('Tên phim')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phim mới' }));
     expect(screen.getByLabelText('Tên phim').value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
     expect(screen.queryByRole('button', { name: 'Xác nhận xóa' })).toBeNull();
 
     // Pending success PATCH in session B must keep session B credentials and not leak feedback to C

@@ -1,0 +1,242 @@
+/* Login and registration scene (D37): an old projector in the snow throws its light on the card.
+   Pictures drawn at 2880 x 1620; everything on them is placed in shares of that size.
+   Measurements: projector cut-out 850 x 920 at (20, 690). */
+@utility login-stage {
+  container-type: size;
+}
+/* The wide picture keeps its left edge, so the projector is always whole. */
+@utility login-plate {
+  position: absolute;
+  left: 0;
+  top: 65%;
+  width: max(100cqw, 177.78cqh);
+  aspect-ratio: 16 / 9;
+  translate: 0 -65%;
+}
+@utility login-plate-phone {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: max(100cqw, 46.14cqh);
+  aspect-ratio: 860 / 1864;
+  translate: -50% 0;
+}
+@utility login-projector {
+  position: absolute;
+  left: max(0.75rem, 50% - 14rem);
+  top: 2.75rem;
+  width: 10.625rem;
+  aspect-ratio: 850 / 920;
+  @variant lg {
+    left: calc(max(100cqw, 177.78cqh) * 0.00694);
+    top: calc(65cqh + max(100cqw, 177.78cqh) * (0.23958 - 0.36563));
+    width: calc(max(100cqw, 177.78cqh) * 0.29514);
+  }
+}
+/* A reel seen at an angle: the round picture turns in its own plane, then gets squeezed. */
+@utility login-reel {
+  position: absolute;
+  aspect-ratio: 1;
+  & > img {
+    width: 100%;
+    height: 100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & > img {
+      animation: login-reel 5.5s linear infinite;
+    }
+    [data-lit='false'] & > img {
+      animation-play-state: paused;
+    }
+  }
+}
+@keyframes login-reel {
+  to {
+    rotate: 1turn;
+  }
+}
+@utility login-lens {
+  position: absolute;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgb(255 246 218 / 0.96) 0 3.5%,
+    rgb(255 214 138 / 0.7) 8%,
+    rgb(255 180 80 / 0.26) 24%,
+    transparent 62%
+  );
+  transition: opacity 250ms;
+  [data-lit='false'] & {
+    opacity: 0;
+  }
+}
+/* From the lens to the near edge of the card; LoginScene measures both. */
+@utility login-ray {
+  position: absolute;
+  inset: 0;
+  filter: blur(9px);
+  mix-blend-mode: screen;
+  transition: opacity 300ms;
+  background: radial-gradient(
+    circle at var(--lens-x) var(--lens-y),
+    rgb(255 224 160 / 0.82),
+    rgb(255 198 108 / 0.36) 22vw,
+    rgb(255 190 96 / 0.15) 52vw,
+    transparent 74vw
+  );
+  clip-path: polygon(
+    var(--lens-x) calc(var(--lens-y) - 10px),
+    var(--card-x) var(--card-top),
+    var(--card-x) var(--card-bottom),
+    var(--lens-x) calc(var(--lens-y) + 10px)
+  );
+  [data-lit='false'] & {
+    opacity: 0;
+  }
+}
+/* An old lamp catching: two short flickers, then steady. */
+@utility login-flicker {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: login-flicker 620ms steps(1);
+  }
+}
+@keyframes login-flicker {
+  0% {
+    opacity: 0;
+  }
+  34% {
+    opacity: 0.8;
+  }
+  44% {
+    opacity: 0.1;
+  }
+  62% {
+    opacity: 0.9;
+  }
+  72% {
+    opacity: 0.3;
+  }
+  84% {
+    opacity: 1;
+  }
+}
+@utility login-tip {
+  animation: login-tip 500ms 2.2s var(--ease-enter) both;
+  /* On a phone it lies on the sleigh's way, so it waits for the first ride to pass. */
+  @media (width < 64rem) {
+    animation-delay: 6s;
+  }
+}
+@keyframes login-tip {
+  from {
+    opacity: 0;
+    translate: -8px 0;
+  }
+}
+
+/* The card is lit from the side the light comes from. */
+@utility login-card {
+  position: relative;
+  isolation: isolate;
+  background: var(--surface);
+  box-shadow: 0 30px 70px rgb(0 8 10 / 0.55);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    padding: 1.5px;
+    background: linear-gradient(
+      100deg,
+      rgb(255 214 138 / 0.95),
+      rgb(255 200 110 / 0.3) 34%,
+      rgb(94 128 127 / 0.5) 70%
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    transition: opacity 400ms;
+  }
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: radial-gradient(70% 90% at 0 60%, rgb(255 200 110 / 0.1), transparent 70%);
+    transition: opacity 400ms;
+  }
+  [data-lit='false'] &::before {
+    opacity: 0.3;
+  }
+  [data-lit='false'] &::after {
+    opacity: 0;
+  }
+}
+/* Log in / register: the ribbon red slides in under a hovered tab. */
+@utility login-tab {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(100deg, var(--color-berry-deep), #b32a40);
+    transform: translateX(-112%) skewX(-14deg);
+    transition: transform 320ms var(--ease-enter);
+  }
+  @media (hover: hover) {
+    &[aria-pressed='false']:hover::before {
+      transform: scaleX(1.1);
+    }
+  }
+}
+/* Showing the password switches on a torch: a beam out of the eye, and the field lights up. */
+@utility torch {
+  & div:has(> input) {
+    isolation: isolate;
+  }
+  & input,
+  & button {
+    transition:
+      background-color 250ms,
+      color 250ms,
+      border-color 250ms;
+  }
+  & div:has(> input)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    right: 1.5rem;
+    top: 50%;
+    width: 100%;
+    height: 6.5rem;
+    translate: 0 -50%;
+    clip-path: polygon(100% 50%, 0 0, 0 100%);
+    background: linear-gradient(270deg, rgb(255 206 110 / 0.6), rgb(244 178 62 / 0.03));
+    transform: scaleX(0);
+    transform-origin: 100% 50%;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      transform 320ms var(--ease-enter),
+      opacity 200ms;
+  }
+  &[data-on='true'] div:has(> input)::before {
+    transform: none;
+    opacity: 1;
+  }
+  &[data-on='true'] input {
+    background-color: #ffe9b8;
+    color: var(--color-house);
+    caret-color: var(--color-house);
+  }
+  &[data-on='true'] button {
+    color: var(--color-house);
+  }
+}

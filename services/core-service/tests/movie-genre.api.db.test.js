@@ -28,6 +28,7 @@ const migrations = new Map(
       [
         '../src/db/migrations/2026121400[01][0-9]_*.js',
         '../src/db/migrations/20261227000[12]_*.js',
+        '../src/db/migrations/202612280002_add_movie_backdrops.js',
       ],
       { eager: true },
     ),
@@ -216,7 +217,13 @@ describeDatabaseSuite('TV3 PostgreSQL 17 – Movie & Genre API Integration (12 o
       expect(res.status).toBe(200);
       expect(res.body.data).toHaveLength(1);
       expect(res.body.meta).toMatchObject({ limit: 1, requestId: expect.any(String) });
-      expect(Object.keys(res.body.data[0]).sort()).toEqual(['id', 'posterUrl', 'slug', 'title']);
+      expect(Object.keys(res.body.data[0]).sort()).toEqual([
+        'backdropUrl',
+        'id',
+        'posterUrl',
+        'slug',
+        'title',
+      ]);
 
       const hiddenRes = await request(publicApp).get(
         `/api/v1/movies/suggestions?q=${encodeURIComponent('Góc phố cũ')}`,

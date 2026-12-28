@@ -1,98 +1,78 @@
+import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useState } from 'react';
+import { displayMovieDuration } from './movie-presentation.js';
 import { Link } from 'react-router';
-import { Clock, Film } from 'lucide-react';
-import { Badge } from '../../components/ui/feedback.jsx';
-import { MOVIE_STATUS_LABELS } from './movies.api.js';
+import { Film, Ticket, CalendarDays } from 'lucide-react';
 
-function formatReleaseDate(value) {
-  if (!value) return null;
-  const parts = String(value).split('-');
-  if (parts.length !== 3) return value;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
-
-export function MovieCard({ movie, onSelectMovie, to }) {
+const dateLabel = (value) => value?.split('-').reverse().join('/');
+export function MovieCard({ movie, onSelectMovie, to, showStatus = false }) {
   const [failedPosterUrl, setFailedPosterUrl] = useState(null);
-  const destination = to ?? `/movies/${movie.id}`;
-  const statusLabel = MOVIE_STATUS_LABELS[movie.status] ?? movie.status;
-  const releaseLabel = formatReleaseDate(movie.releaseDate);
+  const soon = movie.status === 'coming_soon';
   const showPoster = Boolean(movie.posterUrl) && failedPosterUrl !== movie.posterUrl;
-
   const content = (
     <>
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-t-control border-b border-border bg-background">
+      <div className="cine-poster relative aspect-[2/3] w-full overflow-hidden rounded-small bg-surface">
         {showPoster ? (
           <img
             src={movie.posterUrl}
-            alt={`Poster phim ${movie.title}`}
+            alt={'Poster phim ' + movie.title}
             width={320}
             height={480}
             loading="lazy"
             onError={() => setFailedPosterUrl(movie.posterUrl)}
-            className="h-full w-full object-cover"
+            draggable={false}
+            className="cine-poster-img h-full w-full object-cover"
           />
         ) : (
           <div
-            aria-label={`Poster chữ thay thế cho phim ${movie.title}`}
+            aria-label={'Poster chữ thay thế cho phim ' + movie.title}
             className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-muted-foreground"
           >
-            <Film aria-hidden="true" className="h-8 w-8" />
+            <Film aria-hidden="true" size={32} />
             <span className="film-title line-clamp-3 text-base text-foreground">{movie.title}</span>
           </div>
         )}
-        {movie.ageRating && (
-          <Badge className="absolute left-2 top-2 border border-border bg-surface text-foreground">
-            {movie.ageRating}
-          </Badge>
-        )}
-      </div>
-
-      <div className="flex flex-1 flex-col gap-2 p-4">
-        <div className="flex items-center justify-between gap-2 text-metadata">
-          <Badge>{statusLabel}</Badge>
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-            {movie.durationMinutes} phút
+        <span className="poster-veil" aria-hidden="true">
+          <span>
+            {soon ? <CalendarDays size={18} /> : <Ticket size={18} />}{' '}
+            {soon ? 'Chi tiết' : 'Đặt vé'}
           </span>
-        </div>
-
-        <h3 className="film-title line-clamp-2 text-heading-sm text-foreground">{movie.title}</h3>
-
-        {Array.isArray(movie.genres) && movie.genres.length > 0 && (
-          <p className="line-clamp-1 text-metadata text-muted-foreground">
-            {movie.genres.map((genre) => genre.name).join(' · ')}
-          </p>
-        )}
-
-        {releaseLabel && (
-          <p className="mt-auto text-metadata text-muted-foreground">Khởi chiếu: {releaseLabel}</p>
-        )}
+        </span>
       </div>
+      <h3 title={movie.title} className="cine-tile-title">
+        {movie.title}
+      </h3>
+      <div className="cine-tile-meta">
+        {movie.ageRating && <span className="cine-age">{movie.ageRating}</span>}
+        {showStatus && <MovieStatusBadge status={movie.status} />}
+        <span>
+          {soon
+            ? movie.releaseDate
+              ? 'Khởi chiếu ' + dateLabel(movie.releaseDate)
+              : 'Khởi chiếu chưa công bố'
+            : displayMovieDuration(movie)}
+        </span>
+      </div>
+      {movie.genres?.length > 0 && (
+        <p className="cine-tile-genres" title={movie.genres.map((g) => g.name).join(', ')}>
+          {movie.genres.map((g) => g.name).join(', ')}
+        </p>
+      )}
     </>
   );
-
-  const cardClasses =
-    'group flex h-full flex-col rounded-control border border-border bg-surface text-left transition-colors hover:border-primary hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
-
-  if (onSelectMovie) {
-    return (
-      <article className="h-full">
-        <button
-          type="button"
-          onClick={() => onSelectMovie(movie)}
-          className={`${cardClasses} w-full`}
-        >
-          {content}
-        </button>
-      </article>
-    );
-  }
-
+  const classes =
+    'cine-poster-link group block w-full rounded-small text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
   return (
     <article className="h-full">
-      <Link to={destination} className={cardClasses}>
-        {content}
-      </Link>
+      {onSelectMovie ? (
+        <button type="button" onClick={() => onSelectMovie(movie)} className={classes}>
+          {content}
+        </button>
+      ) : (
+        <Link to={to ?? '/movies/' + movie.id} className={classes}>
+          {content}
+        </Link>
+      )}
     </article>
   );
 }

@@ -28,6 +28,7 @@ export function toMovieSummaryDto(row, genres = []) {
     slug: row.slug,
     durationMinutes: row.duration_minutes,
     posterUrl: row.poster_url ?? null,
+    backdropUrl: row.backdrop_url ?? null,
     ageRating: row.age_rating ?? null,
     releaseDate: formatCalendarDate(row.release_date),
     status: row.status,
@@ -59,6 +60,7 @@ export function toMovieSuggestionDto(row) {
     title: row.title,
     slug: row.slug,
     posterUrl: row.poster_url ?? null,
+    backdropUrl: row.backdrop_url ?? null,
   };
 }
 
@@ -187,6 +189,7 @@ export function createMoviesService({
             director: input.director,
             cast_names: input.castNames,
             poster_url: input.posterUrl,
+            backdrop_url: input.backdropUrl,
             trailer_url: input.trailerUrl,
             age_rating: input.ageRating,
             release_date: input.releaseDate,

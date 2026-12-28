@@ -950,7 +950,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       });
 
     const specs = [
-      ['core', coreDb, 34, 9, 22],
+      ['core', coreDb, 34, 9, 23],
       ['payment', paymentDb, 4, 0, 5],
       ['notification', notificationDb, 3, 0, 5],
     ];
@@ -1012,6 +1012,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
           '202612270003_tv1_ext02_cr09_deferred_auth_invariants.js',
           '202612270004_tv1_ext02_m4_nullable_password_hash.js',
           '202612280001_tv1_db_perf_01_catalog_showtime_indexes.js',
+          '202612280002_add_movie_backdrops.js',
         ]) {
           assert.ok(appliedNames.includes(extMig), `Missing Core migration ${extMig}`);
         }

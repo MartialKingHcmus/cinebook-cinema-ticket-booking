@@ -44,7 +44,7 @@ const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || '';
 // Deterministic demo fixture values from 02_tv2_cinema_room_seat.js
 const DEMO_CINEMA_ID = '30000000-0000-4000-8000-000000000001';
 const DEMO_USED_ROOM_ID = '40000000-0000-4000-8000-000000000001';
-const DEMO_USED_ROOM_NAME = 'Phòng 01 - IMAX';
+const DEMO_USED_ROOM_NAME = 'Phòng IMAX 01';
 
 function uniqueTag() {
   return `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
@@ -196,16 +196,18 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
       const cinemaName = `Rạp E2E ${tag}`;
 
       // Create cluster
-      await page.getByLabel('Mã cụm rạp', { exact: true }).fill(clusterCode);
-      await page.getByLabel('Tên cụm rạp', { exact: true }).fill(clusterName);
-      await page.getByLabel('Địa chỉ (tùy chọn)', { exact: true }).fill('Quận 1, TP.HCM');
+      await page.getByRole('tab', { name: 'Cụm rạp' }).click();
+      await page.getByRole('button', { name: 'Thêm cụm rạp' }).click();
+      await page.getByLabel('Mã cụm').fill(clusterCode);
+      await page.getByLabel('Tên cụm rạp').fill(clusterName);
+      await page.getByLabel('Địa chỉ cụm').fill('Quận 1, TP.HCM');
       const [clusterRes] = await Promise.all([
         page.waitForResponse(
           (res) =>
             res.request().method() === 'POST' &&
             new URL(res.url()).pathname.endsWith('/api/v1/admin/cinema-clusters'),
         ),
-        page.getByRole('button', { name: 'Thêm cụm rạp' }).click(),
+        page.getByRole('button', { name: 'Tạo cụm rạp' }).click(),
       ]);
       expect(clusterRes.status()).toBe(201);
       const createdCluster = (await clusterRes.json()).data;
@@ -213,17 +215,22 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
       expect(createdCluster.code).toBe(clusterCode);
 
       // Create cinema under the new cluster
-      await page.getByLabel('Cụm rạp', { exact: true }).selectOption(createdCluster.id);
-      await page.getByLabel('Tên rạp', { exact: true }).fill(cinemaName);
-      await page.getByLabel('Địa chỉ rạp', { exact: true }).fill('123 Đường E2E, Q1');
-      await page.getByLabel('Số điện thoại', { exact: true }).fill('02838000001');
+      await page.getByRole('tab', { name: 'Rạp chiếu' }).click();
+      await page.getByRole('button', { name: 'Thêm rạp chiếu' }).click();
+      await page
+        .getByRole('dialog')
+        .getByLabel('Cụm rạp', { exact: true })
+        .selectOption(createdCluster.id);
+      await page.getByLabel('Tên rạp').fill(cinemaName);
+      await page.getByLabel('Địa chỉ rạp').fill('123 Đường E2E, Q1');
+      await page.getByLabel('Số điện thoại').fill('02838000001');
       const [cinemaRes] = await Promise.all([
         page.waitForResponse(
           (res) =>
             res.request().method() === 'POST' &&
             new URL(res.url()).pathname.endsWith('/api/v1/admin/cinemas'),
         ),
-        page.getByRole('button', { name: 'Thêm rạp chiếu' }).click(),
+        page.getByRole('button', { name: 'Tạo rạp chiếu' }).click(),
       ]);
       expect(cinemaRes.status()).toBe(201);
       const createdCinema = (await cinemaRes.json()).data;
@@ -435,14 +442,15 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
       const tag = uniqueTag();
       const ruleName = `Quy tắc E2E ${tag}`;
 
-      // Create a new GLOBAL pricing rule with low priority (0) so it does not override seeded CINEMA rules
+      // Create a low-priority rule that does not override seeded cinema rules.
       await expect(page.getByRole('region', { name: 'Danh sách quy tắc giá' })).toBeVisible();
-      await page.getByLabel('Tên quy tắc').fill(ruleName);
-      await page.getByLabel('Phạm vi').selectOption('GLOBAL');
-      await page.getByLabel('Loại ghế').selectOption('NORMAL');
-      await page.getByLabel('Định dạng', { exact: true }).selectOption('2D');
-      await page.getByLabel('Giá (VND)').fill('89000');
-      await page.getByLabel('Độ ưu tiên').fill('0');
+      await page.getByRole('button', { name: 'Thêm quy tắc' }).click();
+      const createDialog = page.getByRole('dialog', { name: 'Thêm quy tắc giá' });
+      await createDialog.getByLabel('Tên quy tắc').fill(ruleName);
+      await createDialog.getByLabel('Phạm vi').selectOption('GLOBAL');
+      await createDialog.getByLabel('Loại ghế').selectOption('NORMAL');
+      await createDialog.getByLabel('Định dạng', { exact: true }).selectOption('2D');
+      await createDialog.getByLabel('Giá mỗi ghế (VND)').fill('89000');
 
       const [createRuleRes] = await Promise.all([
         page.waitForResponse(
@@ -450,16 +458,18 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
             res.request().method() === 'POST' &&
             new URL(res.url()).pathname.endsWith('/api/v1/admin/pricing-rules'),
         ),
-        page.getByRole('button', { name: 'Tạo quy tắc giá' }).click(),
+        createDialog.getByRole('button', { name: 'Thêm quy tắc' }).click(),
       ]);
       expect(createRuleRes.status()).toBe(201);
       const createdRule = (await createRuleRes.json()).data;
       createdRuleId = createdRule.id;
-      await expect(page.getByText(ruleName)).toBeVisible();
+      await page.getByLabel('Tìm quy tắc').fill(ruleName);
+      await page.getByRole('button', { name: 'Tìm theo tên quy tắc' }).click();
+      await expect(page.getByText(ruleName, { exact: true })).toBeVisible();
 
       // Deactivate the created rule via ConfirmDialog (PATCH -> INACTIVE)
       const ruleRow = page.locator('tr', { hasText: ruleName });
-      await ruleRow.getByRole('button', { name: 'Vô hiệu hóa' }).click();
+      await ruleRow.getByRole('button', { name: 'Tắt quy tắc' }).click();
       const dialog = page.getByRole('dialog');
       const [deactivateRes] = await Promise.all([
         page.waitForResponse(
@@ -467,21 +477,23 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
             res.request().method() === 'PATCH' &&
             new URL(res.url()).pathname.endsWith(`/api/v1/admin/pricing-rules/${createdRule.id}`),
         ),
-        dialog.getByRole('button', { name: 'Vô hiệu hóa' }).click(),
+        dialog.getByRole('button', { name: 'Tắt quy tắc' }).click(),
       ]);
       expect(deactivateRes.status()).toBe(200);
       expect((await deactivateRes.json()).data?.status).toBe('INACTIVE');
       createdRuleId = null;
 
       // Verify live server-side quote calculation on seeded cinema
-      await page.getByLabel('Cinema ID để tra giá').fill(DEMO_CINEMA_ID);
+      await page.getByRole('button', { name: 'Tra giá áp dụng' }).click();
+      const quoteDrawer = page.getByRole('dialog', { name: 'Tra giá áp dụng' });
+      await quoteDrawer.getByLabel('Rạp chiếu').selectOption(DEMO_CINEMA_ID);
       const [quoteRes] = await Promise.all([
         page.waitForResponse(
           (res) =>
             res.request().method() === 'POST' &&
             new URL(res.url()).pathname.endsWith('/api/v1/pricing/quote'),
         ),
-        page.getByRole('button', { name: 'Xem báo giá' }).click(),
+        quoteDrawer.getByRole('button', { name: 'Xem giá' }).click(),
       ]);
       expect(quoteRes.status()).toBe(200);
       const quoteData = (await quoteRes.json()).data;
@@ -522,9 +534,10 @@ test.describe('TV2 Admin Catalog, Seat Layout, Pricing & Combos E2E', () => {
       const tag = uniqueTag();
       const comboName = `Combo E2E ${tag}`;
 
-      // Create a combo with 2 distinct items
+      // Create a combo with 2 distinct items via the Create Drawer
+      await page.getByRole('button', { name: '+ Tạo combo' }).click();
       await page.getByLabel('Tên combo').fill(comboName);
-      await page.getByLabel('Giá (VND)').fill('79000');
+      await page.getByLabel('Giá bán (VND)').fill('79000');
       await page.getByLabel('Mô tả').fill('Combo kiểm thử E2E TV2');
       await page.getByRole('button', { name: '+ Thêm món' }).click();
       await page.getByLabel('Tên món 2').fill('Pepsi 22oz');

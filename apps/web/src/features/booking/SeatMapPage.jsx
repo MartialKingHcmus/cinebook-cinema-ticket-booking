@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Armchair, Clock3, Lock, RefreshCw, X } from 'lucide-react';
+import { Armchair, CalendarClock, Clock3, Lock, MapPin, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
@@ -9,6 +9,8 @@ import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { SeatIndicator } from '../../components/ui/seat-indicator.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
 import { cn } from '../../lib/utils.js';
+import { movieBackdrop } from '../movies/movie-presentation.js';
+import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
 import {
   bookingQueryKeys,
   createIdempotencyKey,
@@ -33,6 +35,67 @@ import {
 import { SeatPovPreview } from './SeatPovPreview.jsx';
 import { useBooking } from './booking-context.js';
 import { isSeatAvailabilityWsEnabled, useSeatAvailabilitySocket } from './seat-availability-ws.js';
+import './seat-map-theme.css';
+
+function useShowtimeMovieArtwork(showtime) {
+  const direct = showtime?.backdropUrl || showtime?.posterUrl || null;
+  const normalizedTitle = showtime?.movieTitle?.trim().toLowerCase() || '';
+
+  const catalogQuery = useQuery({
+    queryKey: movieQueryKeys.list({ page: 1, pageSize: 100 }),
+    queryFn: ({ signal }) => fetchPublicMovies({ page: 1, pageSize: 100 }, { signal }),
+    enabled: !direct && Boolean(normalizedTitle) && import.meta.env.MODE !== 'test',
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  if (direct) return direct;
+  const movies = Array.isArray(catalogQuery.data?.data) ? catalogQuery.data.data : [];
+  const matched = movies.find((movie) => movie?.title?.trim().toLowerCase() === normalizedTitle);
+  return matched ? movieBackdrop(matched) || matched.posterUrl || null : null;
+}
+
+function formatShowtimeHeaderMeta(showtime) {
+  const cinemaName = showtime?.cinemaName || '';
+  const rawRoom = showtime?.roomName || '';
+  const formatLabel = showtime?.format?.trim() || '';
+
+  let roomLabel = rawRoom;
+  if (rawRoom && formatLabel) {
+    const escaped = formatLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = rawRoom.replace(new RegExp(`\\s*[-–·]\\s*${escaped}$`, 'i'), '').trim();
+    if (stripped) roomLabel = stripped;
+  }
+
+  let clock = '';
+  let dateLabel = '';
+  if (showtime?.startAt) {
+    const dt = new Date(showtime.startAt);
+    if (!Number.isNaN(dt.getTime())) {
+      clock = new Intl.DateTimeFormat('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(dt);
+      const weekday = new Intl.DateTimeFormat('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        weekday: 'long',
+      }).format(dt);
+      const datePart = new Intl.DateTimeFormat('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      }).format(dt);
+      dateLabel = `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${datePart}`;
+    } else {
+      dateLabel = formatVietnamTime(showtime.startAt);
+    }
+  }
+
+  return { cinemaName, roomLabel, formatLabel, clock, dateLabel };
+}
 
 function resolveSeatIndicatorState(seat, { isSelected, isCurrentHold }) {
   if (seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED') return 'BLOCKED';
@@ -61,13 +124,23 @@ export function SeatMapPage() {
   const { state, dispatch } = useBooking();
 
   const validShowtimeId = isValidUuid(showtimeId);
+  const beamGradId = `tv4ProjectorGrad-${useId().replace(/:/g, '')}`;
   const etagRef = useRef(null);
   const cachedPayloadRef = useRef(null);
   const holdKeyRef = useRef(null);
   const mountedRef = useRef(true);
   const activeShowtimeIdRef = useRef(showtimeId);
+  const stageRef = useRef(null);
+  const screenBarRef = useRef(null);
+  const seatScrollRef = useRef(null);
+  const beamSvgRef = useRef(null);
+  const beamPolygonRef = useRef(null);
+  const beamRayRef = useRef(null);
+  const seatButtonRefs = useRef(new Map());
+  const beamAnimRef = useRef({ curX: null, curY: null, targetX: null, targetY: null, rafId: null });
   const [focusedSeatId, setFocusedSeatId] = useState(null);
   const [hoveredSeatId, setHoveredSeatId] = useState(null);
+  const [aimedSeatId, setAimedSeatId] = useState(null);
   const [isTabVisible, setIsTabVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible',
   );
@@ -85,6 +158,11 @@ export function SeatMapPage() {
     holdKeyRef.current = null;
     setFocusedSeatId(null);
     setHoveredSeatId(null);
+    setAimedSeatId(null);
+    beamAnimRef.current.curX = null;
+    beamAnimRef.current.curY = null;
+    beamAnimRef.current.targetX = null;
+    beamAnimRef.current.targetY = null;
     if (validShowtimeId) {
       dispatch({ type: 'INIT_SHOWTIME', showtimeId });
       etagRef.current = null;
@@ -167,6 +245,8 @@ export function SeatMapPage() {
     [seatMapQuery.data?.seatMap?.seats],
   );
   const showtime = seatMapQuery.data?.showtime ?? null;
+  const movieArtworkUrl = useShowtimeMovieArtwork(showtime);
+  const headerMeta = useMemo(() => formatShowtimeHeaderMeta(showtime), [showtime]);
 
   const heldSeatIdSet = useMemo(() => new Set(activeHold?.seatIds ?? []), [activeHold?.seatIds]);
   const hasLoadedSeatMap =
@@ -204,6 +284,10 @@ export function SeatMapPage() {
     [effectiveSelectedSeatIds],
   );
   const rows = useMemo(() => groupSeatsByRow(seats), [seats]);
+  const maxSeatsInRow = useMemo(
+    () => rows.reduce((max, row) => Math.max(max, row.seats.length), 0),
+    [rows],
+  );
   const seatSubtotalVnd = useMemo(
     () => computeSeatSubtotal(effectiveSelectedSeatIds, seats),
     [seats, effectiveSelectedSeatIds],
@@ -218,6 +302,117 @@ export function SeatMapPage() {
     }
     return null;
   }, [focusedSeatId, seats, effectiveSelectedSeatIds]);
+
+  const fallbackBeamSeatId = useMemo(() => {
+    if (rows.length === 0) return null;
+    const midRow = rows[Math.floor(rows.length / 2)];
+    if (!midRow?.seats?.length) return null;
+    return midRow.seats[Math.floor(midRow.seats.length / 2)]?.seatId ?? null;
+  }, [rows]);
+
+  const renderBeamFrame = useCallback(() => {
+    const anim = beamAnimRef.current;
+    anim.rafId = null;
+    const stageEl = stageRef.current;
+    const screenEl = screenBarRef.current;
+    const svgEl = beamSvgRef.current;
+    const polygonEl = beamPolygonRef.current;
+    const rayEl = beamRayRef.current;
+    if (!stageEl || !screenEl || !svgEl || !polygonEl || !rayEl) return;
+
+    const stageRect = stageEl.getBoundingClientRect();
+    const screenRect = screenEl.getBoundingClientRect();
+    if (!stageRect.width || !stageRect.height || !screenRect.width) return;
+
+    svgEl.setAttribute('viewBox', `0 0 ${stageRect.width} ${stageRect.height}`);
+    if (anim.targetX === null || anim.targetY === null) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (anim.curX === null || anim.curY === null || prefersReducedMotion) {
+      anim.curX = anim.targetX;
+      anim.curY = anim.targetY;
+    } else {
+      anim.curX += (anim.targetX - anim.curX) * 0.22;
+      anim.curY += (anim.targetY - anim.curY) * 0.22;
+    }
+
+    const topLeftX = screenRect.left - stageRect.left;
+    const topRightX = screenRect.right - stageRect.left;
+    const topY = screenRect.bottom - stageRect.top;
+    const spread = Math.max(48, Math.min(92, stageRect.width * 0.1));
+    const clampedX = Math.max(24, Math.min(stageRect.width - 24, anim.curX));
+    const clampedY = Math.max(topY + 40, Math.min(stageRect.height - 20, anim.curY + 26));
+
+    polygonEl.setAttribute(
+      'points',
+      `${topLeftX},${topY} ${topRightX},${topY} ${clampedX + spread},${clampedY} ${clampedX - spread},${clampedY}`,
+    );
+    rayEl.setAttribute('x1', String((topLeftX + topRightX) / 2));
+    rayEl.setAttribute('y1', String(topY));
+    rayEl.setAttribute('x2', String(clampedX));
+    rayEl.setAttribute('y2', String(clampedY - 22));
+
+    const pct = Math.max(15, Math.min(85, ((clampedX - topLeftX) / screenRect.width) * 100));
+    screenEl.style.setProperty('--spot-pct', `${pct.toFixed(1)}%`);
+
+    if (
+      !prefersReducedMotion &&
+      (Math.abs(anim.targetX - anim.curX) > 0.6 || Math.abs(anim.targetY - anim.curY) > 0.6)
+    ) {
+      anim.rafId = window.requestAnimationFrame(renderBeamFrame);
+    }
+  }, []);
+
+  const aimBeamAtSeat = useCallback(
+    (targetSeatId) => {
+      if (!targetSeatId) return;
+      const stageEl = stageRef.current;
+      const btnEl = seatButtonRefs.current.get(targetSeatId);
+      if (!stageEl || !btnEl) return;
+      const stageRect = stageEl.getBoundingClientRect();
+      const seatRect = btnEl.getBoundingClientRect();
+      if (!stageRect.width || !seatRect.width) return;
+
+      const anim = beamAnimRef.current;
+      anim.targetX = seatRect.left - stageRect.left + seatRect.width / 2;
+      anim.targetY = seatRect.top - stageRect.top + seatRect.height / 2;
+      if (!anim.rafId && typeof window !== 'undefined' && window.requestAnimationFrame) {
+        anim.rafId = window.requestAnimationFrame(renderBeamFrame);
+      }
+    },
+    [renderBeamFrame],
+  );
+
+  const effectiveBeamSeatId =
+    hoveredSeatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+
+  useEffect(() => {
+    if (!effectiveBeamSeatId) return undefined;
+    aimBeamAtSeat(effectiveBeamSeatId);
+    const handleReflow = () => aimBeamAtSeat(effectiveBeamSeatId);
+    window.addEventListener('resize', handleReflow);
+    const scrollEl = seatScrollRef.current;
+    if (scrollEl) scrollEl.addEventListener('scroll', handleReflow, { passive: true });
+    return () => {
+      window.removeEventListener('resize', handleReflow);
+      if (scrollEl) scrollEl.removeEventListener('scroll', handleReflow);
+    };
+  }, [effectiveBeamSeatId, rows, aimBeamAtSeat]);
+
+  useEffect(
+    () => () => {
+      const anim = beamAnimRef.current;
+      if (anim.rafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(anim.rafId);
+        anim.rafId = null;
+      }
+    },
+    [],
+  );
   const { maxCol, maxRow } = useMemo(() => {
     if (seats.length === 0) return { maxCol: 10, maxRow: 7 };
     const maxX = Math.max(...seats.map((item) => Number(item.positionX ?? 0)));
@@ -404,6 +599,7 @@ export function SeatMapPage() {
 
   function handleSeatClick(seat) {
     setFocusedSeatId(seat.seatId);
+    setAimedSeatId(seat.seatId);
     const { nextIds, error } = toggleSeatSelection(
       effectiveSelectedSeatIds,
       seat,
@@ -414,52 +610,73 @@ export function SeatMapPage() {
   }
 
   return (
-    <div className="w-full space-y-6 xl:relative xl:left-1/2 xl:w-[min(90rem,calc(100vw-6rem))] xl:-translate-x-1/2">
-      <header className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-5 md:flex-row md:items-center md:justify-between">
-        <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+    <div className="tv4-seat-map-scope w-full space-y-6 xl:relative xl:left-1/2 xl:w-[min(94rem,calc(100vw-5rem))] xl:-translate-x-1/2">
+      <header className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 md:flex-row md:items-center md:justify-between">
+        <div className="space-y-2">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
             Chọn ghế đặt vé
           </p>
-          <h1 className="font-display text-2xl font-bold leading-[1.35] text-foreground md:text-3xl">
+          <h1
+            className="font-sans text-2xl font-bold leading-[1.3] text-foreground md:text-3xl"
+            style={{ fontFamily: 'var(--font-sans)' }}
+          >
             {showtime?.movieTitle || 'Suất chiếu'}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            {[
-              showtime?.cinemaName,
-              showtime?.roomName,
-              showtime?.format,
-              showtime?.startAt ? formatVietnamTime(showtime.startAt) : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5 text-sm">
+            {(headerMeta.cinemaName || headerMeta.roomLabel) && (
+              <span className="inline-flex items-center gap-1.5 text-foreground">
+                <MapPin aria-hidden="true" size={15} className="shrink-0 text-primary" />
+                {headerMeta.cinemaName && (
+                  <strong className="font-semibold">{headerMeta.cinemaName}</strong>
+                )}
+                {headerMeta.cinemaName && headerMeta.roomLabel && (
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    ·
+                  </span>
+                )}
+                {headerMeta.roomLabel && (
+                  <span className="text-muted-foreground">{headerMeta.roomLabel}</span>
+                )}
+              </span>
+            )}
+            {headerMeta.formatLabel && (
+              <span className="inline-flex items-center rounded border border-primary/45 bg-primary/10 px-2 py-0.5 text-xs font-bold text-primary">
+                {headerMeta.formatLabel}
+              </span>
+            )}
+            {(headerMeta.clock || headerMeta.dateLabel) && (
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarClock aria-hidden="true" size={15} className="shrink-0 text-primary" />
+                {headerMeta.clock && (
+                  <strong className="font-extrabold tabular-nums text-primary">
+                    {headerMeta.clock}
+                  </strong>
+                )}
+                {headerMeta.dateLabel && (
+                  <span className="text-muted-foreground">{headerMeta.dateLabel}</span>
+                )}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {wsStatus === 'connected' && (
             <span
               data-testid="ws-availability-status"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-success-foreground"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-primary"
             >
-              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-success-foreground" />
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-primary" />
               Trực tiếp
             </span>
           )}
           {wsStatus === 'reconnecting' && (
-            <span
-              data-testid="ws-availability-status"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-warning-foreground"
-            >
-              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-warning-foreground" />
+            <span data-testid="ws-availability-status" className="sr-only">
               Đang kết nối lại · Đồng bộ 5 giây
             </span>
           )}
           {(wsStatus === 'disabled' || wsStatus === 'unavailable') && (
-            <span
-              data-testid="ws-availability-status"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-muted-foreground"
-            >
-              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-muted-foreground" />
+            <span data-testid="ws-availability-status" className="sr-only">
               Đồng bộ 5 giây
             </span>
           )}
@@ -504,134 +721,189 @@ export function SeatMapPage() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_25rem] xl:grid-cols-[minmax(0,1fr)_27rem]">
         <section
           aria-label="Sơ đồ ghế phòng chiếu"
           className="min-w-0 space-y-6 rounded-xl border border-border bg-surface p-5 md:p-6"
         >
-          <div className="rounded-lg bg-cinematic-background px-4 py-4 text-center text-cinematic-foreground">
-            <div
+          <div ref={stageRef} className="relative overflow-hidden rounded-xl pb-3 pt-1">
+            {/* Projector light cone sweeping from screen bar to aimed seat */}
+            <svg
+              ref={beamSvgRef}
               aria-hidden="true"
-              className="mx-auto mb-2.5 h-2 w-4/5 rounded-full bg-cinematic-action"
-            />
-            <span className="text-xs font-bold uppercase tracking-[0.22em]">Màn hình chiếu</span>
-          </div>
-
-          {rows.length === 0 ? (
-            <EmptyState
-              title="Chưa có sơ đồ ghế"
-              description="Suất chiếu này chưa có ghế mở bán."
-            />
-          ) : (
-            <div
-              role="region"
-              aria-label="Bản đồ ghế có thể cuộn ngang"
-              tabIndex={0}
-              className="max-w-full overflow-x-auto px-1 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              className="pointer-events-none absolute inset-0 z-0 h-full w-full"
+              preserveAspectRatio="none"
             >
-              <div
-                onMouseLeave={() => setHoveredSeatId(null)}
-                className="mx-auto flex w-max min-w-full flex-col items-center gap-1.5 sm:gap-2"
-              >
-                {rows.map((row) => (
-                  <div key={row.rowLabel} className="flex items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className="w-6 text-center text-sm font-bold text-muted-foreground"
-                    >
-                      {row.rowLabel}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {row.seats.map((seat, colIdx) => {
-                        const prevSeat = colIdx > 0 ? row.seats[colIdx - 1] : null;
-                        const isAisleBreak =
-                          row.seats.length >= 6 &&
-                          colIdx === Math.floor(row.seats.length / 2) &&
-                          !(
-                            seat.seatType === 'COUPLE' &&
-                            seat.seatGroupId &&
-                            prevSeat?.seatGroupId === seat.seatGroupId
-                          );
-                        const isCurrentHold = heldSeatIdSet.has(seat.seatId);
-                        const isSelected = selectedSeatIdSet.has(seat.seatId);
-                        const selectable = isSeatSelectable(seat, heldSeatIdSet);
-                        const isHovered =
-                          hoveredSeatId === seat.seatId ||
-                          (Boolean(hoveredSeatGroupId) && seat.seatGroupId === hoveredSeatGroupId);
-                        const isPovActive = focusedSeat?.seatId === seat.seatId;
-                        const seatState = resolveSeatIndicatorState(seat, {
-                          isSelected,
-                          isCurrentHold,
-                        });
-                        const statusLabel =
-                          seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
-                            ? SEAT_STATUS_LABELS.BLOCKED
-                            : seat.status === 'BOOKED'
-                              ? SEAT_STATUS_LABELS.BOOKED
-                              : seat.status === 'HELD' && !isCurrentHold
-                                ? SEAT_STATUS_LABELS.HELD
-                                : isSelected
-                                  ? SEAT_STATUS_LABELS.SELECTED
-                                  : isCurrentHold || seat.status === 'CURRENT_HOLD'
-                                    ? SEAT_STATUS_LABELS.CURRENT_HOLD
-                                    : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
-                        const displayPrice =
-                          seat.seatType === 'COUPLE' && Number.isInteger(seat.groupPriceVnd)
-                            ? `${formatVnd(seat.groupPriceVnd)}/cặp`
-                            : formatVnd(seat.priceVnd ?? 0);
+              <defs>
+                <linearGradient id={beamGradId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" style={{ stopColor: 'var(--tv4-beam-top)' }} />
+                  <stop offset="68%" style={{ stopColor: 'var(--tv4-beam-mid)' }} />
+                  <stop offset="100%" stopColor="transparent" />
+                </linearGradient>
+              </defs>
+              <polygon ref={beamPolygonRef} points="0,0 0,0 0,0 0,0" fill={`url(#${beamGradId})`} />
+              <line
+                ref={beamRayRef}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="0"
+                stroke="var(--tv4-beam-ray)"
+                strokeWidth="1.2"
+                strokeDasharray="4 6"
+              />
+            </svg>
 
-                        return (
-                          <span
-                            key={seat.seatId}
-                            onMouseEnter={() => {
-                              setHoveredSeatId(seat.seatId);
-                              setFocusedSeatId(seat.seatId);
-                            }}
-                            className={cn('inline-flex', isAisleBreak ? 'ml-3 sm:ml-4' : '')}
-                          >
-                            <button
-                              type="button"
-                              disabled={!selectable}
-                              aria-disabled={!selectable}
-                              aria-pressed={isSelected}
-                              aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
-                              onFocus={() => setFocusedSeatId(seat.seatId)}
-                              onClick={() => handleSeatClick(seat)}
+            <div className="relative z-10 mb-6 px-4 pt-3 text-center text-cinematic-foreground">
+              <div
+                ref={screenBarRef}
+                aria-hidden="true"
+                className="tv4-screen-bar mx-auto mb-2.5 h-2.5 w-4/5 rounded-full bg-cinematic-action shadow-[0_6px_28px_rgba(234,196,110,0.28)]"
+              />
+              <span className="text-xs font-bold uppercase tracking-[0.24em] text-foreground/85">
+                Màn hình chiếu
+              </span>
+            </div>
+
+            {rows.length === 0 ? (
+              <div className="relative z-10">
+                <EmptyState
+                  title="Chưa có sơ đồ ghế"
+                  description="Suất chiếu này chưa có ghế mở bán."
+                />
+              </div>
+            ) : (
+              <div
+                ref={seatScrollRef}
+                role="region"
+                aria-label="Bản đồ ghế có thể cuộn ngang"
+                tabIndex={0}
+                className="relative z-10 max-w-full overflow-x-auto px-2 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                <div
+                  onMouseLeave={() => setHoveredSeatId(null)}
+                  className="mx-auto flex w-max min-w-full flex-col items-center gap-0"
+                >
+                  {rows.map((row) => (
+                    <div key={row.rowLabel} className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="w-6 text-center text-sm font-bold text-muted-foreground"
+                      >
+                        {row.rowLabel}
+                      </span>
+                      <div className="flex items-center gap-0">
+                        {row.seats.map((seat, colIdx) => {
+                          const prevSeat = colIdx > 0 ? row.seats[colIdx - 1] : null;
+                          const isAisleBreak =
+                            row.seats.length >= 6 &&
+                            colIdx === Math.floor(row.seats.length / 2) &&
+                            !(
+                              seat.seatType === 'COUPLE' &&
+                              seat.seatGroupId &&
+                              prevSeat?.seatGroupId === seat.seatGroupId
+                            );
+                          const isCurrentHold = heldSeatIdSet.has(seat.seatId);
+                          const isSelected = selectedSeatIdSet.has(seat.seatId);
+                          const selectable = isSeatSelectable(seat, heldSeatIdSet);
+                          const isHovered =
+                            hoveredSeatId === seat.seatId ||
+                            (Boolean(hoveredSeatGroupId) &&
+                              seat.seatGroupId === hoveredSeatGroupId);
+                          const isPovActive = focusedSeat?.seatId === seat.seatId;
+                          const seatState = resolveSeatIndicatorState(seat, {
+                            isSelected,
+                            isCurrentHold,
+                          });
+                          const statusLabel =
+                            seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
+                              ? SEAT_STATUS_LABELS.BLOCKED
+                              : seat.status === 'BOOKED'
+                                ? SEAT_STATUS_LABELS.BOOKED
+                                : seat.status === 'HELD' && !isCurrentHold
+                                  ? SEAT_STATUS_LABELS.HELD
+                                  : isSelected
+                                    ? SEAT_STATUS_LABELS.SELECTED
+                                    : isCurrentHold || seat.status === 'CURRENT_HOLD'
+                                      ? SEAT_STATUS_LABELS.CURRENT_HOLD
+                                      : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
+                          const displayPrice =
+                            seat.seatType === 'COUPLE' && Number.isInteger(seat.groupPriceVnd)
+                              ? `${formatVnd(seat.groupPriceVnd)}/cặp`
+                              : formatVnd(seat.priceVnd ?? 0);
+
+                          return (
+                            <span
+                              key={seat.seatId}
+                              onMouseEnter={() => {
+                                setHoveredSeatId(seat.seatId);
+                                setFocusedSeatId(seat.seatId);
+                                setAimedSeatId(seat.seatId);
+                              }}
                               className={cn(
-                                'relative rounded-small p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
-                                '[&>span]:min-h-12 [&>span]:min-w-12 [&>span]:gap-0.5 [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
-                                selectable ? 'cursor-pointer' : 'opacity-75',
-                                seat.seatType === 'COUPLE'
-                                  ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
-                                  : '',
-                                selectable && isHovered
-                                  ? 'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
-                                  : '',
-                                !selectable && isHovered
-                                  ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
-                                  : '',
-                                !isHovered && isPovActive && !isSelected
-                                  ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-surface'
+                                'inline-flex p-[2px]',
+                                isAisleBreak
+                                  ? maxSeatsInRow <= 10
+                                    ? 'ml-3.5 sm:ml-4'
+                                    : 'ml-3'
                                   : '',
                               )}
                             >
-                              <SeatIndicator state={seatState} code={seat.seatCode} />
-                            </button>
-                          </span>
-                        );
-                      })}
+                              <button
+                                ref={(node) => {
+                                  if (node) seatButtonRefs.current.set(seat.seatId, node);
+                                  else seatButtonRefs.current.delete(seat.seatId);
+                                }}
+                                type="button"
+                                data-seat-tier={seat.seatType}
+                                data-seat-state={seatState}
+                                disabled={!selectable}
+                                aria-disabled={!selectable}
+                                aria-pressed={isSelected}
+                                aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
+                                onFocus={() => {
+                                  setFocusedSeatId(seat.seatId);
+                                  setAimedSeatId(seat.seatId);
+                                }}
+                                onClick={() => handleSeatClick(seat)}
+                                className={cn(
+                                  'relative rounded-lg p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
+                                  maxSeatsInRow <= 10
+                                    ? '[&>span]:min-h-14 [&>span]:min-w-14 [&>span]:gap-1 [&>span]:rounded-lg [&>span]:px-1.5 [&>span]:text-sm sm:[&>span]:min-h-16 sm:[&>span]:min-w-16 xl:[&>span]:min-h-[4.5rem] xl:[&>span]:min-w-[4.5rem] [&>span_svg]:h-6 [&>span_svg]:w-6 xl:[&>span_svg]:h-7 xl:[&>span_svg]:w-7'
+                                    : '[&>span]:min-h-13 [&>span]:min-w-13 [&>span]:gap-0.5 [&>span]:rounded-lg [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 xl:[&>span]:min-h-16 xl:[&>span]:min-w-16 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
+                                  selectable ? 'cursor-pointer' : 'opacity-75',
+                                  seat.seatType === 'COUPLE'
+                                    ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
+                                    : '',
+                                  selectable && isHovered
+                                    ? 'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
+                                    : '',
+                                  !selectable && isHovered
+                                    ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
+                                    : '',
+                                  !isHovered && isPovActive && !isSelected
+                                    ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-surface'
+                                    : '',
+                                )}
+                              >
+                                <SeatIndicator state={seatState} code={seat.seatCode} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="w-6 text-center text-sm font-bold text-muted-foreground"
+                      >
+                        {row.rowLabel}
+                      </span>
                     </div>
-                    <span
-                      aria-hidden="true"
-                      className="w-6 text-center text-sm font-bold text-muted-foreground"
-                    >
-                      {row.rowLabel}
-                    </span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           <ul
             aria-label="Chú giải trạng thái ghế"
@@ -659,6 +931,7 @@ export function SeatMapPage() {
             seats={seats}
             selectedSeats={selectedSeats}
             movieTitle={showtime?.movieTitle || ''}
+            movieImageUrl={movieArtworkUrl}
           />
 
           <Card aria-label="Tóm tắt chọn ghế" className="space-y-4 p-5">

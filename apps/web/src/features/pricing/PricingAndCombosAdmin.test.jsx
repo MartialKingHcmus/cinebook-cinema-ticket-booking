@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isSafeComboImageUrl } from '../combos/combos.api.js';
 import { CombosAdminPage } from '../combos/CombosAdminPage.jsx';
@@ -39,6 +40,20 @@ function renderWithQuery(ui) {
 describe('PricingAdminPage & CombosAdminPage', () => {
   it('renders pricing rules table, resolves live server quote, and confirms deactivation', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
+      if (String(url).includes('/admin/cinemas')) {
+        return Response.json({
+          data: [
+            {
+              id: '30000000-0000-4000-8000-000000000001',
+              name: 'Cinebook Nguyễn Trãi',
+              status: 'ACTIVE',
+            },
+          ],
+          meta: { requestId: 'cinemas' },
+        });
+      }
+      if (String(url).includes('/admin/cinema-clusters'))
+        return Response.json({ data: [], meta: { requestId: 'empty' } });
       if (String(url).includes('/pricing/quote') && opts?.method === 'POST') {
         return new Response(
           JSON.stringify({
@@ -64,6 +79,20 @@ describe('PricingAdminPage & CombosAdminPage', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      if (new URL(String(url)).searchParams.get('scopeType') === 'GLOBAL') {
+        return Response.json({
+          data: [
+            {
+              id: '60000000-0000-4000-8000-000000000003',
+              name: 'Giá ghế đôi mặc định',
+              scopeType: 'GLOBAL',
+              seatTypeCode: 'COUPLE',
+              priceVnd: 220000,
+            },
+          ],
+          meta: { requestId: 'quote-source', totalPages: 1 },
+        });
+      }
       if (opts?.method === 'PATCH') {
         return new Response(
           JSON.stringify({
@@ -80,6 +109,7 @@ describe('PricingAdminPage & CombosAdminPage', () => {
               id: '60000000-0000-4000-8000-000000000001',
               name: 'Nguyễn Trãi 2D - Ghế thường',
               scopeType: 'CINEMA',
+              scopeId: '30000000-0000-4000-8000-000000000001',
               seatTypeCode: 'NORMAL',
               format: '2D',
               priceVnd: 85000,
@@ -93,29 +123,117 @@ describe('PricingAdminPage & CombosAdminPage', () => {
       );
     });
 
-    renderWithQuery(<PricingAdminPage accessToken="tok" />);
+    renderWithQuery(
+      <MemoryRouter>
+        <PricingAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
 
     expect(await screen.findByText('Nguyễn Trãi 2D - Ghế thường')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Danh sách quy tắc giá' })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('Cinema ID để tra giá'), {
+    fireEvent.click(screen.getByRole('button', { name: 'Tra giá áp dụng' }));
+    const drawer = screen.getByRole('dialog', { name: 'Tra giá áp dụng' });
+    const cinemaSelect = within(drawer).getByLabelText('Rạp chiếu');
+    await waitFor(() => expect(cinemaSelect.options[1]?.text).toBe('Cinebook Nguyễn Trãi'));
+    fireEvent.change(cinemaSelect, {
       target: { value: '30000000-0000-4000-8000-000000000001' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Xem báo giá' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Xem giá' }));
+    expect(await within(drawer).findByText(/220\.000.*cặp/i)).toBeTruthy();
+    expect(within(drawer).getByText(/Nguyễn Trãi 2D - Ghế thường/)).toBeTruthy();
+    expect(await within(drawer).findByText(/Giá ghế đôi mặc định/)).toBeTruthy();
+    fireEvent.change(within(drawer).getByLabelText('Định dạng chiếu'), { target: { value: '3D' } });
+    expect(within(drawer).queryByRole('region', { name: 'Kết quả tra giá' })).toBeNull();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Đóng' }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/220\.000.*cặp/i)).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Vô hiệu hóa' }));
-    const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Vô hiệu hóa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt quy tắc' }));
+    const dialog = screen.getByRole('dialog', { name: 'Tắt quy tắc giá' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tắt quy tắc' }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining('/admin/pricing-rules/60000000-0000-4000-8000-000000000001'),
         expect.objectContaining({ method: 'PATCH' }),
       );
+    });
+  });
+
+  it('creates a named cinema rule and edits its price and validity through the supported fields', async () => {
+    const cinemaId = '30000000-0000-4000-8000-000000000001';
+    const ruleId = '60000000-0000-4000-8000-000000000001';
+    let rule;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith('/admin/cinemas')) {
+        return Response.json({
+          data: [{ id: cinemaId, name: 'Cinebook Nguyễn Trãi', status: 'ACTIVE' }],
+          meta: { requestId: 'cinemas' },
+        });
+      }
+      if (path.endsWith('/admin/cinema-clusters'))
+        return Response.json({ data: [], meta: { requestId: 'empty' } });
+      if (init?.method === 'POST' || init?.method === 'PATCH') {
+        rule = { ...rule, ...JSON.parse(init.body), id: ruleId, status: 'ACTIVE' };
+        return Response.json(
+          { data: rule, meta: { requestId: 'save' } },
+          { status: init.method === 'POST' ? 201 : 200 },
+        );
+      }
+      return Response.json({
+        data: rule ? [rule] : [],
+        meta: { requestId: 'rules', totalPages: 1, totalItems: rule ? 1 : 0 },
+      });
+    });
+    renderWithQuery(
+      <MemoryRouter>
+        <PricingAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm quy tắc' }));
+    const create = within(screen.getByRole('dialog', { name: 'Thêm quy tắc giá' }));
+    fireEvent.change(create.getByLabelText('Tên quy tắc'), {
+      target: { value: 'Giá thử ghế đôi' },
+    });
+    fireEvent.change(create.getByLabelText('Phạm vi'), { target: { value: 'CINEMA' } });
+    const picker = await create.findByLabelText('Rạp áp dụng');
+    await waitFor(() => expect(picker.options[1]?.text).toBe('Cinebook Nguyễn Trãi'));
+    fireEvent.change(picker, { target: { value: cinemaId } });
+    fireEvent.change(create.getByLabelText('Loại ghế'), { target: { value: 'COUPLE' } });
+    fireEvent.change(create.getByLabelText('Giá cả cặp (VND)'), { target: { value: '220000' } });
+    fireEvent.change(create.getByLabelText('Bắt đầu'), { target: { value: '2025-01-01T20:00' } });
+    fireEvent.change(create.getByLabelText('Kết thúc'), { target: { value: '2025-01-01T19:00' } });
+    fireEvent.click(create.getByRole('button', { name: 'Thêm quy tắc' }));
+    expect(await create.findByText(/Thời điểm kết thúc phải sau thời điểm bắt đầu/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+
+    fireEvent.change(create.getByLabelText('Kết thúc'), { target: { value: '2025-01-02T20:00' } });
+    fireEvent.click(create.getByRole('button', { name: 'Thêm quy tắc' }));
+    expect(await screen.findByText('Hết hạn')).toBeTruthy();
+    expect(rule).toMatchObject({
+      scopeType: 'CINEMA',
+      scopeId: cinemaId,
+      seatTypeCode: 'COUPLE',
+      priceVnd: 220000,
+      validFrom: '2025-01-01T13:00:00.000Z',
+      validTo: '2025-01-02T13:00:00.000Z',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa', exact: true }));
+    const edit = within(screen.getByRole('dialog', { name: 'Sửa quy tắc giá' }));
+    expect(edit.getByLabelText('Bắt đầu').value).toBe('2025-01-01T20:00');
+    fireEvent.change(edit.getByLabelText('Giá cả cặp (VND)'), { target: { value: '230000' } });
+    fireEvent.change(edit.getByLabelText('Kết thúc'), { target: { value: '' } });
+    fireEvent.click(edit.getByRole('button', { name: 'Lưu thay đổi' }));
+    expect(await screen.findByText('Đã cập nhật quy tắc giá.')).toBeTruthy();
+    const [, patch] = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    expect(JSON.parse(patch.body)).toEqual({
+      name: 'Giá thử ghế đôi',
+      priceVnd: 230000,
+      priority: 0,
+      validFrom: '2025-01-01T13:00:00.000Z',
+      validTo: null,
     });
   });
 
@@ -140,7 +258,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
       ),
     );
 
-    renderWithQuery(<CombosAdminPage accessToken="tok" />);
+    renderWithQuery(
+      <MemoryRouter>
+        <CombosAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
 
     expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
     const comboThumb = screen.getByRole('img', { name: 'Combo Bap Nuoc 1' });
@@ -148,12 +270,16 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     expect(comboThumb.getAttribute('loading')).toBe('lazy');
     expect(screen.getByRole('region', { name: 'Danh sách combo' })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('Tên combo'), { target: { value: 'Combo Trùng' } });
-    fireEvent.click(screen.getByRole('button', { name: '+ Thêm món' }));
-    fireEvent.change(screen.getByLabelText('Tên món 2'), {
+    fireEvent.click(screen.getByRole('button', { name: '+ Tạo combo' }));
+    const drawer = screen.getByRole('dialog');
+    fireEvent.change(within(drawer).getByLabelText('Tên combo'), {
+      target: { value: 'Combo Trùng' },
+    });
+    fireEvent.click(within(drawer).getByRole('button', { name: '+ Thêm món' }));
+    fireEvent.change(within(drawer).getByLabelText('Tên món 2'), {
       target: { value: '  bắp rang bơ lớn ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu combo' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Lưu combo' }));
 
     expect(await screen.findByText(/Tên món bị trùng trong cùng combo/i)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -194,7 +320,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
       );
     });
 
-    renderWithQuery(<CombosAdminPage accessToken="admin-jwt" />);
+    renderWithQuery(
+      <MemoryRouter>
+        <CombosAdminPage accessToken="admin-jwt" />
+      </MemoryRouter>,
+    );
 
     expect(await screen.findByText('Combo Ngưng Bán')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Lọc combo theo trạng thái'), {
@@ -272,7 +402,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
       );
     });
 
-    renderWithQuery(<CombosAdminPage accessToken="admin-jwt" />);
+    renderWithQuery(
+      <MemoryRouter>
+        <CombosAdminPage accessToken="admin-jwt" />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText('Combo Bap Nuoc 1')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Lọc combo theo trạng thái'), {
       target: { value: 'INACTIVE' },
@@ -285,7 +419,7 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Mở bán' }));
 
     await waitFor(() => expect(requests.some((request) => request.method === 'PATCH')).toBe(true));
-    expect(await screen.findByText('Chưa có combo')).toBeTruthy();
+    expect(await screen.findByText('Không tìm thấy combo phù hợp')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Lọc combo theo trạng thái'), {
       target: { value: 'ACTIVE' },
     });
@@ -338,7 +472,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
       );
     });
 
-    const pricingView = renderWithQuery(<PricingAdminPage accessToken="tok" />);
+    const pricingView = renderWithQuery(
+      <MemoryRouter>
+        <PricingAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Yêu cầu thất bại. Vui lòng thử lại.');
     expect(alert.textContent).not.toContain('unsafe backend detail sentinel');
@@ -353,7 +491,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
     expect(await screen.findByText('Chưa có quy tắc giá')).toBeTruthy();
     pricingView.unmount();
 
-    renderWithQuery(<CombosAdminPage accessToken="tok" />);
+    renderWithQuery(
+      <MemoryRouter>
+        <CombosAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText('Chưa có combo')).toBeTruthy();
   });
 
@@ -398,7 +540,11 @@ describe('PricingAdminPage & CombosAdminPage', () => {
       ),
     );
 
-    renderWithQuery(<CombosAdminPage accessToken="tok" />);
+    renderWithQuery(
+      <MemoryRouter>
+        <CombosAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText('Combo Protocol Relative')).toBeTruthy();
     expect(screen.getByText('Combo Unsafe Scheme')).toBeTruthy();
     expect(screen.queryByRole('img')).toBeNull();

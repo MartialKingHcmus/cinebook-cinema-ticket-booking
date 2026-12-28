@@ -472,7 +472,7 @@ export function buildPovSceneGeometry({
       [W, 0, 0],
       [-W, 0, 0],
     ]),
-    '#070a12',
+    '#110a0f',
   );
   pushPoly(
     roomPolys,
@@ -482,8 +482,8 @@ export function buildPovSceneGeometry({
       [W, C, 0],
       [-W, C, 0],
     ]),
-    '#05080f',
-    'rgba(235,240,250,0.08)',
+    '#0a0609',
+    'rgba(246,231,210,0.08)',
   );
   pushPoly(
     roomPolys,
@@ -493,7 +493,7 @@ export function buildPovSceneGeometry({
       [W, C, 0],
       [-W, C, 0],
     ]),
-    '#04060b',
+    '#0a0609',
   );
   pushPoly(
     roomPolys,
@@ -503,8 +503,8 @@ export function buildPovSceneGeometry({
       [-W, C, 0],
       [-W, C, BZ],
     ]),
-    '#0b101b',
-    'rgba(235,240,250,0.16)',
+    '#180e15',
+    'rgba(246,231,210,0.14)',
   );
   pushPoly(
     roomPolys,
@@ -514,8 +514,8 @@ export function buildPovSceneGeometry({
       [W, C, BZ],
       [W, C, 0],
     ]),
-    '#0b101b',
-    'rgba(235,240,250,0.16)',
+    '#180e15',
+    'rgba(246,231,210,0.14)',
   );
 
   for (let z = 1.8; z <= 13.8; z += 2.4) {
@@ -553,6 +553,13 @@ export function buildPovSceneGeometry({
     [ROOM.scrHalfW, ROOM.scrTopY, ROOM.scrZ],
     [-ROOM.scrHalfW, ROOM.scrTopY, ROOM.scrZ],
   ]);
+
+  const screenTL = cam.project([-ROOM.scrHalfW, ROOM.scrTopY, ROOM.scrZ]);
+  const screenTR = cam.project([ROOM.scrHalfW, ROOM.scrTopY, ROOM.scrZ]);
+  const screenBR = cam.project([ROOM.scrHalfW, ROOM.scrBotY, ROOM.scrZ]);
+  const screenBL = cam.project([-ROOM.scrHalfW, ROOM.scrBotY, ROOM.scrZ]);
+  const screenCorners =
+    screenTL && screenTR && screenBR && screenBL ? [screenTL, screenTR, screenBR, screenBL] : null;
 
   const screenCenterProj = cam.project([0, (ROOM.scrBotY + ROOM.scrTopY) / 2, ROOM.scrZ]);
 
@@ -684,7 +691,7 @@ export function buildPovSceneGeometry({
         [W, yT, zB],
         [-W, yT, zB],
       ]),
-      '#070b14',
+      '#110a0f',
     );
     pushPoly(
       targetPolys,
@@ -694,8 +701,8 @@ export function buildPovSceneGeometry({
         [W, yT, zF],
         [-W, yT, zF],
       ]),
-      '#05070e',
-      'rgba(235,240,250,0.11)',
+      '#0a0609',
+      'rgba(246,231,210,0.1)',
       0.9,
     );
 
@@ -804,6 +811,7 @@ export function buildPovSceneGeometry({
     roomLines,
     sconces,
     screenQuad: screenQuad ? ptsAttr(screenQuad) : null,
+    screenCorners,
     screenCenterProj,
     fgPolys,
     fgLines,

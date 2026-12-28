@@ -1,15 +1,28 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Copy, EyeOff, QrCode, ShieldAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Printer,
+  ShieldAlert,
+  Ticket,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useParams } from 'react-router';
 import { useAuth } from '../../app/auth-context.js';
 import { ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
-import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { Card } from '../../components/ui/feedback.jsx';
 import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
+import { displayMovieDuration, movieBackdrop } from '../movies/movie-presentation.js';
+import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
+import { buildQrSvgPath, encodeQrMatrix } from './qr-code.js';
 import {
   accessGuestTicket,
   fetchCustomerTicket,
@@ -21,15 +34,208 @@ import {
   ticketsQueryKeys,
 } from './tickets.api.js';
 
+const QR_QUIET_ZONE = 4;
+const QR_DOWNLOAD_PX = 512;
+
+const SEAT_TYPE_DISPLAY = {
+  NORMAL: 'Ghế thường',
+  VIP: 'Ghế VIP',
+  COUPLE: 'Ghế đôi',
+};
+
+function downloadQrAsPng(qrMatrix, ticketCode) {
+  const totalModules = qrMatrix.size + QR_QUIET_ZONE * 2;
+  const scale = Math.max(4, Math.floor(QR_DOWNLOAD_PX / totalModules));
+  const canvasSize = totalModules * scale;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasSize;
+  canvas.height = canvasSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvasSize, canvasSize);
+  ctx.fillStyle = '#090e17';
+
+  for (let r = 0; r < qrMatrix.size; r += 1) {
+    for (let c = 0; c < qrMatrix.size; c += 1) {
+      if (!qrMatrix.modules[r][c]) continue;
+      ctx.fillRect((c + QR_QUIET_ZONE) * scale, (r + QR_QUIET_ZONE) * scale, scale, scale);
+    }
+  }
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = `cinebook-qr-${ticketCode}.png`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  return true;
+}
+
+function RealTicketQr({ qrToken, ticketCode }) {
+  const encoded = useMemo(() => {
+    try {
+      const matrix = encodeQrMatrix(qrToken);
+      return {
+        matrix,
+        viewBoxSize: matrix.size + QR_QUIET_ZONE * 2,
+        pathData: buildQrSvgPath(matrix.modules, QR_QUIET_ZONE),
+      };
+    } catch {
+      return null;
+    }
+  }, [qrToken]);
+
+  if (!encoded) {
+    return (
+      <div className="flex h-44 w-44 flex-col items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--qr-background)] p-3 text-center text-xs text-[var(--qr-foreground)]">
+        <ShieldAlert className="mb-1.5 h-6 w-6 opacity-70" aria-hidden="true" />
+        <span>Không thể tạo ảnh QR cho mã này.</span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="mx-auto flex items-center justify-center rounded-2xl border border-[var(--border)] p-3 shadow-md"
+      style={{
+        backgroundColor: 'var(--qr-background)',
+        color: 'var(--qr-foreground)',
+      }}
+    >
+      <svg
+        data-testid="ticket-qr-svg"
+        role="img"
+        aria-label={`Mã QR check-in vé ${ticketCode}`}
+        viewBox={`0 0 ${encoded.viewBoxSize} ${encoded.viewBoxSize}`}
+        className="h-44 w-44 sm:h-48 sm:w-48"
+        shapeRendering="crispEdges"
+      >
+        <rect width={encoded.viewBoxSize} height={encoded.viewBoxSize} fill="#ffffff" />
+        <path d={encoded.pathData} fill="#090e17" />
+      </svg>
+    </div>
+  );
+}
+
+function formatTicketDate(isoString) {
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return formatVietnamTime(isoString);
+  const weekday = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    weekday: 'long',
+  }).format(dt);
+  const datePart = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(dt);
+  return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${datePart}`;
+}
+
+function formatTicketClock(isoString) {
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(dt);
+}
+
+function formatCheckInWindow(startAtIso) {
+  const startMs = Date.parse(startAtIso);
+  if (Number.isNaN(startMs)) return null;
+  const openClock = formatTicketClock(new Date(startMs - 30 * 60_000).toISOString());
+  const closeClock = formatTicketClock(new Date(startMs + 15 * 60_000).toISOString());
+  return openClock && closeClock ? `${openClock} đến ${closeClock}` : null;
+}
+
+function useTicketMovieMeta(showtime) {
+  const directBackdrop = showtime?.backdropUrl || null;
+  const directPoster = showtime?.posterUrl || null;
+  const normalizedTitle = showtime?.movieTitle?.trim().toLowerCase() || '';
+
+  const catalogQuery = useQuery({
+    queryKey: movieQueryKeys.list({ page: 1, pageSize: 100 }),
+    queryFn: ({ signal }) => fetchPublicMovies({ page: 1, pageSize: 100 }, { signal }),
+    enabled:
+      !(directBackdrop && directPoster) &&
+      Boolean(normalizedTitle) &&
+      import.meta.env.MODE !== 'test',
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const movies = Array.isArray(catalogQuery.data?.data) ? catalogQuery.data.data : [];
+  const matched = movies.find((movie) => movie?.title?.trim().toLowerCase() === normalizedTitle);
+
+  const backdropUrl =
+    directBackdrop ||
+    (matched ? movieBackdrop(matched) || matched.posterUrl || null : null) ||
+    directPoster;
+  const posterUrl = directPoster || matched?.posterUrl || directBackdrop || null;
+  const genres = Array.isArray(matched?.genres)
+    ? matched.genres
+        .map((g) => (typeof g === 'string' ? g : g?.name))
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  const durationLabel = matched ? displayMovieDuration(matched) : '';
+  const ageRating = matched?.ageRating || '';
+
+  return {
+    backdropUrl,
+    posterUrl,
+    genres,
+    durationLabel: durationLabel === 'Chưa công bố' ? '' : durationLabel,
+    ageRating,
+  };
+}
+
 function TicketCard({ ticket, onHide }) {
   const [copied, setCopied] = useState(false);
+  const [downloadNotice, setDownloadNotice] = useState('');
+  const [bgFailed, setBgFailed] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
   const statusMeta = getTicketStatusMeta(ticket.status);
+  const { backdropUrl, posterUrl, genres, durationLabel, ageRating } = useTicketMovieMeta(
+    ticket.showtime,
+  );
+
+  useEffect(() => {
+    setBgFailed(false);
+  }, [backdropUrl]);
+
+  useEffect(() => {
+    setPosterFailed(false);
+  }, [posterUrl]);
+
+  const qrMatrix = useMemo(() => {
+    if (!ticket.qrToken) return null;
+    try {
+      return encodeQrMatrix(ticket.qrToken);
+    } catch {
+      return null;
+    }
+  }, [ticket.qrToken]);
 
   useEffect(() => {
     if (!copied) return undefined;
     const timer = window.setTimeout(() => setCopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
+
+  useEffect(() => {
+    if (!downloadNotice) return undefined;
+    const timer = window.setTimeout(() => setDownloadNotice(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [downloadNotice]);
 
   async function handleCopyQrToken() {
     if (!ticket.qrToken || !navigator.clipboard) return;
@@ -41,124 +247,268 @@ function TicketCard({ ticket, onHide }) {
     }
   }
 
+  function handleDownloadPng() {
+    if (!qrMatrix) return;
+    const ok = downloadQrAsPng(qrMatrix, ticket.ticketCode);
+    setDownloadNotice(
+      ok ? `Đã tải ảnh QR vé ${ticket.ticketCode}.` : 'Trình duyệt không hỗ trợ tải ảnh PNG.',
+    );
+  }
+
+  function handlePrint() {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  }
+
+  const seatTypeLabel = SEAT_TYPE_DISPLAY[ticket.seatType] ?? ticket.seatType;
+  const ticketBadgeClass =
+    ticket.status === 'VALID'
+      ? 'inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium text-[#f6e7d2]/90'
+      : ticket.status === 'CHECKED_IN'
+        ? 'inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.03] px-2.5 py-0.5 text-xs font-medium text-[#f6e7d2]/70'
+        : 'inline-flex items-center gap-1.5 rounded-md border border-[#ffb4ad]/35 bg-[#3a1216]/50 px-2.5 py-0.5 text-xs font-medium text-[#ffb4ad]';
+  const BadgeIcon =
+    ticket.status === 'VALID' ? Check : ticket.status === 'CHECKED_IN' ? CheckCircle2 : X;
+  const checkInWindowText = formatCheckInWindow(ticket.showtime.startAt);
+  const movieSubMeta = [
+    genres,
+    durationLabel,
+    ageRating ? `Phân loại ${ageRating}` : '',
+    `${ticket.ticketCode} · ${ticket.bookingCode}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <article
       aria-label={`Vé điện tử ${ticket.ticketCode}`}
-      className="mx-auto w-full max-w-xl overflow-hidden border border-[var(--border)] shadow-sm"
+      className="relative mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-[var(--primary)]/35 bg-[#1b0e15] text-[#f6e7d2] shadow-2xl md:grid md:grid-cols-[minmax(0,1fr)_19rem] print:border-black print:shadow-none"
     >
-      <div
-        className="flex flex-col gap-5 p-6"
-        style={{
-          backgroundColor: 'var(--ticket-background)',
-          color: 'var(--ticket-foreground)',
-        }}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-widest opacity-80">
-              Vé xem phim Cinebook
-            </p>
-            <h2 className="mt-1 font-display text-2xl font-bold leading-[1.35]">
+      {/* Left Main Boarding-Pass Area */}
+      <div className="relative flex flex-col justify-between gap-5 p-6 sm:p-7">
+        {/* Subtle movie backdrop framed strictly inside the left main ticket stub */}
+        {backdropUrl && !bgFailed && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            <img
+              data-testid="ticket-movie-backdrop"
+              src={backdropUrl}
+              alt=""
+              aria-hidden="true"
+              onError={() => setBgFailed(true)}
+              className="h-full w-full scale-[1.04] object-cover object-[72%_22%] opacity-[0.42] brightness-[1.15] blur-[1.5px]"
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(22, 10, 16, 0.78) 0%, rgba(22, 10, 16, 0.36) 40%, rgba(22, 10, 16, 0.22) 72%, rgba(22, 10, 16, 0.68) 100%), linear-gradient(180deg, rgba(22, 10, 16, 0.28) 0%, rgba(22, 10, 16, 0.08) 45%, rgba(22, 10, 16, 0.58) 100%)',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Header: Mini Poster + Status Tag + Title + Meta */}
+        <div className="relative z-10 flex items-start gap-4">
+          {posterUrl && !posterFailed ? (
+            <img
+              src={posterUrl}
+              alt={`Poster ${ticket.showtime.movieTitle}`}
+              onError={() => setPosterFailed(true)}
+              className="h-20 w-14 shrink-0 rounded-lg border border-white/15 object-cover shadow-md"
+            />
+          ) : (
+            <span className="flex h-20 w-14 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#361724]/85 text-[#eac46e]">
+              <Ticket className="h-6 w-6" aria-hidden="true" />
+            </span>
+          )}
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <span className={ticketBadgeClass}>
+              <BadgeIcon className="h-3 w-3 shrink-0 opacity-85" aria-hidden="true" />
+              {statusMeta.label}
+            </span>
+            <h2
+              className="font-sans text-2xl font-bold leading-tight tracking-tight text-[#fff8ee] sm:text-[1.75rem]"
+              style={{ fontFamily: 'var(--font-sans)' }}
+            >
               {ticket.showtime.movieTitle}
             </h2>
+            <p className="text-xs leading-relaxed text-[#f6e7d2]/75">{movieSubMeta}</p>
           </div>
-          <Badge className="border bg-[var(--background)]" style={statusMeta.style}>
-            {statusMeta.label}
-          </Badge>
         </div>
 
-        <dl className="grid grid-cols-2 gap-4 text-sm">
+        {/* Airy Hairline Metadata Grid */}
+        <dl className="relative z-10 grid grid-cols-1 gap-x-8 gap-y-4 border-t border-white/12 pt-5 text-sm sm:grid-cols-2">
           <div>
-            <dt className="text-xs uppercase tracking-wide opacity-75">Rạp & Phòng</dt>
-            <dd className="mt-0.5 font-bold">
+            <dt className="text-xs text-[#f6e7d2]/60">Ngày chiếu</dt>
+            <dd className="mt-1 font-bold text-[#fff8ee]">
+              {formatTicketDate(ticket.showtime.startAt)}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-xs text-[#f6e7d2]/60">Giờ chiếu</dt>
+            <dd
+              className="mt-0.5 font-sans text-2xl font-extrabold tabular-nums text-[#f5cf55]"
+              style={{ fontFamily: 'var(--font-sans)' }}
+            >
+              {formatTicketClock(ticket.showtime.startAt)}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-xs text-[#f6e7d2]/60">Rạp & Phòng</dt>
+            <dd className="mt-1 font-bold text-[#fff8ee]">
               {ticket.showtime.cinemaName} · {ticket.showtime.roomName}
             </dd>
           </div>
+
           <div>
-            <dt className="text-xs uppercase tracking-wide opacity-75">Suất chiếu</dt>
-            <dd className="mt-0.5 font-bold">{formatVietnamTime(ticket.showtime.startAt)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs uppercase tracking-wide opacity-75">Ghế</dt>
-            <dd className="mt-0.5 text-lg font-bold">
-              {ticket.seatCode}{' '}
-              <span className="text-xs font-normal opacity-80">({ticket.seatType})</span>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs uppercase tracking-wide opacity-75">Mã vé / Mã đơn</dt>
-            <dd className="mt-0.5 font-mono text-xs font-bold">
-              {ticket.ticketCode} / {ticket.bookingCode}
+            <dt className="text-xs text-[#f6e7d2]/60">Ghế</dt>
+            <dd className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-md border border-white/25 bg-black/30 px-2.5 py-1 font-mono text-sm font-extrabold text-[#fff8ee]">
+                {ticket.seatCode}
+              </span>
+              <span className="text-xs text-[#f6e7d2]/70">{seatTypeLabel}</span>
             </dd>
           </div>
         </dl>
 
-        {ticket.checkedInAt && (
-          <p className="border border-current/25 px-3 py-2 text-xs">
-            Đã check-in lúc:{' '}
-            <strong className="font-bold">{formatVietnamTime(ticket.checkedInAt)}</strong>
-          </p>
-        )}
-      </div>
+        {/* Subtle Dashed Callout Strip */}
+        {ticket.checkedInAt ? (
+          <div className="relative z-10 flex items-center gap-2 rounded-xl border border-dashed border-[#eac46e]/40 bg-black/25 px-4 py-2.5 text-xs text-[#f6e7d2]/90">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#eac46e]" aria-hidden="true" />
+            <span>
+              Đã check-in lúc:{' '}
+              <strong className="font-bold tabular-nums text-[#fff8ee]">
+                {formatVietnamTime(ticket.checkedInAt)}
+              </strong>
+            </span>
+          </div>
+        ) : checkInWindowText ? (
+          <div className="relative z-10 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-2.5 text-xs text-[#f6e7d2]/85">
+            <strong className="font-bold text-[#fff8ee]">
+              Giờ nhận khách: {checkInWindowText}.
+            </strong>{' '}
+            Bạn nên đến cửa rạp trong giờ nhận khách để kịp suất chiếu.
+          </div>
+        ) : null}
 
-      <div
-        className="flex flex-col items-center gap-4 border-t-2 border-dashed border-[var(--border)] p-6 text-center"
-        style={{
-          backgroundColor: 'var(--ticket-footer-background)',
-          color: 'var(--ticket-footer-foreground)',
-        }}
-      >
-        {ticket.qrToken ? (
-          <>
-            <div
-              className="flex flex-col items-center gap-3 border border-[var(--border)] p-4"
-              style={{
-                backgroundColor: 'var(--qr-background)',
-                color: 'var(--qr-foreground)',
-              }}
-            >
-              <QrCode className="h-16 w-16" aria-hidden="true" />
-              <p className="text-xs font-bold uppercase tracking-wider">Mã xác thực check-in</p>
+        {/* Bottom Token & Copy Row */}
+        {ticket.qrToken && (
+          <div className="relative z-10 space-y-2 pt-1">
+            <p className="text-xs text-[#f6e7d2]/60">Mã xác thực check-in</p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <code
                 data-testid="ticket-qr-token"
-                className="max-w-full break-all font-mono text-xs font-bold select-all"
+                className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-white/18 bg-black/30 px-3 py-2 font-mono text-xs font-semibold whitespace-nowrap text-[#f6e7d2] select-all"
               >
                 {ticket.qrToken}
               </code>
-            </div>
-
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button type="button" variant="outline" onClick={handleCopyQrToken}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCopyQrToken}
+                className="shrink-0 whitespace-nowrap border-white/25 bg-black/25 px-3.5 text-xs text-[#fff8ee] hover:bg-white/10 print:hidden"
+              >
                 {copied ? (
                   <>
-                    <Check className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    <Check
+                      className="mr-1.5 h-3.5 w-3.5 shrink-0 text-[#eac46e]"
+                      aria-hidden="true"
+                    />
                     Đã sao chép mã QR
                   </>
                 ) : (
                   <>
-                    <Copy className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    <Copy className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     Sao chép mã QR
                   </>
                 )}
               </Button>
-              {onHide && (
-                <Button type="button" variant="ghost" onClick={onHide}>
-                  <EyeOff className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                  Ẩn mã QR
-                </Button>
-              )}
+            </div>
+            <p className="pt-0.5 text-[11px] text-[#f6e7d2]/60">
+              Vui lòng không chia sẻ mã QR này cho người khác.
+            </p>
+          </div>
+        )}
+
+        {/* Perforation notch cutouts aligned on divider (desktop) */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-3 -top-3 z-20 hidden h-6 w-6 rounded-full border border-[var(--primary)]/35 md:block print:hidden"
+          style={{ backgroundColor: 'var(--background)' }}
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-3 -right-3 z-20 hidden h-6 w-6 rounded-full border border-[var(--primary)]/35 md:block print:hidden"
+          style={{ backgroundColor: 'var(--background)' }}
+        />
+      </div>
+
+      {/* Right Unified Dark QR Stub */}
+      <div className="relative z-10 flex flex-col items-center justify-center gap-3.5 border-t border-dashed border-white/20 bg-[#160b11]/95 p-6 text-center md:border-l md:border-t-0">
+        {onHide && (
+          <button
+            type="button"
+            aria-label="Ẩn mã QR"
+            title="Ẩn mã QR"
+            onClick={onHide}
+            className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/35 text-[#f6e7d2] transition hover:bg-white/15 print:hidden"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+
+        {ticket.qrToken ? (
+          <>
+            <RealTicketQr qrToken={ticket.qrToken} ticketCode={ticket.ticketCode} />
+
+            <div className="space-y-1 px-1">
+              <p className="text-xs leading-relaxed text-[#f6e7d2]/75">
+                Đưa mã này cho nhân viên tại cửa soát vé.
+              </p>
+              <p className="text-xs font-semibold text-[#f6e7d2]/60">
+                1 vé · Ghế {ticket.seatCode}
+              </p>
             </div>
 
-            <p className="max-w-md text-xs opacity-80">
-              Mã QR chỉ được giữ tạm trong bộ nhớ trình duyệt khi trang đang mở và không lưu vào bộ
-              nhớ cục bộ. Vui lòng không chia sẻ mã này cho người khác.
-            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 print:hidden">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!qrMatrix}
+                onClick={handleDownloadPng}
+                className="whitespace-nowrap border-white/25 bg-black/25 px-3 text-xs text-[#fff8ee] hover:bg-white/10"
+              >
+                <Download className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Tải ảnh QR
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={handlePrint}
+                className="whitespace-nowrap px-3 text-xs text-[#f6e7d2]/85 hover:bg-white/10 hover:text-[#fff8ee]"
+              >
+                <Printer className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                In vé
+              </Button>
+            </div>
+
+            {downloadNotice && (
+              <p role="status" className="text-xs font-medium text-[#eac46e]">
+                {downloadNotice}
+              </p>
+            )}
           </>
         ) : (
-          <div className="flex flex-col items-center gap-2 py-2">
-            <ShieldAlert className="h-8 w-8 opacity-75" aria-hidden="true" />
-            <p className="text-sm font-bold">Mã QR không khả dụng</p>
-            <p className="max-w-sm text-xs opacity-80">
+          <div className="flex flex-col items-center gap-2.5 py-6">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
+              <ShieldAlert className="h-6 w-6 text-[#f6e7d2]/80" aria-hidden="true" />
+            </span>
+            <p className="text-sm font-bold text-[#fff8ee]">Mã QR không khả dụng</p>
+            <p className="max-w-[15rem] text-xs leading-relaxed text-[#f6e7d2]/75">
               Vé này hiện không ở trạng thái có thể sử dụng check-in hoặc đơn đặt vé chưa hoàn tất
               xác nhận.
             </p>
@@ -238,7 +588,7 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
 
   if (activeTicket) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-5">
         <TicketCard
           ticket={activeTicket}
           onHide={
@@ -251,7 +601,7 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
               : undefined
           }
         />
-        <div className="flex justify-center">
+        <div className="flex justify-center print:hidden">
           <Button asChild variant="outline">
             <Link to={`/bookings/${activeTicket.bookingCode}`}>Xem thông tin đơn đặt vé</Link>
           </Button>
@@ -280,7 +630,7 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
   }
 
   return (
-    <Card className="p-6">
+    <Card className="mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--primary)]/35 p-6 shadow-xl sm:p-8">
       <form
         onSubmit={handleSubmit((values) => {
           lookupSessionRef.current += 1;
@@ -292,38 +642,68 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
           });
         })}
         noValidate
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-5"
       >
-        <div>
-          <h2 className="text-lg font-bold text-[var(--foreground)]">Xác minh quyền sở hữu vé</h2>
+        <div className="border-b border-dashed border-[var(--border)] pb-4">
+          <h2
+            className="font-sans text-xl font-bold text-[var(--foreground)]"
+            style={{ fontFamily: 'var(--font-sans)' }}
+          >
+            Xác minh quyền sở hữu vé
+          </h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-            Nhập mã đơn đặt vé và email đã dùng khi mua. Thông tin được gửi bảo mật trong nội dung
-            yêu cầu POST và không xuất hiện trên URL.
+            Nhập mã đơn đặt vé và email đã dùng khi mua để mở vé điện tử.
           </p>
         </div>
 
-        <Input
-          label="Mã đơn đặt vé"
-          type="text"
-          placeholder="Ví dụ: CBK9F4K2M8"
-          autoComplete="off"
-          className="font-mono uppercase"
-          error={errors.bookingCode?.message}
-          {...register('bookingCode')}
-        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Input
+              label="Mã đơn đặt vé"
+              type="text"
+              placeholder="Ví dụ: CBK9F4K2M8"
+              autoComplete="off"
+              className="font-mono uppercase placeholder:normal-case"
+              aria-invalid={Boolean(errors.bookingCode)}
+              aria-describedby={errors.bookingCode ? 'guest-booking-code-error' : undefined}
+              {...register('bookingCode')}
+            />
+            {errors.bookingCode?.message && (
+              <p
+                id="guest-booking-code-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-destructive"
+              >
+                {errors.bookingCode.message}
+              </p>
+            )}
+          </div>
 
-        <Input
-          label="Email đặt vé"
-          type="email"
-          placeholder="khachhang@example.com"
-          autoComplete="email"
-          error={errors.email?.message}
-          {...register('email')}
-        />
+          <div>
+            <Input
+              label="Email đặt vé"
+              type="email"
+              placeholder="khachhang@example.com"
+              autoComplete="email"
+              aria-invalid={Boolean(errors.email)}
+              aria-describedby={errors.email ? 'guest-email-error' : undefined}
+              {...register('email')}
+            />
+            {errors.email?.message && (
+              <p
+                id="guest-email-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-destructive"
+              >
+                {errors.email.message}
+              </p>
+            )}
+          </div>
+        </div>
 
         {guestError && <ErrorState message={getTicketErrorMessage(guestError)} />}
 
-        <div className="flex flex-wrap gap-3 pt-1">
+        <div className="flex flex-wrap items-center gap-3 pt-1">
           <Button type="submit" variant="primary" disabled={guestAccessMutation.isPending}>
             {guestAccessMutation.isPending ? 'Đang xác minh…' : 'Mở vé & mã QR'}
           </Button>
@@ -360,13 +740,16 @@ export function TicketDetailPage() {
   const normalizedTicketCode = parsedCode.success ? parsedCode.data : null;
 
   return (
-    <section className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+    <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4 print:hidden">
         <div>
-          <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--primary)]">
             Vé điện tử
           </p>
-          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1
+            className="mt-1 font-sans text-3xl font-bold leading-[1.3] text-[var(--foreground)]"
+            style={{ fontFamily: 'var(--font-sans)' }}
+          >
             Chi tiết vé {normalizedTicketCode || rawTicketCode.toUpperCase()}
           </h1>
         </div>

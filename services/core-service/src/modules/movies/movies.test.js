@@ -37,6 +37,7 @@ const sampleRow = {
   director: 'Đạo diễn mẫu',
   cast_names: ['Diễn viên A'],
   poster_url: 'https://example.com/poster.jpg',
+  backdrop_url: '/reference-medi-cine/backdrops/example.webp',
   trailer_url: null,
   age_rating: 'T13',
   release_date: '2026-12-01',
@@ -130,6 +131,7 @@ describe('Movies module unit tests', () => {
       director: null,
       castNames: [],
       posterUrl: null,
+      backdropUrl: null,
       trailerUrl: null,
       ageRating: null,
       releaseDate: null,
@@ -171,6 +173,13 @@ describe('Movies module unit tests', () => {
 
   it('validates MoviePatch rejects empty {} and allows clearing nullable fields with null', () => {
     expect(() => validateBody(patchMovieBodySchema, {})).toThrow(CatalogHttpError);
+    expect(
+      patchMovieBodySchema.safeParse({ backdropUrl: 'https://example.com/backdrop.jpg' }).success,
+    ).toBe(true);
+    expect(
+      patchMovieBodySchema.safeParse({ backdropUrl: '//example.com/backdrop.jpg' }).success,
+    ).toBe(false);
+    expect(patchMovieBodySchema.parse({ backdropUrl: null })).toEqual({ backdropUrl: null });
     expect(validateBody(patchMovieBodySchema, { trailerUrl: null, genreIds: [] })).toEqual({
       trailerUrl: null,
       genreIds: [],
@@ -182,6 +191,7 @@ describe('Movies module unit tests', () => {
     const summary = toMovieSummaryDto(sampleRow, genres);
     expect(Object.keys(summary).sort()).toEqual([
       'ageRating',
+      'backdropUrl',
       'durationMinutes',
       'genres',
       'id',
@@ -191,6 +201,7 @@ describe('Movies module unit tests', () => {
       'status',
       'title',
     ]);
+    expect(summary.backdropUrl).toBe('/reference-medi-cine/backdrops/example.webp');
     expect(summary).not.toHaveProperty('createdAt');
     expect(summary).not.toHaveProperty('synopsis');
 

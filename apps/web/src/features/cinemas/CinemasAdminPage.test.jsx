@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +33,14 @@ function renderWithQuery(ui) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return { ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>), client };
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{ui}</MemoryRouter>
+      </QueryClientProvider>,
+    ),
+    client,
+  };
 }
 
 describe('CinemasAdminPage', () => {
@@ -76,9 +84,18 @@ describe('CinemasAdminPage', () => {
     renderWithQuery(<CinemasAdminPage accessToken="tok" />);
 
     expect(await screen.findByText('Cinebook Nguyễn Trãi')).toBeTruthy();
-    expect(screen.getByText('(HCM-CENTRAL)')).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Danh sách cụm rạp' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Danh sách rạp chiếu' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa Cinebook Nguyễn Trãi' }));
+    const form = within(screen.getByRole('dialog'));
+    expect(form.getByLabelText('Cụm rạp').value).toBe('20000000-0000-4000-8000-000000000001');
+    fireEvent.change(form.getByLabelText('Tên rạp'), { target: { value: 'Rạp mới' } });
+    fireEvent.click(form.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const patch = globalThis.fetch.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    expect(JSON.parse(patch[1].body)).toMatchObject({ name: 'Rạp mới', phone: '02838123456' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Cụm rạp' }));
+    expect(await screen.findByText('(HCM-CENTRAL)')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Danh sách cụm rạp' })).toBeTruthy();
   });
 
   it('isolates query cache keys by auth scope without exposing raw tokens', () => {
@@ -236,6 +253,13 @@ describe('CinemasAdminPage', () => {
 
     expect(await screen.findByText('Cinebook Trang 1')).toBeTruthy();
     expect(screen.getByText('Trang 1 / 2')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tìm kiếm'), { target: { value: 'trang 2' } });
+    expect(await screen.findByText('Cinebook Trang 2')).toBeTruthy();
+    expect(screen.queryByText('Cinebook Trang 1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Trang sau' }).disabled).toBe(false),
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
     expect(await screen.findByText('Cinebook Trang 2')).toBeTruthy();
@@ -368,6 +392,7 @@ describe('CinemasAdminPage', () => {
 
     shouldFailClusters = false;
     fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Cụm rạp' }));
     expect(await screen.findByText('Chưa có cụm rạp')).toBeTruthy();
   });
 });

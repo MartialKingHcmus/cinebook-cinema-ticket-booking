@@ -32,13 +32,13 @@ const data = {
   byMovie: [],
   daily: [],
 };
-function page(token = 'test-session', query = 'from=2026-12-01&to=2026-12-31') {
+function page(token = 'test-session', query = 'from=2026-12-01&to=2026-12-31', widgets = false) {
   const client = new QueryClient();
   const tree = (accessToken) => (
     <QueryClientProvider client={client}>
       <AuthContext.Provider value={{ accessToken }}>
         <MemoryRouter initialEntries={['/manager/reports?' + query]}>
-          <ReportsPage />
+          <ReportsPage enableOperationalWidgets={widgets} />
         </MemoryRouter>
       </AuthContext.Provider>
     </QueryClientProvider>
@@ -160,4 +160,22 @@ it('lets Core reject an out-of-scope cinemaId and retains the filter without fal
       query: { from: '2026-12-01', to: '2026-12-31', cinemaId: outsideCinemaId },
     }),
   );
+});
+
+it('includes bookings beyond the first 100 in operating cash flow', async () => {
+  apiRequest.mockImplementation(async (url) => {
+    if (url === '/reports/overview') return { data };
+    if (!url.startsWith('/manager/bookings?')) return { data: [] };
+    const second = url.includes('page=2');
+    return {
+      data: Array.from({ length: second ? 1 : 100 }, (_, i) => ({
+        id: String(second ? 100 : i),
+        status: 'CONFIRMED',
+        totalVnd: 85000,
+      })),
+      meta: { page: second ? 2 : 1, totalPages: 2, totalItems: 101 },
+    };
+  });
+  page('test-session', undefined, true);
+  expect(await screen.findByText('101 đơn xác nhận')).toBeTruthy();
 });
