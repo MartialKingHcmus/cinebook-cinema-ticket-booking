@@ -149,8 +149,13 @@ export function getStaffCheckInErrorInfo(error) {
     case 'TICKET_WRONG_SHOWTIME':
       return {
         title: 'Vé không thuộc suất chiếu này',
-        message:
-          'Mã QR thuộc về một suất chiếu khác. Vui lòng kiểm tra lại suất chiếu đang soát vé.',
+        message: error.details?.targetShowtimeId
+          ? 'Mã QR thuộc về một suất chiếu khác trong cụm rạp của bạn. Vui lòng chuyển sang suất chiếu hợp lệ.'
+          : 'Mã QR thuộc về một suất chiếu khác. Vui lòng kiểm tra lại suất chiếu đang soát vé.',
+        targetShowtimeId:
+          typeof error.details?.targetShowtimeId === 'string'
+            ? error.details.targetShowtimeId
+            : null,
       };
     case 'BOOKING_NOT_CONFIRMED':
       return {
@@ -222,6 +227,16 @@ export async function fetchShowtimeAttendees(showtimeId, params, { accessToken, 
       totalPages: 1,
     },
   };
+}
+
+export async function verifyStaffTicket({ showtimeId, qrToken }, { accessToken, signal } = {}) {
+  const payload = await apiRequest('/staff/check-ins/verify', {
+    method: 'POST',
+    accessToken,
+    body: { showtimeId, qrToken },
+    signal,
+  });
+  return payload?.data ?? null;
 }
 
 export async function submitStaffCheckIn({ showtimeId, qrToken }, { accessToken, signal } = {}) {
