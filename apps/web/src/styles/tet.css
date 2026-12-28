@@ -68,8 +68,9 @@
   overflow: visible;
 }
 .tet-lanterns {
+  --tet-garland-gutter: 24px;
   position: absolute;
-  inset: 0 24px auto;
+  inset: 0 var(--tet-garland-gutter) auto;
   height: 76px;
   display: flex;
   justify-content: space-between;
@@ -79,8 +80,8 @@
 }
 .tet-garland-wire {
   position: absolute;
-  inset: 0 -24px auto;
-  width: calc(100% + 48px);
+  inset: 0 calc(-1 * var(--tet-garland-gutter)) auto;
+  width: calc(100% + 2 * var(--tet-garland-gutter));
   height: 22px;
   pointer-events: none;
 }
@@ -462,12 +463,12 @@
 }
 @media (max-width: 1023px) {
   .tet-night {
-    padding: 235px 16px 42px;
+    padding: clamp(116px, 20svh, 168px) 16px 32px;
   }
   .tet-fish {
     left: calc(50% - 145px);
-    top: 36px;
-    width: 200px;
+    top: 16px;
+    width: clamp(120px, 30vw, 168px);
     translate: none;
     rotate: 18deg;
   }
@@ -507,7 +508,7 @@
 }
 @media (max-width: 639px) {
   .tet-lanterns {
-    inset: 0 8px auto;
+    --tet-garland-gutter: 8px;
   }
   .tet-lantern:nth-child(even) {
     display: none;
@@ -816,5 +817,15 @@
     height: 25px;
     opacity: 0.57;
     translate: 0 3px;
+  }
+}
+
+@media (max-width: 639px) {
+  .tet-night .login-card {
+    padding: 1rem;
+  }
+  .tet-night .login-card input {
+    scroll-margin-block-start: calc(var(--header-h, 90px) + 16px);
+    scroll-margin-block-end: 24px;
   }
 }
