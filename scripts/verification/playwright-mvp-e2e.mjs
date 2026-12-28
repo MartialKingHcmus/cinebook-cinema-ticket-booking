@@ -627,7 +627,7 @@ async function uiLogin(page, email, password) {
   await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
   await page.fill('#login-email', email);
   await page.fill('#login-password', password);
-  await page.click('form button[type="submit"]');
+  await page.locator('form:has(#login-email) button[type="submit"]').click();
   await page.waitForURL((u) => u.pathname !== '/login');
 }
 
