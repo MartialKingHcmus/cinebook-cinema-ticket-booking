@@ -1112,14 +1112,19 @@ async function run() {
       // Step 5: Create Genre and public now_showing Movie linked to genreId
       currentStage = 'b43-genre-movie';
       await navigateAdminSidebar(page, 'Thể loại', '/admin/genres');
+      await page.getByRole('button', { name: 'Thêm thể loại', exact: true }).click();
+      const createGenreDialog = page.getByRole('dialog', {
+        name: 'Thêm thể loại mới',
+        exact: true,
+      });
       // Set the explicit slug before the name field's blur handler can generate one.
-      await page.getByLabel('Slug').fill(b43Ids.genreSlug);
-      await page.getByLabel('Tên thể loại').fill(b43Ids.genreName);
+      await createGenreDialog.getByLabel('Slug', { exact: true }).fill(b43Ids.genreSlug);
+      await createGenreDialog.getByLabel('Tên thể loại', { exact: true }).fill(b43Ids.genreName);
       const [genreRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/genres'),
         ),
-        page.getByRole('button', { name: 'Tạo thể loại', exact: true }).click(),
+        createGenreDialog.getByRole('button', { name: 'Tạo thể loại', exact: true }).click(),
       ]);
       assert.equal(genreRes.status(), 201, 'Create genre must return HTTP 201');
       const genrePayload = await genreRes.json();
