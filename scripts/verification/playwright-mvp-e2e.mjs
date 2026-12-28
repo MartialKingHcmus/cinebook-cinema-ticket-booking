@@ -621,6 +621,8 @@ async function navigateAdminSidebar(page, linkLabel, expectedPathname) {
   }
   await page.waitForURL((u) => u.pathname === expectedPathname);
   await page.waitForLoadState('networkidle');
+  // Move off the expanded sidebar so it no longer covers left-aligned form actions.
+  await page.getByRole('main').hover();
 }
 
 async function uiLogin(page, email, password) {
@@ -813,7 +815,7 @@ async function run() {
         page.goto(`${BASE_URL}/account/bookings`, { waitUntil: 'networkidle' }),
       ]);
       await page.reload({ waitUntil: 'networkidle' });
-      await page.getByRole('heading').first().waitFor();
+      await page.getByRole('heading', { name: 'Lịch sử đặt vé', exact: true }).waitFor();
 
       const mark = events.length;
       await page.goto(`${BASE_URL}/manager/reports`, { waitUntil: 'networkidle' });
@@ -969,6 +971,10 @@ async function run() {
         .locator(`option[value="${b43Trace.cinemaId}"]`)
         .waitFor({ state: 'attached' });
       await cinemaSelect.selectOption(b43Trace.cinemaId);
+      await page
+        .locator('button[aria-haspopup="dialog"]')
+        .filter({ hasText: 'Thêm phòng chiếu' })
+        .click();
       await page.fill('#room-name', b43Ids.roomName);
       await page.locator('#room-screen-type').selectOption('2D');
       const [roomRes] = await Promise.all([
@@ -985,10 +991,9 @@ async function run() {
       assert.ok(b43Trace.roomId, 'Missing roomId from POST /rooms');
       recordTraceReq('createRoom', roomRes.status(), roomPayload);
 
-      const roomRow = page.locator('tr', { hasText: b43Ids.roomName });
-      await roomRow.waitFor({ state: 'visible' });
-      await roomRow.getByRole('button', { name: 'Sơ đồ ghế', exact: true }).click();
-      await page.getByRole('button', { name: 'Tạo lưới mẫu 4×6', exact: true }).click();
+      // Creating a room opens its seat designer automatically.
+      const designer = page.getByRole('dialog', { name: `Sơ đồ ghế · ${b43Ids.roomName}` });
+      await designer.getByRole('button', { name: 'Tạo lưới mẫu 4×6', exact: true }).click();
 
       const [put1] = await Promise.all([
         page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/seats')),
@@ -1000,8 +1005,8 @@ async function run() {
       await page.fill('#seat-layout-rows', '5');
       await page.fill('#seat-layout-columns', '6');
       await page.getByRole('button', { name: 'Áp dụng kích thước', exact: true }).click();
-      await page.getByRole('button', { name: 'Thêm ghế', exact: true }).click();
-      await page.getByRole('button', { name: 'Ô trống hàng 5, cột 1 — Thêm ghế' }).click();
+      await page.getByRole('button', { name: 'Ghế thường', exact: true }).click();
+      await page.getByRole('button', { name: 'Ô trống hàng 5, cột 1', exact: true }).click();
       await page.getByRole('button', { name: 'Ghế VIP', exact: true }).click();
       await page.getByRole('button', { name: 'Ghế E01 - NORMAL - ACTIVE' }).click();
       const [put2] = await Promise.all([
@@ -1013,7 +1018,7 @@ async function run() {
       assert.equal(put2.status(), 200);
       await page.getByText('Đã lưu sơ đồ ghế thành công.').waitFor();
 
-      await page.getByRole('button', { name: 'Xóa ghế', exact: true }).click();
+      await page.getByRole('button', { name: 'Lối đi', exact: true }).click();
       await page.getByRole('button', { name: 'Ghế A06 - NORMAL - ACTIVE' }).click();
       const [put3] = await Promise.all([
         page.waitForResponse(
@@ -1036,6 +1041,7 @@ async function run() {
         .getByRole('button', { name: 'Sơ đồ ghế', exact: true })
         .click();
       await page.getByText(/5 hàng × 6 cột \(24 ghế\)/).waitFor();
+      await designer.getByRole('button', { name: 'Đóng', exact: true }).click();
 
       const roomSeatsRead = await apiJson(`/rooms/${b43Trace.roomId}/seats`, { token: adminToken });
       assert.equal(roomSeatsRead.status, 200);
@@ -1060,6 +1066,7 @@ async function run() {
         await priceDialog.getByLabel('Loại ghế').selectOption(seatTypeCode);
         await priceDialog.getByLabel('Định dạng', { exact: true }).selectOption('2D');
         await priceDialog.getByLabel('Giá mỗi ghế (VND)').fill(String(priceVnd));
+        await priceDialog.getByText('Nâng cao', { exact: true }).click();
         await priceDialog.getByLabel('Độ ưu tiên').fill('100');
         const [priceRes] = await Promise.all([
           page.waitForResponse(
@@ -1105,8 +1112,9 @@ async function run() {
       // Step 5: Create Genre and public now_showing Movie linked to genreId
       currentStage = 'b43-genre-movie';
       await navigateAdminSidebar(page, 'Thể loại', '/admin/genres');
-      await page.getByLabel('Tên thể loại').fill(b43Ids.genreName);
+      // Set the explicit slug before the name field's blur handler can generate one.
       await page.getByLabel('Slug').fill(b43Ids.genreSlug);
+      await page.getByLabel('Tên thể loại').fill(b43Ids.genreName);
       const [genreRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/genres'),
@@ -1132,24 +1140,26 @@ async function run() {
       await createMovieForm
         .getByRole('textbox', { name: 'Tên phim', exact: true })
         .fill(b43Ids.movieTitle);
+      await createMovieForm.locator('summary').filter({ hasText: 'Slug' }).click();
       await createMovieForm
         .getByRole('textbox', { name: 'Slug', exact: true })
         .fill(b43Ids.movieSlug);
       await createMovieForm
         .getByRole('spinbutton', { name: 'Thời lượng (phút)', exact: true })
         .fill('105');
+      await createMovieForm.getByRole('combobox', { name: 'Trạng thái', exact: true }).click();
+      await createMovieForm.getByRole('option', { name: 'Đang chiếu', exact: true }).click();
       await createMovieForm
-        .getByRole('combobox', { name: 'Trạng thái', exact: true })
-        .selectOption('now_showing');
-      await createMovieForm.getByLabel('Ngày khởi chiếu', { exact: true }).fill(b43Ids.releaseDate);
-      await createMovieForm.getByRole('checkbox', { name: b43Ids.genreName, exact: true }).check();
+        .getByLabel('Ngày khởi chiếu', { exact: true })
+        .fill(b43Ids.releaseDate.split('-').reverse().join('/'));
+      await createMovieForm.getByRole('combobox', { name: 'Thể loại' }).fill(b43Ids.genreName);
+      await createMovieForm.getByRole('option', { name: b43Ids.genreName, exact: true }).click();
       const [movieRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/movies'),
         ),
         page
-          .locator('dialog[open], [role="dialog"]')
-          .first()
+          .getByRole('dialog', { name: 'Thêm phim mới', exact: true })
           .getByRole('button', { name: 'Tạo phim', exact: true })
           .click(),
       ]);
@@ -1220,10 +1230,9 @@ async function run() {
       assert.equal(createShowPayload.data?.status, 'draft');
       recordTraceReq('createShowtimeDraft', createShowRes.status(), createShowPayload);
 
-      const listViewBtn = page.getByRole('button', { name: 'Danh sách', exact: true });
-      if ((await listViewBtn.count()) > 0) {
-        await listViewBtn.click();
-      }
+      await page.getByRole('button', { name: 'Danh sách', exact: true }).click();
+      await page.getByLabel('Lọc theo rạp', { exact: true }).selectOption(b43Trace.cinemaId);
+      await page.getByLabel('Lọc theo ngày', { exact: true }).fill(futureStartLocal.slice(0, 10));
       const showtimeRow = page.locator('tr', { hasText: b43Ids.movieTitle });
       await showtimeRow.waitFor({ state: 'visible' });
       await showtimeRow.getByRole('button', { name: 'Mở bán', exact: true }).click();
