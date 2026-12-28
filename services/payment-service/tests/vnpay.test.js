@@ -85,6 +85,14 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
     expect(loadVnpayConfig(env)).toEqual(config);
+    const sandboxUrl = 'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html';
+    expect(loadVnpayConfig({ ...env, PAYMENT_VNPAY_SANDBOX_URL: sandboxUrl })).toEqual({
+      ...config,
+      sandboxUrl,
+    });
+    expect(() =>
+      loadVnpayConfig({ ...env, PAYMENT_VNPAY_SANDBOX_URL: 'https://example.test' }),
+    ).toThrow();
     expect(() => loadVnpayConfig({ ...env, NODE_ENV: 'production' })).toThrow();
     expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_HASH_SECRET: 'invalid' })).toThrow();
   });
@@ -129,10 +137,13 @@ describe('VNPAY configuration and checkout', () => {
     }
   });
 
-  it('signs the VNPAY sandbox URL with server amount, UTC+7 dates and a result route', () => {
+  it.each([
+    'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+    'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html',
+  ])('signs checkout to %s with server amount, UTC+7 dates and a result route', (sandboxUrl) => {
     const url = new URL(
       buildVnpayCheckoutUrl(
-        config,
+        sandboxUrl.includes('.vnpayment.') ? config : { ...config, sandboxUrl },
         {
           id: 'a2f8dd14-70cb-49b3-b9c4-ce38e9b6ac77',
           booking_reference: 'CBKTEST',
@@ -143,7 +154,7 @@ describe('VNPAY configuration and checkout', () => {
         { webOrigin, customerIp: '192.0.2.1' },
       ),
     );
-    expect(url.origin + url.pathname).toBe('https://sandbox.vnpayment.vn/paymentv2/vpcpay.html');
+    expect(url.origin + url.pathname).toBe(sandboxUrl);
     const [signedQuery, hash] = url.search.slice(1).split('&vnp_SecureHash=');
     expect(hash).toBe(hmac(signedQuery));
     expect(signedQuery).toContain('vnp_OrderInfo=Thanh+toan+don+');

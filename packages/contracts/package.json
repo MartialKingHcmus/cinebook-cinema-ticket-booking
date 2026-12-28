@@ -9,6 +9,7 @@
     "./http-validation": "./src/http-validation.js",
     "./http-responses": "./src/http-responses.js",
     "./s2s-client": "./src/s2s-client.js",
+    "./movie-share-html": "./src/movie-share-html.js",
     "./lifecycle": "./src/lifecycle.js"
   },
   "dependencies": {

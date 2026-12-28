@@ -6,10 +6,11 @@ import {
   provisionNotificationRetentionRoleAndRoutines,
   validateDevRolePairsForService,
 } from './acl-policy.js';
+import { demoSeedPassword } from '../../../services/core-service/src/db/fixtures/auth-demo.js';
 import { sanitizeCredentialError } from './credential-config.js';
 import { runGovernedMigrations, runGovernedSeedsByTier } from './migration-runner.js';
 import { SERVICE_PROFILES, assertSafeIdentifier, quoteIdent } from './profiles.js';
-import { applyBaselineDatabasePrivileges } from './provision.js';
+import { GovernanceError, applyBaselineDatabasePrivileges } from './provision.js';
 
 const coreReq = createRequire(
   new URL('../../../services/core-service/package.json', import.meta.url),
@@ -44,11 +45,59 @@ async function ensureRole(client, roleName, { canLogin, inherit, password }) {
   }
 }
 
+export function resolveComposeAutoDemoSeedConfig(env = process.env) {
+  const rawFlag = env.ENABLE_COMPOSE_AUTO_DEMO_SEED;
+  const normalizedFlag =
+    rawFlag === undefined || rawFlag === null || String(rawFlag).trim() === ''
+      ? 'false'
+      : String(rawFlag).trim().toLowerCase();
+
+  if (normalizedFlag !== 'true' && normalizedFlag !== 'false') {
+    throw new GovernanceError(
+      'GOV_INVALID_OPTION',
+      'ENABLE_COMPOSE_AUTO_DEMO_SEED must be "true" or "false"',
+    );
+  }
+  if (normalizedFlag === 'false') {
+    return Object.freeze({ enabled: false, seedTier: 'reference' });
+  }
+
+  const nodeEnv = String(env.NODE_ENV ?? 'development')
+    .trim()
+    .toLowerCase();
+  if (nodeEnv === 'production' || (nodeEnv !== 'development' && nodeEnv !== 'test')) {
+    throw new GovernanceError(
+      'GOV2_SEED_FORBIDDEN_IN_PRODUCTION',
+      'Automatic Compose demo seeding is strictly forbidden outside development/test',
+    );
+  }
+
+  let demoPassword;
+  try {
+    demoPassword = demoSeedPassword({ ...env, NODE_ENV: nodeEnv });
+  } catch (err) {
+    throw new GovernanceError('GOV_INVALID_OPTION', err.message);
+  }
+
+  return Object.freeze({
+    enabled: true,
+    seedTier: 'demo',
+    nodeEnv,
+    demoPassword,
+  });
+}
+
 export async function bootstrapDatabaseGovernance(
   adminUrl,
   service,
   passwords,
-  { targetDatabase = undefined, runnerEnv = undefined, devPairs = [] } = {},
+  {
+    targetDatabase = undefined,
+    runnerEnv = undefined,
+    devPairs = [],
+    seedTier = 'reference',
+    demoSeedEnv = undefined,
+  } = {},
 ) {
   const profile = SERVICE_PROFILES[service];
   const resolvedDb = targetDatabase ?? profile.sharedDatabase;
@@ -133,6 +182,20 @@ export async function bootstrapDatabaseGovernance(
     env: effectiveEnv,
   });
 
+  if (profile.service === 'core' && seedTier === 'demo') {
+    await runGovernedSeedsByTier({
+      service: 'core',
+      tier: 'demo',
+      databaseUrl: migratorUrl,
+      expectedDatabase: resolvedDb,
+      env: {
+        ...effectiveEnv,
+        ...(demoSeedEnv ?? {}),
+        NODE_ENV: demoSeedEnv?.NODE_ENV ?? effectiveEnv.NODE_ENV,
+      },
+    });
+  }
+
   const dbaClient = new Client({ connectionString: adminUrl, connectionTimeoutMillis: 10_000 });
   await dbaClient.connect();
   try {
@@ -159,10 +222,21 @@ export async function bootstrapDatabaseGovernance(
 }
 
 export async function runComposeBootstrap(env = process.env) {
-  await bootstrapDatabaseGovernance(env.COMPOSE_CORE_ADMIN_URL, 'core', {
-    migrator: env.CB_CORE_MIGRATOR_PASSWORD,
-    app: env.CB_CORE_APP_PASSWORD,
-  });
+  const autoDemo = resolveComposeAutoDemoSeedConfig(env);
+  await bootstrapDatabaseGovernance(
+    env.COMPOSE_CORE_ADMIN_URL,
+    'core',
+    {
+      migrator: env.CB_CORE_MIGRATOR_PASSWORD,
+      app: env.CB_CORE_APP_PASSWORD,
+    },
+    {
+      seedTier: autoDemo.seedTier,
+      demoSeedEnv: autoDemo.enabled
+        ? { CORE_SEED_DEMO_PASSWORD: autoDemo.demoPassword, NODE_ENV: autoDemo.nodeEnv }
+        : undefined,
+    },
+  );
   await bootstrapDatabaseGovernance(env.COMPOSE_PAYMENT_ADMIN_URL, 'payment', {
     migrator: env.CB_PAYMENT_MIGRATOR_PASSWORD,
     app: env.CB_PAYMENT_APP_PASSWORD,

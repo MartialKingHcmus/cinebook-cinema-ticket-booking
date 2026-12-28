@@ -274,8 +274,10 @@ it('falls back safely to PaymentResult without continuation when paymentUrl is m
   expect(screen.queryByRole('link', { name: 'Tiếp tục thanh toán' })).toBeNull();
 });
 
-it('binds Sandbox redirects to the exact gateway and this booking return URL', async () => {
-  const gateway = 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
+it.each([
+  'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+  'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html',
+])('binds redirects for %s to the exact gateway and this booking return URL', async (gateway) => {
   const params = new URLSearchParams({
     vnp_ReturnUrl: window.location.origin + '/payment/result?bookingCode=' + BOOKING_CODE,
     vnp_TxnRef: 'a'.repeat(32),

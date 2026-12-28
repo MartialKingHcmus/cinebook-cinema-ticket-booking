@@ -582,18 +582,26 @@ describe.each([
     await request(app).get('/openapi.json').set('If-None-Match', oa1.headers.etag).expect(304);
 
     // 9. Verify rate limit 429 has Cache-Control: no-store and preserves RateLimit/Retry-After/X-Request-Id
-    let res429 = null;
-    for (let i = 0; i < 125; i += 1) {
-      const r = await request(app).get('/health');
-      if (r.status === 429) {
-        res429 = r;
-        break;
-      }
+    // Start with an empty limiter store. Only Core exempts health probes.
+    const isCore = serviceName === 'core';
+    const limit = isCore ? 1 : 120;
+    const path = isCore ? '/openapi.json' : '/health';
+    const limitedApp = createServiceApp({
+      database: { raw: async () => [{ '?column?': 1 }] },
+      settings: isCore
+        ? { ...settings, globalRateLimit: { windowMs: 60_000, max: limit } }
+        : settings,
+      logger: capture.logger,
+    });
+    for (let i = 0; i < limit; i += 1) {
+      await request(limitedApp).get(path).expect(200);
     }
+    const res429 = await request(limitedApp).get(path).expect(429);
     expect(res429).not.toBeNull();
     expect(res429.headers['cache-control']).toBe('no-store');
     expect(res429.headers['x-request-id']).toMatch(UUID_V4_REGEX);
     expect(res429.headers.ratelimit).toBeTruthy();
+    expect(res429.headers['retry-after']).toMatch(/^[1-9]\d*$/);
     expect(res429.body).toEqual({
       error: {
         code: 'RATE_LIMITED',
