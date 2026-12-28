@@ -42,7 +42,7 @@
  *   - E2E_MANAGER_EMAIL  / E2E_MANAGER_PASSWORD  (falls back to CORE_SEED_DEMO_PASSWORD when email is set)
  *   - E2E_ADMIN_EMAIL    / E2E_ADMIN_PASSWORD    (falls back to CORE_SEED_DEMO_PASSWORD when email is set)
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 const BASE_URL = (process.env.E2E_BASE_URL || process.env.WEB_BASE_URL || 'http://localhost:5173')
@@ -148,10 +148,22 @@ async function clickDialogConfirm(page, buttonLabel) {
 
 async function loginViaUi(page, email, password) {
   await page.goto(`${BASE_URL}/login`);
-  await page.getByLabel(/Email/i).fill(email);
+  const emailInput = page.getByLabel(/Email/i);
+  await expect(emailInput).toBeVisible();
+  await emailInput.fill(email);
   await page.getByLabel(/Mật khẩu/i).fill(password);
-  await page.getByRole('button', { name: /Đăng nhập/i }).click();
+  const [loginRes] = await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname.endsWith('/api/v1/auth/login'),
+    ),
+    page.getByRole('button', { name: /Đăng nhập/i }).click(),
+  ]);
+  expect(loginRes.status(), `UI login failed for ${email}`).toBe(200);
   await expect(page).not.toHaveURL(/\/login$/);
+  await expect(page.getByRole('button', { name: 'Đăng xuất', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Đăng nhập', exact: true })).toHaveCount(0);
 }
 
 async function requireApiToken(request, email, password, roleLabel) {
@@ -651,21 +663,31 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
           expect(holdResB.status()).toBe(409);
           await expect(pageB.getByRole('alert')).toBeVisible();
         } else {
+          const cookiesB = await contextB.cookies();
+          expect(
+            cookiesB.some((c) => c.name === 'cbk_guest_sid' && c.value),
+            'Browser B must hold valid cbk_guest_sid cookie before API contention check',
+          ).toBe(true);
           const apiConflict = await contextB.request.post(
             apiUrl(`/showtimes/${encodeURIComponent(showtimeId)}/seat-holds`),
             {
               data: { seatIds: [targetSeat.seatId] },
-              headers: { 'Idempotency-Key': `e2e-race-${uniqueTag()}` },
+              headers: { 'Idempotency-Key': randomUUID() },
             },
           );
           expect(apiConflict.status()).toBe(409);
         }
       } else {
+        const cookiesB = await contextB.cookies();
+        expect(
+          cookiesB.some((c) => c.name === 'cbk_guest_sid' && c.value),
+          'Browser B must hold valid cbk_guest_sid cookie before API contention check',
+        ).toBe(true);
         const apiConflict = await contextB.request.post(
           apiUrl(`/showtimes/${encodeURIComponent(showtimeId)}/seat-holds`),
           {
             data: { seatIds: [targetSeat.seatId] },
-            headers: { 'Idempotency-Key': `e2e-race-${uniqueTag()}` },
+            headers: { 'Idempotency-Key': randomUUID() },
           },
         );
         expect(apiConflict.status()).toBe(409);
@@ -1205,34 +1227,49 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
     );
     expect(roomsRes.status()).toBe(200);
     const roomsBody = await roomsRes.json();
-    const room = (roomsBody?.data || []).find(
+    const eligibleRooms = (roomsBody?.data || []).filter(
       (r) =>
         r?.status === 'ACTIVE' &&
         Array.isArray(r.supportedFormats) &&
         r.supportedFormats.includes('2D'),
     );
-    expect(room).toBeTruthy();
+    expect(eligibleRooms.length).toBeGreaterThan(0);
 
-    const soonStartAt = new Date(
-      Math.ceil((Date.now() + 35 * 60_000) / 300_000) * 300_000,
-    ).toISOString();
-    const createdShowRes = await request.post(apiUrl('/manager/showtimes'), {
-      headers: { Authorization: `Bearer ${managerToken}` },
-      data: {
-        movieId: eligibleMovie.id,
-        cinemaId: DEMO_HCM_CINEMA_ID,
-        roomId: room.id,
-        format: '2D',
-        startAt: soonStartAt,
-      },
-    });
-    if (createdShowRes.status() === 409) {
+    // Try all active 2D rooms and check-in-window offsets (still strictly within 60m check-in window)
+    // so Test 7 does not collide with Flow 5's earlier showtime on the first seeded room.
+    const checkInOffsetsMin = [35, 45, 25, 50, 20, 15];
+    let createdShowBody = null;
+    let lastOverlapDetail = '';
+    for (const candidateRoom of eligibleRooms) {
+      for (const offsetMin of checkInOffsetsMin) {
+        const soonStartAt = new Date(
+          Math.ceil((Date.now() + offsetMin * 60_000) / 300_000) * 300_000,
+        ).toISOString();
+        const createdShowRes = await request.post(apiUrl('/manager/showtimes'), {
+          headers: { Authorization: `Bearer ${managerToken}` },
+          data: {
+            movieId: eligibleMovie.id,
+            cinemaId: DEMO_HCM_CINEMA_ID,
+            roomId: candidateRoom.id,
+            format: '2D',
+            startAt: soonStartAt,
+          },
+        });
+        if (createdShowRes.status() === 409) {
+          lastOverlapDetail = `${soonStartAt} on room ${candidateRoom.id}`;
+          continue;
+        }
+        expect(createdShowRes.status()).toBe(201);
+        createdShowBody = await createdShowRes.json();
+        break;
+      }
+      if (createdShowBody) break;
+    }
+    if (!createdShowBody) {
       throw new Error(
-        `[FIXTURE_ISOLATION_FAILURE] Showtime window ${soonStartAt} overlaps an existing showtime on room ${room.id}; run Test 7 against a fresh ephemeral DB.`,
+        `[FIXTURE_ISOLATION_FAILURE] All active 2D rooms/slots in cinema ${DEMO_HCM_CINEMA_ID} overlapped (last: ${lastOverlapDetail}); run Test 7 against a fresh ephemeral DB.`,
       );
     }
-    expect(createdShowRes.status()).toBe(201);
-    const createdShowBody = await createdShowRes.json();
     const checkInShowtimeId = createdShowBody?.data?.id;
     expect(checkInShowtimeId).toBeTruthy();
 
