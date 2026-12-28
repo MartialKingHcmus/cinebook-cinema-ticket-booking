@@ -19,11 +19,14 @@ const arrowClass =
 const popupClass =
   'absolute z-20 rounded-control border border-border bg-surface p-2 text-foreground shadow-lg';
 
-function ControlField({ id, label, error, children }) {
+function ControlField({ id, label, error, children, required = false }) {
   return (
     <div className="min-w-0 space-y-1">
       <label htmlFor={id} className="block text-small font-bold">
         {label}
+        {required && (
+          <span aria-hidden="true" className="ml-1 text-destructive after:content-['*']" />
+        )}
       </label>
       {children}
       {error && (
@@ -49,12 +52,13 @@ export function MovieDurationField({ field, error }) {
     field.onChange(String(Math.max(1, Math.trunc(Number.isFinite(current) ? current : 0) + delta)));
   };
   return (
-    <ControlField id={id} label="Thời lượng (phút)" error={error}>
+    <ControlField id={id} label="Thời lượng (phút)" error={error} required>
       <div className={cn(controlClass, error && 'border-destructive')}>
         <input
           {...field}
           id={id}
           type="number"
+          required
           min={1}
           step={1}
           {...fieldError(id, error)}
@@ -235,6 +239,7 @@ export function MovieStatusDropdown({
   controlRef,
   options,
   error,
+  required = false,
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -260,7 +265,7 @@ export function MovieStatusDropdown({
   }
 
   return (
-    <ControlField id={id} label={label} error={error}>
+    <ControlField id={id} label={label} error={error} required={required}>
       <div
         className="relative"
         onBlur={(event) => {
@@ -273,6 +278,7 @@ export function MovieStatusDropdown({
         <button
           id={id}
           ref={controlRef}
+          aria-required={required || undefined}
           type="button"
           role="combobox"
           aria-haspopup="listbox"

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import { X } from 'lucide-react';
 import { Button } from './button.jsx';
 import { cn } from '../../lib/utils.js';
 
@@ -17,6 +18,7 @@ function Modal({
   wide = false,
   fullScreen = false,
   hideHeader = false,
+  formPanel = false,
   footer,
   busy = false,
 }) {
@@ -29,14 +31,15 @@ function Modal({
     dialog.showModal();
     return () => {
       dialog.close();
-      if (trigger?.isConnected && !trigger.matches(':disabled, [aria-disabled="true"]')) {
-        trigger.focus();
-      }
-      if (document.activeElement !== trigger) {
-        focusFallback(returnFocusRef);
-      }
+      const restore = () => {
+        if (trigger?.isConnected && !trigger.matches(':disabled, [aria-disabled="true"]'))
+          trigger.focus();
+        if (document.activeElement !== trigger) focusFallback(returnFocusRef);
+      };
+      if (formPanel) queueMicrotask(restore);
+      else restore();
     };
-  }, [open, returnFocusRef]);
+  }, [open, returnFocusRef, formPanel]);
 
   function containFocus(event) {
     if (event.key !== 'Tab' || event.target.closest?.('dialog') !== ref.current) return;
@@ -68,6 +71,8 @@ function Modal({
         drawer ? 'inset-y-0 left-auto right-0 m-0 h-dvh max-h-dvh' : 'm-auto',
         wide && 'max-w-4xl',
         fullScreen && 'inset-0 m-0 h-dvh max-h-none w-full max-w-none rounded-none',
+        formPanel &&
+          'max-h-[94dvh] w-[calc(100%-1rem)] max-w-[62rem] overflow-hidden border border-border backdrop:bg-black/70 sm:max-h-[90dvh] sm:w-[calc(100%-3rem)]',
       )}
     >
       {hideHeader ? (
@@ -79,26 +84,52 @@ function Modal({
           className={cn(
             'flex shrink-0 flex-wrap items-center justify-between gap-2 p-4',
             fullScreen && 'border-b border-border px-4 sm:px-6',
+            formPanel && 'flex-nowrap gap-3 border-b border-border px-4 py-3 sm:px-6',
           )}
         >
-          <h2 id={titleId} className="min-w-0 wrap-anywhere text-heading-sm font-bold">
+          <h2
+            id={titleId}
+            className={cn(
+              'min-w-0 wrap-anywhere text-heading-sm font-bold',
+              formPanel && 'display-wide line-clamp-2 text-xl',
+            )}
+          >
             {title}
           </h2>
-          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
-            Đóng
-          </Button>
+          {formPanel ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="shrink-0 px-2"
+              aria-label="Đóng biểu mẫu"
+              onClick={onClose}
+              disabled={busy}
+            >
+              <X size={20} aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+              Đóng
+            </Button>
+          )}
         </header>
       )}
       <div
         className={cn(
           'overflow-y-auto overscroll-contain p-4 wrap-anywhere',
           fullScreen && 'min-h-0 flex-1 p-0',
+          formPanel && 'min-h-0 px-4 py-5 sm:px-6',
         )}
       >
         {children}
       </div>
       {footer && (
-        <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border p-4">
+        <footer
+          className={cn(
+            'flex shrink-0 flex-wrap justify-end gap-2 border-t border-border p-4',
+            formPanel && 'gap-3 px-4 py-3 sm:px-6',
+          )}
+        >
           {footer}
         </footer>
       )}

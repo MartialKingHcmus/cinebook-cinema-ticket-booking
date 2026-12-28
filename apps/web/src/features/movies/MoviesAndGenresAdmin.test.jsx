@@ -133,6 +133,15 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(screen.getByLabelText('Thời lượng (phút)').value).toBe('121');
     fireEvent.click(screen.getByRole('button', { name: 'Giảm thời lượng' }));
     expect(screen.getByLabelText('Thời lượng (phút)').value).toBe('120');
+    fireEvent.change(screen.getByLabelText('Đường dẫn ảnh nền'), {
+      target: { value: '/reference-medi-cine/backdrops/avengers.webp' },
+    });
+    expect((await screen.findByAltText('Xem trước ảnh nền')).getAttribute('src')).toBe(
+      '/reference-medi-cine/backdrops/avengers.webp',
+    );
+    expect(screen.getByLabelText('Slug').value).toBe('phim-thu');
+    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'phim-thu-tuy-chinh' } });
+    fireEvent.change(screen.getByLabelText('Tên phim'), { target: { value: 'Phim thử' } });
     const date = screen.getByLabelText('Ngày khởi chiếu');
     fireEvent.change(date, { target: { value: '31/02/2027' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo phim' }));
@@ -149,7 +158,8 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     await waitFor(() =>
       expect(payload).toMatchObject({
         title: 'Phim thử',
-        slug: 'phim-thu',
+        slug: 'phim-thu-tuy-chinh',
+        backdropUrl: '/reference-medi-cine/backdrops/avengers.webp',
         durationMinutes: 120,
         genreIds: [GENRE_ID],
         ageRating: 'T16',
