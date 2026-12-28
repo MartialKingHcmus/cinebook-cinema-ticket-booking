@@ -2,6 +2,8 @@ const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001/api/
 
 const DEFAULT_ERROR_MESSAGE = 'Yêu cầu thất bại. Vui lòng thử lại.';
 const NETWORK_ERROR_MESSAGE = 'Không thể kết nối đến dịch vụ.';
+const TIMEOUT_ERROR_MESSAGE = 'Yêu cầu quá thời gian chờ. Vui lòng thử lại.';
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const VALIDATION_ERROR_CODES = new Set(['INVALID_REQUEST', 'VALIDATION_ERROR']);
 const REQUEST_ID_UUID_V4_OR_V7_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -304,6 +306,7 @@ export async function apiRequestResult(
     query,
     credentials = 'include',
     headers,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     ...fetchOptions
   } = {},
 ) {
@@ -338,16 +341,65 @@ export async function apiRequestResult(
   if (conditionalCache) requestHeaders.set('If-None-Match', conditionalCache.requestHeader);
 
   const signal = fetchOptions.signal;
+  signal?.throwIfAborted();
+  const effectiveTimeoutMs = timeoutMs === false || timeoutMs === 0 ? null : timeoutMs;
+  if (
+    effectiveTimeoutMs !== null &&
+    (typeof effectiveTimeoutMs !== 'number' ||
+      !Number.isFinite(effectiveTimeoutMs) ||
+      effectiveTimeoutMs < 0)
+  ) {
+    throw new TypeError('timeoutMs must be a positive finite number, 0, or false.');
+  }
+  const timeoutController = effectiveTimeoutMs !== null ? new AbortController() : null;
+  let timedOut = false;
+  let timeoutId = null;
+  let removeCallerAbortListener = null;
+  let requestSignal = signal;
+  if (timeoutController) {
+    if (signal) {
+      const onCallerAbort = () => timeoutController.abort(signal.reason);
+      signal.addEventListener('abort', onCallerAbort, { once: true });
+      removeCallerAbortListener = () => signal.removeEventListener('abort', onCallerAbort);
+    }
+    requestSignal = timeoutController.signal;
+    timeoutId = setTimeout(() => {
+      if (timeoutController.signal.aborted) return;
+      timedOut = true;
+      timeoutController.abort(new DOMException('Request timed out.', 'TimeoutError'));
+    }, effectiveTimeoutMs);
+  }
+  const clearRequestTimeout = () => {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+    if (removeCallerAbortListener) {
+      removeCallerAbortListener();
+      removeCallerAbortListener = null;
+    }
+  };
   let response;
   try {
     response = await fetch(makeUrl(path, query), {
       ...fetchOptions,
+      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
       method,
       credentials,
       headers: requestHeaders,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
   } catch (cause) {
+    clearRequestTimeout();
+    if (timedOut) {
+      throw new ApiError({
+        status: 0,
+        code: 'REQUEST_TIMEOUT',
+        message: TIMEOUT_ERROR_MESSAGE,
+        requestId: null,
+        cause,
+      });
+    }
     if (isAbortError(cause, signal)) throw cause;
     throw new ApiError({
       status: 0,
@@ -363,6 +415,7 @@ export async function apiRequestResult(
   const retryAfter = response.headers.get('retry-after') || null;
 
   if (response.status === 304) {
+    clearRequestTimeout();
     if (!conditionalCache) {
       throw new ApiError({
         status: 304,
@@ -394,6 +447,7 @@ export async function apiRequestResult(
   }
 
   if (response.status === 204) {
+    clearRequestTimeout();
     if (!response.ok) throw httpError(response, undefined);
     return {
       data: null,
@@ -406,6 +460,7 @@ export async function apiRequestResult(
   }
 
   if (!isJsonContentType(response)) {
+    clearRequestTimeout();
     if (!response.ok) throw httpError(response, undefined);
     throw invalidResponse(response, responseRequestId);
   }
@@ -414,6 +469,16 @@ export async function apiRequestResult(
   try {
     parsed = await readJson(response);
   } catch (cause) {
+    if (timedOut) {
+      throw new ApiError({
+        status: 0,
+        code: 'REQUEST_TIMEOUT',
+        message: TIMEOUT_ERROR_MESSAGE,
+        requestId: responseRequestId,
+        retryAfter,
+        cause,
+      });
+    }
     if (isAbortError(cause, signal)) throw cause;
     if (!response.ok) {
       throw new ApiError({
@@ -433,6 +498,8 @@ export async function apiRequestResult(
       retryAfter,
       cause,
     });
+  } finally {
+    clearRequestTimeout();
   }
 
   if (!response.ok) throw httpError(response, parsed.value);

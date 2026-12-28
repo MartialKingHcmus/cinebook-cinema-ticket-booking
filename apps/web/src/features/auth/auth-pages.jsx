@@ -31,7 +31,7 @@ function AuthCard({ title, intro, children }) {
 function Field({ id, label, error, ...inputProps }) {
   const errorId = `${id}-error`;
   return (
-    <div className="grid gap-1.5">
+    <div className="grid min-w-0 gap-1.5">
       <label htmlFor={id} className="text-sm font-semibold text-foreground">
         {label}
       </label>
@@ -39,7 +39,7 @@ function Field({ id, label, error, ...inputProps }) {
         id={id}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
-        className="min-h-11 rounded-control border border-border bg-background px-3 text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="min-h-11 min-w-0 w-full max-w-full rounded-control border border-border bg-background px-3 text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         {...inputProps}
       />
       {error ? (
