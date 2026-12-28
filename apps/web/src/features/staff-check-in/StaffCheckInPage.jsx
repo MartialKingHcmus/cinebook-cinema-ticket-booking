@@ -3,12 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
   ArrowRight,
-  Calendar,
+  Ban,
   Camera,
   CheckCircle2,
+  ChevronDown,
   Clock,
-  DoorOpen,
   History,
+  ImageUp,
   ScanLine,
   ShieldAlert,
   ShieldCheck,
@@ -25,8 +26,9 @@ import { useAuth } from '../../app/auth-context.js';
 import { Button } from '../../components/ui/button.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { Input } from '../../components/ui/fields.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamCompactTime } from '../../lib/format.js';
 import { QrCameraScanner } from './QrCameraScanner.jsx';
+import { decodeQrFromImageFile } from './qr-image-decode.js';
 import {
   CheckInWindowBadge,
   ShowtimePickerDialog,
@@ -63,25 +65,68 @@ function playGateTone(kind) {
   }
 }
 
+function getErrorVisualMeta(errorCode) {
+  switch (errorCode) {
+    case 'TICKET_ALREADY_USED':
+      return {
+        Icon: History,
+        accent: 'var(--warning-foreground)',
+        badgeLabel: 'Đã sử dụng',
+      };
+    case 'TICKET_CANCELLED':
+      return {
+        Icon: Ban,
+        accent: 'var(--destructive)',
+        badgeLabel: 'Bị hủy',
+      };
+    case 'TICKET_WRONG_SHOWTIME':
+      return {
+        Icon: ArrowLeftRight,
+        accent: 'var(--warning-foreground)',
+        badgeLabel: 'Sai suất',
+      };
+    case 'CHECKIN_WINDOW_CLOSED':
+      return {
+        Icon: Clock,
+        accent: 'var(--info-foreground)',
+        badgeLabel: 'Ngoài giờ',
+      };
+    default:
+      return {
+        Icon: ShieldAlert,
+        accent: 'var(--destructive)',
+        badgeLabel: 'Không hợp lệ',
+      };
+  }
+}
+
 function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [verifiedTicket, setVerifiedTicket] = useState(null);
   const [lastResult, setLastResult] = useState(null);
   const [checkInError, setCheckInError] = useState(null);
+  const [imageError, setImageError] = useState(null);
+  const [decodingImage, setDecodingImage] = useState(false);
   const [recentAdmitted, setRecentAdmitted] = useState([]);
   const [selectedShowtime, setSelectedShowtime] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const mountedRef = useRef(true);
   const attemptIdRef = useRef(0);
+  const activeCheckInRef = useRef(false);
   const focusTimerRef = useRef(null);
+  const quickFileInputRef = useRef(null);
+  const resultCardRef = useRef(null);
+  const lastUrlShowtimeIdRef = useRef(initialShowtimeId);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeCheckInRef.current = false;
       attemptIdRef.current += 1;
       if (focusTimerRef.current !== null) {
         window.clearTimeout(focusTimerRef.current);
@@ -106,24 +151,58 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     },
   });
 
-  const currentShowtimeId = watch('showtimeId');
-  const currentQrToken = watch('qrToken');
+  // Sync external URL navigation (e.g. Back/Forward or route change from showtime A -> B)
+  // WITHOUT unmounting during our own wrong-showtime redirect.
+  useEffect(() => {
+    if (initialShowtimeId === lastUrlShowtimeIdRef.current) return;
+    lastUrlShowtimeIdRef.current = initialShowtimeId;
+    attemptIdRef.current += 1;
+    setSelectedShowtime(null);
+    setVerifiedTicket(null);
+    setCheckInError(null);
+    setLastResult(null);
+    setImageError(null);
+    setValue('showtimeId', initialShowtimeId, { shouldValidate: false, shouldDirty: false });
+    resetField('qrToken', { defaultValue: '' });
+  }, [initialShowtimeId, resetField, setValue]);
+
+  const currentShowtimeId = watch('showtimeId') ?? '';
+  const currentQrToken = watch('qrToken') ?? '';
+  const normalizedShowtimeId = currentShowtimeId.trim();
+  const normalizedQrToken = currentQrToken.trim();
   const parsedShowtimeId = showtimeIdSchema.safeParse(currentShowtimeId);
+
   const cachedPickerItems = queryClient.getQueryData([
     ...staffCheckInQueryKeys.all,
     'showtime-picker',
   ]);
   const activeSelectedMeta =
-    selectedShowtime && selectedShowtime.id === currentShowtimeId.trim()
+    selectedShowtime && selectedShowtime.id === normalizedShowtimeId
       ? selectedShowtime
       : Array.isArray(cachedPickerItems)
-        ? (cachedPickerItems.find((item) => item.id === currentShowtimeId.trim()) ?? null)
+        ? (cachedPickerItems.find((item) => item.id === normalizedShowtimeId) ?? null)
         : null;
   const activeCheckInWindow = activeSelectedMeta
     ? getShowtimeCheckInWindow(activeSelectedMeta.startAt, activeSelectedMeta.endAt)
     : null;
   const hasInvalidManualShowtime =
-    Boolean(currentShowtimeId && currentShowtimeId.trim().length > 0) && !parsedShowtimeId.success;
+    Boolean(normalizedShowtimeId.length > 0) && !parsedShowtimeId.success;
+
+  // Derived strict match check: never show or allow admitting a ticket that no longer matches
+  // the current showtimeId and qrToken in the form.
+  const effectiveVerifiedTicket =
+    verifiedTicket &&
+    verifiedTicket.showtimeId === normalizedShowtimeId &&
+    verifiedTicket.qrToken === normalizedQrToken
+      ? verifiedTicket
+      : null;
+
+  const invalidateActiveAttempt = useCallback(() => {
+    attemptIdRef.current += 1;
+    setVerifiedTicket(null);
+    setCheckInError(null);
+    setLastResult(null);
+  }, []);
 
   const verifyMutation = useMutation({
     mutationFn: ({ showtimeId, qrToken }) =>
@@ -214,120 +293,192 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       setCheckInError(error);
       if (soundEnabled) playGateTone('error');
     },
+    onSettled: () => {
+      activeCheckInRef.current = false;
+    },
   });
 
   const triggerVerify = useCallback(
     ({ showtimeId, qrToken }) => {
+      if (activeCheckInRef.current || checkInMutation.isPending) return;
       attemptIdRef.current += 1;
+      setImageError(null);
       setCheckInError(null);
       setLastResult(null);
       setVerifiedTicket(null);
       verifyMutation.mutate({
-        showtimeId,
-        qrToken,
+        showtimeId: showtimeId.trim(),
+        qrToken: qrToken.trim(),
         attemptId: attemptIdRef.current,
       });
     },
-    [verifyMutation],
+    [checkInMutation.isPending, verifyMutation],
   );
 
   const handleSelectShowtime = useCallback(
     (item) => {
+      if (activeCheckInRef.current || checkInMutation.isPending) return;
+      invalidateActiveAttempt();
       setSelectedShowtime(item);
       setValue('showtimeId', item.id, { shouldValidate: true, shouldDirty: true });
-      setVerifiedTicket(null);
-      setCheckInError(null);
-      setLastResult(null);
+      setImageError(null);
       setFocus('qrToken');
     },
-    [setFocus, setValue],
+    [checkInMutation.isPending, invalidateActiveAttempt, setFocus, setValue],
   );
 
   const handleRedirectToTargetShowtime = useCallback(
     (targetShowtimeId) => {
+      if (activeCheckInRef.current || checkInMutation.isPending) return;
       const matched = Array.isArray(cachedPickerItems)
         ? (cachedPickerItems.find((item) => item.id === targetShowtimeId) ?? null)
         : null;
+      lastUrlShowtimeIdRef.current = targetShowtimeId;
       setSelectedShowtime(matched);
       setValue('showtimeId', targetShowtimeId, { shouldValidate: true, shouldDirty: true });
-      setCheckInError(null);
-      setVerifiedTicket(null);
-      setLastResult(null);
+      invalidateActiveAttempt();
       navigate(`/staff/check-ins?showtimeId=${encodeURIComponent(targetShowtimeId)}`, {
         replace: true,
       });
-      if (currentQrToken?.trim()) {
-        triggerVerify({ showtimeId: targetShowtimeId, qrToken: currentQrToken.trim() });
+      if (normalizedQrToken) {
+        triggerVerify({ showtimeId: targetShowtimeId, qrToken: normalizedQrToken });
       }
     },
-    [cachedPickerItems, currentQrToken, navigate, setValue, triggerVerify],
+    [
+      cachedPickerItems,
+      checkInMutation.isPending,
+      invalidateActiveAttempt,
+      navigate,
+      normalizedQrToken,
+      setValue,
+      triggerVerify,
+    ],
   );
 
   const handleQrDetected = useCallback(
     (rawToken) => {
+      if (activeCheckInRef.current || checkInMutation.isPending) return;
+      const cleaned = rawToken.trim();
       setCameraOpen(false);
-      setValue('qrToken', rawToken, { shouldValidate: true, shouldDirty: true });
+      setImageError(null);
+      invalidateActiveAttempt();
+      setValue('qrToken', cleaned, { shouldValidate: true, shouldDirty: true });
       const validShowtime = showtimeIdSchema.safeParse(currentShowtimeId);
-      if (validShowtime.success) {
-        triggerVerify({ showtimeId: validShowtime.data, qrToken: rawToken });
+      if (validShowtime.success && cleaned) {
+        triggerVerify({ showtimeId: validShowtime.data, qrToken: cleaned });
       }
     },
-    [currentShowtimeId, setValue, triggerVerify],
+    [
+      checkInMutation.isPending,
+      currentShowtimeId,
+      invalidateActiveAttempt,
+      setValue,
+      triggerVerify,
+    ],
   );
 
+  const handleQuickImageSelected = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || activeCheckInRef.current || checkInMutation.isPending) return;
+
+    setImageError(null);
+    setDecodingImage(true);
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (decoded) {
+        handleQrDetected(decoded);
+      } else {
+        setImageError(
+          'Không nhận diện được mã QR từ ảnh này. Hãy chọn ảnh rõ nét hoặc chụp thẳng màn hình vé.',
+        );
+      }
+    } catch {
+      setImageError('Không thể đọc file ảnh đã chọn.');
+    } finally {
+      setDecodingImage(false);
+    }
+  };
+
+  const handleConfirmCheckIn = () => {
+    if (activeCheckInRef.current || checkInMutation.isPending) return;
+    if (!effectiveVerifiedTicket) return;
+    if (
+      effectiveVerifiedTicket.showtimeId !== normalizedShowtimeId ||
+      effectiveVerifiedTicket.qrToken !== normalizedQrToken
+    ) {
+      invalidateActiveAttempt();
+      return;
+    }
+    activeCheckInRef.current = true;
+    attemptIdRef.current += 1;
+    checkInMutation.mutate({
+      showtimeId: effectiveVerifiedTicket.showtimeId,
+      qrToken: effectiveVerifiedTicket.qrToken,
+      attemptId: attemptIdRef.current,
+    });
+  };
+
   const errorInfo = checkInError ? getStaffCheckInErrorInfo(checkInError) : null;
-  const isBusy = verifyMutation.isPending || checkInMutation.isPending;
+  const errorVisual = errorInfo ? getErrorVisualMeta(checkInError?.code) : null;
+  const isVerifying = verifyMutation.isPending;
+  const isAdmitting = checkInMutation.isPending;
+  const isBusy = isVerifying || isAdmitting;
+  const hasActiveResult = Boolean(effectiveVerifiedTicket || lastResult || errorInfo);
+
+  useEffect(() => {
+    if (!hasActiveResult) return;
+    const el = resultCardRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [
+    hasActiveResult,
+    effectiveVerifiedTicket?.ticketCode,
+    lastResult?.ticketCode,
+    checkInError?.code,
+  ]);
+
+  const showtimeIdField = register('showtimeId');
+  const qrTokenField = register('qrToken');
+  const manualDetailsOpen = manualOpen || hasInvalidManualShowtime || Boolean(errors.showtimeId);
 
   return (
-    <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
-      <header className="flex flex-col gap-3 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-3xl font-bold leading-[1.3] text-[var(--foreground)]">
-            Soát vé vào rạp
+    <section className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-3 py-4 sm:gap-5 sm:px-4 sm:py-7">
+      <header className="flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3 sm:pb-4">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-bold leading-[1.25] text-[var(--foreground)] sm:text-3xl">
+            Soát vé
           </h1>
-          <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-            Chọn suất chiếu, kiểm tra tính hợp lệ của mã QR trước rồi nhấn xác nhận cho khách vào
-            rạp.
+          <p className="mt-0.5 hidden text-sm text-[var(--muted-foreground)] sm:block">
+            Quét hoặc nhập mã QR để kiểm tra hợp lệ trước khi xác nhận vào rạp.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          {accessToken && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                aria-pressed={soundEnabled}
-                onClick={() => setSoundEnabled((v) => !v)}
-              >
-                {soundEnabled ? (
-                  <Volume2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <VolumeX className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                )}
-                {soundEnabled ? 'Âm báo: Bật' : 'Âm báo: Tắt'}
-              </Button>
-              <Button type="button" variant="outline" onClick={() => setPickerOpen(true)}>
-                <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                {parsedShowtimeId.success ? 'Đổi suất chiếu' : 'Chọn suất chiếu'}
-              </Button>
-            </>
-          )}
-          {parsedShowtimeId.success && (
-            <Button asChild variant="outline">
-              <Link to={`/staff/showtimes/${parsedShowtimeId.data}/attendees`}>
-                <Users className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Danh sách khách
-              </Link>
-            </Button>
-          )}
-        </div>
+
+        {accessToken && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? 'Âm báo: Bật' : 'Âm báo: Tắt'}
+            onClick={() => setSoundEnabled((v) => !v)}
+            className="min-h-10 shrink-0 px-2.5 sm:px-3.5"
+          >
+            {soundEnabled ? (
+              <Volume2 className="h-4 w-4 sm:mr-1.5" aria-hidden="true" />
+            ) : (
+              <VolumeX className="h-4 w-4 sm:mr-1.5" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{soundEnabled ? 'Âm báo: Bật' : 'Âm báo: Tắt'}</span>
+          </Button>
+        )}
       </header>
 
       {!accessToken ? (
         <Card
           role="region"
           aria-label="Yêu cầu đăng nhập nhân viên"
-          className="flex flex-col gap-4 p-6"
+          className="flex flex-col gap-4 p-5 sm:p-6"
         >
           <p className="text-sm text-[var(--foreground)]">
             Vui lòng đăng nhập bằng tài khoản Nhân viên / Quản lý cụm rạp / Quản trị viên để sử dụng
@@ -341,260 +492,110 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
         </Card>
       ) : (
         <>
-          {/* Active Showtime Stub */}
-          <Card className="p-5">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          {/* Active Showtime Summary (single picker button, compact on mobile) */}
+          <Card className="p-3.5 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               {activeSelectedMeta ? (
-                <div className="flex min-w-0 items-center gap-4">
+                <div className="flex min-w-0 items-center gap-3 sm:gap-4">
                   <ShowtimePosterThumb
                     posterUrl={activeSelectedMeta.moviePosterUrl}
                     title={activeSelectedMeta.movieTitle}
-                    className="h-24 w-16"
+                    className="h-18 w-12 sm:h-22 sm:w-15"
                   />
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate font-display text-xl font-bold text-[var(--foreground)]">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="truncate font-display text-lg font-bold leading-snug text-[var(--foreground)] sm:text-xl">
                         {activeSelectedMeta.movieTitle}
                       </h2>
-                      <Badge>{activeSelectedMeta.format}</Badge>
                       {activeSelectedMeta.movieAgeRating && (
-                        <Badge>{activeSelectedMeta.movieAgeRating}</Badge>
+                        <Badge className="shrink-0 text-[11px]">
+                          {activeSelectedMeta.movieAgeRating}
+                        </Badge>
                       )}
+                    </div>
+                    <p className="text-sm font-semibold text-[var(--foreground)] tabular-nums">
+                      {formatVietnamCompactTime(activeSelectedMeta.startAt)}
+                    </p>
+                    <p className="truncate text-xs text-[var(--muted-foreground)] sm:text-sm">
+                      {activeSelectedMeta.roomName} · {activeSelectedMeta.format}
+                      {activeSelectedMeta.cinemaName ? ` · ${activeSelectedMeta.cinemaName}` : ''}
+                    </p>
+                    <div className="pt-0.5">
                       <CheckInWindowBadge windowInfo={activeCheckInWindow} />
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[var(--muted-foreground)] tabular-nums">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--foreground)]">
-                        <Clock className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
-                        {formatVietnamTime(activeSelectedMeta.startAt)}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Calendar className="h-4 w-4" aria-hidden="true" />
-                        {activeSelectedMeta.cinemaName} · {activeSelectedMeta.roomName}
-                      </span>
-                    </div>
-                    {activeCheckInWindow && (
-                      <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--foreground)] tabular-nums">
-                        <DoorOpen
-                          className="h-3.5 w-3.5 text-[var(--primary)]"
-                          aria-hidden="true"
-                        />
-                        Thời gian check-in: {activeCheckInWindow.rangeLabel}
-                      </p>
-                    )}
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   <div
                     aria-hidden="true"
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)]/50 text-[var(--muted-foreground)]"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)]/50 text-[var(--muted-foreground)]"
                   >
                     <Ticket className="h-5 w-5" />
                   </div>
-                  <div>
-                    <h2 className="text-base font-semibold text-[var(--foreground)]">
-                      {parsedShowtimeId.success
-                        ? 'Đã gắn ID suất chiếu thủ công'
-                        : 'Chưa chọn suất chiếu'}
+                  <div className="min-w-0">
+                    <h2 className="truncate text-base font-semibold text-[var(--foreground)]">
+                      {parsedShowtimeId.success ? 'Suất chiếu đã chọn' : 'Chưa chọn suất chiếu'}
                     </h2>
-                    <p className="text-xs text-[var(--muted-foreground)]">
+                    <p className="truncate text-xs text-[var(--muted-foreground)]">
                       {parsedShowtimeId.success
-                        ? 'Nhấn "Đổi suất chiếu" để chọn theo phim, phòng, khung giờ soát vé hoặc tiếp tục kiểm tra mã QR.'
-                        : 'Nhấn "Chọn suất chiếu" để lọc theo phim, phòng, ngày, định dạng hoặc dán UUID bên dưới.'}
+                        ? `${parsedShowtimeId.data.slice(0, 8)}… · Sẵn sàng soát vé`
+                        : 'Chọn suất chiếu để bắt đầu soát vé.'}
                     </p>
                   </div>
                 </div>
               )}
 
-              <Button
-                type="button"
-                variant={activeSelectedMeta ? 'outline' : 'primary'}
-                className="shrink-0"
-                onClick={() => setPickerOpen(true)}
-              >
-                <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                {activeSelectedMeta || parsedShowtimeId.success
-                  ? 'Đổi suất chiếu'
-                  : 'Chọn suất chiếu'}
-              </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant={activeSelectedMeta || parsedShowtimeId.success ? 'outline' : 'primary'}
+                  disabled={isAdmitting}
+                  onClick={() => setPickerOpen(true)}
+                  className="min-h-10 flex-1 sm:flex-none"
+                >
+                  <ArrowLeftRight className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {activeSelectedMeta || parsedShowtimeId.success ? 'Đổi suất' : 'Chọn suất chiếu'}
+                </Button>
+                {parsedShowtimeId.success && (
+                  <Button asChild variant="outline" className="min-h-10 flex-1 sm:flex-none">
+                    <Link to={`/staff/showtimes/${parsedShowtimeId.data}/attendees`}>
+                      <Users className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      DS khách
+                    </Link>
+                  </Button>
+                )}
+              </div>
             </div>
           </Card>
 
-          {/* Main 2-column Gate Console */}
-          <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
-            {/* Left Box: Showtime ID + QR Input + Camera + Verify Action */}
-            <Card className="p-6">
-              <form
-                onSubmit={handleSubmit((values) => {
-                  triggerVerify(values);
-                })}
-                noValidate
-                className="flex flex-col gap-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-lg font-bold text-[var(--foreground)]">
-                    Nhập & kiểm tra vé
-                  </h2>
-                </div>
-
-                <Input
-                  label="ID suất chiếu (UUID)"
-                  type="text"
-                  placeholder="Chọn ở trên hoặc dán UUID suất chiếu"
-                  autoComplete="off"
-                  className="font-mono text-sm"
-                  error={errors.showtimeId?.message}
-                  {...register('showtimeId')}
-                />
-
-                {hasInvalidManualShowtime && !errors.showtimeId && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 rounded-lg border border-[var(--destructive)] bg-[var(--destructive)]/10 p-3 text-xs text-[var(--destructive)]"
-                  >
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      ID suất chiếu chưa đúng định dạng UUID hợp lệ. Hãy chọn suất chiếu từ danh
-                      sách hoặc kiểm tra lại mã đã dán.
-                    </span>
-                  </div>
-                )}
-
-                <Input
-                  label="Mã QR vé"
-                  type="text"
-                  placeholder="Quét bằng camera, máy quét USB hoặc dán mã QR"
-                  autoComplete="off"
-                  className="font-mono text-sm"
-                  error={errors.qrToken?.message}
-                  {...register('qrToken')}
-                />
-
-                <QrCameraScanner
-                  active={cameraOpen}
-                  onDetect={handleQrDetected}
-                  onClose={() => setCameraOpen(false)}
-                />
-
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <Button type="submit" variant="primary" disabled={isBusy}>
-                    <ScanLine className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                    {verifyMutation.isPending ? 'Đang kiểm tra vé…' : 'Kiểm tra vé'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setCameraOpen((prev) => !prev)}
-                  >
-                    <Camera className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                    {cameraOpen ? 'Ẩn camera QR' : 'Quét QR bằng camera'}
-                  </Button>
-                </div>
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Bước kiểm tra không làm thay đổi trạng thái vé; mã QR không lưu vào bộ nhớ trình
-                  duyệt.
-                </p>
-              </form>
-            </Card>
-
-            {/* Right Box: Verification Result & Admission Confirmation */}
-            <div className="flex flex-col gap-4">
-              <Card className="p-6">
-                <h2 className="mb-4 font-display text-lg font-bold text-[var(--foreground)]">
+          {/* Main Console: on mobile, active result renders right above the form so actions stay in view */}
+          <div className="grid gap-4 sm:gap-5 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
+            {/* Result & Admission Confirmation */}
+            <div
+              ref={resultCardRef}
+              style={{ scrollMarginTop: 'calc(var(--header-h, 90px) + 12px)' }}
+              className={`flex flex-col gap-3 sm:gap-4 ${
+                hasActiveResult ? 'order-first lg:order-2' : 'order-2'
+              }`}
+            >
+              <Card className={`p-4 sm:p-5 ${!hasActiveResult ? 'hidden lg:block' : ''}`}>
+                <h2 className="mb-3 font-display text-base font-bold text-[var(--foreground)] sm:text-lg">
                   Kết quả kiểm tra
                 </h2>
 
-                {verifiedTicket && (
+                {effectiveVerifiedTicket && (
                   <div
                     role="status"
                     aria-live="polite"
-                    className="flex flex-col gap-4 rounded-xl border p-4"
-                    style={{ borderColor: 'var(--primary)' }}
+                    className="flex flex-col gap-3.5 rounded-xl border p-3.5 sm:p-4"
+                    style={{
+                      borderColor: 'var(--success-foreground)',
+                      backgroundColor:
+                        'color-mix(in srgb, var(--success-foreground) 6%, transparent)',
+                    }}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Badge
-                        className="inline-flex items-center gap-1.5 border bg-transparent"
-                        style={{
-                          color: 'var(--primary)',
-                          borderColor: 'var(--primary)',
-                        }}
-                      >
-                        <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        Hợp lệ, chờ xác nhận
-                      </Badge>
-                    </div>
-
-                    <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Khách hàng</dt>
-                        <dd className="mt-0.5 font-bold text-[var(--foreground)]">
-                          {verifiedTicket.customerName}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Ghế</dt>
-                        <dd className="mt-0.5 text-3xl font-extrabold tabular-nums text-[var(--foreground)]">
-                          {verifiedTicket.seatCode}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Mã vé / Mã đơn</dt>
-                        <dd className="mt-0.5 font-mono text-xs font-bold text-[var(--foreground)]">
-                          {verifiedTicket.ticketCode} / {verifiedTicket.bookingCode}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Suất chiếu</dt>
-                        <dd className="mt-0.5 text-xs font-medium text-[var(--foreground)]">
-                          {activeSelectedMeta
-                            ? `${activeSelectedMeta.movieTitle} · ${activeSelectedMeta.roomName}`
-                            : formatVietnamTime(verifiedTicket.showtimeStartAt)}
-                        </dd>
-                      </div>
-                    </dl>
-
-                    <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--border)] pt-3">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        disabled={checkInMutation.isPending}
-                        onClick={() => {
-                          attemptIdRef.current += 1;
-                          checkInMutation.mutate({
-                            showtimeId: verifiedTicket.showtimeId,
-                            qrToken: verifiedTicket.qrToken,
-                            attemptId: attemptIdRef.current,
-                          });
-                        }}
-                      >
-                        <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                        {checkInMutation.isPending ? 'Đang xác nhận…' : 'Xác nhận vào rạp'}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={checkInMutation.isPending}
-                        onClick={() => {
-                          setVerifiedTicket(null);
-                          resetField('qrToken', { defaultValue: '' });
-                          setFocus('qrToken');
-                        }}
-                      >
-                        <X className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                        Hủy
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {!verifiedTicket && lastResult && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="flex flex-col gap-4 rounded-xl border p-4"
-                    style={{ borderColor: 'var(--success-foreground)' }}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
                       <Badge
                         className="inline-flex items-center gap-1.5 border bg-transparent"
                         style={{
@@ -602,126 +603,354 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                           borderColor: 'var(--success-foreground)',
                         }}
                       >
-                        <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        Check-in thành công
+                        <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        Vé hợp lệ · chờ xác nhận
                       </Badge>
                     </div>
-                    <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Khách hàng</dt>
-                        <dd className="mt-0.5 font-bold text-[var(--foreground)]">
-                          {lastResult.customerName}
-                        </dd>
+
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="truncate text-base font-bold text-[var(--foreground)]">
+                          {effectiveVerifiedTicket.customerName}
+                        </p>
+                        <p className="truncate text-xs text-[var(--muted-foreground)]">
+                          {activeSelectedMeta
+                            ? `${activeSelectedMeta.movieTitle} · ${activeSelectedMeta.roomName}`
+                            : formatVietnamCompactTime(effectiveVerifiedTicket.showtimeStartAt)}
+                        </p>
+                        {activeSelectedMeta && (
+                          <p className="text-xs text-[var(--muted-foreground)] tabular-nums">
+                            {formatVietnamCompactTime(activeSelectedMeta.startAt)}
+                          </p>
+                        )}
                       </div>
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Ghế</dt>
-                        <dd className="mt-0.5 text-3xl font-extrabold tabular-nums text-[var(--foreground)]">
-                          {lastResult.seatCode}
-                        </dd>
+                      <div className="shrink-0 text-right">
+                        <span className="block text-[11px] font-medium text-[var(--muted-foreground)]">
+                          Ghế
+                        </span>
+                        <span className="text-3xl font-extrabold leading-none tabular-nums text-[var(--foreground)]">
+                          {effectiveVerifiedTicket.seatCode}
+                        </span>
                       </div>
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">Mã vé / Mã đơn</dt>
-                        <dd className="mt-0.5 font-mono text-xs font-bold text-[var(--foreground)]">
-                          {lastResult.ticketCode} / {lastResult.bookingCode}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-[var(--muted-foreground)]">
-                          Thời điểm check-in
-                        </dt>
-                        <dd className="mt-0.5 font-medium tabular-nums text-[var(--foreground)]">
-                          {formatVietnamTime(lastResult.checkedInAt)}
-                        </dd>
-                      </div>
-                    </dl>
+                    </div>
+
+                    <p className="font-mono text-xs text-[var(--muted-foreground)]">
+                      {effectiveVerifiedTicket.ticketCode} / {effectiveVerifiedTicket.bookingCode}
+                    </p>
+
+                    <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-3 sm:flex-row sm:items-center">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={isAdmitting}
+                        onClick={handleConfirmCheckIn}
+                        className="min-h-11 w-full sm:w-auto sm:flex-1"
+                      >
+                        <CheckCircle2 className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        {isAdmitting ? 'Đang xác nhận…' : 'Xác nhận vào rạp'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={isAdmitting}
+                        onClick={() => {
+                          invalidateActiveAttempt();
+                          resetField('qrToken', { defaultValue: '' });
+                          setFocus('qrToken');
+                        }}
+                        className="min-h-11 w-full sm:w-auto"
+                      >
+                        <X className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        Hủy
+                      </Button>
+                    </div>
                   </div>
                 )}
 
-                {!verifiedTicket && !lastResult && errorInfo && (
+                {!effectiveVerifiedTicket && lastResult && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex flex-col gap-3 rounded-xl border p-3.5 sm:p-4"
+                    style={{
+                      borderColor: 'var(--success-foreground)',
+                      backgroundColor:
+                        'color-mix(in srgb, var(--success-foreground) 8%, transparent)',
+                    }}
+                  >
+                    <Badge
+                      className="inline-flex w-fit items-center gap-1.5 border bg-transparent"
+                      style={{
+                        color: 'var(--success-foreground)',
+                        borderColor: 'var(--success-foreground)',
+                      }}
+                    >
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      Check-in thành công
+                    </Badge>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-base font-bold text-[var(--foreground)]">
+                          {lastResult.customerName}
+                        </p>
+                        <p className="mt-0.5 font-mono text-xs text-[var(--muted-foreground)]">
+                          {lastResult.ticketCode} / {lastResult.bookingCode}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--muted-foreground)] tabular-nums">
+                          {formatVietnamCompactTime(lastResult.checkedInAt)}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-3xl font-extrabold leading-none tabular-nums text-[var(--foreground)]">
+                        {lastResult.seatCode}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {!effectiveVerifiedTicket && !lastResult && errorInfo && errorVisual && (
                   <div
                     role="alert"
-                    className="flex items-start gap-3 rounded-xl border p-4"
-                    style={{ borderColor: 'var(--destructive)' }}
+                    className="flex flex-col gap-3 rounded-xl border p-3.5 sm:p-4"
+                    style={{
+                      borderColor: errorVisual.accent,
+                      backgroundColor: `color-mix(in srgb, ${errorVisual.accent} 7%, transparent)`,
+                    }}
                   >
-                    <ShieldAlert
-                      className="mt-0.5 h-5 w-5 shrink-0"
-                      style={{ color: 'var(--destructive)' }}
-                      aria-hidden="true"
-                    />
-                    <div className="flex flex-col gap-2 text-sm">
-                      <p className="font-bold" style={{ color: 'var(--destructive)' }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge
+                        className="inline-flex items-center gap-1.5 border bg-transparent"
+                        style={{ color: errorVisual.accent, borderColor: errorVisual.accent }}
+                      >
+                        <errorVisual.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {errorVisual.badgeLabel}
+                      </Badge>
+                    </div>
+                    <div className="space-y-1 text-sm">
+                      <p className="font-bold" style={{ color: errorVisual.accent }}>
                         {errorInfo.title}
                       </p>
                       <p className="text-[var(--foreground)]">{errorInfo.message}</p>
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {errorInfo.targetShowtimeId && (
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {errorInfo.targetShowtimeId && (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          disabled={isAdmitting}
+                          onClick={() => handleRedirectToTargetShowtime(errorInfo.targetShowtimeId)}
+                          className="w-full sm:w-auto"
+                        >
+                          <ArrowRight className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          Chuyển sang suất chiếu hợp lệ
+                        </Button>
+                      )}
+                      {checkInError?.code === 'TICKET_WRONG_SHOWTIME' &&
+                        !errorInfo.targetShowtimeId && (
                           <Button
                             type="button"
-                            variant="primary"
-                            onClick={() =>
-                              handleRedirectToTargetShowtime(errorInfo.targetShowtimeId)
-                            }
+                            variant="outline"
+                            disabled={isAdmitting}
+                            onClick={() => setPickerOpen(true)}
                           >
-                            <ArrowRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                            Chuyển sang suất chiếu hợp lệ
+                            <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                            Chọn lại suất chiếu
                           </Button>
                         )}
-                        {checkInError?.code === 'TICKET_WRONG_SHOWTIME' &&
-                          !errorInfo.targetShowtimeId && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              onClick={() => setPickerOpen(true)}
-                            >
-                              <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                              Chọn lại suất chiếu
-                            </Button>
-                          )}
-                      </div>
                     </div>
                   </div>
                 )}
 
-                {!verifiedTicket && !lastResult && !errorInfo && (
-                  <div className="space-y-2 text-sm text-[var(--muted-foreground)]">
+                {!hasActiveResult && (
+                  <div className="space-y-1.5 text-sm text-[var(--muted-foreground)]">
                     <p className="font-medium text-[var(--foreground)]">Chờ kiểm tra vé</p>
                     <p className="text-xs leading-relaxed">
-                      Quét hoặc nhập mã QR ở cột bên trái rồi nhấn <strong>Kiểm tra vé</strong>. Nếu
-                      vé hợp lệ, thông tin ghế và nút <strong>Xác nhận vào rạp</strong> sẽ hiển thị
-                      tại đây.
+                      Quét hoặc nhập mã QR rồi nhấn <strong>Kiểm tra vé</strong>. Thông tin ghế và
+                      nút xác nhận sẽ xuất hiện tại đây.
                     </p>
                   </div>
                 )}
               </Card>
 
-              {/* Session Recent Admissions History (zero QR tokens stored) */}
+              {/* Collapsible Recent Admissions History (zero QR tokens stored) */}
               {recentAdmitted.length > 0 && (
-                <Card className="p-5">
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
-                    <History className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
-                    Vừa cho vào rạp ({recentAdmitted.length})
-                  </div>
-                  <ul className="divide-y divide-[var(--border)] text-xs">
-                    {recentAdmitted.map((item) => (
-                      <li
-                        key={item.ticketCode}
-                        className="flex items-center justify-between gap-3 py-2"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Badge className="font-bold tabular-nums">{item.seatCode}</Badge>
-                          <span className="truncate font-medium text-[var(--foreground)]">
-                            {item.customerName}
+                <Card className="p-0 overflow-hidden">
+                  <details className="group">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-[var(--foreground)] marker:content-none">
+                      <span className="inline-flex items-center gap-2">
+                        <History className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
+                        Vừa cho vào rạp ({recentAdmitted.length})
+                      </span>
+                      <ChevronDown
+                        className="h-4 w-4 text-[var(--muted-foreground)] transition-transform group-open:rotate-180"
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] px-4 text-xs">
+                      {recentAdmitted.map((item) => (
+                        <li
+                          key={item.ticketCode}
+                          className="flex items-center justify-between gap-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Badge className="shrink-0 font-bold tabular-nums">
+                              {item.seatCode}
+                            </Badge>
+                            <span className="truncate font-medium text-[var(--foreground)]">
+                              {item.customerName}
+                            </span>
+                          </div>
+                          <span className="shrink-0 tabular-nums text-[var(--muted-foreground)]">
+                            {formatVietnamCompactTime(item.checkedInAt)}
                           </span>
-                        </div>
-                        <span className="shrink-0 tabular-nums text-[var(--muted-foreground)]">
-                          {formatVietnamTime(item.checkedInAt)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 </Card>
               )}
             </div>
+
+            {/* Scan & Manual QR Input Card */}
+            <Card className="order-1 p-4 sm:p-5 lg:order-1">
+              <form
+                onSubmit={handleSubmit((values) => {
+                  triggerVerify(values);
+                })}
+                noValidate
+                className="flex flex-col gap-3.5 sm:gap-4"
+              >
+                {/* Mobile-first primary QR scan trigger */}
+                <div className="flex flex-col gap-2">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={isAdmitting}
+                    onClick={() => setCameraOpen((prev) => !prev)}
+                    className="min-h-12 w-full text-base font-bold sm:min-h-11 sm:text-sm"
+                  >
+                    <Camera className="mr-2 h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+                    {cameraOpen ? 'Đóng camera quét QR' : 'Quét mã QR'}
+                  </Button>
+                </div>
+
+                <QrCameraScanner
+                  active={cameraOpen}
+                  onDetect={handleQrDetected}
+                  onClose={() => setCameraOpen(false)}
+                />
+
+                <div className="space-y-2.5 border-t border-[var(--border)]/70 pt-3">
+                  <Input
+                    label="Mã QR vé"
+                    type="text"
+                    placeholder="Nhập hoặc dán mã QR"
+                    autoComplete="off"
+                    disabled={isAdmitting}
+                    className="font-mono text-sm"
+                    error={errors.qrToken?.message}
+                    {...qrTokenField}
+                    onChange={(event) => {
+                      qrTokenField.onChange(event);
+                      invalidateActiveAttempt();
+                      setImageError(null);
+                    }}
+                  />
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      disabled={isBusy}
+                      className="min-h-11 w-full sm:flex-1"
+                    >
+                      <ScanLine className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      {isVerifying ? 'Đang kiểm tra vé…' : 'Kiểm tra vé'}
+                    </Button>
+
+                    <input
+                      ref={quickFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleQuickImageSelected}
+                      className="sr-only"
+                      aria-label="Chọn ảnh QR từ thiết bị"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={decodingImage || isAdmitting}
+                      onClick={() => quickFileInputRef.current?.click()}
+                      className="min-h-10 w-full sm:w-auto"
+                    >
+                      <ImageUp className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      {decodingImage ? 'Đang giải mã…' : 'Chọn ảnh QR'}
+                    </Button>
+                  </div>
+
+                  {imageError && (
+                    <p role="alert" className="text-xs font-medium text-[var(--destructive)]">
+                      {imageError}
+                    </p>
+                  )}
+                </div>
+
+                {/* Collapsible manual UUID showtime input */}
+                <details
+                  open={manualDetailsOpen}
+                  onToggle={(event) => setManualOpen(event.currentTarget.open)}
+                  className="group rounded-lg border border-[var(--border)]/70 bg-[var(--background)]/35"
+                >
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--muted-foreground)] marker:content-none">
+                    <span>Nhập suất thủ công (UUID)</span>
+                    <ChevronDown
+                      className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <div className="space-y-2.5 border-t border-[var(--border)]/60 p-3">
+                    <Input
+                      label="ID suất chiếu (UUID)"
+                      type="text"
+                      placeholder="Chọn ở trên hoặc dán UUID suất chiếu"
+                      autoComplete="off"
+                      disabled={isAdmitting}
+                      className="font-mono text-xs sm:text-sm"
+                      error={errors.showtimeId?.message}
+                      {...showtimeIdField}
+                      onChange={(event) => {
+                        showtimeIdField.onChange(event);
+                        invalidateActiveAttempt();
+                        setSelectedShowtime(null);
+                      }}
+                    />
+
+                    {hasInvalidManualShowtime && !errors.showtimeId && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-lg border border-[var(--destructive)] bg-[var(--destructive)]/10 p-2.5 text-xs text-[var(--destructive)]"
+                      >
+                        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          ID suất chiếu chưa đúng định dạng UUID hợp lệ. Hãy chọn suất chiếu từ danh
+                          sách hoặc kiểm tra lại mã đã dán.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </details>
+
+                <details className="text-xs text-[var(--muted-foreground)]">
+                  <summary className="cursor-pointer font-medium hover:text-[var(--foreground)]">
+                    Lưu ý soát vé
+                  </summary>
+                  <p className="mt-1.5 leading-relaxed">
+                    Bước kiểm tra không làm thay đổi trạng thái vé; mã QR không lưu vào bộ nhớ trình
+                    duyệt. Ghế và suất chiếu chỉ được ghi nhận khi bạn nhấn{' '}
+                    <strong>Xác nhận vào rạp</strong>.
+                  </p>
+                </details>
+              </form>
+            </Card>
           </div>
 
           <ShowtimePickerDialog
@@ -744,7 +973,7 @@ export function StaffCheckInPage() {
 
   return (
     <StaffCheckInForm
-      key={`staff-check-in-${sessionId}-${initialShowtimeId}`}
+      key={`staff-check-in-${sessionId}`}
       initialShowtimeId={initialShowtimeId}
       accessToken={accessToken}
     />
