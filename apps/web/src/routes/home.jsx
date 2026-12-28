@@ -5,9 +5,11 @@ import { ArrowRight, ChevronLeft, ChevronRight, Film, Pause, Play, Ticket } from
 import { Link } from 'react-router';
 import { Button } from '../components/ui/button.jsx';
 import { ErrorState, LoadingState } from '../components/async-state.jsx';
-import { fetchPublicMovies, movieQueryKeys, MovieCard } from '../features/movies/index.js';
-import { fetchPublicShowtimes, getVietnamDateKey } from '../features/showtimes/index.js';
-import { displayMovieDuration, MovieBackdrop } from '../features/movies/index.js';
+import { fetchPublicMovies, movieQueryKeys } from '../features/movies/movies.api.js';
+import { MovieCard } from '../features/movies/MovieCard.jsx';
+import { displayMovieDuration } from '../features/movies/movie-presentation.js';
+import { MovieBackdrop } from '../features/movies/MovieBackdrop.jsx';
+import { fetchPublicShowtimes, getVietnamDateKey } from '../features/showtimes/showtimes.api.js';
 import { SeasonalHero } from './tet.jsx';
 import { ReferenceServices, RankedMovies, TicketDivider } from './medicine-home-details.jsx';
 import { isCinemaSeason } from '../app/cinema-season.js';

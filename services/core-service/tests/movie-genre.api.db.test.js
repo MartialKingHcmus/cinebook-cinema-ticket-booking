@@ -28,6 +28,7 @@ const migrations = new Map(
       [
         '../src/db/migrations/2026121400[01][0-9]_*.js',
         '../src/db/migrations/20261227000[12]_*.js',
+        '../src/db/migrations/202612280002_add_movie_backdrops.js',
       ],
       { eager: true },
     ),
