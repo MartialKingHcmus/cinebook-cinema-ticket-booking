@@ -58,7 +58,7 @@ async function assertNotLastActiveAdmin(trx, userId) {
     .where('roles.code', 'admin')
     .where('users.status', 'ACTIVE')
     .orderBy('users.id', 'asc')
-    .forUpdate()
+    .forUpdate('users')
     .select('users.id');
   const remaining = activeAdmins.filter((row) => String(row.id) !== String(userId));
   if (remaining.length === 0) {
