@@ -4,14 +4,12 @@ import {
   Armchair,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Popcorn,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
   Ticket,
-  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -23,7 +21,7 @@ import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { Input, Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
-import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
+import { fetchPublicMovies } from '../movies/movies.api.js';
 import { fetchManagerCinemas, fetchManagerShowtimes } from '../showtimes/showtimes.api.js';
 import {
   ADMIN_CANCEL_REASON_OPTIONS,
@@ -43,22 +41,56 @@ import {
   shouldRefreshOnCancelError,
 } from './admin-bookings.api.js';
 
+import { Drawer } from '../../components/ui/overlay.jsx';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui/table.jsx';
+
 const VALID_STATUS_SET = new Set(
   OPS_BOOKING_STATUS_OPTIONS.map((item) => item.value).filter(Boolean),
 );
 const BOOKING_CODE_FILTER_REGEX = /^[A-Z0-9]{1,16}$/i;
 
-const TRIAGE_LANES = [
-  { value: '', label: 'Tất cả đơn', accent: 'var(--primary)' },
-  { value: 'CONFIRMED', label: 'Đã xác nhận', accent: 'var(--success-foreground)' },
-  {
-    value: 'PENDING_PAYMENT',
-    label: 'Chờ thanh toán',
-    accent: 'var(--warning-foreground, #f5b74a)',
-  },
-  { value: 'CANCELLED', label: 'Đã hủy', accent: 'var(--destructive)' },
-];
+const TRIAGE_LANES = OPS_BOOKING_STATUS_OPTIONS.map((option) =>
+  option.value ? option : { ...option, label: 'Tất cả đơn' },
+);
 
+function indexById(rows) {
+  return new Map(rows.map((row) => [row.id, row]));
+}
+async function loadDirectory(fetchPage, signal) {
+  const first = await fetchPage(1);
+  const rows = [...first.data];
+  for (let page = 2; page <= first.meta?.totalPages; page++) {
+    signal.throwIfAborted();
+    rows.push(...(await fetchPage(page)).data);
+  }
+  return rows;
+}
+function bookingInfo(row, cinemas, showtimes, movies) {
+  const showtime = showtimes.get(row.showtimeId);
+  return {
+    cinema: cinemas.get(row.cinemaId)?.name,
+    movie: movies.get(showtime?.movieId)?.title,
+    format: showtime?.format,
+  };
+}
+function BookingLocation({ info }) {
+  return (
+    <div className="space-y-1 [overflow-wrap:anywhere]">
+      <p className="font-bold">{info.movie || 'Chưa có tên phim'}</p>
+      <p className="text-small text-muted-foreground">
+        {info.cinema || 'Chưa có tên rạp'}
+        {info.format && ' · ' + info.format}
+      </p>
+    </div>
+  );
+}
 function parsePositiveInt(raw, fallback, max = 100) {
   const parsed = Number.parseInt(raw ?? '', 10);
   if (!Number.isFinite(parsed) || parsed < 1) return fallback;
@@ -129,11 +161,13 @@ function getEdgeColor(status, refundStatus) {
       return 'var(--success-foreground)';
     case 'PENDING_PAYMENT':
       return 'var(--warning-foreground, #f5b74a)';
+    case 'EXPIRED':
+      return 'var(--muted-foreground)';
     case 'CANCELLED':
     case 'PAYMENT_FAILED':
       return 'var(--destructive)';
     default:
-      return 'var(--border)';
+      return 'var(--primary)';
   }
 }
 
@@ -144,7 +178,9 @@ function BookingTicketPanel({
   sessionId,
   accessToken,
   canAttemptAdminCancel,
-  onClose,
+  cinemas,
+  showtimes,
+  movies,
 }) {
   const queryClient = useQueryClient();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -226,7 +262,7 @@ function BookingTicketPanel({
           onRetry={() => detailQuery.refetch()}
         />
       ) : selectedDetail ? (
-        <div className="relative grid overflow-hidden rounded-2xl border border-[var(--primary)]/45 bg-[var(--surface)] shadow-xl md:grid-cols-[1fr_16.5rem]">
+        <div className="relative grid overflow-hidden rounded-2xl border border-[var(--primary)]/45 bg-[var(--surface)] shadow-xl">
           {/* Left Main Cinema Ticket Body */}
           <div className="flex flex-col gap-4 p-5">
             {/* Ticket Top Strip */}
@@ -237,7 +273,7 @@ function BookingTicketPanel({
                 </span>
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--primary)]">
-                    Vé điện tử đối soát · Cinebook
+                    Mã đơn
                   </p>
                   <div className="mt-0.5 flex flex-wrap items-center gap-2">
                     <h2 className="font-mono text-xl font-extrabold tracking-wider text-[var(--foreground)]">
@@ -248,7 +284,7 @@ function BookingTicketPanel({
                         {statusMeta.label}
                       </Badge>
                     )}
-                    {refundMeta && (
+                    {refundMeta && selectedDetail.refundStatus !== 'NONE' && (
                       <Badge className="border bg-transparent" style={refundMeta.style}>
                         {refundMeta.label}
                       </Badge>
@@ -256,14 +292,14 @@ function BookingTicketPanel({
                   </div>
                 </div>
               </div>
-
-              <Button type="button" variant="ghost" aria-label="Đóng chi tiết" onClick={onClose}>
-                <X className="h-4 w-4" aria-hidden="true" />
-              </Button>
             </div>
 
             {/* Ticket Details Grid: Time + Seats | Combos */}
-            <div className="grid gap-4 sm:grid-cols-2">
+            <BookingLocation info={bookingInfo(selectedDetail, cinemas, showtimes, movies)} />
+            <p className="text-small text-muted-foreground">
+              Ngày tạo đơn · {formatVietnamTime(selectedDetail.createdAt)}
+            </p>
+            <div className="grid gap-3">
               <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/40 p-3.5">
                 <div>
                   <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -356,8 +392,8 @@ function BookingTicketPanel({
                 >
                   <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                   {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                    ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
-                    : 'Đang chờ xử lý hoàn tiền (202)'}
+                    ? 'Yêu cầu hoàn tiền cần đối soát thủ công'
+                    : 'Đang chờ xử lý hoàn tiền'}
                 </p>
                 <p>{cancelFeedback.data.message}</p>
               </div>
@@ -386,14 +422,14 @@ function BookingTicketPanel({
                     setCancelFeedback(null);
                   }}
                 >
-                  Hủy đơn vận hành (Admin)
+                  Hủy đơn và hoàn tiền
                 </Button>
                 <ConfirmDialog
                   open={confirmingCancel}
                   loading={cancelMutation.isPending}
                   variant="destructive"
                   title={`Xác nhận hủy đơn ${selectedDetail.bookingCode}`}
-                  description={`Đơn sẽ được gửi hủy vận hành và khởi tạo hoàn tiền toàn phần với lý do: ${
+                  description={`Yêu cầu hủy đơn và hoàn toàn bộ tiền với lý do ${
                     ADMIN_CANCEL_REASON_OPTIONS.find((opt) => opt.value === cancelReason)?.label ??
                     cancelReason
                   }.`}
@@ -409,28 +445,16 @@ function BookingTicketPanel({
               </div>
             )}
           </div>
-
-          {/* Right Perforated Ticket Stub */}
-          <div className="relative flex flex-col justify-between gap-4 border-t border-dashed border-[var(--border)] bg-[var(--background)]/65 p-5 md:border-l md:border-t-0">
-            {/* Circular Ticket Tear Notches */}
-            <span
-              aria-hidden="true"
-              className="hidden h-5 w-5 rounded-full border border-[var(--primary)]/40 bg-[var(--background)] md:absolute md:-left-2.5 md:-top-2.5 md:block"
-            />
-            <span
-              aria-hidden="true"
-              className="hidden h-5 w-5 rounded-full border border-[var(--primary)]/40 bg-[var(--background)] md:absolute md:-bottom-2.5 md:-left-2.5 md:block"
-            />
-
+          <div className="space-y-4 border-t border-dashed border-border bg-background/50 p-5">
             <div className="space-y-1 text-center md:text-left">
               <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
-                Tổng thanh toán
+                Giá trị đơn
               </p>
               <p className="text-2xl font-extrabold tabular-nums text-[var(--primary)]">
                 {formatVnd(selectedDetail.totalVnd)}
               </p>
               <p className="text-xs text-[var(--muted-foreground)]">
-                {selectedDetail.seatCodes.length} vé ghế
+                {selectedDetail.seatCodes.length} vé
                 {selectedDetail.combos.length > 0
                   ? ` · ${selectedDetail.combos.reduce((acc, c) => acc + c.quantity, 0)} combo`
                   : ''}
@@ -451,7 +475,7 @@ function BookingTicketPanel({
                 ))}
               </div>
               <p className="text-center font-mono text-[10px] tracking-widest text-[var(--muted-foreground)]">
-                ĐỐI SOÁT VẬN HÀNH · ĐÃ ẨN QR
+                CINEBOOK
               </p>
             </div>
           </div>
@@ -466,11 +490,19 @@ export function ManagerBookingsPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(() =>
+    Boolean(
+      searchParams.get('showtimeId') ||
+      searchParams.get('createdFrom') ||
+      searchParams.get('createdTo'),
+    ),
+  );
+  const [movieId, setMovieId] = useState('');
   const sessionId = resolveAdminBookingsSessionId(accessToken, user);
 
   useEffect(() => {
     setSelectedBookingId(null);
+    setMovieId('');
     if (sessionId === 0) {
       queryClient.cancelQueries({ queryKey: adminBookingsQueryKeys.all });
       queryClient.removeQueries({ queryKey: adminBookingsQueryKeys.all });
@@ -502,6 +534,7 @@ export function ManagerBookingsPage() {
   const [filterValidationError, setFilterValidationError] = useState(null);
 
   useEffect(() => {
+    setMovieId('');
     setFilterDraft({ bookingCode, cinemaId, showtimeId, createdFrom, createdTo });
     setFilterValidationError(null);
   }, [bookingCode, cinemaId, showtimeId, createdFrom, createdTo]);
@@ -526,80 +559,46 @@ export function ManagerBookingsPage() {
     staleTime: 10_000,
   });
 
-  const enableFilterLookups =
-    import.meta.env.MODE !== 'test' && Boolean(accessToken) && sessionId > 0;
-  const draftCinemaIdValid = isValidUuid(filterDraft.cinemaId.trim())
-    ? filterDraft.cinemaId.trim()
-    : '';
-
-  const managerCinemasQuery = useQuery({
-    queryKey: ['tv4', 'admin-bookings', sessionId, 'filter-cinemas'],
-    queryFn: () => fetchManagerCinemas(accessToken),
-    enabled: enableFilterLookups,
-    staleTime: 5 * 60_000,
+  const enabled = Boolean(accessToken) && sessionId > 0;
+  const directoryQueries = useQueries({
+    queries: [
+      ['cinemas', (page) => fetchManagerCinemas(accessToken, { page, pageSize: 100 })],
+      ['showtimes', (page) => fetchManagerShowtimes({ page, pageSize: 100 }, accessToken)],
+      ['movies', (page) => fetchPublicMovies({ page, pageSize: 100 })],
+    ].map(([key, fetchPage]) => ({
+      queryKey: [...adminBookingsQueryKeys.all, 'directory', sessionId, key],
+      queryFn: ({ signal }) => loadDirectory(fetchPage, signal),
+      enabled,
+      staleTime: 60000,
+      select: indexById,
+    })),
   });
-
-  const managerShowtimesQuery = useQuery({
-    queryKey: ['tv4', 'admin-bookings', sessionId, 'filter-showtimes', draftCinemaIdValid || 'all'],
-    queryFn: () =>
-      fetchManagerShowtimes(
-        { cinemaId: draftCinemaIdValid || undefined, page: 1, pageSize: 100 },
-        accessToken,
-      ),
-    enabled: enableFilterLookups,
-    staleTime: 30_000,
-  });
-
-  const filterMoviesQuery = useQuery({
-    queryKey: movieQueryKeys.list({ page: 1, pageSize: 100 }),
-    queryFn: () => fetchPublicMovies({ page: 1, pageSize: 100 }),
-    enabled: enableFilterLookups,
-    staleTime: 5 * 60_000,
-  });
-
-  const managerCinemas = useMemo(
-    () => managerCinemasQuery.data?.data ?? [],
-    [managerCinemasQuery.data],
+  const [cinemas, showtimes, movies] = directoryQueries.map((q) => q.data ?? new Map());
+  const availableShows = [...showtimes.values()].filter(
+    (st) => !filterDraft.cinemaId || st.cinemaId === filterDraft.cinemaId,
   );
-  const managerShowtimes = useMemo(
-    () => managerShowtimesQuery.data?.data ?? [],
-    [managerShowtimesQuery.data],
-  );
-  const filterMovieTitleById = useMemo(
-    () => new Map((filterMoviesQuery.data?.data ?? []).map((m) => [m.id, m.title])),
-    [filterMoviesQuery.data],
-  );
-
+  const movieIds = new Set(availableShows.map((st) => st.movieId));
+  const rows = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
+  const entireList =
+    !status && listQuery.isSuccess && listQuery.data.meta.totalItems === rows.length;
   const triageCountQueries = useQueries({
     queries: TRIAGE_LANES.map((lane) => {
-      const countParams = {
-        page: 1,
-        pageSize: 1,
-        status: lane.value || undefined,
-        bookingCode: bookingCode || undefined,
-        cinemaId: cinemaId || undefined,
-        showtimeId: showtimeId || undefined,
-        createdFrom: createdFrom || undefined,
-        createdTo: createdTo || undefined,
-      };
+      const countParams = { ...queryParams, page: 1, pageSize: 1, status: lane.value || undefined };
       return {
-        queryKey: ['tv4', 'admin-bookings', sessionId, 'triage-count', countParams],
+        queryKey: adminBookingsQueryKeys.list(countParams, sessionId),
         queryFn: ({ signal }) => fetchManagerBookings(countParams, { accessToken, signal }),
-        enabled: enableFilterLookups,
-        staleTime: 10_000,
+        enabled: enabled && listQuery.isSuccess && !entireList && lane.value !== status,
+        staleTime: 10000,
       };
     }),
   });
-
-  const rows = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
-
   const pageSummary = useMemo(() => {
     let totalVnd = 0;
     let refundAttentionCount = 0;
-    const byStatus = { CONFIRMED: 0, PENDING_PAYMENT: 0, CANCELLED: 0 };
+    const byStatus = Object.fromEntries(TRIAGE_LANES.map((lane) => [lane.value, 0]));
     for (const row of rows) {
       totalVnd += Number(row.totalVnd ?? 0);
-      if (row.refundStatus === 'MANUAL_REVIEW' || row.refundStatus === 'REQUESTED') {
+      if (row.refundStatus === 'MANUAL_REVIEW' || row.refundStatus === 'PENDING') {
         refundAttentionCount += 1;
       }
       if (Object.hasOwn(byStatus, row.status)) {
@@ -629,15 +628,15 @@ export function ManagerBookingsPage() {
     event.preventDefault();
     const trimmedBookingCode = filterDraft.bookingCode.trim().toUpperCase();
     if (trimmedBookingCode && !BOOKING_CODE_FILTER_REGEX.test(trimmedBookingCode)) {
-      setFilterValidationError('bookingCode chỉ gồm 1–16 ký tự chữ in hoa hoặc số.');
+      setFilterValidationError('Mã đơn chỉ gồm 1–16 ký tự chữ in hoa hoặc số.');
       return;
     }
     if (filterDraft.cinemaId.trim() && !isValidUuid(filterDraft.cinemaId)) {
-      setFilterValidationError('cinemaId phải là UUID hợp lệ.');
+      setFilterValidationError('Vui lòng chọn lại rạp.');
       return;
     }
     if (filterDraft.showtimeId.trim() && !isValidUuid(filterDraft.showtimeId)) {
-      setFilterValidationError('showtimeId phải là UUID hợp lệ.');
+      setFilterValidationError('Vui lòng chọn lại suất chiếu.');
       return;
     }
     const normalizedFrom = filterDraft.createdFrom.trim()
@@ -647,18 +646,23 @@ export function ManagerBookingsPage() {
       ? normalizeUtcIso(filterDraft.createdTo)
       : undefined;
     if (filterDraft.createdFrom.trim() && !normalizedFrom) {
-      setFilterValidationError('createdFrom không phải mốc thời gian hợp lệ.');
+      setFilterValidationError('Thời điểm bắt đầu không phải mốc thời gian hợp lệ.');
       return;
     }
     if (filterDraft.createdTo.trim() && !normalizedTo) {
-      setFilterValidationError('createdTo không phải mốc thời gian hợp lệ.');
+      setFilterValidationError('Thời điểm kết thúc không phải mốc thời gian hợp lệ.');
       return;
     }
     if (normalizedFrom && normalizedTo && Date.parse(normalizedFrom) > Date.parse(normalizedTo)) {
-      setFilterValidationError('createdFrom phải nhỏ hơn hoặc bằng createdTo.');
+      setFilterValidationError('Thời điểm bắt đầu phải trước hoặc bằng thời điểm kết thúc.');
       return;
     }
 
+    if (movieId && !filterDraft.showtimeId) {
+      setFilterValidationError('Chọn suất chiếu của phim để tìm đơn.');
+      setShowAdvancedFilters(true);
+      return;
+    }
     setFilterValidationError(null);
     updateSearchParams({
       bookingCode: filterDraft.bookingCode.trim().toUpperCase(),
@@ -670,20 +674,12 @@ export function ManagerBookingsPage() {
     });
   }
 
-  const hasAdvancedActive = Boolean(cinemaId || showtimeId || createdFrom || createdTo);
+  const hasAdvancedActive = Boolean(showtimeId || createdFrom || createdTo);
 
   return (
-    <section className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-8">
-      <header className="flex flex-col gap-3 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-3xl font-bold leading-[1.3] text-[var(--foreground)]">
-            Điều phối đơn đặt vé
-          </h1>
-          <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-            Theo dõi trạng thái thanh toán, đối soát biên lai ghế/combo và xử lý hoàn tiền vận hành
-            (đã ẩn PII & mã QR).
-          </p>
-        </div>
+    <section className="min-w-0 space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-heading-md font-bold text-foreground">Quản lý đơn đặt vé</h1>
         {accessToken && (
           <div className="flex flex-wrap items-center gap-2.5">
             {pageSummary.refundAttentionCount > 0 && (
@@ -702,7 +698,7 @@ export function ManagerBookingsPage() {
               className="shrink-0 whitespace-nowrap"
             >
               <RefreshCw className="mr-1.5 h-4 w-4" aria-hidden="true" />
-              Làm mới trạng thái
+              Làm mới
             </Button>
           </div>
         )}
@@ -712,7 +708,7 @@ export function ManagerBookingsPage() {
         <Card className="flex flex-col gap-4 p-6">
           <p className="text-sm text-[var(--foreground)]">
             Vui lòng đăng nhập bằng tài khoản Quản lý cụm rạp hoặc Quản trị viên để xem danh sách
-            đơn đặt vé vận hành.
+            đơn đặt vé.
           </p>
           <div>
             <Button asChild variant="primary">
@@ -723,16 +719,15 @@ export function ManagerBookingsPage() {
       ) : (
         <>
           {/* Cash-State Triage Strip */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
             {TRIAGE_LANES.map((lane, laneIndex) => {
               const active = status === lane.value;
               const authoritativeTotal = triageCountQueries[laneIndex]?.data?.meta?.totalItems;
-              const laneCount =
-                typeof authoritativeTotal === 'number'
-                  ? authoritativeTotal
-                  : lane.value === ''
-                    ? (listQuery.data?.meta?.totalItems ?? rows.length)
-                    : pageSummary.byStatus[lane.value];
+              const laneCount = active
+                ? listQuery.data?.meta.totalItems
+                : entireList
+                  ? pageSummary.byStatus[lane.value]
+                  : authoritativeTotal;
               return (
                 <button
                   key={lane.label}
@@ -750,32 +745,31 @@ export function ManagerBookingsPage() {
                       {lane.label}
                     </p>
                     <p className="mt-0.5 text-xl font-extrabold tabular-nums text-[var(--foreground)]">
-                      {laneCount}
+                      {laneCount ?? '—'}
                     </p>
                   </div>
                   <span
                     className="h-8 w-1.5 rounded-full"
-                    style={{ backgroundColor: lane.accent }}
+                    style={{ backgroundColor: getEdgeColor(lane.value) }}
                     aria-hidden="true"
                   />
                 </button>
               );
             })}
           </div>
-
           {/* Dispatch Filter Bar */}
           <Card className="p-4">
             <form
               onSubmit={handleFilterSubmit}
-              aria-label="Bộ lọc đơn đặt vé vận hành"
+              aria-label="Bộ lọc đơn đặt vé"
               className="space-y-3"
             >
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_auto_auto]">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto_auto]">
                 <Input
                   label="Mã đơn"
                   type="text"
                   maxLength={16}
-                  placeholder="CBK9F4K2M8"
+                  placeholder="Nhập mã đơn"
                   value={filterDraft.bookingCode}
                   onChange={(event) =>
                     setFilterDraft((prev) => ({ ...prev, bookingCode: event.target.value }))
@@ -783,6 +777,22 @@ export function ManagerBookingsPage() {
                   className="font-mono uppercase"
                 />
 
+                <Select
+                  label="Rạp chiếu"
+                  value={filterDraft.cinemaId}
+                  options={[
+                    { value: '', label: 'Tất cả rạp' },
+                    ...[...cinemas.values()].map((c) => ({ value: c.id, label: c.name })),
+                  ]}
+                  onChange={(event) => {
+                    setMovieId('');
+                    setFilterDraft({
+                      ...filterDraft,
+                      cinemaId: event.target.value,
+                      showtimeId: '',
+                    });
+                  }}
+                />
                 <Select
                   label="Trạng thái"
                   aria-label="Lọc theo trạng thái đơn"
@@ -793,12 +803,13 @@ export function ManagerBookingsPage() {
 
                 <div className="flex items-end gap-2">
                   <Button type="submit" variant="primary">
-                    Áp dụng bộ lọc
+                    Tìm kiếm
                   </Button>
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => {
+                      setMovieId('');
                       setFilterDraft({
                         bookingCode: '',
                         cinemaId: '',
@@ -818,201 +829,146 @@ export function ManagerBookingsPage() {
                   <Button
                     type="button"
                     variant="ghost"
-                    aria-expanded={showAdvancedFilters || hasAdvancedActive}
+                    aria-expanded={showAdvancedFilters}
                     onClick={() => setShowAdvancedFilters((v) => !v)}
                   >
                     <SlidersHorizontal className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                    Lọc nâng cao
+                    Lọc nâng cao{hasAdvancedActive ? ' •' : ''}
                   </Button>
                 </div>
               </div>
 
-              <div
-                className={
-                  showAdvancedFilters || hasAdvancedActive
-                    ? 'grid gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-2'
-                    : 'sr-only'
-                }
-              >
-                <div className="space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
-                  {enableFilterLookups && (
-                    <Select
-                      label="Chọn nhanh rạp"
-                      aria-label="Chọn nhanh rạp theo danh sách"
-                      value={
-                        managerCinemas.some((c) => c.id === filterDraft.cinemaId.trim())
-                          ? filterDraft.cinemaId.trim()
-                          : ''
-                      }
-                      onChange={(event) => {
-                        const nextCinemaId = event.target.value;
-                        setFilterDraft((prev) => ({
-                          ...prev,
-                          cinemaId: nextCinemaId,
-                          showtimeId: '',
-                        }));
-                      }}
-                    >
-                      <option value="">Tất cả rạp (hoặc nhập ID bên dưới)</option>
-                      {managerCinemas.map((cinema) => (
-                        <option key={cinema.id} value={cinema.id}>
-                          {cinema.name}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                  <Input
-                    label="ID rạp (cinemaId)"
-                    type="text"
-                    placeholder="Nhập hoặc dán UUID rạp thủ công"
-                    value={filterDraft.cinemaId}
-                    onChange={(event) =>
-                      setFilterDraft((prev) => ({ ...prev, cinemaId: event.target.value }))
+              {directoryQueries.some((q) => q.isError) && (
+                <p role="alert" className="text-small text-destructive">
+                  Không tải được một số tên phim hoặc rạp.{' '}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() =>
+                      directoryQueries.filter((q) => q.isError).forEach((q) => q.refetch())
                     }
-                    className="font-mono text-xs"
+                  >
+                    Thử lại
+                  </button>
+                </p>
+              )}
+              {showAdvancedFilters && (
+                <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
+                  <Select
+                    label="Tìm suất theo phim"
+                    value={movieId}
+                    onChange={(event) => {
+                      setMovieId(event.target.value);
+                      setFilterDraft({ ...filterDraft, showtimeId: '' });
+                    }}
+                    options={[
+                      { value: '', label: 'Tất cả phim' },
+                      ...[...movies.values()]
+                        .filter((m) => movieIds.has(m.id))
+                        .map((m) => ({ value: m.id, label: m.title })),
+                    ]}
                   />
-                </div>
-
-                <div className="space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
-                  {enableFilterLookups && (
-                    <Select
-                      label={
-                        draftCinemaIdValid
-                          ? 'Chọn nhanh suất chiếu (theo rạp đã chọn)'
-                          : 'Chọn nhanh suất chiếu (tất cả rạp)'
-                      }
-                      aria-label="Chọn nhanh suất chiếu theo danh sách"
-                      value={
-                        managerShowtimes.some((st) => st.id === filterDraft.showtimeId.trim())
-                          ? filterDraft.showtimeId.trim()
-                          : ''
-                      }
-                      onChange={(event) =>
-                        setFilterDraft((prev) => ({ ...prev, showtimeId: event.target.value }))
-                      }
-                    >
-                      <option value="">
-                        {managerShowtimes.length === 0
-                          ? 'Không có suất chiếu trong rạp này'
-                          : `Chọn từ ${managerShowtimes.length} suất chiếu (hoặc nhập ID)`}
-                      </option>
-                      {managerShowtimes.map((st) => {
-                        const title = filterMovieTitleById.get(st.movieId) || 'Suất chiếu';
-                        return (
-                          <option key={st.id} value={st.id}>
-                            {formatVietnamTime(st.startAt)} · {title} ({st.format})
-                          </option>
-                        );
-                      })}
-                    </Select>
-                  )}
-                  <Input
-                    label="ID suất chiếu (showtimeId)"
-                    type="text"
-                    placeholder="Nhập hoặc dán UUID suất chiếu thủ công"
+                  <Select
+                    label="Suất chiếu"
                     value={filterDraft.showtimeId}
                     onChange={(event) =>
-                      setFilterDraft((prev) => ({ ...prev, showtimeId: event.target.value }))
+                      setFilterDraft({ ...filterDraft, showtimeId: event.target.value })
                     }
-                    className="font-mono text-xs"
+                    options={[
+                      { value: '', label: movieId ? 'Chọn suất chiếu' : 'Tất cả suất chiếu' },
+                      ...availableShows
+                        .filter((st) => !movieId || movieId === st.movieId)
+                        .map((st) => ({
+                          value: st.id,
+                          label: [
+                            formatVietnamTime(st.startAt),
+                            movies.get(st.movieId)?.title,
+                            cinemas.get(st.cinemaId)?.name,
+                            st.format,
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
+                        })),
+                    ]}
                   />
-                </div>
+                  <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
+                        <CalendarClock
+                          className="h-3.5 w-3.5 text-[var(--primary)]"
+                          aria-hidden="true"
+                        />
+                        Khoảng thời gian tạo đơn (giờ Việt Nam UTC+7)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { key: 'today', label: 'Hôm nay' },
+                          { key: 'last7', label: '7 ngày qua' },
+                          { key: 'last30', label: '30 ngày qua' },
+                          { key: 'thisMonth', label: 'Tháng này' },
+                        ].map((preset) => (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            onClick={() => {
+                              const range = getVnDateRangePreset(preset.key);
+                              setFilterDraft((prev) => ({
+                                ...prev,
+                                createdFrom: range.createdFrom,
+                                createdTo: range.createdTo,
+                              }));
+                            }}
+                            className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--foreground)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--primary)]/15"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                        {(filterDraft.createdFrom || filterDraft.createdTo) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFilterDraft((prev) => ({
+                                ...prev,
+                                createdFrom: '',
+                                createdTo: '',
+                              }))
+                            }
+                            className="px-2 py-1 text-[11px] font-semibold text-[var(--primary)] hover:underline"
+                          >
+                            Xóa mốc giờ
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
-                <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
-                      <CalendarClock className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" />
-                      Khoảng thời gian tạo đơn (giờ Việt Nam UTC+7)
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[
-                        { key: 'today', label: 'Hôm nay' },
-                        { key: 'last7', label: '7 ngày qua' },
-                        { key: 'last30', label: '30 ngày qua' },
-                        { key: 'thisMonth', label: 'Tháng này' },
-                      ].map((preset) => (
-                        <button
-                          key={preset.key}
-                          type="button"
-                          onClick={() => {
-                            const range = getVnDateRangePreset(preset.key);
-                            setFilterDraft((prev) => ({
-                              ...prev,
-                              createdFrom: range.createdFrom,
-                              createdTo: range.createdTo,
-                            }));
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Input
+                          label="Từ ngày giờ"
+                          type="datetime-local"
+                          value={utcIsoToVnLocalInput(filterDraft.createdFrom)}
+                          onChange={(event) => {
+                            const iso = vnLocalInputToUtcIso(event.target.value);
+                            setFilterDraft((prev) => ({ ...prev, createdFrom: iso }));
                           }}
-                          className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--foreground)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--primary)]/15"
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                      {(filterDraft.createdFrom || filterDraft.createdTo) && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFilterDraft((prev) => ({
-                              ...prev,
-                              createdFrom: '',
-                              createdTo: '',
-                            }))
-                          }
-                          className="px-2 py-1 text-[11px] font-semibold text-[var(--primary)] hover:underline"
-                        >
-                          Xóa mốc giờ
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                        />
+                      </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-2">
-                      <Input
-                        label="Chọn từ thời điểm"
-                        type="datetime-local"
-                        value={utcIsoToVnLocalInput(filterDraft.createdFrom)}
-                        onChange={(event) => {
-                          const iso = vnLocalInputToUtcIso(event.target.value);
-                          setFilterDraft((prev) => ({ ...prev, createdFrom: iso }));
-                        }}
-                      />
-                      <Input
-                        label="Từ thời điểm tạo (UTC ISO)"
-                        type="text"
-                        placeholder="2026-12-01T00:00:00Z"
-                        value={filterDraft.createdFrom}
-                        onChange={(event) =>
-                          setFilterDraft((prev) => ({ ...prev, createdFrom: event.target.value }))
-                        }
-                        className="font-mono text-xs"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Input
-                        label="Chọn đến thời điểm"
-                        type="datetime-local"
-                        value={utcIsoToVnLocalInput(filterDraft.createdTo)}
-                        onChange={(event) => {
-                          const iso = vnLocalInputToUtcIso(event.target.value);
-                          setFilterDraft((prev) => ({ ...prev, createdTo: iso }));
-                        }}
-                      />
-                      <Input
-                        label="Đến thời điểm tạo (UTC ISO)"
-                        type="text"
-                        placeholder="2026-12-31T23:59:59Z"
-                        value={filterDraft.createdTo}
-                        onChange={(event) =>
-                          setFilterDraft((prev) => ({ ...prev, createdTo: event.target.value }))
-                        }
-                        className="font-mono text-xs"
-                      />
+                      <div className="space-y-2">
+                        <Input
+                          label="Đến ngày giờ"
+                          type="datetime-local"
+                          value={utcIsoToVnLocalInput(filterDraft.createdTo)}
+                          onChange={(event) => {
+                            const iso = vnLocalInputToUtcIso(event.target.value);
+                            setFilterDraft((prev) => ({ ...prev, createdTo: iso }));
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-
+              )}
               {filterValidationError && (
                 <p role="alert" className="text-xs font-medium text-[var(--destructive)]">
                   {filterValidationError}
@@ -1020,9 +976,8 @@ export function ManagerBookingsPage() {
               )}
             </form>
           </Card>
-
           {/* Full-width Dispatch Queue + Slide-Over Inspection Receipt */}
-          <div>
+          <div className="rounded-xl border border-border bg-surface p-4">
             <div>
               {listQuery.isPending ? (
                 <LoadingState label="Đang tải danh sách đơn đặt vé…" />
@@ -1038,11 +993,10 @@ export function ManagerBookingsPage() {
                 />
               ) : (
                 <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--muted-foreground)]">
                     <span>
-                      Hiển thị <strong>{rows.length}</strong> /{' '}
-                      <strong>{listQuery.data.meta.totalItems ?? rows.length}</strong> đơn đặt vé
-                      vận hành
+                      Hiển thị {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + rows.length} /{' '}
+                      {listQuery.data.meta.totalItems ?? rows.length} đơn
                     </span>
                     <span className="tabular-nums">
                       Tổng giá trị trang này:{' '}
@@ -1051,106 +1005,103 @@ export function ManagerBookingsPage() {
                       </strong>
                     </span>
                   </div>
-
-                  <ul className="flex flex-col gap-2.5" aria-label="Danh sách đơn đặt vé vận hành">
-                    {rows.map((row) => {
-                      const statusMeta = getBookingStatusMeta(row.status);
-                      const refundMeta = getRefundStatusMeta(row.refundStatus);
-                      const isSelected = selectedBookingId === row.id;
-                      const edgeColor = getEdgeColor(row.status, row.refundStatus);
-
-                      return (
-                        <li
-                          key={row.id}
-                          className={`group relative overflow-hidden rounded-xl border transition-all ${
-                            isSelected
-                              ? 'border-[var(--primary)] bg-[var(--surface-elevated)] shadow-md'
-                              : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)]/50'
-                          }`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-1.5"
-                            style={{ backgroundColor: edgeColor }}
-                          />
-                          <div className="flex flex-wrap items-center justify-between gap-4 py-3.5 pl-5 pr-4">
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-base font-extrabold tracking-wide text-[var(--foreground)]">
-                                  {row.bookingCode}
-                                </span>
-                                <Badge
-                                  className="border bg-transparent text-[11px]"
-                                  style={statusMeta.style}
-                                >
-                                  {statusMeta.label}
-                                </Badge>
-                                <Badge
-                                  className="border bg-transparent text-[11px]"
-                                  style={refundMeta.style}
-                                >
-                                  {refundMeta.label}
-                                </Badge>
-                              </div>
-                              <p className="inline-flex items-center gap-1.5 text-xs tabular-nums text-[var(--muted-foreground)]">
-                                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                                Suất chiếu: {formatVietnamTime(row.startAt)}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-4">
-                              <div className="text-right">
-                                <p className="text-lg font-extrabold tabular-nums text-[var(--foreground)]">
-                                  {formatVnd(row.totalVnd)}
-                                </p>
-                              </div>
-                              <Button
-                                type="button"
-                                variant={isSelected ? 'primary' : 'outline'}
-                                aria-expanded={isSelected}
-                                onClick={() =>
-                                  setSelectedBookingId((prev) => (prev === row.id ? null : row.id))
-                                }
-                              >
-                                {isSelected ? 'Thu gọn' : 'Chi tiết'}
-                                <ChevronDown
-                                  className={`ml-1 h-4 w-4 transition-transform duration-150 ${
-                                    isSelected ? 'rotate-180' : ''
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                              </Button>
-                            </div>
+                  <Table
+                    label="Danh sách đơn đặt vé"
+                    className="table-fixed [overflow-wrap:anywhere]"
+                  >
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="lg:w-44">Mã đơn</TableHead>
+                        <TableHead>Phim / Rạp</TableHead>
+                        <TableHead className="hidden xl:table-cell xl:w-44">Suất chiếu</TableHead>
+                        <TableHead className="text-right lg:w-36">Giá trị đơn</TableHead>
+                        <TableHead className="hidden lg:table-cell lg:w-44">Trạng thái</TableHead>
+                        <TableHead className="w-28 text-right">Thao tác</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {rows.map((row) => {
+                        const statusMeta = getBookingStatusMeta(row.status);
+                        const refundMeta = getRefundStatusMeta(row.refundStatus);
+                        const badges = (
+                          <div className="flex flex-wrap gap-1">
+                            <Badge className="border bg-transparent" style={statusMeta.style}>
+                              {statusMeta.label}
+                            </Badge>
+                            {row.refundStatus && row.refundStatus !== 'NONE' && (
+                              <Badge className="border bg-transparent" style={refundMeta.style}>
+                                {refundMeta.label}
+                              </Badge>
+                            )}
                           </div>
-
-                          {isSelected && (
-                            <BookingTicketPanel
-                              key={`${row.id}:${sessionId}`}
-                              bookingId={row.id}
-                              sessionId={sessionId}
-                              accessToken={accessToken}
-                              canAttemptAdminCancel={canAttemptAdminCancel}
-                              onClose={() => setSelectedBookingId(null)}
-                            />
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-
-                  <div className="border-t border-[var(--border)] pt-4">
-                    <Pagination
-                      page={page}
-                      totalPages={Math.max(listQuery.data.meta.totalPages ?? 1, 1)}
-                      onPageChange={(nextPage) => updateSearchParams({ page: nextPage })}
-                      disabled={listQuery.isFetching}
-                      label="Phân trang đơn đặt vé"
-                    />
-                  </div>
+                        );
+                        return (
+                          <TableRow key={row.id}>
+                            <TableCell className="align-middle">
+                              <span className="font-mono font-bold">{row.bookingCode}</span>
+                              <div className="mt-1 lg:hidden">{badges}</div>
+                            </TableCell>
+                            <TableCell className="align-middle">
+                              <BookingLocation
+                                info={bookingInfo(row, cinemas, showtimes, movies)}
+                              />
+                              <div className="text-small xl:hidden">
+                                {formatVietnamTime(row.startAt)}
+                              </div>
+                            </TableCell>
+                            <TableCell className="hidden align-middle xl:table-cell">
+                              {formatVietnamTime(row.startAt)}
+                            </TableCell>
+                            <TableCell className="text-right align-middle font-bold tabular-nums">
+                              {formatVnd(row.totalVnd)}
+                            </TableCell>
+                            <TableCell className="hidden align-middle lg:table-cell">
+                              {badges}
+                            </TableCell>
+                            <TableCell className="text-right align-middle">
+                              <Button
+                                variant="outline"
+                                className="px-3"
+                                aria-haspopup="dialog"
+                                onClick={() => setSelectedBookingId(row.id)}
+                              >
+                                Chi tiết
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                  {listQuery.data.meta.totalPages > 1 && (
+                    <div className="border-t border-[var(--border)] pt-4">
+                      <Pagination
+                        page={page}
+                        totalPages={Math.max(listQuery.data.meta.totalPages ?? 1, 1)}
+                        onPageChange={(nextPage) => updateSearchParams({ page: nextPage })}
+                        disabled={listQuery.isFetching}
+                        label="Phân trang đơn đặt vé"
+                      />
+                    </div>
+                  )}{' '}
                 </div>
               )}
             </div>
           </div>
+          {selectedBookingId && (
+            <Drawer open title="Chi tiết đơn đặt vé" onClose={() => setSelectedBookingId(null)}>
+              <BookingTicketPanel
+                key={selectedBookingId + ':' + sessionId}
+                bookingId={selectedBookingId}
+                sessionId={sessionId}
+                accessToken={accessToken}
+                canAttemptAdminCancel={canAttemptAdminCancel}
+                cinemas={cinemas}
+                showtimes={showtimes}
+                movies={movies}
+              />
+            </Drawer>
+          )}
         </>
       )}
     </section>

@@ -1,8 +1,15 @@
 import { apiRequest } from '../../lib/api-client.js';
-import { getAuthCacheScope } from '../cinemas/cinemas.api.js';
+import { getAuthCacheScope } from '../cinemas/index.js';
 
 export const pricingQueryKeys = {
   all: ['tv2-pricing'],
+  quoteRules: (cinemaId, ruleIds, accessToken) => [
+    'tv2-pricing',
+    getAuthCacheScope(accessToken),
+    'quote-rules',
+    cinemaId,
+    ruleIds,
+  ],
   rules: (params = {}, accessToken) => [
     'tv2-pricing',
     getAuthCacheScope(accessToken),

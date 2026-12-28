@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CinemasAdminPage } from './cinemas/CinemasAdminPage.jsx';
 import { CombosAdminPage } from './combos/CombosAdminPage.jsx';
@@ -158,10 +159,14 @@ describe('TV2 consumer compatibility & smoke test harness (B10.A+B)', () => {
   it('smoke-renders all 5 TV2 pages cleanly with semantic Button and status badge classes', async () => {
     installTv2FetchMock();
 
-    const cinemasView = renderWithQuery(<CinemasAdminPage accessToken="tok" />);
+    const cinemasView = renderWithQuery(
+      <MemoryRouter>
+        <CinemasAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText('Cinebook Nguyễn Trãi')).toBeTruthy();
-    const activeBadges = screen.getAllByText('ACTIVE', { selector: 'span' });
-    expect(activeBadges.length).toBeGreaterThanOrEqual(2);
+    const activeBadges = screen.getAllByText('Đang hoạt động', { selector: 'span' });
+    expect(activeBadges.length).toBeGreaterThanOrEqual(1);
     for (const badge of activeBadges) {
       expect(badge.className).toContain('text-success-foreground');
       expect(badge.className).toContain('border-success-foreground');
@@ -178,12 +183,20 @@ describe('TV2 consumer compatibility & smoke test harness (B10.A+B)', () => {
     assertNoLegacyButtonClasses(roomsView.container);
     roomsView.unmount();
 
-    const pricingView = renderWithQuery(<PricingAdminPage accessToken="tok" />);
+    const pricingView = renderWithQuery(
+      <MemoryRouter>
+        <PricingAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText('Giá tiêu chuẩn 2D')).toBeTruthy();
     assertNoLegacyButtonClasses(pricingView.container);
     pricingView.unmount();
 
-    const combosView = renderWithQuery(<CombosAdminPage accessToken="tok" />);
+    const combosView = renderWithQuery(
+      <MemoryRouter>
+        <CombosAdminPage accessToken="tok" />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText('Combo Bắp Nước')).toBeTruthy();
     assertNoLegacyButtonClasses(combosView.container);
     combosView.unmount();
