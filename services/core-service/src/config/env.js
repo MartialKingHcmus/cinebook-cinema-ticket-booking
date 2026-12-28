@@ -21,6 +21,33 @@ const schema = z.object({
 export const DEFAULT_GLOBAL_RATE_LIMIT_MAX = 120;
 export const DEFAULT_GLOBAL_RATE_LIMIT_WINDOW_MS = 60_000;
 export const MAX_ISOLATED_E2E_GLOBAL_RATE_LIMIT_MAX = 600;
+export const DEFAULT_DB_POOL_MIN = 0;
+export const DEFAULT_DB_POOL_MAX = 10;
+export const MAX_DB_POOL_SIZE = 50;
+
+export function resolveDbPoolConfig(env = process.env) {
+  const parseBound = (name, fallback, minAllowed) => {
+    const raw = env[name];
+    if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+      return fallback;
+    }
+    const text = String(raw).trim();
+    if (!/^\d+$/.test(text)) {
+      throw new Error(`Invalid ${name} (expected integer ${minAllowed}..${MAX_DB_POOL_SIZE})`);
+    }
+    const parsed = Number.parseInt(text, 10);
+    if (parsed < minAllowed || parsed > MAX_DB_POOL_SIZE) {
+      throw new Error(`${name} must be between ${minAllowed} and ${MAX_DB_POOL_SIZE}`);
+    }
+    return parsed;
+  };
+  const min = parseBound('CORE_DB_POOL_MIN', DEFAULT_DB_POOL_MIN, 0);
+  const max = parseBound('CORE_DB_POOL_MAX', DEFAULT_DB_POOL_MAX, 1);
+  if (min > max) {
+    throw new Error('CORE_DB_POOL_MIN must be less than or equal to CORE_DB_POOL_MAX');
+  }
+  return { min, max };
+}
 
 export function resolveGlobalRateLimitConfig(env = process.env) {
   const nodeEnv = env.NODE_ENV ?? 'development';
@@ -82,6 +109,7 @@ export function loadConfig(env = process.env) {
     ...env,
     NODE_ENV: result.data.NODE_ENV,
   });
+  const dbPool = resolveDbPoolConfig(env);
   if (governanceMode === 'governed') {
     const governed = loadGovernedRuntimeConfig({
       service: 'core',
@@ -96,6 +124,7 @@ export function loadConfig(env = process.env) {
       governanceMode: 'governed',
       databaseName: governed.databaseName,
       dbSsl: governed.ssl,
+      dbPool,
       globalRateLimit,
     };
   }
@@ -105,6 +134,7 @@ export function loadConfig(env = process.env) {
     databaseUrl: result.data.CORE_DATABASE_URL,
     webOrigin: result.data.WEB_ORIGIN,
     governanceMode: 'legacy',
+    dbPool,
     globalRateLimit,
   };
 }

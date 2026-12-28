@@ -26,6 +26,7 @@ export function toPricingRuleDto(row) {
 
 export function createPricingRepository(database) {
   return {
+    isPostgresPricingRepository: true,
     async listPricingRules({
       page,
       pageSize,

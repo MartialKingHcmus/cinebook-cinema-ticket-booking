@@ -485,10 +485,156 @@ export function createPostgresSeatReservationStore(db) {
     };
   }
 
+  async function getSeatMapSnapshot(showtimeId) {
+    // Single MVCC-consistent SQL statement: 1 pool acquisition, 1 wire round-trip,
+    // no BEGIN/SET TRANSACTION/COMMIT overhead, no duplicate cinemas SELECT,
+    // and compact json_build_array seat rows (avoids repeating 14 JSON keys x 160 seats).
+    const result = await db.raw(
+      `
+      WITH showtime_row AS (
+        SELECT
+          st.id,
+          st.cinema_id AS "cinemaId",
+          c.cluster_id AS "clusterId",
+          c.status AS "cinemaStatus",
+          st.room_id AS "roomId",
+          st.format,
+          st.start_at AS "startAt",
+          st.end_at AS "endAt",
+          st.status,
+          m.title AS "movieTitle",
+          m.status AS "movieStatus",
+          r.name AS "roomName",
+          c.name AS "cinemaName",
+          clock_timestamp() AS "serverNow"
+        FROM showtimes st
+        JOIN movies m ON m.id = st.movie_id
+        JOIN rooms r ON r.id = st.room_id
+        JOIN cinemas c ON c.id = st.cinema_id
+        WHERE st.id = ?
+        LIMIT 1
+      )
+      SELECT
+        row_to_json(sr) AS showtime,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_array(
+                ss.id,
+                ss.seat_id,
+                s.seat_code,
+                s.row_label,
+                s.seat_number,
+                s.display_order,
+                s.position_x,
+                s.position_y,
+                stype.code,
+                s.seat_group_id,
+                s.status,
+                ss.status,
+                ss.current_hold_id,
+                ss.hold_expires_at
+              )
+              ORDER BY s.display_order ASC, s.seat_number ASC, s.id ASC
+            )
+            FROM showtime_seats ss
+            JOIN seats s ON s.id = ss.seat_id
+            JOIN seat_types stype ON stype.id = s.seat_type_id
+            WHERE ss.showtime_id = sr.id
+              AND sr.status = 'on_sale'
+              AND sr."movieStatus" IN ('now_showing', 'coming_soon')
+              AND sr."startAt" > sr."serverNow"
+          ),
+          '[]'::json
+        ) AS seats,
+        COALESCE(
+          (
+            SELECT json_agg(row_to_json(rule_rows))
+            FROM (
+              SELECT
+                pr.id,
+                pr.name,
+                pr.scope_type,
+                pr.scope_id,
+                st_type.code AS seat_type_code,
+                pr.format,
+                pr.price_vnd,
+                pr.valid_from,
+                pr.valid_to,
+                pr.priority,
+                pr.status,
+                pr.created_at,
+                pr.updated_at
+              FROM pricing_rules pr
+              JOIN seat_types st_type ON st_type.id = pr.seat_type_id
+              WHERE sr.status = 'on_sale'
+                AND sr."movieStatus" IN ('now_showing', 'coming_soon')
+                AND sr."startAt" > sr."serverNow"
+                AND pr.status = 'ACTIVE'
+                AND (pr.format = sr.format OR pr.format IS NULL)
+                AND (
+                  (pr.scope_type = 'CINEMA' AND pr.scope_id = sr."cinemaId")
+                  OR (pr.scope_type = 'CLUSTER' AND pr.scope_id = sr."clusterId")
+                  OR (pr.scope_type = 'GLOBAL' AND pr.scope_id IS NULL)
+                )
+                AND (pr.valid_from IS NULL OR pr.valid_from <= sr."serverNow")
+                AND (pr.valid_to IS NULL OR pr.valid_to > sr."serverNow")
+            ) rule_rows
+          ),
+          '[]'::json
+        ) AS "candidateRules"
+      FROM showtime_row sr
+      `,
+      [showtimeId],
+    );
+
+    const row = result.rows?.[0];
+    if (!row?.showtime) return null;
+    const serverNow = new Date(row.showtime.serverNow);
+    const serverNowMs = serverNow.getTime();
+    const serverNowIso = serverNow.toISOString();
+    const showtime = {
+      ...row.showtime,
+      startAt: toIso(row.showtime.startAt),
+      endAt: toIso(row.showtime.endAt),
+      serverNow: serverNowIso,
+    };
+    const rawSeats = Array.isArray(row.seats) ? row.seats : [];
+    const seats = rawSeats.map((tuple) => {
+      const expiresAt = tuple[13] ? new Date(tuple[13]) : null;
+      const isExpiredHold =
+        tuple[11] === 'HELD' && expiresAt !== null && expiresAt.getTime() <= serverNowMs;
+      const effectiveStatus = isExpiredHold ? 'AVAILABLE' : tuple[11];
+      return {
+        showtimeSeatId: tuple[0],
+        seatId: tuple[1],
+        seatCode: tuple[2],
+        rowLabel: tuple[3],
+        seatNumber: tuple[4],
+        displayOrder: tuple[5],
+        positionX: tuple[6],
+        positionY: tuple[7],
+        seatType: tuple[8],
+        seatGroupId: tuple[9],
+        physicalStatus: tuple[10],
+        status: effectiveStatus,
+        holdExpiresAt: effectiveStatus === 'HELD' ? toIso(expiresAt) : null,
+      };
+    });
+    const candidateRules = Array.isArray(row.candidateRules) ? row.candidateRules : [];
+    return {
+      serverNow: serverNowIso,
+      showtime,
+      seats,
+      candidateRules,
+    };
+  }
+
   return {
     initializeShowtimeSeatsForPublish,
     readShowtimeAccessMetadata,
     getSeatMapData,
+    getSeatMapSnapshot,
     withTransaction(callback) {
       return db.transaction((trx) => callback(createTxHandle(trx)));
     },
