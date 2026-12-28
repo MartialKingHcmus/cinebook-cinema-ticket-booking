@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
+import { QrCameraScanner } from './QrCameraScanner.jsx';
 import { ShowtimeAttendeesPage } from './ShowtimeAttendeesPage.jsx';
 import { StaffCheckInPage } from './StaffCheckInPage.jsx';
 
@@ -522,6 +523,47 @@ describe('TV4 staff check-in & attendees UI', () => {
     );
     expect(serializedKeys).not.toContain('jwt-staff-a');
     expect(serializedKeys).not.toContain('jwt-staff-b');
+  });
+
+  it('supports uploading a QR image file in QrCameraScanner and invokes onDetect with decoded token', async () => {
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    const mockBitmap = { width: 200, height: 200, close: vi.fn() };
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+    const originalMediaDevices = navigator.mediaDevices;
+
+    window.createImageBitmap = vi.fn().mockResolvedValue(mockBitmap);
+    window.BarcodeDetector = class MockBarcodeDetector {
+      async detect() {
+        return [{ rawValue: 'CBK.ScannedFromImageToken_0123456789abcdef' }];
+      }
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      render(<QrCameraScanner active onDetect={onDetect} onClose={onClose} />);
+      expect(screen.getByRole('button', { name: /Quét từ ảnh QR/i })).toBeTruthy();
+
+      const fileInput = screen.getByLabelText(/Chọn ảnh chứa mã QR vé/i);
+      const fakeFile = new File(['png-bytes'], 'cinebook-ticket.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [fakeFile] } });
+
+      await waitFor(() => {
+        expect(onDetect).toHaveBeenCalledWith('CBK.ScannedFromImageToken_0123456789abcdef');
+      });
+      expect(mockBitmap.close).toHaveBeenCalled();
+    } finally {
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+    }
   });
 });
 

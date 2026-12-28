@@ -1,0 +1,68 @@
+/*
+ * TV4-scoped Burgundy & Royal Gold seat palette + projector beam tokens.
+ * Strictly scoped under .tv4-seat-map-scope so shared UI tokens remain untouched.
+ */
+.tv4-seat-map-scope,
+:root[data-theme='dark'] .tv4-seat-map-scope {
+  --seat-available: #f0dfd0;
+  --seat-selected: #eac46e;
+  --seat-selected-foreground: #2b1118;
+  --seat-current-hold: #f2a68d;
+  --seat-held: #d99b43;
+  --seat-booked: #8c6d76;
+  --seat-blocked: #e06c7a;
+  --tv4-beam-top: rgba(234, 196, 110, 0.34);
+  --tv4-beam-mid: rgba(234, 196, 110, 0.06);
+  --tv4-beam-ray: rgba(234, 196, 110, 0.34);
+  --tv4-screen-sheen: rgba(255, 244, 214, 0.72);
+  --tv4-vip-bg: rgba(234, 196, 110, 0.09);
+  --tv4-vip-border: rgba(234, 196, 110, 0.58);
+  --tv4-couple-bg: rgba(143, 20, 41, 0.28);
+  --tv4-couple-border: rgba(242, 166, 141, 0.58);
+}
+
+:root[data-theme='light'] .tv4-seat-map-scope {
+  --seat-available: #5b2c36;
+  --seat-selected: #903125;
+  --seat-selected-foreground: #fff8ed;
+  --seat-current-hold: #b46b14;
+  --seat-held: #a15a1c;
+  --seat-booked: #9c8682;
+  --seat-blocked: #a82838;
+  --tv4-beam-top: rgba(180, 107, 20, 0.3);
+  --tv4-beam-mid: rgba(180, 107, 20, 0.05);
+  --tv4-beam-ray: rgba(144, 49, 37, 0.28);
+  --tv4-screen-sheen: rgba(255, 250, 236, 0.78);
+  --tv4-vip-bg: rgba(180, 107, 20, 0.09);
+  --tv4-vip-border: rgba(180, 107, 20, 0.52);
+  --tv4-couple-bg: rgba(144, 49, 37, 0.09);
+  --tv4-couple-border: rgba(144, 49, 37, 0.45);
+}
+
+/* Subtle tier differentiation on available seats only (preserves selected/held/booked/blocked). */
+.tv4-seat-map-scope button[data-seat-tier='VIP'][data-seat-state='AVAILABLE'] > span {
+  background-color: var(--tv4-vip-bg);
+  border-color: var(--tv4-vip-border);
+}
+
+.tv4-seat-map-scope button[data-seat-tier='COUPLE'][data-seat-state='AVAILABLE'] > span {
+  background-color: var(--tv4-couple-bg);
+  border-color: var(--tv4-couple-border);
+}
+
+/* Smooth horizontal spotlight sheen along the auditorium screen bar. */
+.tv4-screen-bar {
+  position: relative;
+  overflow: hidden;
+}
+
+.tv4-screen-bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 32%;
+  left: calc(var(--spot-pct, 50%) - 16%);
+  background: linear-gradient(90deg, transparent, var(--tv4-screen-sheen), transparent);
+  transition: left 90ms linear;
+}

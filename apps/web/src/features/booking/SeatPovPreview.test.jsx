@@ -216,7 +216,7 @@ describe('EXT-03 Seat POV Preview geometry & accessibility', () => {
 
     expect(screen.queryByText(/3D/i)).toBeNull();
     expect(screen.getByText(/không phải ảnh thực tế/i)).toBeTruthy();
-    expect(screen.getByText(/Hàng cuối · Phải/i)).toBeTruthy();
+    expect(screen.queryByText(/Hàng cuối · Phải/i)).toBeNull();
     expect(screen.getByText(/220\.000/)).toBeTruthy();
 
     const trigger = screen.getByRole('button', { name: /Phóng to mô phỏng góc nhìn từ ghế/i });
@@ -392,5 +392,23 @@ describe('EXT-03 Seat POV Preview geometry & accessibility', () => {
     fireEvent.keyDown(viewport, { key: '0' });
     expect(Number(viewport.dataset.lookX)).toBe(0);
     expect(Number(viewport.dataset.lookY)).toBe(0);
+  });
+
+  it('projects movie artwork onto the 3D screen when movieImageUrl is provided', () => {
+    const seat = SPARSE_LAYOUT_SEATS[4];
+    render(
+      <SeatPovPreview
+        seat={seat}
+        maxCol={5}
+        maxRow={3}
+        seats={SPARSE_LAYOUT_SEATS}
+        movieTitle="Wildwood"
+        movieImageUrl="/reference-medi-cine/backdrops/avengers.webp"
+      />,
+    );
+
+    const img = screen.getByTestId('pov-screen-movie-image');
+    expect(img.getAttribute('src')).toBe('/reference-medi-cine/backdrops/avengers.webp');
+    expect(img.parentElement?.style.transform).toMatch(/^matrix3d\(/);
   });
 });
