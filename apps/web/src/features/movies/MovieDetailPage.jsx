@@ -1,3 +1,4 @@
+import { formatVietnamDate } from '../../lib/format.js';
 import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useState } from 'react';
 import { MovieBackdrop } from './MovieBackdrop.jsx';
@@ -19,13 +20,6 @@ function isSafeHttpUrl(url) {
   } catch {
     return false;
   }
-}
-
-function formatReleaseDate(value) {
-  if (!value) return null;
-  const parts = String(value).split('-');
-  if (parts.length !== 3) return value;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function isSafePosterUrl(url) {
@@ -84,7 +78,7 @@ export function MovieDetailPage({
     );
   }
 
-  const releaseLabel = formatReleaseDate(movie.releaseDate);
+  const releaseLabel = movie.releaseDate ? formatVietnamDate(movie.releaseDate) : null;
   const showPoster = isSafePosterUrl(movie.posterUrl) && failedPosterUrl !== movie.posterUrl;
   const safeTrailerUrl = isSafeHttpUrl(movie.trailerUrl) ? movie.trailerUrl : null;
 

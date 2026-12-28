@@ -1,3 +1,4 @@
+import { formatVietnamDate } from '../../lib/format.js';
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils.js';
@@ -383,8 +384,7 @@ const vnToday = () => {
     .join('-');
 };
 
-const viDate = (date) =>
-  new Intl.DateTimeFormat('vi-VN', { dateStyle: 'full', timeZone: 'UTC' }).format(date);
+const viDate = (date) => formatVietnamDate(date, { dateStyle: 'full' });
 const monthTitle = (date) => 'Tháng ' + (date.getUTCMonth() + 1) + ' / ' + date.getUTCFullYear();
 const daysInMonth = (date) => {
   const last = new Date(date);

@@ -19,7 +19,7 @@ import { ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
 import { Input } from '../../components/ui/fields.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamClock, formatVietnamDate, formatVietnamTime } from '../../lib/format.js';
 import { displayMovieDuration, movieBackdrop } from '../movies/movie-presentation.js';
 import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
 import { buildQrSvgPath, encodeQrMatrix } from './qr-code.js';
@@ -121,38 +121,11 @@ function RealTicketQr({ qrToken, ticketCode }) {
   );
 }
 
-function formatTicketDate(isoString) {
-  const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return formatVietnamTime(isoString);
-  const weekday = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    weekday: 'long',
-  }).format(dt);
-  const datePart = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(dt);
-  return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${datePart}`;
-}
-
-function formatTicketClock(isoString) {
-  const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return '';
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(dt);
-}
-
 function formatCheckInWindow(startAtIso) {
   const startMs = Date.parse(startAtIso);
   if (Number.isNaN(startMs)) return null;
-  const openClock = formatTicketClock(new Date(startMs - 30 * 60_000).toISOString());
-  const closeClock = formatTicketClock(new Date(startMs + 15 * 60_000).toISOString());
+  const openClock = formatVietnamClock(startMs - 30 * 60_000);
+  const closeClock = formatVietnamClock(startMs + 15 * 60_000);
   return openClock && closeClock ? `${openClock} đến ${closeClock}` : null;
 }
 
@@ -343,7 +316,12 @@ function TicketCard({ ticket, onHide }) {
           <div>
             <dt className="text-xs text-[#f6e7d2]/60">Ngày chiếu</dt>
             <dd className="mt-1 font-bold text-[#fff8ee]">
-              {formatTicketDate(ticket.showtime.startAt)}
+              {formatVietnamDate(ticket.showtime.startAt, {
+                weekday: 'long',
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+              })}
             </dd>
           </div>
 
@@ -353,7 +331,7 @@ function TicketCard({ ticket, onHide }) {
               className="mt-0.5 font-sans text-2xl font-extrabold tabular-nums text-[#f5cf55]"
               style={{ fontFamily: 'var(--font-sans)' }}
             >
-              {formatTicketClock(ticket.showtime.startAt)}
+              {formatVietnamClock(ticket.showtime.startAt)}
             </dd>
           </div>
 

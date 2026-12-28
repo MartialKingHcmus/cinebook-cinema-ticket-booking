@@ -1,3 +1,4 @@
+import { formatVietnamDate } from '../../lib/format.js';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { X } from 'lucide-react';
@@ -183,7 +184,7 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = 24 } = {}) {
     ...(filters.genreId ? [{ key: 'genreId', label: genre?.name || 'Thể loại' }] : []),
     ...(age ? [{ key: 'age', label: age }] : []),
     ...(format ? [{ key: 'format', label: format }] : []),
-    ...(date ? [{ key: 'date', label: 'Ngày ' + date.split('-').reverse().join('/') }] : []),
+    ...(date ? [{ key: 'date', label: 'Ngày ' + formatVietnamDate(date) }] : []),
     ...(time ? [{ key: 'time', label: TIME_OPTIONS.find((s) => s.value === time)?.label }] : []),
   ];
   return (

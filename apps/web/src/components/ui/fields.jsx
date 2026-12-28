@@ -130,9 +130,14 @@ export function Select({
 }) {
   const generated = useId();
   const controlId = id || generated;
+  const labelId = controlId + '-label';
+  const valueId = controlId + '-value';
+  const listboxId = controlId + '-options';
   const wrapperRef = useRef(null);
   const triggerRef = useRef(null);
   const selectRef = useRef(null);
+  const listboxRef = useRef(null);
+  const [activeOptionIndex, setActiveOptionIndex] = useState(-1);
   const [open, setOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
 
@@ -170,23 +175,79 @@ export function Select({
         setOpen(false);
       }
     }
-    function handleEscape(event) {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    }
     document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEscape);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEscape);
     };
   }, [open]);
 
   const currentValue = isControlled ? String(value ?? '') : uncontrolledValue;
   const selectedOption =
     parsedOptions.find((opt) => opt.value === currentValue) ?? parsedOptions[0] ?? null;
+
+  const valueLabel = selectedOption ? selectedOption.label : 'Chọn một mục…';
+  const fieldName = ariaLabel || (typeof label === 'string' ? label : '');
+  const labelledBy = !fieldName && label ? labelId : undefined;
+
+  useLayoutEffect(() => {
+    const listbox = listboxRef.current;
+    if (!open || disabled || !listbox) return;
+    const selected = listbox.querySelector('[role="option"][aria-selected="true"]:not(:disabled)');
+    const first = listbox.querySelector('[role="option"]:not(:disabled)');
+    (selected ?? first ?? listbox).focus();
+  }, [open, disabled, currentValue]);
+
+  function openMenu() {
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    setOpenUpward(spaceBelow < 240 && rect.top > spaceBelow);
+    setOpen(true);
+  }
+
+  function closeMenuAndFocusTrigger() {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+
+  function handleListboxKeyDown(event) {
+    const enabled = [...listboxRef.current.querySelectorAll('[role="option"]:not(:disabled)')];
+    const index = enabled.indexOf(event.target);
+
+    if (event.key === 'Tab' && event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenuAndFocusTrigger();
+      return;
+    }
+
+    if (event.key === 'Enter' || event.key === ' ') {
+      if (index >= 0) {
+        event.preventDefault();
+        enabled[index].click();
+      }
+      return;
+    }
+
+    let nextIndex;
+    switch (event.key) {
+      case 'ArrowDown':
+        nextIndex = Math.min(index + 1, enabled.length - 1);
+        break;
+      case 'ArrowUp':
+        nextIndex = index < 0 ? enabled.length - 1 : Math.max(index - 1, 0);
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = enabled.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    enabled[nextIndex]?.focus();
+  }
 
   function handleNativeChange(event) {
     if (!isControlled) {
@@ -200,8 +261,7 @@ export function Select({
     if (!isControlled) {
       setUncontrolledValue(nextValue);
     }
-    setOpen(false);
-    triggerRef.current?.focus();
+    closeMenuAndFocusTrigger();
 
     const selectEl = selectRef.current;
     if (selectEl) {
@@ -221,20 +281,46 @@ export function Select({
     .join(' ');
 
   return (
-    <div ref={wrapperRef} className="relative min-w-0 space-y-1">
-      {label ? <Label htmlFor={controlId}>{label}</Label> : null}
+    <div
+      ref={wrapperRef}
+      className="relative min-w-0 space-y-1"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeMenuAndFocusTrigger();
+        }
+      }}
+    >
+      {label && (
+        <Label
+          id={labelId}
+          htmlFor={controlId}
+          onClick={(event) => {
+            event.preventDefault();
+            triggerRef.current?.focus();
+          }}
+        >
+          {label}
+        </Label>
+      )}
 
-      {/* Native select preserved (sr-only) for form registration, accessibility & tests */}
+      {/* The visible button represents the field; the native select owns the form value. */}
       <select
         {...props}
         ref={setSelectRef}
         id={controlId}
         tabIndex={-1}
+        aria-hidden="true"
         disabled={disabled}
         value={isControlled ? value : undefined}
         defaultValue={!isControlled ? defaultValue : undefined}
         onChange={handleNativeChange}
         onBlur={onBlur}
+        onFocus={() => triggerRef.current?.focus()}
         aria-label={ariaLabel}
         aria-invalid={error ? true : invalid}
         aria-describedby={references || undefined}
@@ -254,32 +340,20 @@ export function Select({
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
+        aria-controls={open && !disabled ? listboxId : undefined}
+        aria-label={fieldName ? fieldName + ': ' + valueLabel : undefined}
+        aria-labelledby={labelledBy ? labelledBy + ' ' + valueId : undefined}
+        aria-describedby={references || undefined}
         aria-invalid={error ? true : invalid}
         onClick={() => {
-          if (disabled) return;
-          setOpen((prev) => {
-            const next = !prev;
-            if (next && triggerRef.current) {
-              const rect = triggerRef.current.getBoundingClientRect();
-              const spaceBelow = window.innerHeight - rect.bottom;
-              const spaceAbove = rect.top;
-              setOpenUpward(spaceBelow < 240 && spaceAbove > spaceBelow);
-            }
-            return next;
-          });
+          if (open) closeMenuAndFocusTrigger();
+          else openMenu();
         }}
         onKeyDown={(event) => {
-          if (disabled) return;
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            if (triggerRef.current) {
-              const rect = triggerRef.current.getBoundingClientRect();
-              const spaceBelow = window.innerHeight - rect.bottom;
-              const spaceAbove = rect.top;
-              setOpenUpward(spaceBelow < 240 && spaceAbove > spaceBelow);
-            }
-            setOpen(true);
+            openMenu();
           }
         }}
         className={cn(
@@ -288,7 +362,9 @@ export function Select({
           className,
         )}
       >
-        <span className="truncate">{selectedOption ? selectedOption.label : 'Chọn một mục…'}</span>
+        <span id={valueId} className="truncate">
+          {valueLabel}
+        </span>
         <ChevronDown
           className={cn(
             'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150',
@@ -301,8 +377,13 @@ export function Select({
       {/* Cinebook themed dropdown popover */}
       {open && !disabled && (
         <div
+          ref={listboxRef}
+          id={listboxId}
           role="listbox"
-          aria-label={ariaLabel || (typeof label === 'string' ? label : 'Danh sách lựa chọn')}
+          tabIndex={-1}
+          aria-label={fieldName || (!labelledBy ? 'Danh sách lựa chọn' : undefined)}
+          aria-labelledby={labelledBy}
+          onKeyDown={handleListboxKeyDown}
           className={cn(
             'absolute left-0 right-0 z-50 max-h-64 overflow-y-auto rounded-xl border border-border-interactive bg-surface p-1.5 shadow-2xl',
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
@@ -312,7 +393,7 @@ export function Select({
           {parsedOptions.length === 0 ? (
             <div className="px-3 py-2 text-xs text-muted-foreground">Không có lựa chọn nào.</div>
           ) : (
-            parsedOptions.map((opt) => {
+            parsedOptions.map((opt, index) => {
               const isSelected = opt.value === currentValue;
               return (
                 <button
@@ -320,10 +401,12 @@ export function Select({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  tabIndex={activeOptionIndex === index && !opt.disabled ? 0 : -1}
                   disabled={opt.disabled}
+                  onFocus={() => setActiveOptionIndex(index)}
                   onClick={() => handlePickOption(opt.value)}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50',
                     isSelected
                       ? 'bg-primary/20 font-semibold text-foreground'
                       : 'text-foreground/90 hover:bg-primary/10 hover:text-foreground',

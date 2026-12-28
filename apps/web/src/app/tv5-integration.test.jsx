@@ -81,6 +81,7 @@ it('loads one overview and a scoped cinema without showtimes for an empty period
     ),
   );
   mount('from=2026-12-01&to=2026-12-31');
+  fireEvent.click(await screen.findByRole('button', { name: /^Rạp:/ }));
   await screen.findByRole('option', { name: 'Rạp chưa có suất chiếu' });
   await screen.findByText('Chưa có dữ liệu trong khoảng ngày này');
   expect(optionCalls()).toHaveLength(1);

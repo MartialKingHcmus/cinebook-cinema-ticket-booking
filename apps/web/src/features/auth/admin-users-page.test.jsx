@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AuthRuntimeContext } from './auth-runtime-context.jsx';
@@ -41,8 +41,23 @@ function mount(initialEntry = '/admin/users?q=manager%40example.test&status=ACTI
   return { queryClient, router };
 }
 
+const { showModal, close } = HTMLDialogElement.prototype;
+
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+});
+
 afterEach(() => {
   cleanup();
+  if (showModal) HTMLDialogElement.prototype.showModal = showModal;
+  else delete HTMLDialogElement.prototype.showModal;
+  if (close) HTMLDialogElement.prototype.close = close;
+  else delete HTMLDialogElement.prototype.close;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -141,13 +156,24 @@ it('keeps the raw multiword name search in the URL while trimming only the API q
   expect(input.value).toBe('Tran Van ');
 });
 
-it('does not show a completed mutation result under a different selected user', async () => {
+it('confirms lock requests, handles retries, and keeps results scoped to the target user', async () => {
   const secondId = 'b0d0e1c2-2733-45ae-b87e-3aef75f1a572';
   const pendingStatus = Promise.withResolvers();
+  const patchBodies = [];
   const fetchMock = vi.fn(async (url, init = {}) => {
     const parsed = new URL(url);
-    if (parsed.pathname.endsWith('/admin/users/' + userId + '/status') && init.method === 'PATCH')
+    if (parsed.pathname.endsWith('/admin/users/' + userId + '/status') && init.method === 'PATCH') {
+      patchBodies.push(JSON.parse(init.body));
+      if (patchBodies.length === 1) {
+        return new Response(
+          JSON.stringify({
+            error: { code: 'LOCK_CONFLICT', message: 'Thử khóa lại.', requestId: 'req_lock' },
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       return pendingStatus.promise;
+    }
     if (parsed.pathname.endsWith('/admin/users'))
       return response(
         200,
@@ -196,17 +222,31 @@ it('does not show a completed mutation result under a different selected user', 
   mount();
   await screen.findByText('First User');
   fireEvent.click(screen.getAllByRole('button', { name: 'Mở' })[0]);
-  await screen.findByRole('button', { name: 'Khóa tài khoản' });
-  fireEvent.click(screen.getByRole('button', { name: 'Khóa tài khoản' }));
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) =>
-          new URL(url).pathname.endsWith('/admin/users/' + userId + '/status') &&
-          init.method === 'PATCH',
-      ),
-    ).toBe(true),
-  );
+  const trigger = await screen.findByRole('button', { name: 'Khóa tài khoản' });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole('dialog', { name: 'Khóa tài khoản?' });
+  expect(within(dialog).getByText('First User')).toBeTruthy();
+  expect(patchBodies).toEqual([]);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(trigger);
+  fireEvent(dialog, new Event('cancel', { cancelable: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(patchBodies).toEqual([]);
+
+  fireEvent.click(trigger);
+  const confirm = within(dialog).getByRole('button', { name: 'Khóa tài khoản' });
+  fireEvent.click(confirm);
+  expect((await within(dialog).findByRole('alert')).textContent).toBe('Thử khóa lại.');
+  fireEvent.click(confirm);
+  await waitFor(() => expect(patchBodies).toEqual([{ status: 'LOCKED' }, { status: 'LOCKED' }]));
+  await waitFor(() => expect(confirm.disabled).toBe(true));
+  expect(within(dialog).getByRole('button', { name: 'Hủy' }).disabled).toBe(true);
+  fireEvent.click(confirm);
+  expect(patchBodies).toHaveLength(2);
 
   fireEvent.click(screen.getAllByRole('button', { name: 'Mở' })[1]);
   await screen.findByText('second@example.test');

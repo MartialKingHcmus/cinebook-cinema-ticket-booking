@@ -1,17 +1,10 @@
 import { Link } from 'react-router';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamClock } from '../../lib/format.js';
 import { UNAVAILABLE_REASON_LABELS } from './showtimes.api.js';
 
-function formatHourMinuteVietnam(isoValue) {
-  return formatVietnamTime(isoValue, {
-    dateStyle: undefined,
-    timeStyle: 'short',
-  });
-}
-
 export function ShowtimeChip({ showtime, onSelectShowtime, selected, to }) {
-  const startLabel = formatHourMinuteVietnam(showtime.startAt);
-  const endLabel = formatHourMinuteVietnam(showtime.endAt);
+  const startLabel = formatVietnamClock(showtime.startAt);
+  const endLabel = formatVietnamClock(showtime.endAt);
   const destination = to ?? `/showtimes/${showtime.id}/seats`;
   const unavailableLabel = showtime.unavailableReason
     ? (UNAVAILABLE_REASON_LABELS[showtime.unavailableReason] ?? 'Không khả dụng')

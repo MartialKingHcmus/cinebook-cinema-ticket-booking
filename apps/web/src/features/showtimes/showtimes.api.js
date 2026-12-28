@@ -1,3 +1,4 @@
+import { formatVietnamDate } from '../../lib/format.js';
 import { apiRequest } from '../../lib/api-client.js';
 
 export const SHOWTIME_FORMATS = ['2D', '3D', 'IMAX'];
@@ -91,18 +92,17 @@ export function getVietnamDateOptions(days = 7, baseDate = new Date()) {
     month: '2-digit',
     day: '2-digit',
   });
-  const labelFormatter = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
+  const labelOptions = {
     weekday: 'short',
     day: '2-digit',
     month: '2-digit',
-  });
+  };
   const options = [];
   for (let offset = 0; offset < days; offset++) {
     const dt = new Date(baseDate.getTime() + offset * 24 * 60 * 60 * 1000);
     const value = formatter.format(dt);
-    const label =
-      offset === 0 ? `Hôm nay (${labelFormatter.format(dt)})` : labelFormatter.format(dt);
+    const formatted = formatVietnamDate(dt, labelOptions);
+    const label = offset === 0 ? `Hôm nay (${formatted})` : formatted;
     options.push({ value, label });
   }
   return options;

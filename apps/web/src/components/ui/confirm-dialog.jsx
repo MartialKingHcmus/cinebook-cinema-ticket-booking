@@ -21,6 +21,7 @@ export function ConfirmDialog({
         if (!loading) onClose?.();
       }}
       title={title}
+      busy={loading}
       returnFocusRef={returnFocusRef}
     >
       <p className="text-foreground">{description}</p>

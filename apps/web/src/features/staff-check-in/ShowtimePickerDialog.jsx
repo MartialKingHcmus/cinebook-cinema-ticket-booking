@@ -5,7 +5,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/async-sta
 import { Button } from '../../components/ui/button.jsx';
 import { Badge } from '../../components/ui/feedback.jsx';
 import { Input, Select } from '../../components/ui/fields.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamClock, formatVietnamDate, formatVietnamTime } from '../../lib/format.js';
 import {
   fetchStaffShowtimePickerData,
   getShowtimeCheckInWindow,
@@ -34,18 +34,6 @@ function toVnDateKey(isoString) {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(dt);
-}
-
-function toVnTimeLabel(isoString) {
-  if (!isoString) return '';
-  const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return '';
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
   }).format(dt);
 }
 
@@ -132,7 +120,7 @@ export function ShowtimePickerDialog({ open, selectedShowtimeId, onSelect, onClo
         if (formatFilter && item.format !== formatFilter) return false;
         if (dateFilter && toVnDateKey(item.startAt) !== dateFilter) return false;
         if (normalizedSearch) {
-          const timeStr = toVnTimeLabel(item.startAt).toLowerCase();
+          const timeStr = formatVietnamClock(item.startAt).toLowerCase();
           const fullTimeStr = formatVietnamTime(item.startAt).toLowerCase();
           const haystack = [
             item.movieTitle,
@@ -285,11 +273,11 @@ export function ShowtimePickerDialog({ open, selectedShowtimeId, onSelect, onClo
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[var(--muted-foreground)] tabular-nums">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--foreground)]">
                             <Clock className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
-                            Suất chiếu: {toVnTimeLabel(item.startAt)}
+                            Suất chiếu: {formatVietnamClock(item.startAt)}
                           </span>
                           <span className="inline-flex items-center gap-1.5">
                             <Calendar className="h-4 w-4" aria-hidden="true" />
-                            {toVnDateKey(item.startAt).split('-').reverse().join('/')}
+                            {formatVietnamDate(item.startAt)}
                           </span>
                           <span>
                             {item.cinemaName} · {item.roomName}

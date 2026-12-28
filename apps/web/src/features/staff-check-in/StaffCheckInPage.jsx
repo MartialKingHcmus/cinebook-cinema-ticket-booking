@@ -66,7 +66,7 @@ function playGateTone(kind) {
 function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [verifiedTicket, setVerifiedTicket] = useState(null);
+  const [verification, setVerifiedTicket] = useState(null);
   const [lastResult, setLastResult] = useState(null);
   const [checkInError, setCheckInError] = useState(null);
   const [recentAdmitted, setRecentAdmitted] = useState([]);
@@ -93,6 +93,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const {
     register,
     handleSubmit,
+    getValues,
     watch,
     setValue,
     resetField,
@@ -125,11 +126,31 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const hasInvalidManualShowtime =
     Boolean(currentShowtimeId && currentShowtimeId.trim().length > 0) && !parsedShowtimeId.success;
 
+  const matchesCurrentInputs = useCallback(
+    ({ showtimeId, qrToken }) =>
+      getValues('showtimeId').trim() === showtimeId && getValues('qrToken').trim() === qrToken,
+    [getValues],
+  );
+  const verifiedTicket =
+    verification &&
+    currentShowtimeId.trim() === verification.showtimeId &&
+    currentQrToken.trim() === verification.qrToken
+      ? verification
+      : null;
+
+  function isCurrentAttempt(variables) {
+    return (
+      mountedRef.current &&
+      attemptIdRef.current === variables.attemptId &&
+      matchesCurrentInputs(variables)
+    );
+  }
+
   const verifyMutation = useMutation({
     mutationFn: ({ showtimeId, qrToken }) =>
       verifyStaffTicket({ showtimeId, qrToken }, { accessToken }),
     onSuccess: (data, variables) => {
-      if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
+      if (!isCurrentAttempt(variables)) {
         return;
       }
       if (data && data.eligible === false && data.status === 'WRONG_SHOWTIME') {
@@ -147,17 +168,26 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
         if (soundEnabled) playGateTone('error');
         return;
       }
+      if (
+        data?.eligible !== true ||
+        data.status !== 'PENDING_CONFIRMATION' ||
+        data.showtimeId?.toLowerCase() !== variables.showtimeId.toLowerCase()
+      ) {
+        setCheckInError({ message: 'Kết quả kiểm tra vé không hợp lệ. Hãy kiểm tra lại.' });
+        return;
+      }
       setCheckInError(null);
       setLastResult(null);
       setVerifiedTicket({
         ...data,
         showtimeId: variables.showtimeId,
         qrToken: variables.qrToken,
+        attemptId: variables.attemptId,
       });
       if (soundEnabled) playGateTone('verified');
     },
     onError: (error, variables) => {
-      if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
+      if (!isCurrentAttempt(variables)) {
         return;
       }
       setVerifiedTicket(null);
@@ -174,7 +204,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       queryClient.invalidateQueries({
         queryKey: [...staffCheckInQueryKeys.all, 'attendees', variables.showtimeId],
       });
-      if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
+      if (!isCurrentAttempt(variables)) {
         return;
       }
       setVerifiedTicket(null);
@@ -200,13 +230,13 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       }
       focusTimerRef.current = window.setTimeout(() => {
         focusTimerRef.current = null;
-        if (mountedRef.current) {
+        if (mountedRef.current && attemptIdRef.current === variables.attemptId) {
           setFocus('qrToken');
         }
       }, 0);
     },
     onError: (error, variables) => {
-      if (!mountedRef.current || attemptIdRef.current !== variables.attemptId) {
+      if (!isCurrentAttempt(variables)) {
         return;
       }
       setVerifiedTicket(null);
@@ -216,64 +246,65 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     },
   });
 
+  const { mutate: verifyTicket, reset: resetVerification } = verifyMutation;
+  const invalidateAttempt = useCallback(() => {
+    attemptIdRef.current += 1;
+    resetVerification();
+    setVerifiedTicket(null);
+    setCheckInError(null);
+    setLastResult(null);
+  }, [resetVerification]);
+
   const triggerVerify = useCallback(
-    ({ showtimeId, qrToken }) => {
-      attemptIdRef.current += 1;
-      setCheckInError(null);
-      setLastResult(null);
-      setVerifiedTicket(null);
-      verifyMutation.mutate({
-        showtimeId,
-        qrToken,
-        attemptId: attemptIdRef.current,
-      });
+    (input) => {
+      const parsed = staffCheckInSchema.safeParse(input);
+      if (!parsed.success || !matchesCurrentInputs(parsed.data) || checkInMutation.isPending)
+        return false;
+      invalidateAttempt();
+      verifyTicket({ ...parsed.data, attemptId: attemptIdRef.current });
+      return true;
     },
-    [verifyMutation],
+    [checkInMutation.isPending, invalidateAttempt, matchesCurrentInputs, verifyTicket],
   );
 
   const handleSelectShowtime = useCallback(
     (item) => {
+      if (getValues('showtimeId') !== item.id) invalidateAttempt();
       setSelectedShowtime(item);
       setValue('showtimeId', item.id, { shouldValidate: true, shouldDirty: true });
-      setVerifiedTicket(null);
-      setCheckInError(null);
-      setLastResult(null);
       setFocus('qrToken');
     },
-    [setFocus, setValue],
+    [getValues, invalidateAttempt, setFocus, setValue],
   );
 
   const handleRedirectToTargetShowtime = useCallback(
     (targetShowtimeId) => {
-      const matched = Array.isArray(cachedPickerItems)
-        ? (cachedPickerItems.find((item) => item.id === targetShowtimeId) ?? null)
-        : null;
-      setSelectedShowtime(matched);
-      setValue('showtimeId', targetShowtimeId, { shouldValidate: true, shouldDirty: true });
-      setCheckInError(null);
-      setVerifiedTicket(null);
-      setLastResult(null);
+      invalidateAttempt();
       navigate(`/staff/check-ins?showtimeId=${encodeURIComponent(targetShowtimeId)}`, {
         replace: true,
       });
-      if (currentQrToken?.trim()) {
-        triggerVerify({ showtimeId: targetShowtimeId, qrToken: currentQrToken.trim() });
-      }
     },
-    [cachedPickerItems, currentQrToken, navigate, setValue, triggerVerify],
+    [invalidateAttempt, navigate],
   );
 
   const handleQrDetected = useCallback(
     (rawToken) => {
       setCameraOpen(false);
       setValue('qrToken', rawToken, { shouldValidate: true, shouldDirty: true });
-      const validShowtime = showtimeIdSchema.safeParse(currentShowtimeId);
-      if (validShowtime.success) {
-        triggerVerify({ showtimeId: validShowtime.data, qrToken: rawToken });
-      }
+      if (!triggerVerify(getValues())) invalidateAttempt();
     },
-    [currentShowtimeId, setValue, triggerVerify],
+    [getValues, invalidateAttempt, setValue, triggerVerify],
   );
+
+  function confirmCheckIn() {
+    if (!verifiedTicket || checkInMutation.isPending || !isCurrentAttempt(verifiedTicket)) return;
+    attemptIdRef.current += 1;
+    checkInMutation.mutate({
+      showtimeId: verifiedTicket.showtimeId,
+      qrToken: verifiedTicket.qrToken,
+      attemptId: attemptIdRef.current,
+    });
+  }
 
   const errorInfo = checkInError ? getStaffCheckInErrorInfo(checkInError) : null;
   const isBusy = verifyMutation.isPending || checkInMutation.isPending;
@@ -444,7 +475,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   autoComplete="off"
                   className="font-mono text-sm"
                   error={errors.showtimeId?.message}
-                  {...register('showtimeId')}
+                  {...register('showtimeId', { onChange: invalidateAttempt })}
                 />
 
                 {hasInvalidManualShowtime && !errors.showtimeId && (
@@ -467,7 +498,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   autoComplete="off"
                   className="font-mono text-sm"
                   error={errors.qrToken?.message}
-                  {...register('qrToken')}
+                  {...register('qrToken', { onChange: invalidateAttempt })}
                 />
 
                 <QrCameraScanner
@@ -558,14 +589,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                         type="button"
                         variant="primary"
                         disabled={checkInMutation.isPending}
-                        onClick={() => {
-                          attemptIdRef.current += 1;
-                          checkInMutation.mutate({
-                            showtimeId: verifiedTicket.showtimeId,
-                            qrToken: verifiedTicket.qrToken,
-                            attemptId: attemptIdRef.current,
-                          });
-                        }}
+                        onClick={confirmCheckIn}
                       >
                         <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
                         {checkInMutation.isPending ? 'Đang xác nhận…' : 'Xác nhận vào rạp'}
@@ -575,7 +599,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                         variant="outline"
                         disabled={checkInMutation.isPending}
                         onClick={() => {
-                          setVerifiedTicket(null);
+                          invalidateAttempt();
                           resetField('qrToken', { defaultValue: '' });
                           setFocus('qrToken');
                         }}

@@ -321,8 +321,8 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
     renderWithApp(<ShowtimesPage />);
     const cinemaHeadings = await screen.findAllByRole('heading', { name: 'Cinebook Nguyễn Trãi' });
     expect(cinemaHeadings).toHaveLength(2);
-    expect(screen.getByText(/15 thg 6, 2029/)).toBeTruthy();
-    expect(screen.getByText(/16 thg 6, 2029/)).toBeTruthy();
+    expect(screen.getByText('15/06/2029')).toBeTruthy();
+    expect(screen.getByText('16/06/2029')).toBeTruthy();
   });
 
   it('exports lazy showtimeRoutes and managerShowtimeRoutes fragments resolving to TV3 pages', async () => {

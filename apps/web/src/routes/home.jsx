@@ -1,3 +1,4 @@
+import { formatVietnamClock, formatVietnamDate } from '../lib/format.js';
 import { CinemaSectionDivider } from '../components/cinema-section-divider.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -20,19 +21,7 @@ const REFERENCE_HERO = [
   'd380ff95-8bb2-5cf8-bf1f-2a3ab4d8b62e',
 ];
 const TILTS = [-2.2, 1.4, -0.8, 2.4, 1.7, -1.6, 2.1, -1.2];
-const time = (value) =>
-  new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value));
-const day = (value) =>
-  new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    weekday: 'short',
-    day: '2-digit',
-    month: '2-digit',
-  }).format(new Date(value));
+const dayOptions = { weekday: 'short', day: '2-digit', month: '2-digit' };
 
 function useMovies(status) {
   const options = {
@@ -223,7 +212,9 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
                 ) : (
                   <>
                     Suất gần nhất ·{' '}
-                    <strong>{day(times[0]?.startAt || scheduled[0]?.startAt)}</strong>
+                    <strong>
+                      {formatVietnamDate(times[0]?.startAt || scheduled[0]?.startAt, dayOptions)}
+                    </strong>
                   </>
                 )}
               </p>
@@ -235,7 +226,7 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
                   <span>{movie.genres.map((g) => g.name).join(', ')}</span>
                 )}
                 {movie.releaseDate && (
-                  <span>Khởi chiếu {movie.releaseDate.split('-').reverse().join('/')}</span>
+                  <span>Khởi chiếu {formatVietnamDate(movie.releaseDate)}</span>
                 )}
               </div>
               {movie.synopsis && (
@@ -244,14 +235,19 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
               {times.length > 0 && (
                 <div className="cine-showtime-zone cine-enter">
                   <div className="flex items-baseline gap-3">
-                    <h2>Suất chiếu {nearest === nowKey ? 'hôm nay' : day(times[0].startAt)}</h2>
+                    <h2>
+                      Suất chiếu{' '}
+                      {nearest === nowKey
+                        ? 'hôm nay'
+                        : formatVietnamDate(times[0].startAt, dayOptions)}
+                    </h2>
                     <small>{times.length} suất</small>
                   </div>
                   <ul>
                     {times.slice(0, 5).map((s) => (
                       <li key={s.id}>
                         <Link to={'/showtimes/' + s.id + '/seats'} className="cine-hero-showtime">
-                          <strong>{time(s.startAt)}</strong>
+                          <strong>{formatVietnamClock(s.startAt)}</strong>
                           <span>{s.format}</span>
                         </Link>
                       </li>

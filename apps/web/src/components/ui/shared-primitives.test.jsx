@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Checkbox, Select } from './fields.jsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table.jsx';
 import { Pagination } from './pagination.jsx';
 import { ConfirmDialog } from './confirm-dialog.jsx';
+import { Dialog } from './overlay.jsx';
 import { Skeleton } from './skeleton.jsx';
 
 afterEach(() => {
@@ -35,6 +36,10 @@ it('keeps Select and Checkbox controlled, labeled, and associated with helper/er
   expect(document.getElementById(select.getAttribute('aria-describedby')).textContent).toBe(
     'Lỗi: Chọn trạng thái hợp lệ.',
   );
+  const trigger = screen.getByRole('button', { name: 'Trạng thái: Đang hoạt động' });
+  expect(trigger.getAttribute('aria-invalid')).toBe('true');
+  expect(trigger.getAttribute('aria-describedby')).toBe(select.getAttribute('aria-describedby'));
+  expect(screen.queryByRole('combobox', { name: 'Trạng thái' })).toBeNull();
   fireEvent.change(select, { target: { value: 'locked' } });
   expect(selected).toHaveBeenCalledOnce();
   const checkbox = screen.getByRole('checkbox', { name: 'Cho phép sử dụng' });
@@ -44,6 +49,91 @@ it('keeps Select and Checkbox controlled, labeled, and associated with helper/er
   expect(document.getElementById(checkbox.getAttribute('aria-describedby')).textContent).toBe(
     'Có thể đổi lại sau.',
   );
+});
+
+it('moves Select focus and handles Escape inside a Dialog without closing the Dialog', () => {
+  const originalShowModal = HTMLDialogElement.prototype.showModal;
+  const originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+  const onClose = vi.fn();
+  const onChange = vi.fn();
+  try {
+    render(
+      <Dialog open title="Chỉnh lịch chiếu" onClose={onClose}>
+        <form aria-label="Thông tin lịch chiếu">
+          <Select
+            label="Phòng chiếu"
+            name="room"
+            description="Chọn theo định dạng"
+            defaultValue="room1"
+            onChange={onChange}
+          >
+            <option value="room1">Phòng 1</option>
+            <option value="room2" disabled>
+              Phòng 2
+            </option>
+            <option value="room3">Phòng 3</option>
+          </Select>
+          <button type="submit">Lưu</button>
+        </form>
+      </Dialog>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Chỉnh lịch chiếu' });
+    const modal = within(dialog);
+    const trigger = modal.getByRole('button', { name: 'Phòng chiếu: Phòng 1' });
+    expect(document.getElementById(trigger.getAttribute('aria-describedby')).textContent).toBe(
+      'Chọn theo định dạng',
+    );
+
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const listbox = modal.getByRole('listbox', { name: 'Phòng chiếu' });
+    expect(trigger.getAttribute('aria-controls')).toBe(listbox.id);
+    const room1 = within(listbox).getByRole('option', { name: 'Phòng 1' });
+    const room3 = within(listbox).getByRole('option', { name: 'Phòng 3' });
+    expect(document.activeElement).toBe(room1);
+    fireEvent.keyDown(room1, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(room3);
+    fireEvent.keyDown(room3, { key: 'Home' });
+    expect(document.activeElement).toBe(room1);
+    fireEvent.keyDown(room1, { key: 'End' });
+    expect(document.activeElement).toBe(room3);
+    expect(fireEvent.keyDown(room3, { key: 'Escape' })).toBe(false);
+    expect(modal.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(trigger, { key: 'ArrowUp' });
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.activeElement, { key: ' ' });
+    expect(modal.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(modal.getByRole('button', { name: 'Phòng chiếu: Phòng 3' })).toBe(trigger);
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(new FormData(modal.getByRole('form')).get('room')).toBe('room3');
+
+    fireEvent.click(trigger);
+    expect(document.activeElement.textContent).toBe('Phòng 3');
+    fireEvent.keyDown(document.activeElement, { key: 'Tab', shiftKey: true });
+    expect(modal.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    act(() => modal.getByRole('button', { name: 'Lưu' }).focus());
+    expect(modal.queryByRole('listbox')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
+  }
 });
 
 it('keeps a controlled native checkbox unchecked/checked and synchronizes its mixed state', () => {
