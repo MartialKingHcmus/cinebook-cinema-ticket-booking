@@ -27,6 +27,9 @@ export function isValidCalendarDate(value) {
   );
 }
 
+export const SAFE_LOCAL_POSTER_PATH_REGEX =
+  /^\/images\/posters\/[a-z0-9][a-z0-9_-]*\.(?:svg|png|jpe?g|webp)$/i;
+
 export function isValidHttpUrl(value) {
   if (typeof value !== 'string' || value.length < 1 || value.length > 2048) return false;
   if (!/^https?:\/\//i.test(value)) return false;
@@ -36,6 +39,12 @@ export function isValidHttpUrl(value) {
   } catch {
     return false;
   }
+}
+
+export function isValidPosterUrl(value) {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 2048) return false;
+  if (SAFE_LOCAL_POSTER_PATH_REGEX.test(value)) return true;
+  return isValidHttpUrl(value);
 }
 
 export function escapeLikeLiteral(value) {

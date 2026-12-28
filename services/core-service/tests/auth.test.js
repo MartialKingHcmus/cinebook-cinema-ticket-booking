@@ -423,7 +423,12 @@ describe('M07 Auth configuration, JWT & RBAC middlewares', () => {
             },
             update(patch) {
               state.patch = patch;
-              if (state.table === 'users' && state.where.id && usersMap[state.where.id]) {
+              if (
+                state.table === 'users' &&
+                state.where.id &&
+                usersMap[state.where.id] &&
+                patch.status !== undefined
+              ) {
                 Object.assign(usersMap[state.where.id], { status: patch.status });
               }
               return chain;

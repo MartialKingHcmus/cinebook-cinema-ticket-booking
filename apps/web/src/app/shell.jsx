@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useMatches } from 'react-router';
+import { Link, matchPath, NavLink, Outlet, useLocation, useMatches } from 'react-router';
+import { LoadingState } from '../components/async-state.jsx';
 import { ThemeControl } from './theme-provider.jsx';
 import { Button } from '../components/ui/button.jsx';
 import { Drawer } from '../components/ui/overlay.jsx';
@@ -31,6 +32,24 @@ function Navigation({ items, onNavigate, label, vertical = false }) {
       </ul>
     </nav>
   );
+}
+
+// Avoid starting public discovery queries in the anonymous client right before
+// session restoration replaces QueryClient and remounts SessionBoundary.
+// Cap the wait so a stalled refresh or Web Lock never blocks public browsing.
+const PUBLIC_DISCOVERY_PATTERNS = ['/movies', '/movies/:movieId', '/showtimes'];
+const PUBLIC_BOOTSTRAP_DEFER_MS = 750;
+
+function PublicOutlet({ pathname, initializing }) {
+  const [elapsed, setElapsed] = useState(false);
+  const defer =
+    initializing && PUBLIC_DISCOVERY_PATTERNS.some((pattern) => matchPath(pattern, pathname));
+  useEffect(() => {
+    if (!defer || elapsed) return undefined;
+    const timer = setTimeout(() => setElapsed(true), PUBLIC_BOOTSTRAP_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [defer, elapsed]);
+  return defer && !elapsed ? <LoadingState label="Đang mở trang…" /> : <Outlet />;
 }
 
 export function Shell({ backoffice = false, role }) {
@@ -178,7 +197,10 @@ export function Shell({ backoffice = false, role }) {
               <Outlet />
             </div>
           ) : (
-            <Outlet />
+            <PublicOutlet
+              pathname={location.pathname}
+              initializing={auth.status === 'initializing'}
+            />
           )}
         </main>
       </div>

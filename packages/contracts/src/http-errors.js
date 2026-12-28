@@ -35,6 +35,7 @@ export const CORE_SERVICE_5XX_CONTRACTS = Object.freeze({
   503: Object.freeze({
     ...DEFAULT_SERVICE_5XX_CONTRACTS[503],
     PRICING_UNAVAILABLE: 'Seat pricing service is temporarily unavailable',
+    OIDC_UNAVAILABLE: 'External sign-in service is temporarily unavailable',
   }),
 });
 

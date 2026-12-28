@@ -164,10 +164,12 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
   }, [booking?.status]);
 
   const statusMeta = booking ? (STATUS_META[booking.status] ?? { label: booking.status }) : null;
-  const safeContinueUrl =
+  const continuationUrl =
     booking?.status === 'PENDING_PAYMENT' && Date.parse(booking.expiresAt) > nowMs
-      ? getSafePaymentContinuation(booking.paymentUrl)
+      ? getSafePaymentContinuation(booking.paymentUrl, booking.bookingCode)
       : null;
+  const sandboxUrl = continuationUrl?.startsWith('https://') ? continuationUrl : null;
+  const safeContinueUrl = sandboxUrl ? null : continuationUrl;
 
   if (lookupQuery.isPending) {
     return <LoadingState label="Đang tải thông tin đơn vé…" />;
@@ -291,6 +293,13 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       )}
 
       <div className="flex flex-wrap gap-3 border-t border-border pt-4">
+        {sandboxUrl && (
+          <Button asChild>
+            <a href={sandboxUrl} referrerPolicy="no-referrer">
+              Tiếp tục thanh toán
+            </a>
+          </Button>
+        )}
         {safeContinueUrl && (
           <Button asChild>
             <Link

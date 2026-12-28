@@ -1,3 +1,4 @@
+import { sandboxPaymentUrl } from './vnpay-url.js';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router';
@@ -28,7 +29,7 @@ function continuation(value) {
 
 const bookingSchema = z.object({
   bookingCode: codeSchema,
-  paymentUrl: z.string().nullish().transform(continuation),
+  paymentUrl: z.string().nullish(),
   expiresAt: z.iso.datetime().nullish(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
   refundStatus: z.enum(['NONE', 'PENDING', 'FAILED', 'SUCCEEDED', 'MANUAL_REVIEW']),
@@ -63,7 +64,10 @@ async function readBooking(code, signal) {
   const response = await apiRequest('/bookings/' + code, { signal, cache: 'no-store' });
   const booking = bookingSchema.parse(response?.data);
   if (booking.bookingCode !== code) throw new Error('Mã đặt chỗ không khớp');
-  return booking;
+  return {
+    ...booking,
+    paymentUrl: sandboxPaymentUrl(booking.paymentUrl, code) ?? continuation(booking.paymentUrl),
+  };
 }
 function ContinuePayment({ bookingCode, path, expiresAt }) {
   const [expired, setExpired] = useState(false);
@@ -74,6 +78,22 @@ function ContinuePayment({ bookingCode, path, expiresAt }) {
     const timer = setTimeout(() => setExpired(true), Math.min(remaining, 2147483647));
     return () => clearTimeout(timer);
   }, [deadline]);
+  if (path.startsWith('https://')) {
+    if (expired || !(deadline > Date.now())) return null;
+    return (
+      <Button asChild className="min-h-11 md:col-span-2">
+        <a
+          href={path}
+          referrerPolicy="no-referrer"
+          onClick={(event) => {
+            if (Date.now() >= deadline) event.preventDefault();
+          }}
+        >
+          Tiếp tục thanh toán
+        </a>
+      </Button>
+    );
+  }
   if (expired || !(deadline > Date.now())) return null;
   const directPath =
     path + (path.includes('?') ? '&' : '?') + 'bookingCode=' + encodeURIComponent(bookingCode);

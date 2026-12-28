@@ -929,7 +929,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16 + DB-PERF-01, Payment P01-P04, and Notification N01-N05', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17 + EXT-02 M1-M4 + DB-PERF-01, Payment P01-P05, and Notification N01-N05', async (t) => {
     if (!requireCluster(t)) return;
 
     const dbPerf01Indexes = [
@@ -950,8 +950,8 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       });
 
     const specs = [
-      ['core', coreDb, 30, 9, 17],
-      ['payment', paymentDb, 4, 0, 4],
+      ['core', coreDb, 34, 9, 22],
+      ['payment', paymentDb, 4, 0, 5],
       ['notification', notificationDb, 3, 0, 5],
     ];
 
@@ -1004,7 +1004,24 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       assert.equal(up2.ownership.businessTables, expectedTables);
       assert.equal(up2.ownership.businessEnums, expectedEnums);
       if (service === 'core') {
+        const appliedNames = up2.result.applied;
+        for (const extMig of [
+          '202612140017_tv4_add_vnpay_checkout_ip.js',
+          '202612270001_tv1_ext02_m1_auth_provenance_and_security_version.js',
+          '202612270002_tv1_ext02_m2_oidc_foundation_tables.js',
+          '202612270003_tv1_ext02_cr09_deferred_auth_invariants.js',
+          '202612270004_tv1_ext02_m4_nullable_password_hash.js',
+          '202612280001_tv1_db_perf_01_catalog_showtime_indexes.js',
+        ]) {
+          assert.ok(appliedNames.includes(extMig), `Missing Core migration ${extMig}`);
+        }
         assert.deepEqual(await readDbPerf01Indexes(), [...dbPerf01Indexes].sort());
+      }
+      if (service === 'payment') {
+        assert.ok(
+          up2.result.applied.includes('202612270001_add_payment_provider.js'),
+          'Missing Payment P05 migration 202612270001_add_payment_provider.js',
+        );
       }
     }
 
@@ -1319,7 +1336,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
         capability: legacyCap,
         confirmExplicitTransfer: true,
       });
-      assert.equal(xfer.preservedMigrationCount, 4);
+      assert.equal(xfer.preservedMigrationCount, 5);
       assert.equal(xfer.ownerRole, 'cb_payment_owner');
 
       // Dual/re-transfer rejected.
@@ -2709,7 +2726,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       const { rows } = await c.query(
         'SELECT COUNT(*)::int AS cnt FROM migration_meta.knex_migrations',
       );
-      assert.equal(rows[0].cnt, 4);
+      assert.equal(rows[0].cnt, 5);
     });
   });
 

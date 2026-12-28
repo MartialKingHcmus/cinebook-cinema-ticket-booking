@@ -28,6 +28,7 @@ export function createAuthService({
   bcryptCost = 12,
   notificationClient = null,
   throwOnNotificationUnavailable = false,
+  browserBindingPolicy = null,
   clock = () => new Date(),
   logger = null,
 } = {}) {
@@ -171,7 +172,13 @@ export function createAuthService({
       return { accepted: true };
     },
 
-    async login({ email, password }) {
+    async login({
+      email,
+      password,
+      browserBindingHash = null,
+      candidateBrowserBindingHash = null,
+      incomingRefreshToken = null,
+    }) {
       const now = clock();
       const found = await repository.findUserForLogin(email);
       if (!found) {
@@ -180,6 +187,11 @@ export function createAuthService({
       }
 
       const { userRow, roles } = found;
+      // M3 null-safe guard (D04): keep constant-cost dummy compare if password_hash is NULL.
+      if (userRow.password_hash === null) {
+        await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+        throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+      }
       const passwordOk = await bcrypt.compare(password, userRow.password_hash);
       if (!passwordOk) {
         throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
@@ -193,11 +205,25 @@ export function createAuthService({
 
       const rawRefreshToken = generateOpaqueToken();
       const refreshExpiresAt = new Date(now.getTime() + refreshTtlSeconds * 1000);
+      const readPolicyEnabledInTrx =
+        typeof browserBindingPolicy?.readEnabledInTrx === 'function'
+          ? browserBindingPolicy.readEnabledInTrx
+          : null;
       const session = await repository.createRefreshSession({
         userId: userRow.id,
         tokenHash: sha256Hex(rawRefreshToken),
         expiresAt: refreshExpiresAt,
         now,
+        authMethod: 'PASSWORD',
+        browserBindingHash,
+        candidateBrowserBindingHash: readPolicyEnabledInTrx ? candidateBrowserBindingHash : null,
+        incomingRefreshTokenHash:
+          readPolicyEnabledInTrx &&
+          typeof incomingRefreshToken === 'string' &&
+          incomingRefreshToken.length >= 16
+            ? sha256Hex(incomingRefreshToken)
+            : null,
+        readPolicyEnabledInTrx,
       });
 
       const user = {
@@ -215,12 +241,19 @@ export function createAuthService({
         expiresIn: accessTtlSeconds,
         user,
         refreshToken: rawRefreshToken,
+        shouldSetBrowserCookie: Boolean(session.shouldSetBrowserCookie),
       };
     },
 
-    async refresh({ rawRefreshToken }) {
+    async refresh({ rawRefreshToken, browserBindingHash = null }) {
       if (typeof rawRefreshToken !== 'string' || rawRefreshToken.length < 16) {
-        throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is missing or invalid');
+        const err = new AppError(
+          401,
+          'INVALID_REFRESH_TOKEN',
+          'Refresh token is missing or invalid',
+        );
+        err.clearRefreshCookie = false;
+        throw err;
       }
       const now = clock();
       const nextRawRefreshToken = generateOpaqueToken();
@@ -230,14 +263,24 @@ export function createAuthService({
         tokenHash: sha256Hex(rawRefreshToken),
         nextTokenHash: sha256Hex(nextRawRefreshToken),
         nextExpiresAt,
+        browserBindingHash,
         now,
       });
 
       if (rotated.outcome === 'REUSE_DETECTED') {
-        throw new AppError(401, 'REFRESH_REUSE_DETECTED', 'Refresh token reuse detected');
+        const err = new AppError(401, 'REFRESH_REUSE_DETECTED', 'Refresh token reuse detected');
+        err.clearRefreshCookie = Boolean(rotated.shouldClearCookie);
+        throw err;
       }
       if (rotated.outcome !== 'ROTATED') {
-        throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or expired');
+        const err = new AppError(
+          401,
+          'INVALID_REFRESH_TOKEN',
+          'Refresh token is invalid or expired',
+        );
+        // CR-03: never emit unconditional clear cookie for stale/wrong-epoch/missing-binding 401.
+        err.clearRefreshCookie = false;
+        throw err;
       }
 
       const accessToken = await mintAccessJwt({
@@ -255,13 +298,19 @@ export function createAuthService({
       };
     },
 
-    async logout({ rawRefreshToken }) {
-      if (typeof rawRefreshToken === 'string' && rawRefreshToken.length >= 16) {
-        await repository.revokeSessionByTokenHash({
-          tokenHash: sha256Hex(rawRefreshToken),
-          now: clock(),
-        });
+    async logout({ rawRefreshToken, browserBindingHash = null }) {
+      if (typeof rawRefreshToken !== 'string' || rawRefreshToken.length < 16) {
+        return { shouldClearCookie: false };
       }
+      const result = await repository.revokeSessionByTokenHash({
+        tokenHash: sha256Hex(rawRefreshToken),
+        browserBindingHash,
+        now: clock(),
+      });
+      if (typeof result === 'boolean') {
+        return { shouldClearCookie: result };
+      }
+      return { shouldClearCookie: Boolean(result?.shouldClearCookie) };
     },
 
     async forgotPassword({ email }) {
@@ -304,6 +353,9 @@ export function createAuthService({
       const row = await repository.findPasswordHashById(userId);
       if (!row || row.status !== 'ACTIVE') {
         throw new AppError(401, 'UNAUTHENTICATED', 'Authentication required');
+      }
+      if (row.password_hash === null) {
+        throw new AppError(403, 'FORBIDDEN', 'Local password is not configured for this account');
       }
       const ok = await bcrypt.compare(currentPassword, row.password_hash);
       if (!ok) {

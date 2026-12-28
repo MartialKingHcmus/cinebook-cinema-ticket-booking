@@ -341,6 +341,13 @@ function createProbeInternalRouter({ mode = 'json' } = {}) {
   router.get('/typed-pricing-503', () => {
     throw new AppError(503, 'PRICING_UNAVAILABLE', 'pricing secret token=abc');
   });
+  router.get('/typed-oidc-503', () => {
+    throw new AppError(
+      503,
+      'OIDC_UNAVAILABLE',
+      'google client_secret=synth_oidc_secret token=synth_tok',
+    );
+  });
   router.get('/unknown-boom/:secretParam', (_req, _res, next) => {
     const err = new Error(
       'fatal postgresql://admin:synth_db_pw_123@127.0.0.1:5432/core accessToken=synth_jwt_999',
@@ -553,6 +560,21 @@ describe.each([
     expect(resPricing.body.error.code).toBe(
       serviceName === 'core' ? 'PRICING_UNAVAILABLE' : 'INTERNAL_ERROR',
     );
+
+    const resOidc = await request(app)
+      .get('/internal/typed-oidc-503')
+      .set('x-test-auth', 'ok')
+      .set(REQUEST_ID_HEADER, VALID_UUID_V7);
+    expect(resOidc.status).toBe(serviceName === 'core' ? 503 : 500);
+    expect(resOidc.body.error).toEqual({
+      code: serviceName === 'core' ? 'OIDC_UNAVAILABLE' : 'INTERNAL_ERROR',
+      message:
+        serviceName === 'core'
+          ? 'External sign-in service is temporarily unavailable'
+          : 'Internal server error',
+      requestId: VALID_UUID_V7,
+    });
+    expect(JSON.stringify(resOidc.body)).not.toMatch(/synth_oidc_secret|synth_tok/);
 
     // 7. Unknown boom, malformed typed error, invalid generic status, unsafe details -> 500 INTERNAL_ERROR
     for (const path of [

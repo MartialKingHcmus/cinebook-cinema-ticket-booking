@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { DomainError } from './errors.js';
 import { generateBookingCode, hashCreateBookingRequest, verifyHoldToken } from './crypto.js';
 import { evaluateCheckoutPricing } from './pricing.js';
@@ -74,6 +75,7 @@ function isIdempotencyUniqueViolation(error) {
 export function createCheckoutService({
   store,
   pricingProvider,
+  enableVnpay = false,
   paymentClient,
   holdSecret,
   availabilityBus = null,
@@ -84,6 +86,10 @@ export function createCheckoutService({
     try {
       paymentResponse = await paymentClient.createPayment(
         {
+          ...(booking.vnpayCheckoutIp && {
+            provider: 'VNPAY',
+            customerIp: booking.vnpayCheckoutIp,
+          }),
           bookingReference: booking.bookingCode,
           bookingId: booking.id,
           amountVnd: booking.totalVnd,
@@ -142,6 +148,7 @@ export function createCheckoutService({
   }
 
   async function runCreateBookingAttempt({
+    customerIp,
     holdId,
     acceptedTotalVnd,
     comboItems = [],
@@ -335,6 +342,14 @@ export function createCheckoutService({
           throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
         }
 
+        if (enableVnpay && !isIP(customerIp ?? '')) {
+          throw new DomainError(
+            503,
+            'PAYMENT_INITIATION_UNAVAILABLE',
+            'Customer IP unavailable for Sandbox checkout',
+          );
+        }
+
         const bookingId = randomUUID();
         const bookingCode = generateBookingCode();
         const created = await tx.createPendingBooking({
@@ -351,6 +366,7 @@ export function createCheckoutService({
           expiresAt: lockedHold.expiresAt,
           subtotalVnd: evaluated.subtotalVnd,
           totalVnd: evaluated.totalVnd,
+          vnpayCheckoutIp: enableVnpay ? customerIp : null,
           seatLines: evaluated.seatLines,
           comboLines: evaluated.comboLines,
           actorKey,

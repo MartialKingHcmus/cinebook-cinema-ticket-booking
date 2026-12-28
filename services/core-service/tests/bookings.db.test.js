@@ -2,7 +2,11 @@ import { createHmac, randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createBookingsModule, deriveHoldToken } from '../src/modules/bookings/index.js';
+import {
+  createBookingsModule,
+  createCheckoutService,
+  deriveHoldToken,
+} from '../src/modules/bookings/index.js';
 import { bookingCheckoutDtoSchema } from '../src/modules/bookings/schemas.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
@@ -385,6 +389,103 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         await schema.close();
       }
     }
+
+    it.each([
+      [true, true],
+      [true, false],
+      [false, true],
+    ])(
+      'replays payment committed before a lost response (Sandbox flag %s → %s)',
+      async (firstFlag, retryFlag) => {
+        await withFixtures(async ({ db, fixtures, mod }) => {
+          const holdId = randomUUID();
+          await seedHold(db, {
+            holdId,
+            showtimeId: fixtures.showtimeFutureId,
+            actorType: 'GUEST',
+            seatIds: [fixtures.seatF05Id],
+            expiresAt: new Date(Date.now() + 7 * 60 * 1000),
+          });
+
+          // Emulate Payment's atomic ledger write followed by a lost HTTP response.
+          const ledger = new Map();
+          const paymentClient = {
+            createPayment: vi.fn(async (payload, { idempotencyKey }) => {
+              const persisted = ledger.get(idempotencyKey);
+              if (persisted) {
+                expect(payload).toEqual(persisted.payload);
+                return persisted.payment;
+              }
+              const paymentId = randomUUID();
+              const payment = { paymentId, paymentUrl: 'https://pay.example.test/' + paymentId };
+              ledger.set(idempotencyKey, { payload, payment });
+              throw new Error('ECONNRESET');
+            }),
+          };
+          const checkout = (enableVnpay) =>
+            createCheckoutService({
+              store: mod.store,
+              pricingProvider: {
+                resolveCheckoutPricing: async () => ({
+                  seatQuotes: [
+                    {
+                      seatId: fixtures.seatF05Id,
+                      seatCode: 'F05',
+                      seatType: 'VIP',
+                      ruleId: fixtures.vipRuleId,
+                      priceVnd: 115000,
+                    },
+                  ],
+                  comboQuotes: [],
+                }),
+              },
+              paymentClient,
+              holdSecret: HOLD_SECRET,
+              enableVnpay,
+            });
+          const input = {
+            holdId,
+            holdToken: deriveHoldToken(holdId, 1, HOLD_SECRET),
+            idempotencyKey: randomUUID(),
+            acceptedTotalVnd: 115000,
+            contact: {
+              guestName: 'Le Guest',
+              guestEmail: 'guest@example.com',
+              guestPhone: '0901234567',
+            },
+          };
+          await expect(
+            checkout(firstFlag).createBooking({ ...input, customerIp: '192.0.2.10' }),
+          ).rejects.toMatchObject({
+            code: 'PAYMENT_INITIATION_UNAVAILABLE',
+          });
+          const booking = await db('bookings').where({ hold_id: holdId }).first();
+          expect(booking.payment_id).toBeNull();
+          expect(booking.vnpay_checkout_ip).toBe(firstFlag ? '192.0.2.10' : null);
+
+          const [a, b] = await Promise.all(
+            ['198.51.100.20', '198.51.100.21'].map((customerIp) =>
+              checkout(retryFlag).createBooking({ ...input, customerIp }),
+            ),
+          );
+          expect(ledger.size).toBe(1);
+          const [{ payload, payment }] = [...ledger.values()];
+          expect(payload.provider).toBe(firstFlag ? 'VNPAY' : undefined);
+          expect(payload.customerIp).toBe(firstFlag ? '192.0.2.10' : undefined);
+          for (const result of [a, b]) {
+            expect(result).toMatchObject({
+              replayed: true,
+              booking: { bookingId: booking.id, payment },
+            });
+            expect(result.booking).not.toHaveProperty('vnpayCheckoutIp');
+          }
+          expect(await db('bookings').where({ id: booking.id }).first()).toMatchObject({
+            payment_id: payment.paymentId,
+            vnpay_checkout_ip: null,
+          });
+        });
+      },
+    );
 
     it('integrates PR #25 pricing/combos, handles concurrent identical POST /bookings, webhook confirm, and cancel <2h/>=2h', async () => {
       await withFixtures(async ({ app, db, fixtures, mod, paymentClient }) => {

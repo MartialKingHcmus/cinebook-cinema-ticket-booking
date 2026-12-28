@@ -6,6 +6,18 @@ import { sendNoContent, sendSuccess } from '@cinebook/contracts/http-responses';
 import { parseBody } from '@cinebook/contracts/http-validation';
 import { extractSingleRawHeader } from '@cinebook/contracts/s2s-client';
 import { REFRESH_COOKIE_NAME } from '../../config/auth-env.js';
+import { generateOpaqueSecret, sha256Hex } from './oidc-security.js';
+
+const BROWSER_BINDING_COOKIE_NAME = 'cb_oidc_browser';
+const BROWSER_BINDING_COOKIE_REGEX = /^[A-Za-z0-9_-]{32,256}$/;
+const BROWSER_BINDING_READ_REGEX = /^[A-Za-z0-9_-]{16,256}$/;
+const BROWSER_BINDING_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const GUARDED_AUTH_COOKIES = new Set([
+  REFRESH_COOKIE_NAME,
+  BROWSER_BINDING_COOKIE_NAME,
+  'cb_oidc_tx',
+  'cb_oidc_finish',
+]);
 import {
   changePasswordBodySchema,
   emailOnlyBodySchema,
@@ -94,9 +106,50 @@ function readSingleOriginHeader(req) {
   return raw.value.trim();
 }
 
+function hasDuplicateGuardedCookie(req) {
+  const raw = extractSingleRawHeader(req, 'cookie');
+  if (raw.status === 'ambiguous') return true;
+  if (raw.status !== 'present' || typeof raw.value !== 'string') return false;
+  const seen = new Set();
+  for (const segment of raw.value.split(';')) {
+    const eqIndex = segment.indexOf('=');
+    const name = (eqIndex === -1 ? segment : segment.slice(0, eqIndex)).trim();
+    if (!GUARDED_AUTH_COOKIES.has(name)) continue;
+    if (seen.has(name)) return true;
+    seen.add(name);
+  }
+  return false;
+}
+
 function readRefreshCookie(req) {
   const cookieVal = req.cookies?.[REFRESH_COOKIE_NAME];
   return typeof cookieVal === 'string' && cookieVal.length > 0 ? cookieVal : null;
+}
+
+function readValidBrowserBindingCookie(req) {
+  const cookieVal = req.cookies?.[BROWSER_BINDING_COOKIE_NAME];
+  if (typeof cookieVal !== 'string' || !BROWSER_BINDING_COOKIE_REGEX.test(cookieVal)) {
+    return null;
+  }
+  return cookieVal;
+}
+
+function readBrowserBindingHash(req) {
+  const cookieVal = req.cookies?.[BROWSER_BINDING_COOKIE_NAME];
+  if (typeof cookieVal !== 'string' || !BROWSER_BINDING_READ_REGEX.test(cookieVal)) {
+    return null;
+  }
+  return sha256Hex(cookieVal);
+}
+
+function setBrowserBindingCookie(res, token, { secure }) {
+  res.cookie(BROWSER_BINDING_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: Boolean(secure),
+    path: '/api/v1/auth',
+    maxAge: BROWSER_BINDING_MAX_AGE_MS,
+  });
 }
 
 function setRefreshCookie(res, token, { maxAgeSeconds, secure }) {
@@ -210,8 +263,21 @@ export function createAuthRouter({
 
   router.post('/login', ...loginLimiters, async (req, res, next) => {
     try {
+      if (hasDuplicateGuardedCookie(req)) {
+        return sendErrorResponse(res, req, 400, 'VALIDATION_ERROR', 'Duplicate auth cookie header');
+      }
       const body = parseBody(loginBodySchema, req.body, { input: req.body });
-      const result = await service.login(body);
+      const existingBrowserCookie = readValidBrowserBindingCookie(req);
+      const candidateBrowserCookie = existingBrowserCookie ?? generateOpaqueSecret(32);
+      const result = await service.login({
+        ...body,
+        browserBindingHash: existingBrowserCookie ? sha256Hex(existingBrowserCookie) : null,
+        candidateBrowserBindingHash: sha256Hex(candidateBrowserCookie),
+        incomingRefreshToken: readRefreshCookie(req),
+      });
+      if (result.shouldSetBrowserCookie === true) {
+        setBrowserBindingCookie(res, candidateBrowserCookie, { secure: secureCookie });
+      }
       setRefreshCookie(res, result.refreshToken, {
         maxAgeSeconds: refreshTtlSeconds,
         secure: secureCookie,
@@ -235,8 +301,14 @@ export function createAuthRouter({
   router.post('/refresh', ...refreshLimiters, async (req, res, next) => {
     try {
       service.assertTrustedOrigin(readSingleOriginHeader(req));
+      if (hasDuplicateGuardedCookie(req)) {
+        return sendErrorResponse(res, req, 400, 'VALIDATION_ERROR', 'Duplicate auth cookie header');
+      }
       const rawRefreshToken = readRefreshCookie(req);
-      const result = await service.refresh({ rawRefreshToken });
+      const result = await service.refresh({
+        rawRefreshToken,
+        browserBindingHash: readBrowserBindingHash(req),
+      });
       setRefreshCookie(res, result.refreshToken, {
         maxAgeSeconds: refreshTtlSeconds,
         secure: secureCookie,
@@ -253,7 +325,8 @@ export function createAuthRouter({
         { status: 200, noStore: true },
       );
     } catch (error) {
-      if (error?.status === 401) {
+      // CR-03: only clear refresh cookie when ownership/reuse requires it, never on stale/missing-binding 401.
+      if (error?.status === 401 && error?.clearRefreshCookie === true) {
         clearRefreshCookie(res, { secure: secureCookie });
       }
       return next(error);
@@ -263,8 +336,16 @@ export function createAuthRouter({
   router.post('/logout', async (req, res, next) => {
     try {
       service.assertTrustedOrigin(readSingleOriginHeader(req));
-      await service.logout({ rawRefreshToken: readRefreshCookie(req) });
-      clearRefreshCookie(res, { secure: secureCookie });
+      if (hasDuplicateGuardedCookie(req)) {
+        return sendErrorResponse(res, req, 400, 'VALIDATION_ERROR', 'Duplicate auth cookie header');
+      }
+      const result = await service.logout({
+        rawRefreshToken: readRefreshCookie(req),
+        browserBindingHash: readBrowserBindingHash(req),
+      });
+      if (result?.shouldClearCookie === true) {
+        clearRefreshCookie(res, { secure: secureCookie });
+      }
       return sendNoContent(res, req, { noStore: true });
     } catch (error) {
       return next(error);
@@ -285,7 +366,7 @@ export function createAuthRouter({
     try {
       const body = parseBody(resetPasswordBodySchema, req.body, { input: req.body });
       const result = await service.resetPassword(body);
-      clearRefreshCookie(res, { secure: secureCookie });
+      // CR-03: email token does not prove current browser owns the active cookie; rely on server-side revoke + security_version bump.
       return sendSuccess(res, req, result, { status: 200, noStore: true });
     } catch (error) {
       return next(error);

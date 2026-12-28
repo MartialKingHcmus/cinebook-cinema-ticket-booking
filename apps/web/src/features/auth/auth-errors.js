@@ -4,6 +4,7 @@ const AUTH_MESSAGES = {
   ACCOUNT_LOCKED: 'Tài khoản đang bị khóa. Liên hệ quản trị viên để được hỗ trợ.',
   EMAIL_ALREADY_REGISTERED: 'Email này đã được đăng ký.',
   NOTIFICATION_UNAVAILABLE: 'Email chưa thể được gửi lúc này. Tài khoản chưa được xác thực.',
+  OIDC_UNAVAILABLE: 'Đăng nhập Google hiện tạm thời không khả dụng. Vui lòng thử lại sau.',
   UNAUTHENTICATED: 'Phiên đăng nhập không còn hợp lệ. Hãy đăng nhập lại.',
   INVALID_TOKEN: 'Liên kết không hợp lệ hoặc đã được sử dụng.',
   TOKEN_EXPIRED: 'Liên kết đã hết hạn. Hãy yêu cầu gửi liên kết mới.',

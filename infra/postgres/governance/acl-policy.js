@@ -19,6 +19,51 @@ export const NOTIFICATION_RETENTION_ROUTINES = Object.freeze([
   'retention_purge_expired_notifications',
 ]);
 
+// EXT-02 CR-06 V2.1 dedicated governance roles & routines (provisioned by DBA/bootstrap post-M2).
+export const CORE_OIDC_POLICY_DEFINER_ROLE = 'cb_core_policy_definer';
+export const CORE_OIDC_POLICY_OPERATOR_ROLE = 'cb_core_policy_operator';
+export const CORE_OIDC_CLEANUP_DEFINER_ROLE = 'cb_core_cleanup_definer';
+export const CORE_OIDC_MAINTENANCE_ROLE = 'cb_core_maintenance';
+export const CORE_OIDC_GOVERNANCE_ROLES = Object.freeze([
+  CORE_OIDC_POLICY_DEFINER_ROLE,
+  CORE_OIDC_POLICY_OPERATOR_ROLE,
+  CORE_OIDC_CLEANUP_DEFINER_ROLE,
+  CORE_OIDC_MAINTENANCE_ROLE,
+]);
+export const CORE_OIDC_GOVERNANCE_ROUTINE_OWNERS = Object.freeze({
+  operator_update_oidc_policy: CORE_OIDC_POLICY_DEFINER_ROLE,
+  maintenance_expire_stale_oidc_transactions: CORE_OIDC_CLEANUP_DEFINER_ROLE,
+  maintenance_purge_expired_oidc_records: CORE_OIDC_CLEANUP_DEFINER_ROLE,
+});
+export const CORE_OIDC_GOVERNANCE_SIGNATURES = Object.freeze([
+  'operator_update_oidc_policy(bigint, boolean, boolean, boolean)',
+  'maintenance_expire_stale_oidc_transactions(integer)',
+  'maintenance_purge_expired_oidc_records(integer)',
+]);
+const CORE_OIDC_REQUIRED_TABLES = Object.freeze([
+  'oidc_policy_versions',
+  'oidc_browser_epochs',
+  'oidc_transactions',
+  'user_external_identities',
+  'refresh_token_families',
+]);
+const CORE_OIDC_FORBIDDEN_CLEANUP_SELECT_COLUMNS = Object.freeze({
+  oidc_transactions: Object.freeze([
+    'verifier_ciphertext',
+    'claims_ciphertext',
+    'aead_key_version',
+    'state_hash',
+    'nonce_hash',
+    'tx_cookie_hash',
+    'finish_hash',
+  ]),
+});
+const CORE_OIDC_FORBIDDEN_CLEANUP_TABLES = Object.freeze([
+  'oidc_policy_versions',
+  'users',
+  'user_external_identities',
+]);
+
 // Declarative least-privilege object manifests matching docs/database/database-governance-and-security.md §3.
 export const ACL_OBJECT_MANIFESTS = Object.freeze({
   core: Object.freeze({
@@ -309,8 +354,36 @@ export const ACL_OBJECT_MANIFESTS = Object.freeze({
         runtime: ['SELECT', 'INSERT', 'DELETE'],
         devGroups: Object.freeze({}),
       }),
+      // EXT-02 Phase 1 (M2) least-privilege runtime ACLs (CR-06: oidc_policy_versions SELECT-only; no runtime DELETE).
+      oidc_policy_versions: Object.freeze({
+        runtime: ['SELECT'],
+        devGroups: Object.freeze({}),
+      }),
+      oidc_browser_epochs: Object.freeze({
+        runtime: ['SELECT', 'INSERT', 'UPDATE(epoch, current_family_id, expires_at, updated_at)'],
+        devGroups: Object.freeze({}),
+      }),
+      oidc_transactions: Object.freeze({
+        runtime: [
+          'SELECT',
+          'INSERT',
+          'UPDATE(phase, step, finish_hash, confirmation_id, claim_id, claim_expires_at, verifier_ciphertext, claims_ciphertext, aead_key_version, terminal_reason, finish_expires_at, consumed_at)',
+        ],
+        devGroups: Object.freeze({}),
+      }),
+      user_external_identities: Object.freeze({
+        runtime: ['SELECT', 'INSERT', 'UPDATE(last_login_at)'],
+        devGroups: Object.freeze({}),
+      }),
     }),
-    routines: Object.freeze([]),
+    routines: Object.freeze([
+      'fn_oidc_tx_enforce_terminal_at',
+      'fn_uei_enforce_immutable_and_customer_only',
+      'fn_cr09_assert_user_auth_invariants',
+      'operator_update_oidc_policy',
+      'maintenance_expire_stale_oidc_transactions',
+      'maintenance_purge_expired_oidc_records',
+    ]),
     sequences: Object.freeze([]),
   }),
 
@@ -449,6 +522,42 @@ export async function discoverLiveCatalogInventory(client) {
     columns: Object.freeze(columns),
     routines: Object.freeze(routines.filter((r) => !r.is_extension_owned)),
   });
+}
+
+function parseRuntimeGrantSpec(entries, fallbackTableName, columnSet) {
+  const tableIdent = `${quoteIdent(BUSINESS_SCHEMA)}.${quoteIdent(fallbackTableName)}`;
+  const plainVerbs = [];
+  const statements = [];
+  for (const item of entries) {
+    if (item === 'SELECT' || item === 'INSERT' || item === 'UPDATE' || item === 'DELETE') {
+      plainVerbs.push(item);
+    } else if (/^(INSERT|UPDATE)\(([^)]+)\)$/.test(item)) {
+      const [, verb, rawCols] = item.match(/^(INSERT|UPDATE)\(([^)]+)\)$/);
+      const requestedCols = rawCols
+        .split(',')
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0);
+      const unknownCols = requestedCols.filter((c) => !columnSet.has(c));
+      if (requestedCols.length === 0 || unknownCols.length > 0) {
+        throw new GovernanceError(
+          'GOV4_INVALID_RUNTIME_GRANT',
+          `Table "${fallbackTableName}" runtime ${verb}(...) references invalid/missing column(s): ${unknownCols.join(', ') || '<empty>'}`,
+        );
+      }
+      statements.push(
+        `GRANT ${verb} (${requestedCols.map((c) => quoteIdent(c)).join(', ')}) ON TABLE ${tableIdent} TO {ROLE}`,
+      );
+    } else {
+      throw new GovernanceError(
+        'GOV4_INVALID_RUNTIME_GRANT',
+        `Table "${fallbackTableName}" specifies unsupported runtime grant "${item}"`,
+      );
+    }
+  }
+  if (plainVerbs.length > 0) {
+    statements.unshift(`GRANT ${plainVerbs.join(', ')} ON TABLE ${tableIdent} TO {ROLE}`);
+  }
+  return statements;
 }
 
 function parsePrivilegeGrantSpec(entries, fallbackTableName, columnSet) {
@@ -598,9 +707,10 @@ export async function applyGovernedObjectAcls(
         await dbaClient.query(`REVOKE ALL ON TABLE ${schemaIdent}.${tblIdent} FROM PUBLIC`);
         await dbaClient.query(`REVOKE ALL ON TABLE ${schemaIdent}.${tblIdent} FROM ${appIdent}`);
         if (rule.runtime.length > 0) {
-          await dbaClient.query(
-            `GRANT ${rule.runtime.join(', ')} ON TABLE ${schemaIdent}.${tblIdent} TO ${appIdent}`,
-          );
+          const runtimeStmts = parseRuntimeGrantSpec(rule.runtime, tblName, colSet);
+          for (const stmt of runtimeStmts) {
+            await dbaClient.query(stmt.replace('{ROLE}', appIdent));
+          }
         }
 
         for (const [tvId, groupRole] of devGroupsByTv.entries()) {
@@ -809,6 +919,583 @@ export async function provisionNotificationRetentionRoleAndRoutines(
   });
 }
 
+function sqlRolePasswordLiteral(password) {
+  return `'${String(password).replaceAll("'", "''")}'`;
+}
+
+async function ensureCoreOidcRole(client, roleName, { canLogin, password }) {
+  const roleIdent = quoteIdent(roleName);
+  const baseAttrs = [
+    canLogin ? 'LOGIN' : 'NOLOGIN',
+    'NOINHERIT',
+    'NOSUPERUSER',
+    'NOCREATEDB',
+    'NOCREATEROLE',
+    'NOREPLICATION',
+    'NOBYPASSRLS',
+  ];
+  const { rows } = await client.query('SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1', [
+    roleName,
+  ]);
+  if (canLogin && password !== undefined && password !== null && password !== '') {
+    if (typeof password !== 'string' || password.length < 16) {
+      throw new GovernanceError(
+        'GOV4_INVALID_CREDENTIAL',
+        `Core OIDC role "${roleName}" password must be at least 16 characters when supplied`,
+      );
+    }
+    baseAttrs.push(`PASSWORD ${sqlRolePasswordLiteral(password)}`);
+  }
+  // Never overwrite an existing login role password when password is omitted during idempotent re-bootstrap.
+  if (rows.length === 0) {
+    await client.query(`CREATE ROLE ${roleIdent} WITH ${baseAttrs.join(' ')}`);
+  } else {
+    await client.query(`ALTER ROLE ${roleIdent} WITH ${baseAttrs.join(' ')}`);
+  }
+}
+
+async function tableExistsInPublic(client, tableName) {
+  const { rows } = await client.query(
+    `
+      SELECT 1
+      FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1
+        AND c.relname = $2
+        AND c.relkind IN ('r', 'p')
+    `,
+    [BUSINESS_SCHEMA, tableName],
+  );
+  return rows.length > 0;
+}
+
+export async function provisionCoreOidcGovernanceRolesAndRoutines(
+  dbaClient,
+  { expectedDatabase, policyOperatorPassword, maintenancePassword } = {},
+) {
+  const profile = getServiceProfile('core');
+  if (expectedDatabase) {
+    assertSafeIdentifier(expectedDatabase, 'expectedDatabase');
+  }
+
+  return withExclusiveClient(dbaClient, 'gov4_provision_core_oidc_governance', async () => {
+    for (const tableName of CORE_OIDC_REQUIRED_TABLES) {
+      if (!(await tableExistsInPublic(dbaClient, tableName))) {
+        return Object.freeze({
+          installed: false,
+          reason: 'M2_TABLES_MISSING',
+          missingTable: tableName,
+        });
+      }
+    }
+
+    await dbaClient.query('BEGIN');
+    try {
+      const schemaIdent = quoteIdent(BUSINESS_SCHEMA);
+      const policyDefIdent = quoteIdent(CORE_OIDC_POLICY_DEFINER_ROLE);
+      const policyOpIdent = quoteIdent(CORE_OIDC_POLICY_OPERATOR_ROLE);
+      const cleanupDefIdent = quoteIdent(CORE_OIDC_CLEANUP_DEFINER_ROLE);
+      const maintIdent = quoteIdent(CORE_OIDC_MAINTENANCE_ROLE);
+      const appIdent = quoteIdent(profile.appRole);
+      const migratorIdent = quoteIdent(profile.migratorRole);
+      const allOidcRolesList = `${policyDefIdent}, ${policyOpIdent}, ${cleanupDefIdent}, ${maintIdent}`;
+
+      await ensureCoreOidcRole(dbaClient, CORE_OIDC_POLICY_DEFINER_ROLE, { canLogin: false });
+      await ensureCoreOidcRole(dbaClient, CORE_OIDC_POLICY_OPERATOR_ROLE, {
+        canLogin: true,
+        password: policyOperatorPassword,
+      });
+      await ensureCoreOidcRole(dbaClient, CORE_OIDC_CLEANUP_DEFINER_ROLE, { canLogin: false });
+      await ensureCoreOidcRole(dbaClient, CORE_OIDC_MAINTENANCE_ROLE, {
+        canLogin: true,
+        password: maintenancePassword,
+      });
+
+      // Refuse any pre-existing privilege escalation into core owner/migrator/app.
+      const { rows: badMemberships } = await dbaClient.query(
+        `
+          SELECT r.rolname AS role_name, m.rolname AS member_name
+          FROM pg_catalog.pg_auth_members am
+          JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+          JOIN pg_catalog.pg_roles m ON m.oid = am.member
+          WHERE m.rolname = ANY($1::text[])
+            AND r.rolname = ANY($2::text[])
+        `,
+        [CORE_OIDC_GOVERNANCE_ROLES, [profile.ownerRole, profile.migratorRole, profile.appRole]],
+      );
+      if (badMemberships.length > 0) {
+        throw new GovernanceError(
+          'GOV4_OIDC_PRIVILEGE_DRIFT',
+          `Core OIDC governance role has forbidden membership: ${badMemberships.map((m) => `${m.member_name}->${m.role_name}`).join(', ')}`,
+        );
+      }
+
+      if (expectedDatabase) {
+        const dbIdent = quoteIdent(expectedDatabase);
+        await dbaClient.query(
+          `REVOKE ALL PRIVILEGES ON DATABASE ${dbIdent} FROM ${allOidcRolesList}`,
+        );
+        await dbaClient.query(
+          `GRANT CONNECT ON DATABASE ${dbIdent} TO ${policyOpIdent}, ${maintIdent}`,
+        );
+      }
+
+      await dbaClient.query(`GRANT USAGE ON SCHEMA ${schemaIdent} TO ${allOidcRolesList}`);
+      await dbaClient.query(
+        `REVOKE CREATE ON SCHEMA ${schemaIdent} FROM PUBLIC, ${allOidcRolesList}`,
+      );
+
+      // Minimal table/column grants for policy definer ONLY.
+      await dbaClient.query(
+        `REVOKE ALL ON TABLE ${schemaIdent}.oidc_policy_versions FROM PUBLIC, ${policyOpIdent}, ${cleanupDefIdent}, ${maintIdent}`,
+      );
+      await dbaClient.query(
+        `REVOKE ALL ON TABLE ${schemaIdent}.oidc_policy_versions FROM ${policyDefIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT SELECT ON TABLE ${schemaIdent}.oidc_policy_versions TO ${policyDefIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT UPDATE (enabled, signup_enabled, linking_enabled, config_version, updated_at) ON TABLE ${schemaIdent}.oidc_policy_versions TO ${policyDefIdent}`,
+      );
+      await dbaClient.query(
+        `REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE ${schemaIdent}.oidc_policy_versions FROM ${appIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT SELECT ON TABLE ${schemaIdent}.oidc_policy_versions TO ${appIdent}`,
+      );
+
+      // Minimal table/column grants for cleanup definer ONLY (no secret/hash/policy/users/UEI SELECT).
+      for (const tbl of [
+        'oidc_transactions',
+        'oidc_browser_epochs',
+        'user_external_identities',
+        'refresh_token_families',
+      ]) {
+        await dbaClient.query(
+          `REVOKE ALL ON TABLE ${schemaIdent}.${quoteIdent(tbl)} FROM PUBLIC, ${allOidcRolesList}`,
+        );
+      }
+      await dbaClient.query(
+        `GRANT SELECT (id, binding_hash, phase, terminal_at, expires_at, finish_expires_at, claim_id, claim_expires_at) ON TABLE ${schemaIdent}.oidc_transactions TO ${cleanupDefIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT UPDATE (id, phase, terminal_reason), DELETE ON TABLE ${schemaIdent}.oidc_transactions TO ${cleanupDefIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT SELECT (binding_hash, expires_at, current_family_id) ON TABLE ${schemaIdent}.oidc_browser_epochs TO ${cleanupDefIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT UPDATE (binding_hash), DELETE ON TABLE ${schemaIdent}.oidc_browser_epochs TO ${cleanupDefIdent}`,
+      );
+      await dbaClient.query(
+        `GRANT SELECT (id, browser_binding_hash) ON TABLE ${schemaIdent}.refresh_token_families TO ${cleanupDefIdent}`,
+      );
+
+      // Exact accepted CR-06 V2.1 routines (fixed search_path, READ COMMITTED, global batch cap, 7-day retention).
+      await dbaClient.query(`
+        CREATE OR REPLACE FUNCTION ${schemaIdent}.operator_update_oidc_policy(
+          p_expected_config_version bigint,
+          p_enabled boolean,
+          p_signup_enabled boolean,
+          p_linking_enabled boolean
+        )
+        RETURNS TABLE (
+          id text,
+          config_version bigint,
+          enabled boolean,
+          signup_enabled boolean,
+          linking_enabled boolean,
+          updated_at timestamptz
+        )
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp
+        AS $$
+        DECLARE
+          v_current_version bigint;
+          v_iso text;
+        BEGIN
+          IF p_expected_config_version IS NULL OR p_expected_config_version < 1 THEN
+            RAISE EXCEPTION 'expected_config_version must be >= 1' USING ERRCODE = '22023';
+          END IF;
+          IF p_enabled IS NULL OR p_signup_enabled IS NULL OR p_linking_enabled IS NULL THEN
+            RAISE EXCEPTION 'policy flags must be explicit booleans' USING ERRCODE = '22023';
+          END IF;
+          IF NOT p_enabled AND (p_signup_enabled OR p_linking_enabled) THEN
+            RAISE EXCEPTION 'sub-flags must be false when master enabled flag is false' USING ERRCODE = '22023';
+          END IF;
+
+          v_iso := pg_catalog.current_setting('transaction_isolation');
+          IF pg_catalog.lower(v_iso) <> 'read committed' THEN
+            RAISE EXCEPTION 'operator_update_oidc_policy requires READ COMMITTED isolation' USING ERRCODE = '0A000';
+          END IF;
+
+          PERFORM pg_catalog.set_config('lock_timeout', '2000ms', true);
+          PERFORM pg_catalog.pg_advisory_xact_lock(
+            pg_catalog.hashtextextended('cinebook:auth:google_oidc_policy:v1', 0)
+          );
+
+          SELECT pv.config_version
+            INTO v_current_version
+          FROM public.oidc_policy_versions pv
+          WHERE pv.id = 'google_oidc';
+
+          IF NOT FOUND THEN
+            RAISE EXCEPTION 'oidc_policy_versions singleton row missing' USING ERRCODE = 'P0002';
+          END IF;
+
+          IF v_current_version <> p_expected_config_version THEN
+            RAISE EXCEPTION 'OIDC policy version conflict' USING ERRCODE = '40001';
+          END IF;
+
+          RETURN QUERY
+          UPDATE public.oidc_policy_versions pv
+          SET enabled = p_enabled,
+              signup_enabled = p_signup_enabled,
+              linking_enabled = p_linking_enabled,
+              config_version = pv.config_version + 1,
+              updated_at = pg_catalog.clock_timestamp()
+          WHERE pv.id = 'google_oidc'
+            AND pv.config_version = p_expected_config_version
+          RETURNING pv.id, pv.config_version, pv.enabled, pv.signup_enabled, pv.linking_enabled, pv.updated_at;
+        END;
+        $$;
+      `);
+
+      await dbaClient.query(`
+        CREATE OR REPLACE FUNCTION ${schemaIdent}.maintenance_expire_stale_oidc_transactions(
+          p_batch_limit integer DEFAULT 100
+        )
+        RETURNS integer
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp
+        AS $$
+        DECLARE
+          v_iso text;
+          v_now timestamptz;
+          v_expired_count integer := 0;
+          v_row record;
+        BEGIN
+          IF p_batch_limit IS NULL OR p_batch_limit < 1 OR p_batch_limit > 500 THEN
+            RAISE EXCEPTION 'p_batch_limit must be between 1 and 500' USING ERRCODE = '22023';
+          END IF;
+
+          v_iso := pg_catalog.current_setting('transaction_isolation');
+          IF pg_catalog.lower(v_iso) <> 'read committed' THEN
+            RAISE EXCEPTION 'maintenance_expire_stale_oidc_transactions requires READ COMMITTED isolation' USING ERRCODE = '0A000';
+          END IF;
+
+          PERFORM pg_catalog.set_config('lock_timeout', '2000ms', true);
+          v_now := pg_catalog.clock_timestamp();
+
+          FOR v_row IN
+            SELECT t.id
+            FROM public.oidc_browser_epochs e
+            JOIN public.oidc_transactions t ON t.binding_hash = e.binding_hash
+            WHERE t.phase IN ('OPEN', 'EXCHANGING', 'READY')
+              AND (
+                t.expires_at < v_now
+                OR (t.phase = 'EXCHANGING' AND t.claim_expires_at IS NOT NULL AND t.claim_expires_at < v_now)
+                OR (t.phase = 'READY' AND t.finish_expires_at IS NOT NULL AND t.finish_expires_at < v_now)
+              )
+            ORDER BY e.binding_hash ASC, t.id ASC
+            LIMIT p_batch_limit
+            FOR UPDATE OF e, t SKIP LOCKED
+          LOOP
+            UPDATE public.oidc_transactions
+            SET phase = 'EXPIRED',
+                terminal_reason = 'MAINTENANCE_TTL_EXPIRED'
+            WHERE id = v_row.id
+              AND phase IN ('OPEN', 'EXCHANGING', 'READY');
+            IF FOUND THEN
+              v_expired_count := v_expired_count + 1;
+            END IF;
+          END LOOP;
+
+          RETURN v_expired_count;
+        END;
+        $$;
+      `);
+
+      await dbaClient.query(`
+        CREATE OR REPLACE FUNCTION ${schemaIdent}.maintenance_purge_expired_oidc_records(
+          p_batch_limit integer DEFAULT 100
+        )
+        RETURNS TABLE (
+          purged_transactions integer,
+          purged_epochs integer
+        )
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = pg_catalog, pg_temp
+        AS $$
+        DECLARE
+          v_iso text;
+          v_now timestamptz;
+          v_tx_retention interval := interval '7 days';
+          v_epoch_retention interval := interval '7 days';
+          v_deleted_tx integer := 0;
+          v_deleted_epochs integer := 0;
+          v_epoch record;
+          v_tx record;
+        BEGIN
+          IF p_batch_limit IS NULL OR p_batch_limit < 1 OR p_batch_limit > 500 THEN
+            RAISE EXCEPTION 'p_batch_limit must be between 1 and 500' USING ERRCODE = '22023';
+          END IF;
+
+          v_iso := pg_catalog.current_setting('transaction_isolation');
+          IF pg_catalog.lower(v_iso) <> 'read committed' THEN
+            RAISE EXCEPTION 'maintenance_purge_expired_oidc_records requires READ COMMITTED isolation' USING ERRCODE = '0A000';
+          END IF;
+
+          PERFORM pg_catalog.set_config('lock_timeout', '2000ms', true);
+          v_now := pg_catalog.clock_timestamp();
+
+          FOR v_epoch IN
+            SELECT e.binding_hash
+            FROM public.oidc_browser_epochs e
+            WHERE e.expires_at < (v_now - v_epoch_retention)
+            ORDER BY e.binding_hash ASC
+            LIMIT p_batch_limit
+            FOR UPDATE SKIP LOCKED
+          LOOP
+            IF v_deleted_tx < p_batch_limit THEN
+              FOR v_tx IN
+                SELECT t.id
+                FROM public.oidc_transactions t
+                WHERE t.binding_hash = v_epoch.binding_hash
+                  AND t.phase IN ('CONSUMED', 'CANCELLED', 'EXPIRED', 'FAILED')
+                  AND t.terminal_at IS NOT NULL
+                  AND t.expires_at < v_now
+                  AND t.terminal_at <= (v_now - v_tx_retention)
+                  AND t.claim_id IS NULL
+                  AND (t.finish_expires_at IS NULL OR t.finish_expires_at < v_now)
+                ORDER BY t.id ASC
+                LIMIT (p_batch_limit - v_deleted_tx)
+                FOR UPDATE SKIP LOCKED
+              LOOP
+                DELETE FROM public.oidc_transactions WHERE id = v_tx.id;
+                IF FOUND THEN
+                  v_deleted_tx := v_deleted_tx + 1;
+                END IF;
+              END LOOP;
+            END IF;
+
+            IF NOT EXISTS (
+              SELECT 1 FROM public.oidc_transactions t WHERE t.binding_hash = v_epoch.binding_hash
+            ) AND NOT EXISTS (
+              SELECT 1 FROM public.refresh_token_families f WHERE f.browser_binding_hash = v_epoch.binding_hash
+            ) AND EXISTS (
+              SELECT 1 FROM public.oidc_browser_epochs e
+              WHERE e.binding_hash = v_epoch.binding_hash
+                AND e.expires_at < (v_now - v_epoch_retention)
+            ) THEN
+              DELETE FROM public.oidc_browser_epochs WHERE binding_hash = v_epoch.binding_hash;
+              IF FOUND THEN
+                v_deleted_epochs := v_deleted_epochs + 1;
+              END IF;
+            END IF;
+          END LOOP;
+
+          IF v_deleted_tx < p_batch_limit THEN
+            FOR v_tx IN
+              SELECT t.id
+              FROM public.oidc_browser_epochs e
+              JOIN public.oidc_transactions t ON t.binding_hash = e.binding_hash
+              WHERE t.phase IN ('CONSUMED', 'CANCELLED', 'EXPIRED', 'FAILED')
+                AND t.terminal_at IS NOT NULL
+                AND t.expires_at < v_now
+                AND t.terminal_at <= (v_now - v_tx_retention)
+                AND t.claim_id IS NULL
+                AND (t.finish_expires_at IS NULL OR t.finish_expires_at < v_now)
+              ORDER BY e.binding_hash ASC, t.id ASC
+              LIMIT (p_batch_limit - v_deleted_tx)
+              FOR UPDATE OF e, t SKIP LOCKED
+            LOOP
+              DELETE FROM public.oidc_transactions WHERE id = v_tx.id;
+              IF FOUND THEN
+                v_deleted_tx := v_deleted_tx + 1;
+              END IF;
+            END LOOP;
+          END IF;
+
+          RETURN QUERY SELECT v_deleted_tx, v_deleted_epochs;
+        END;
+        $$;
+      `);
+
+      const opSig = `${schemaIdent}.operator_update_oidc_policy(bigint, boolean, boolean, boolean)`;
+      await dbaClient.query(`ALTER FUNCTION ${opSig} OWNER TO ${policyDefIdent}`);
+      await dbaClient.query(
+        `REVOKE ALL ON FUNCTION ${opSig} FROM PUBLIC, ${appIdent}, ${migratorIdent}, ${maintIdent}, ${cleanupDefIdent}`,
+      );
+      await dbaClient.query(`GRANT EXECUTE ON FUNCTION ${opSig} TO ${policyOpIdent}`);
+
+      for (const fnSig of [
+        `${schemaIdent}.maintenance_expire_stale_oidc_transactions(integer)`,
+        `${schemaIdent}.maintenance_purge_expired_oidc_records(integer)`,
+      ]) {
+        await dbaClient.query(`ALTER FUNCTION ${fnSig} OWNER TO ${cleanupDefIdent}`);
+        await dbaClient.query(
+          `REVOKE ALL ON FUNCTION ${fnSig} FROM PUBLIC, ${appIdent}, ${migratorIdent}, ${policyOpIdent}, ${policyDefIdent}`,
+        );
+        await dbaClient.query(`GRANT EXECUTE ON FUNCTION ${fnSig} TO ${maintIdent}`);
+      }
+
+      await dbaClient.query('COMMIT');
+      return Object.freeze({
+        installed: true,
+        roles: CORE_OIDC_GOVERNANCE_ROLES,
+        routines: Object.keys(CORE_OIDC_GOVERNANCE_ROUTINE_OWNERS),
+      });
+    } catch (error) {
+      await dbaClient.query('ROLLBACK').catch(() => {});
+      throw sanitizePgError('provisionCoreOidcGovernanceRolesAndRoutines', error);
+    }
+  });
+}
+
+export async function teardownCoreOidcGovernanceRolesAndRoutines(
+  dbaClient,
+  { expectedDatabase, dropRoles = true } = {},
+) {
+  if (expectedDatabase) {
+    assertSafeIdentifier(expectedDatabase, 'expectedDatabase');
+  }
+
+  return withExclusiveClient(dbaClient, 'gov4_teardown_core_oidc_governance', async () => {
+    await dbaClient.query('BEGIN');
+    try {
+      const schemaIdent = quoteIdent(BUSINESS_SCHEMA);
+      const {
+        rows: [nullRow],
+      } = await dbaClient.query(
+        'SELECT pg_catalog.count(*)::bigint AS null_count FROM public.users WHERE password_hash IS NULL',
+      );
+      if (Number(nullRow?.null_count ?? 0) > 0) {
+        throw new GovernanceError(
+          'GOV4_OIDC_TEARDOWN_BLOCKED',
+          `Cannot tear down CR-06 governance while ${nullRow.null_count} passwordless user(s) exist`,
+        );
+      }
+
+      if (await tableExistsInPublic(dbaClient, 'oidc_policy_versions')) {
+        const {
+          rows: [policyRow],
+        } = await dbaClient.query(
+          "SELECT enabled FROM public.oidc_policy_versions WHERE id = 'google_oidc'",
+        );
+        if (policyRow?.enabled === true) {
+          throw new GovernanceError(
+            'GOV4_OIDC_TEARDOWN_BLOCKED',
+            'Cannot tear down CR-06 governance while oidc_policy_versions.enabled is true; disable kill-switch first',
+          );
+        }
+      }
+
+      // Refuse teardown if any CR-06 role owns unexpected objects in current database.
+      const { rows: ownedUnexpected } = await dbaClient.query(
+        `
+          SELECT r.rolname AS owner_name,
+                 c.relname AS object_name,
+                 'relation' AS object_kind
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_roles r ON r.oid = c.relowner
+          WHERE r.rolname = ANY($1::text[])
+          UNION ALL
+          SELECT r.rolname AS owner_name,
+                 p.proname AS object_name,
+                 'routine' AS object_kind
+          FROM pg_catalog.pg_proc p
+          JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
+          WHERE r.rolname = ANY($1::text[])
+            AND p.proname <> ALL($2::text[])
+        `,
+        [CORE_OIDC_GOVERNANCE_ROLES, Object.keys(CORE_OIDC_GOVERNANCE_ROUTINE_OWNERS)],
+      );
+      if (ownedUnexpected.length > 0) {
+        throw new GovernanceError(
+          'GOV4_OIDC_ROLE_HAS_DEPENDENCIES',
+          `CR-06 role(s) own unexpected object(s): ${ownedUnexpected.map((o) => `${o.owner_name}:${o.object_kind}:${o.object_name}`).join(', ')}`,
+        );
+      }
+
+      for (const sig of CORE_OIDC_GOVERNANCE_SIGNATURES) {
+        await dbaClient.query(`DROP FUNCTION IF EXISTS ${schemaIdent}.${sig}`);
+      }
+
+      const { rows: existingRoles } = await dbaClient.query(
+        'SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY($1::text[])',
+        [CORE_OIDC_GOVERNANCE_ROLES],
+      );
+      const existingRoleSet = new Set(existingRoles.map((r) => r.rolname));
+      const existingRoleIdents = CORE_OIDC_GOVERNANCE_ROLES.filter((r) =>
+        existingRoleSet.has(r),
+      ).map((r) => quoteIdent(r));
+
+      if (existingRoleIdents.length > 0) {
+        const rolesList = existingRoleIdents.join(', ');
+        for (const tbl of CORE_OIDC_REQUIRED_TABLES) {
+          if (await tableExistsInPublic(dbaClient, tbl)) {
+            await dbaClient.query(
+              `REVOKE ALL ON TABLE ${schemaIdent}.${quoteIdent(tbl)} FROM ${rolesList}`,
+            );
+          }
+        }
+        await dbaClient.query(`REVOKE USAGE ON SCHEMA ${schemaIdent} FROM ${rolesList}`);
+        if (expectedDatabase) {
+          await dbaClient.query(
+            `REVOKE ALL PRIVILEGES ON DATABASE ${quoteIdent(expectedDatabase)} FROM ${rolesList}`,
+          );
+        }
+      }
+
+      const droppedRoles = [];
+      const retainedRoles = [];
+      if (dropRoles) {
+        for (const roleName of [
+          CORE_OIDC_POLICY_OPERATOR_ROLE,
+          CORE_OIDC_POLICY_DEFINER_ROLE,
+          CORE_OIDC_MAINTENANCE_ROLE,
+          CORE_OIDC_CLEANUP_DEFINER_ROLE,
+        ]) {
+          if (!existingRoleSet.has(roleName)) continue;
+          const { rows: deps } = await dbaClient.query(
+            `
+              SELECT s.dbid,
+                     (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AS current_db_oid,
+                     s.deptype::text AS deptype
+              FROM pg_catalog.pg_shdepend s
+              JOIN pg_catalog.pg_roles r ON r.oid = s.refobjid
+              WHERE s.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
+                AND r.rolname = $1
+            `,
+            [roleName],
+          );
+          if (deps.length > 0) {
+            retainedRoles.push({ role: roleName, dependencyCount: deps.length });
+            continue;
+          }
+          await dbaClient.query(`DROP ROLE IF EXISTS ${quoteIdent(roleName)}`);
+          droppedRoles.push(roleName);
+        }
+      }
+
+      await dbaClient.query('COMMIT');
+      return Object.freeze({
+        droppedRoutines: Object.keys(CORE_OIDC_GOVERNANCE_ROUTINE_OWNERS),
+        droppedRoles: Object.freeze(droppedRoles),
+        retainedRoles: Object.freeze(retainedRoles),
+      });
+    } catch (error) {
+      await dbaClient.query('ROLLBACK').catch(() => {});
+      throw sanitizePgError('teardownCoreOidcGovernanceRolesAndRoutines', error);
+    }
+  });
+}
+
 export async function inspectLiveGovernanceState(
   client,
   {
@@ -816,6 +1503,7 @@ export async function inspectLiveGovernanceState(
     expectedDatabase,
     syntheticDevPairs = [],
     checkRetention = false,
+    checkCoreOidc = false,
     retentionRole = NOTIFICATION_RETENTION_ROLE,
   } = {},
 ) {
@@ -960,6 +1648,164 @@ export async function inspectLiveGovernanceState(
         'GOV4_RETENTION_PRIVILEGE_DRIFT',
         `Retention role "${retentionRole}" privileges drifted from hardened routine-only contract`,
       );
+    }
+  }
+
+  if (checkCoreOidc && profile.service === 'core') {
+    const { rows: oidcRoles } = await client.query(
+      `
+        SELECT r.rolname,
+               r.rolsuper,
+               r.rolcreatedb,
+               r.rolcreaterole,
+               r.rolreplication,
+               r.rolbypassrls,
+               r.rolcanlogin,
+               r.rolinherit,
+               pg_catalog.pg_has_role(r.rolname, $2, 'MEMBER') AS member_of_owner,
+               pg_catalog.pg_has_role(r.rolname, $3, 'MEMBER') AS member_of_app,
+               pg_catalog.pg_has_role(r.rolname, $4, 'MEMBER') AS member_of_migrator
+        FROM pg_catalog.pg_roles r
+        WHERE r.rolname = ANY($1::text[])
+      `,
+      [CORE_OIDC_GOVERNANCE_ROLES, profile.ownerRole, profile.appRole, profile.migratorRole],
+    );
+    const oidcRoleMap = new Map(oidcRoles.map((r) => [r.rolname, r]));
+    for (const [roleName, mustLogin] of [
+      [CORE_OIDC_POLICY_DEFINER_ROLE, false],
+      [CORE_OIDC_CLEANUP_DEFINER_ROLE, false],
+      [CORE_OIDC_POLICY_OPERATOR_ROLE, true],
+      [CORE_OIDC_MAINTENANCE_ROLE, true],
+    ]) {
+      const r = oidcRoleMap.get(roleName);
+      if (
+        !r ||
+        r.rolsuper ||
+        r.rolcreatedb ||
+        r.rolcreaterole ||
+        r.rolreplication ||
+        r.rolbypassrls ||
+        r.rolinherit ||
+        r.rolcanlogin !== mustLogin ||
+        r.member_of_owner ||
+        r.member_of_app ||
+        r.member_of_migrator
+      ) {
+        throw new GovernanceError(
+          'GOV4_OIDC_PRIVILEGE_DRIFT',
+          `Core OIDC governance role "${roleName}" drifted from least-privilege contract`,
+        );
+      }
+    }
+
+    const { rows: oidcPrivs } = await client.query(
+      `
+        SELECT
+          pg_catalog.has_table_privilege($1, 'public.oidc_policy_versions', 'SELECT') AS app_sel_policy,
+          pg_catalog.has_table_privilege($1, 'public.oidc_policy_versions', 'INSERT') AS app_ins_policy,
+          pg_catalog.has_table_privilege($1, 'public.oidc_policy_versions', 'UPDATE') AS app_upd_policy,
+          pg_catalog.has_table_privilege($1, 'public.oidc_policy_versions', 'DELETE') AS app_del_policy,
+          pg_catalog.has_table_privilege($1, 'public.oidc_transactions', 'DELETE') AS app_del_tx,
+          pg_catalog.has_table_privilege($1, 'public.oidc_browser_epochs', 'DELETE') AS app_del_epoch,
+          pg_catalog.has_function_privilege($1, 'public.operator_update_oidc_policy(bigint, boolean, boolean, boolean)', 'EXECUTE') AS app_exec_op,
+          pg_catalog.has_function_privilege($2, 'public.operator_update_oidc_policy(bigint, boolean, boolean, boolean)', 'EXECUTE') AS mig_exec_op,
+          pg_catalog.has_function_privilege($3, 'public.operator_update_oidc_policy(bigint, boolean, boolean, boolean)', 'EXECUTE') AS op_exec_op,
+          pg_catalog.has_function_privilege($1, 'public.maintenance_expire_stale_oidc_transactions(integer)', 'EXECUTE') AS app_exec_exp,
+          pg_catalog.has_function_privilege($2, 'public.maintenance_expire_stale_oidc_transactions(integer)', 'EXECUTE') AS mig_exec_exp,
+          pg_catalog.has_function_privilege($4, 'public.maintenance_expire_stale_oidc_transactions(integer)', 'EXECUTE') AS maint_exec_exp,
+          pg_catalog.has_function_privilege($1, 'public.maintenance_purge_expired_oidc_records(integer)', 'EXECUTE') AS app_exec_purge,
+          pg_catalog.has_function_privilege($2, 'public.maintenance_purge_expired_oidc_records(integer)', 'EXECUTE') AS mig_exec_purge,
+          pg_catalog.has_function_privilege($4, 'public.maintenance_purge_expired_oidc_records(integer)', 'EXECUTE') AS maint_exec_purge
+      `,
+      [
+        profile.appRole,
+        profile.migratorRole,
+        CORE_OIDC_POLICY_OPERATOR_ROLE,
+        CORE_OIDC_MAINTENANCE_ROLE,
+      ],
+    );
+    const p = oidcPrivs[0];
+    if (
+      !p ||
+      !p.app_sel_policy ||
+      p.app_ins_policy ||
+      p.app_upd_policy ||
+      p.app_del_policy ||
+      p.app_del_tx ||
+      p.app_del_epoch ||
+      p.app_exec_op ||
+      p.mig_exec_op ||
+      !p.op_exec_op ||
+      p.app_exec_exp ||
+      p.mig_exec_exp ||
+      !p.maint_exec_exp ||
+      p.app_exec_purge ||
+      p.mig_exec_purge ||
+      !p.maint_exec_purge
+    ) {
+      throw new GovernanceError(
+        'GOV4_OIDC_PRIVILEGE_DRIFT',
+        'Core OIDC runtime/operator/maintenance privileges drifted from CR-06 contract',
+      );
+    }
+
+    for (const [tbl, cols] of Object.entries(CORE_OIDC_FORBIDDEN_CLEANUP_SELECT_COLUMNS)) {
+      for (const col of cols) {
+        const {
+          rows: [colRow],
+        } = await client.query(
+          `SELECT pg_catalog.has_column_privilege($1, $2, $3, 'SELECT') AS can_sel`,
+          [CORE_OIDC_CLEANUP_DEFINER_ROLE, `public.${tbl}`, col],
+        );
+        if (colRow?.can_sel) {
+          throw new GovernanceError(
+            'GOV4_OIDC_PRIVILEGE_DRIFT',
+            `Cleanup definer must not hold SELECT on public.${tbl}.${col}`,
+          );
+        }
+      }
+    }
+    for (const tbl of CORE_OIDC_FORBIDDEN_CLEANUP_TABLES) {
+      const {
+        rows: [tblRow],
+      } = await client.query(`SELECT pg_catalog.has_table_privilege($1, $2, 'SELECT') AS can_sel`, [
+        CORE_OIDC_CLEANUP_DEFINER_ROLE,
+        `public.${tbl}`,
+      ]);
+      if (tblRow?.can_sel) {
+        throw new GovernanceError(
+          'GOV4_OIDC_PRIVILEGE_DRIFT',
+          `Cleanup definer must not hold SELECT on public.${tbl}`,
+        );
+      }
+    }
+
+    for (const [fnName, expectedOwner] of Object.entries(CORE_OIDC_GOVERNANCE_ROUTINE_OWNERS)) {
+      const fn = inventory.routines.find((r) => r.routine_name === fnName);
+      const hasPinnedPath =
+        Array.isArray(fn?.proconfig) &&
+        fn.proconfig.some((entry) => entry === 'search_path=pg_catalog, pg_temp');
+      if (!fn || fn.owner_name !== expectedOwner || !fn.security_definer || !hasPinnedPath) {
+        throw new GovernanceError(
+          'GOV4_OIDC_PRIVILEGE_DRIFT',
+          `CR-06 routine "${fnName}" drifted in owner, SECURITY DEFINER, or search_path`,
+        );
+      }
+    }
+
+    const cr09Fn = inventory.routines.find(
+      (r) => r.routine_name === 'fn_cr09_assert_user_auth_invariants',
+    );
+    if (cr09Fn) {
+      const cr09PinnedPath =
+        Array.isArray(cr09Fn.proconfig) &&
+        cr09Fn.proconfig.some((entry) => entry === 'search_path=pg_catalog, pg_temp');
+      if (cr09Fn.owner_name !== profile.ownerRole || cr09Fn.security_definer || !cr09PinnedPath) {
+        throw new GovernanceError(
+          'GOV4_OIDC_PRIVILEGE_DRIFT',
+          'CR-09 routine "fn_cr09_assert_user_auth_invariants" must be SECURITY INVOKER owned by cb_core_owner with search_path=pg_catalog, pg_temp',
+        );
+      }
     }
   }
 

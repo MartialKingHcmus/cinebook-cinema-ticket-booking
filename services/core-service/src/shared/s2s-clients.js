@@ -79,6 +79,7 @@ export function createHttpPaymentClient({
 
   const mapRefundError = createEndpointErrorMapper({
     allowedStatusCodes: {
+      REFUND_MANUAL_REVIEW: [409],
       REFUND_REJECTED: [409],
       IDEMPOTENCY_CONFLICT: [409],
       PAYMENT_NOT_FOUND: [404],
@@ -87,6 +88,7 @@ export function createHttpPaymentClient({
       RATE_LIMITED: [429],
     },
     localMessages: {
+      REFUND_MANUAL_REVIEW: 'Provider refund requires manual reconciliation',
       REFUND_REJECTED: 'Payment cannot be refunded in current state',
       IDEMPOTENCY_CONFLICT: 'Refund idempotency key conflict',
       PAYMENT_NOT_FOUND: 'Payment record was not found for refund',

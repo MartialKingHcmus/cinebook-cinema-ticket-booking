@@ -44,7 +44,15 @@ function unprocessableBody(error) {
 // Standalone contract candidate. Requires Core tracing and JSON middleware before mounting.
 // Adopts M06.5 internal auth middlewares when configured (supporting key rotation + endpoint allowlist)
 // while preserving single-key fallback for unit harnesses.
-export function paymentRoutes({ db, apiKey, previousApiKey, publicKeys, publicKey, webOrigin }) {
+export function paymentRoutes({
+  db,
+  apiKey,
+  previousApiKey,
+  publicKeys,
+  publicKey,
+  webOrigin,
+  vnpay,
+}) {
   const router = Router();
   const keyAuth = createRequireApiKeyMiddleware({
     apiKey,
@@ -96,7 +104,7 @@ export function paymentRoutes({ db, apiKey, previousApiKey, publicKeys, publicKe
       if (key !== 'payment:booking:' + parsedBody.data.bookingId) {
         return badRequest('headers.idempotency-key', 'Idempotency-Key does not match bookingId');
       }
-      return createPayment(db, parsedBody.data, key, webOrigin);
+      return createPayment(db, parsedBody.data, key, webOrigin, vnpay);
     }),
   );
 

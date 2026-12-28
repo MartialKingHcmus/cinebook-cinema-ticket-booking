@@ -10,6 +10,10 @@ export const authCustomerRoutes = [
     lazy: async () => ({ Component: (await import('./auth-pages.jsx')).RegisterPage }),
   },
   {
+    path: 'auth/google/complete',
+    lazy: async () => ({ Component: (await import('./google-oidc-pages.jsx')).GoogleCompletePage }),
+  },
+  {
     path: 'verify-email',
     lazy: async () => ({ Component: (await import('./auth-pages.jsx')).VerifyEmailPage }),
   },

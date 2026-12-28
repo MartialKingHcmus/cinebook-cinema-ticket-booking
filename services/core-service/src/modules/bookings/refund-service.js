@@ -335,7 +335,8 @@ export function createRefundService({
         return mapRefundOutcomeFromPersisted(rejectResult.booking, { fallbackOutcome: 'STALE' });
       }
 
-      const forceManualReview = code === 'IDEMPOTENCY_CONFLICT';
+      const forceManualReview =
+        code === 'IDEMPOTENCY_CONFLICT' || (status === 409 && code === 'REFUND_MANUAL_REVIEW');
       const pendingOrManual = await applyAmbiguousOrConflict({
         bookingId,
         attempt,

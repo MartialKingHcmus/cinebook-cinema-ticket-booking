@@ -655,6 +655,18 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 
 ---
 
+### 2.11a. `POST /api/v1/staff/check-ins/verify` — Kiểm tra vé QR trước khi check-in (read-only)
+
+- **Auth & Scope:** Staff / Manager / Admin (`Authorization: Bearer <JWT>` + cluster scope).
+- **Tính chất:** **Chỉ đọc (read-only)** — không bao giờ thay đổi `tickets.status` hoặc `checked_in_at` trước khi gọi `POST /api/v1/staff/check-ins`.
+- **Request Body:** Giống §2.11 (`{ "showtimeId": "<uuid>", "qrToken": "CBK.<base64url>" }`).
+- **Response `200 OK` (`Cache-Control: no-store`):**
+  - Hợp lệ để xác nhận check-in: `{ "eligible": true, "status": "PENDING_CONFIRMATION", "ticketCode", "bookingCode", "seatCode", "customerName", "showtimeId", "showtimeStartAt", "showtimeEndAt" }`.
+  - Sai suất chiếu nhưng **cùng cụm rạp được phân quyền**: `{ "eligible": false, "status": "WRONG_SHOWTIME", "reasonCode": "TICKET_WRONG_SHOWTIME", "targetShowtimeId", "showtimeStartAt", "showtimeEndAt", "ticketCode", "bookingCode", "seatCode", "customerName" }`.
+- **Mã lỗi:** `401`, `403 FORBIDDEN` (ngoài cụm rạp), `404 TICKET_NOT_FOUND` (sai định dạng/không tồn tại/HMAC lệch), `422 TICKET_WRONG_SHOWTIME` (suất chiếu khác **ngoài cụm rạp** — không tiết lộ `targetShowtimeId`), `422 CHECKIN_WINDOW_CLOSED`, `409 TICKET_CANCELLED` / `BOOKING_NOT_CONFIRMED` / `REFUND_IN_PROGRESS` / `TICKET_ALREADY_USED`, `503 QR_SIGNING_UNAVAILABLE`.
+
+---
+
 ### 2.12. Danh sách, chi tiết và hủy đặt chỗ qua màn hình vận hành
 
 **M04 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract.** TV4 sở hữu API/UI, TV1 review xác thực, role và scope, TV5 xác nhận tái sử dụng refund. Tham chiếu quyền admin/manager trong [yêu cầu gốc §2.1](../00_YEU_CAU_DO_AN_GOC_DAY_DU.md).

@@ -48,8 +48,8 @@ describe('Payment OpenAPI 3.1 contract', () => {
     expect(response.body).toEqual(JSON.parse(JSON.stringify(doc)));
   });
 
-  it('registers all nine runtime operations with expected security schemes and headers', () => {
-    expect(operations).toHaveLength(9);
+  it('registers all ten runtime operations with expected security schemes and headers', () => {
+    expect(operations).toHaveLength(10);
     const byId = Object.fromEntries(operations.map((op) => [op.operation.operationId, op]));
     expect(Object.keys(byId).sort()).toEqual(
       [
@@ -60,6 +60,7 @@ describe('Payment OpenAPI 3.1 contract', () => {
         'issuePaymentDemoGrant',
         'lookupPaymentByBookingReference',
         'lookupPaymentById',
+        'notifyVnpayPayment',
         'refundPayment',
         'submitDemoPaymentResult',
       ].sort(),
@@ -71,6 +72,15 @@ describe('Payment OpenAPI 3.1 contract', () => {
       demoGrant: { type: 'http', scheme: 'bearer' },
     });
 
+    expect(byId.notifyVnpayPayment).toMatchObject({
+      method: 'get',
+      path: '/api/v1/payments/vnpay/ipn',
+      operation: { security: [] },
+    });
+    expect(byId.notifyVnpayPayment.operation.parameters).toContainEqual(
+      expect.objectContaining({ name: 'vnp_SecureHash', in: 'query', required: true }),
+    );
+    expect(byId.createPayment.operation.responses[409].description).toContain('PAYMENT_EXPIRED');
     expect(byId.createPayment.operation.security).toEqual([{ coreApiKey: [] }]);
     expect(byId.lookupPaymentByBookingReference.operation.security).toEqual([{ coreApiKey: [] }]);
     expect(byId.lookupPaymentById.operation.security).toEqual([{ coreApiKey: [] }]);

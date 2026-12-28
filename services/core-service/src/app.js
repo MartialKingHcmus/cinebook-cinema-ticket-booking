@@ -93,17 +93,23 @@ export function createApp({
   );
   app.use(cookieParser());
   app.use(compression());
-  app.use(
-    express.json({
-      limit: '1mb',
-      verify: (req, _res, buf) => {
-        const pathname = req.originalUrl?.split('?')[0] ?? '';
-        if (/^\/internal\/payment-events\/?$/.test(pathname)) {
-          req.rawBody = buf;
-        }
-      },
-    }),
-  );
+  const globalJsonParser = express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      const pathname = req.originalUrl?.split('?')[0] ?? '';
+      if (/^\/internal\/payment-events\/?$/.test(pathname)) {
+        req.rawBody = buf;
+      }
+    },
+  });
+  app.use((req, res, next) => {
+    const pathname = req.originalUrl?.split('?')[0] ?? '';
+    // EXT-02 CR-07: exclude /api/v1/auth/google/* from global 1mb JSON parser (GET callback parses no JSON; POST enforces strict 8 KiB parser).
+    if (/^\/api\/v1\/auth\/google(\/|$)/.test(pathname)) {
+      return next();
+    }
+    return globalJsonParser(req, res, next);
+  });
   app.get('/health', (req, res) => sendSuccess(res, req, { status: 'ok', service: 'core' }));
   app.get('/ready', async (req, res) => {
     try {
@@ -184,11 +190,19 @@ export function createApp({
           bcryptCost: authConfig.bcryptCost,
           secureCookie: authConfig.secureCookie,
           notificationClient,
+          oidcConfig: authConfig.oidcConfig ?? null,
           rateLimitMiddleware: authConfig.rateLimitMiddleware,
           logger: appLogger,
         })
       : null);
   if (resolvedAuthModule) {
+    // EXT-02: Mount /api/v1/auth/google strictly when validated oidcConfig enables oidcRouter (flags default false).
+    if (resolvedAuthModule.oidcRouter) {
+      app.use(
+        '/api/v1/auth/google',
+        ...withRouteBase('/api/v1/auth/google', resolvedAuthModule.oidcRouter),
+      );
+    }
     app.use('/api/v1/auth', ...withRouteBase('/api/v1/auth', resolvedAuthModule.authRouter));
     app.use('/api/v1/users', ...withRouteBase('/api/v1/users', resolvedAuthModule.usersRouter));
     app.use(

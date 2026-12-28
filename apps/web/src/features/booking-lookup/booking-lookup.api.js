@@ -1,3 +1,4 @@
+import { sandboxPaymentUrl } from '../payment-result/index.js';
 import { z } from 'zod';
 import { apiRequest } from '../../lib/api-client.js';
 
@@ -35,7 +36,9 @@ export function cancelBookingRequest(bookingCode, { accessToken, email } = {}) {
   });
 }
 
-export function getSafePaymentContinuation(paymentUrl) {
+export function getSafePaymentContinuation(paymentUrl, bookingCode) {
+  const sandboxUrl = sandboxPaymentUrl(paymentUrl, bookingCode);
+  if (sandboxUrl) return sandboxUrl;
   if (!paymentUrl || typeof paymentUrl !== 'string' || !URL.canParse(paymentUrl)) return null;
   const parsed = new URL(paymentUrl);
   const paymentId = parsed.searchParams.get('paymentId');

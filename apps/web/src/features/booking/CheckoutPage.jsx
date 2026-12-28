@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
 import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
+import { sandboxPaymentUrl } from '../payment-result/index.js';
 import {
   bookingQueryKeys,
   createBooking,
@@ -143,6 +144,11 @@ export function CheckoutPage() {
       dispatch({ type: 'RESET' });
       if (!booking?.bookingCode) {
         navigate('/');
+        return;
+      }
+      const sandboxUrl = sandboxPaymentUrl(booking.payment?.paymentUrl, booking.bookingCode);
+      if (sandboxUrl) {
+        window.location.assign(sandboxUrl);
         return;
       }
       const nextUrl = resolveSafePaymentPath(booking.payment?.paymentUrl, booking.bookingCode);

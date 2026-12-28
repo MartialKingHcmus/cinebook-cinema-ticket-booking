@@ -175,15 +175,29 @@ async function resolveVerifiedPrincipal({
 
   const userRow = await database('users')
     .where({ id: userId })
-    .first('id', 'email', 'full_name', 'status', 'email_verified_at');
+    .first('id', 'email', 'full_name', 'status', 'email_verified_at', 'security_version');
   if (!userRow || userRow.status !== 'ACTIVE') {
     return null;
   }
 
   const familyRow = await database('refresh_token_families')
     .where({ id: sessionId, user_id: userId })
-    .first('id', 'revoked_at', 'reuse_detected_at');
+    .first(
+      'id',
+      'revoked_at',
+      'reuse_detected_at',
+      'security_version',
+      'browser_binding_hash',
+      'issued_epoch',
+    );
   if (!familyRow || familyRow.revoked_at !== null || familyRow.reuse_detected_at !== null) {
+    return null;
+  }
+  // M3/D01: invalidate access JWTs immediately after security_version bumps (legacy NULL stays compatible).
+  if (
+    familyRow.security_version !== null &&
+    String(familyRow.security_version) !== String(userRow.security_version)
+  ) {
     return null;
   }
 

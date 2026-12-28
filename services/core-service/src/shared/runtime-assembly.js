@@ -2,7 +2,7 @@ import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { withRouteBase } from '@cinebook/contracts/request-context';
 import { Router } from 'express';
 import { z } from 'zod';
-import { loadCoreAuthConfig } from '../config/auth-env.js';
+import { loadCoreAuthConfig, loadGoogleOidcConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
 import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
@@ -153,6 +153,15 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableBookingTickets = isEnvFlagEnabled(env.ENABLE_TV4_BOOKING_TICKETS);
   const enableAdminBookings = isEnvFlagEnabled(env.ENABLE_TV4_ADMIN_BOOKINGS);
   const enableBookings = isEnvFlagEnabled(env.ENABLE_TV4_BOOKINGS);
+  const enableVnpay = isEnvFlagEnabled(env.ENABLE_CORE_VNPAY_CHECKOUT);
+  if (
+    enableVnpay &&
+    (!enableBookings ||
+      !['development', 'test'].includes(env.NODE_ENV) ||
+      process.env.NODE_ENV === 'production')
+  ) {
+    throw new Error('VNPAY Sandbox requires bookings in development or test');
+  }
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
   const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
@@ -200,7 +209,19 @@ export async function loadCoreRuntimeEntrypointOptions(
     hasPartialJwtEnv ||
     hasFeatureFlags;
 
-  const authConfig = requireAuth ? await loadAuthConfigFn(env, { requireAuth: true }) : undefined;
+  const loadedAuthConfig = requireAuth
+    ? await loadAuthConfigFn(env, { requireAuth: true })
+    : undefined;
+  const oidcConfig = loadGoogleOidcConfig(env, {
+    webOrigin: loadedAuthConfig?.webOrigin,
+    requireAuthEnabled: requireAuth,
+  });
+  const authConfig = loadedAuthConfig
+    ? Object.freeze({
+        ...loadedAuthConfig,
+        ...(oidcConfig.enabled ? { oidcConfig } : {}),
+      })
+    : undefined;
   const featureConfig = {};
 
   const needPaymentClient = enableAdminBookings || enableBookings;
@@ -287,6 +308,7 @@ export async function loadCoreRuntimeEntrypointOptions(
       featureConfig.seatReservations?.holdSecret ??
       resolveHoldSecretFromEnv(env, 'ENABLE_TV4_BOOKINGS');
     featureConfig.bookings = {
+      enableVnpay,
       holdSecret,
       webhookSecret: s2s.paymentWebhookSecret,
       qrSecrets,
@@ -816,6 +838,7 @@ export function mountCoreProtectedFeatureRouters({
       database,
       pricingProvider: bConfig.pricingProvider,
       paymentClient: bConfig.paymentClient,
+      enableVnpay: bConfig.enableVnpay === true,
       notificationClient: bConfig.notificationClient,
       optionalAuthenticate,
       rateLimitMiddleware: bConfig.rateLimitMiddleware,

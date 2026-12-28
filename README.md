@@ -58,6 +58,8 @@ docker compose exec -e "CORE_SEED_DEMO_PASSWORD=$env:CORE_SEED_DEMO_PASSWORD" co
 
 [Chính sách quyền database và AI](docs/database/database-governance-and-security.md) ghi thay đổi Foundation cần triển khai trước khi cấp quyền shared. [Hướng dẫn Auth DB](docs/database/README.md#tv1-auth-db-foundation) ghi migration, seed và kiểm thử PostgreSQL.
 
+Xem [hướng dẫn chạy VNPAY Sandbox trên máy local khác](docs/testing/vnpay-sandbox-local.md) để cấu hình terminal thử nghiệm và IPN.
+
 ### Cấu hình Core DB pool (tùy chọn khi triển khai)
 
 `compose.yaml` truyền hai biến `CORE_DB_POOL_MIN` (mặc định `0`) và `CORE_DB_POOL_MAX` (mặc định `10`, tối đa `50`, bắt buộc `min <= max`) vào `core-service`. Mặc định sản xuất giữ nguyên `0/10` (không tự bật `20` trên runtime chính thức). Chỉ cân nhắc opt-in `CORE_DB_POOL_MAX=20` sau khi đã xác minh ngân sách `max_connections` của PostgreSQL (`postgres:17-alpine` mặc định `100` connections; 1 replica `core-service` dùng ~26 peak slots, `>= 5` replicas cần PgBouncer hoặc tăng `max_connections`) và kiểm chứng benchmark tích hợp.
