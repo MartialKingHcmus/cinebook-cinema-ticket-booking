@@ -63,6 +63,7 @@ export async function sendTemplateEmail({
       attachments,
       disableFileAccess: true,
       disableUrlAccess: true,
+      ...(signal ? { signal } : {}),
     });
     if (result.accepted?.includes(to)) return { outcome: 'SENT' };
     return { outcome: smtpFailure(result) };
