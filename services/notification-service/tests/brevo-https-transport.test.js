@@ -324,14 +324,44 @@ describe('Brevo HTTPS transactional email transport', () => {
   });
 
   it('supports EMAIL_TRANSPORT=brevo-https config and preserves SMTP default fallback', async () => {
-    // Default (unset) stays SMTP
+    // Default (unset) stays SMTP; empty Compose SMTP_USER/SMTP_PASS pass as unauthenticated
     const smtpDefault = loadNotificationWorkerConfig({
       SMTP_HOST: 'mailpit',
       SMTP_PORT: '1025',
+      SMTP_USER: '',
+      SMTP_PASS: '   ',
       MAIL_FROM: TEST_FROM,
     });
     expect(smtpDefault.transport).toBe('smtp');
     expect(smtpDefault.smtp.host).toBe('mailpit');
+    expect(smtpDefault.smtp.auth).toBeUndefined();
+
+    // Authenticated SMTP requires both credentials
+    const smtpAuth = loadNotificationWorkerConfig({
+      SMTP_HOST: 'smtp.example.test',
+      SMTP_PORT: '587',
+      SMTP_SECURE: 'false',
+      SMTP_USER: 'mailer',
+      SMTP_PASS: 'synth-pass',
+      MAIL_FROM: TEST_FROM,
+    });
+    expect(smtpAuth.smtp.auth).toEqual({ user: 'mailer', pass: 'synth-pass' });
+
+    for (const partial of [
+      { SMTP_USER: 'mailer', SMTP_PASS: '' },
+      { SMTP_USER: '', SMTP_PASS: 'synth-pass' },
+      { SMTP_USER: 'mailer' },
+      { SMTP_PASS: 'synth-pass' },
+    ]) {
+      expect(() =>
+        loadNotificationWorkerConfig({
+          SMTP_HOST: 'smtp.example.test',
+          SMTP_PORT: '587',
+          MAIL_FROM: TEST_FROM,
+          ...partial,
+        }),
+      ).toThrow(/SMTP_USER and SMTP_PASS must both be set/);
+    }
 
     // Invalid Brevo key fails closed
     expect(() =>

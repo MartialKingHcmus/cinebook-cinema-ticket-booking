@@ -183,6 +183,8 @@ export function loadNotificationWorkerConfig(env = process.env) {
     });
   }
 
+  const emptyToUndefined = (value) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value;
   const smtpParsed = z
     .object({
       SMTP_HOST: z.string().trim().min(1),
@@ -191,8 +193,8 @@ export function loadNotificationWorkerConfig(env = process.env) {
         .enum(['true', 'false', '1', '0'])
         .default('false')
         .transform((v) => v === 'true' || v === '1'),
-      SMTP_USER: z.string().trim().min(1).optional(),
-      SMTP_PASS: z.string().trim().min(1).optional(),
+      SMTP_USER: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+      SMTP_PASS: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
     })
     .safeParse(env);
   if (!smtpParsed.success) {
