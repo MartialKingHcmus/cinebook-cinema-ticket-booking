@@ -59,6 +59,8 @@ services:
       DB_SSL_MODE: disable
       CORE_PORT: 3001
       CORE_DATABASE_URL: postgresql://cb_core_app:${CB_CORE_APP_PASSWORD}@core-db:5432/core_db
+      CORE_DB_POOL_MIN: ${CORE_DB_POOL_MIN:-0}
+      CORE_DB_POOL_MAX: ${CORE_DB_POOL_MAX:-10}
       WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
       PAYMENT_SERVICE_URL: http://payment-service:3002
       NOTIFICATION_SERVICE_URL: http://notification-service:3003
