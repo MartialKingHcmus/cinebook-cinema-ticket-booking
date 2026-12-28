@@ -66,6 +66,7 @@ export async function seedDemoUser(trx, role, password) {
       assignedRoles.length !== 1 ||
       assignedRoles[0]?.id !== ROLE_IDS[role] ||
       assignedRoles[0]?.code !== role ||
+      typeof existing.password_hash !== 'string' ||
       !(await bcrypt.compare(password, existing.password_hash))
     ) {
       throw new Error(`TV1 demo user fixture conflict for ${role}`);

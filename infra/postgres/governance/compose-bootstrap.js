@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import {
   applyGovernedObjectAcls,
   inspectLiveGovernanceState,
+  provisionCoreOidcGovernanceRolesAndRoutines,
   provisionNotificationRetentionRoleAndRoutines,
   validateDevRolePairsForService,
 } from './acl-policy.js';
@@ -199,6 +200,14 @@ export async function bootstrapDatabaseGovernance(
   const dbaClient = new Client({ connectionString: adminUrl, connectionTimeoutMillis: 10_000 });
   await dbaClient.connect();
   try {
+    let coreOidcGov = { installed: false };
+    if (profile.service === 'core') {
+      coreOidcGov = await provisionCoreOidcGovernanceRolesAndRoutines(dbaClient, {
+        expectedDatabase: resolvedDb,
+        policyOperatorPassword: passwords.policyOperator,
+        maintenancePassword: passwords.maintenance,
+      });
+    }
     await applyGovernedObjectAcls(dbaClient, {
       service: profile.service,
       expectedDatabase: resolvedDb,
@@ -215,6 +224,7 @@ export async function bootstrapDatabaseGovernance(
       expectedDatabase: resolvedDb,
       syntheticDevPairs: validatedDevPairs,
       checkRetention: profile.service === 'notification' && Boolean(passwords.retention),
+      checkCoreOidc: profile.service === 'core' && coreOidcGov.installed === true,
     });
   } finally {
     await dbaClient.end().catch(() => {});
@@ -229,6 +239,8 @@ export async function runComposeBootstrap(env = process.env) {
     {
       migrator: env.CB_CORE_MIGRATOR_PASSWORD,
       app: env.CB_CORE_APP_PASSWORD,
+      policyOperator: env.CB_CORE_POLICY_OPERATOR_PASSWORD || undefined,
+      maintenance: env.CB_CORE_MAINTENANCE_PASSWORD || undefined,
     },
     {
       seedTier: autoDemo.seedTier,

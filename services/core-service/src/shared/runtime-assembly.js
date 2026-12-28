@@ -2,7 +2,7 @@ import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { withRouteBase } from '@cinebook/contracts/request-context';
 import { Router } from 'express';
 import { z } from 'zod';
-import { loadCoreAuthConfig } from '../config/auth-env.js';
+import { loadCoreAuthConfig, loadGoogleOidcConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
 import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
@@ -209,7 +209,19 @@ export async function loadCoreRuntimeEntrypointOptions(
     hasPartialJwtEnv ||
     hasFeatureFlags;
 
-  const authConfig = requireAuth ? await loadAuthConfigFn(env, { requireAuth: true }) : undefined;
+  const loadedAuthConfig = requireAuth
+    ? await loadAuthConfigFn(env, { requireAuth: true })
+    : undefined;
+  const oidcConfig = loadGoogleOidcConfig(env, {
+    webOrigin: loadedAuthConfig?.webOrigin,
+    requireAuthEnabled: requireAuth,
+  });
+  const authConfig = loadedAuthConfig
+    ? Object.freeze({
+        ...loadedAuthConfig,
+        ...(oidcConfig.enabled ? { oidcConfig } : {}),
+      })
+    : undefined;
   const featureConfig = {};
 
   const needPaymentClient = enableAdminBookings || enableBookings;

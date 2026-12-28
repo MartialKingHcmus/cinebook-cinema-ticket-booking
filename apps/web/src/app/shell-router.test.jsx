@@ -34,13 +34,67 @@ it('keeps the customer movie navigation active on a movie detail route', async (
   expect(screen.getByRole('link', { name: 'Phim' }).getAttribute('aria-current')).toBe('page');
 });
 
+const PUBLIC_GOOGLE_CAPABILITIES_PATH = '/api/v1/auth/google/capabilities';
+const PUBLIC_CAPABILITIES_REQUEST_ID = '11111111-1111-4111-8111-111111111111';
+
+function readFetchRequest(input, init = {}) {
+  const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const parsed = new URL(rawUrl, 'http://localhost:3001');
+  const method = (
+    init.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')
+  ).toUpperCase();
+  const headers = new Headers(
+    init.headers ?? (typeof input === 'object' && 'headers' in input ? input.headers : undefined),
+  );
+  return { rawUrl, parsed, method, headers };
+}
+
+function createPublicCapabilitiesFetchMock() {
+  return vi.fn(async (input, init = {}) => {
+    const { rawUrl, parsed, method, headers } = readFetchRequest(input, init);
+    if (
+      method !== 'GET' ||
+      parsed.pathname !== PUBLIC_GOOGLE_CAPABILITIES_PATH ||
+      parsed.search !== ''
+    ) {
+      throw new Error(`Unexpected fetch during unauthenticated guard test: ${method} ${rawUrl}`);
+    }
+    if (headers.has('authorization')) {
+      throw new Error(`Unexpected Authorization header on public capabilities request: ${rawUrl}`);
+    }
+    return new Response(
+      JSON.stringify({
+        data: { enabled: false, signupEnabled: false, linkingEnabled: false },
+        meta: { requestId: PUBLIC_CAPABILITIES_REQUEST_ID },
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'x-request-id': PUBLIC_CAPABILITIES_REQUEST_ID,
+        },
+      },
+    );
+  });
+}
+
+function expectOnlyPublicGoogleCapabilities(fetchMock) {
+  for (const [input, init = {}] of fetchMock.mock.calls) {
+    const { parsed, method, headers } = readFetchRequest(input, init);
+    expect(method).toBe('GET');
+    expect(parsed.pathname).toBe(PUBLIC_GOOGLE_CAPABILITIES_PATH);
+    expect(parsed.search).toBe('');
+    expect(headers.has('authorization')).toBe(false);
+  }
+}
+
 it('requires a real authenticated session for user management without fetching private data', async () => {
-  const fetchMock = vi.fn();
+  const fetchMock = createPublicCapabilitiesFetchMock();
   vi.stubGlobal('fetch', fetchMock);
   mount(appRoutes, '/admin/users');
 
   expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
-  expect(fetchMock).not.toHaveBeenCalled();
+  expectOnlyPublicGoogleCapabilities(fetchMock);
   expect(screen.queryByRole('heading', { name: 'Quản lý người dùng' })).toBeNull();
 });
 
@@ -60,6 +114,7 @@ it('registers public movie, showtime, and payment-result routes from the member 
     'account/bookings',
     'login',
     'register',
+    'auth/google/complete',
     'verify-email',
     'resend-verification',
     'forgot-password',
@@ -153,13 +208,13 @@ it.each([
 ])(
   'requires Auth on newly integrated protected route %s without fetching feature data',
   async (path) => {
-    const fetchMock = vi.fn();
+    const fetchMock = createPublicCapabilitiesFetchMock();
     vi.stubGlobal('fetch', fetchMock);
     mount(appRoutes, path);
     expect(
       await screen.findByRole('heading', { name: 'Đăng nhập' }, { timeout: 5000 }),
     ).toBeTruthy();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expectOnlyPublicGoogleCapabilities(fetchMock);
   },
 );
 
@@ -240,11 +295,11 @@ it.each([
 });
 
 it('requires Auth for merged booking history without requesting private data', async () => {
-  const fetchMock = vi.fn();
+  const fetchMock = createPublicCapabilitiesFetchMock();
   vi.stubGlobal('fetch', fetchMock);
   mount(appRoutes, '/account/bookings');
   expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
-  expect(fetchMock).not.toHaveBeenCalled();
+  expectOnlyPublicGoogleCapabilities(fetchMock);
 });
 
 it('opens the merged guest ticket proof form without an authenticated ticket request', async () => {

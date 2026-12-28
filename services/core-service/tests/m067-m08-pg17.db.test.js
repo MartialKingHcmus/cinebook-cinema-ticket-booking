@@ -17,10 +17,16 @@ import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
 const migrations = new Map(
   Object.entries(
-    import.meta.glob('../src/db/migrations/2026121400[0-9][0-9]_*.js', { eager: true }),
+    import.meta.glob(
+      [
+        '../src/db/migrations/2026121400[0-9][0-9]_*.js',
+        '../src/db/migrations/20261227000[12]_*.js',
+      ],
+      { eager: true },
+    ),
   )
     .map(([path, mod]) => [path.split('/').at(-1), mod])
-    .filter(([name]) => Number(name.slice(10, 12)) <= 16)
+    .filter(([name]) => !name.startsWith('20261214') || Number(name.slice(10, 12)) <= 16)
     .sort(([a], [b]) => a.localeCompare(b)),
 );
 const allMigrations = [...migrations.keys()];

@@ -23,9 +23,17 @@ const fixtureGenreDrama = '20000000-0000-4000-8000-000000000002';
 const fixtureUserId = '60000000-0000-4000-8000-000000000099';
 
 const migrations = new Map(
-  Object.entries(import.meta.glob('../src/db/migrations/2026121400[01][0-9]_*.js', { eager: true }))
+  Object.entries(
+    import.meta.glob(
+      [
+        '../src/db/migrations/2026121400[01][0-9]_*.js',
+        '../src/db/migrations/20261227000[12]_*.js',
+      ],
+      { eager: true },
+    ),
+  )
     .map(([path, mod]) => [path.split('/').at(-1), mod])
-    .filter(([name]) => Number(name.slice(10, 12)) <= 16)
+    .filter(([name]) => !name.startsWith('20261214') || Number(name.slice(10, 12)) <= 16)
     .sort(([a], [b]) => a.localeCompare(b)),
 );
 const allMigrations = [...migrations.keys()];
