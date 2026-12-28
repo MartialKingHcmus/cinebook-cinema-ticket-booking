@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  FileDown,
   Printer,
   ShieldAlert,
   Ticket,
@@ -23,6 +24,7 @@ import { formatVietnamTime } from '../../lib/format.js';
 import { displayMovieDuration, movieBackdrop } from '../movies/movie-presentation.js';
 import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
 import { buildQrSvgPath, encodeQrMatrix } from './qr-code.js';
+import { downloadTicketPdf } from './ticket-pdf.js';
 import {
   accessGuestTicket,
   fetchCustomerTicket,
@@ -33,6 +35,7 @@ import {
   ticketCodeSchema,
   ticketsQueryKeys,
 } from './tickets.api.js';
+import './ticket-print.css';
 
 const QR_QUIET_ZONE = 4;
 const QR_DOWNLOAD_PX = 512;
@@ -198,7 +201,7 @@ function useTicketMovieMeta(showtime) {
   };
 }
 
-function TicketCard({ ticket, onHide }) {
+function TicketCard({ ticket }) {
   const [copied, setCopied] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState('');
   const [bgFailed, setBgFailed] = useState(false);
@@ -255,6 +258,27 @@ function TicketCard({ ticket, onHide }) {
     );
   }
 
+  function handleDownloadPdf() {
+    if (!qrMatrix) return;
+    try {
+      const ok = downloadTicketPdf({
+        ticket,
+        qrMatrix,
+        statusLabel: statusMeta.label,
+        seatTypeLabel,
+        dateLabel: formatTicketDate(ticket.showtime.startAt),
+        clockLabel: formatTicketClock(ticket.showtime.startAt),
+        checkInWindowText,
+        metaLine: movieSubMeta,
+      });
+      setDownloadNotice(
+        ok ? `Đã tải vé PDF ${ticket.ticketCode}.` : 'Trình duyệt không hỗ trợ tải file PDF.',
+      );
+    } catch {
+      setDownloadNotice('Không thể tạo file PDF lúc này.');
+    }
+  }
+
   function handlePrint() {
     if (typeof window !== 'undefined' && typeof window.print === 'function') {
       window.print();
@@ -283,13 +307,16 @@ function TicketCard({ ticket, onHide }) {
   return (
     <article
       aria-label={`Vé điện tử ${ticket.ticketCode}`}
-      className="relative mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-[var(--primary)]/35 bg-[#1b0e15] text-[#f6e7d2] shadow-2xl md:grid md:grid-cols-[minmax(0,1fr)_19rem] print:border-black print:shadow-none"
+      className="tv4-printable-ticket relative mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-[var(--primary)]/35 bg-[#1b0e15] text-[#f6e7d2] shadow-2xl md:grid md:grid-cols-[minmax(0,1fr)_19rem] print:border-black print:shadow-none"
     >
       {/* Left Main Boarding-Pass Area */}
       <div className="relative flex flex-col justify-between gap-5 p-6 sm:p-7">
         {/* Subtle movie backdrop framed strictly inside the left main ticket stub */}
         {backdropUrl && !bgFailed && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div
+            aria-hidden="true"
+            className="tv4-printable-ticket-backdrop pointer-events-none absolute inset-0 overflow-hidden"
+          >
             <img
               data-testid="ticket-movie-backdrop"
               src={backdropUrl}
@@ -324,7 +351,7 @@ function TicketCard({ ticket, onHide }) {
           )}
 
           <div className="min-w-0 flex-1 space-y-1.5">
-            <span className={ticketBadgeClass}>
+            <span className={`tv4-ticket-badge ${ticketBadgeClass}`}>
               <BadgeIcon className="h-3 w-3 shrink-0 opacity-85" aria-hidden="true" />
               {statusMeta.label}
             </span>
@@ -334,7 +361,9 @@ function TicketCard({ ticket, onHide }) {
             >
               {ticket.showtime.movieTitle}
             </h2>
-            <p className="text-xs leading-relaxed text-[#f6e7d2]/75">{movieSubMeta}</p>
+            <p className="tv4-ticket-muted text-xs leading-relaxed text-[#f6e7d2]/75">
+              {movieSubMeta}
+            </p>
           </div>
         </div>
 
@@ -350,7 +379,7 @@ function TicketCard({ ticket, onHide }) {
           <div>
             <dt className="text-xs text-[#f6e7d2]/60">Giờ chiếu</dt>
             <dd
-              className="mt-0.5 font-sans text-2xl font-extrabold tabular-nums text-[#f5cf55]"
+              className="tv4-ticket-clock mt-0.5 font-sans text-2xl font-extrabold tabular-nums text-[#f5cf55]"
               style={{ fontFamily: 'var(--font-sans)' }}
             >
               {formatTicketClock(ticket.showtime.startAt)}
@@ -377,7 +406,7 @@ function TicketCard({ ticket, onHide }) {
 
         {/* Subtle Dashed Callout Strip */}
         {ticket.checkedInAt ? (
-          <div className="relative z-10 flex items-center gap-2 rounded-xl border border-dashed border-[#eac46e]/40 bg-black/25 px-4 py-2.5 text-xs text-[#f6e7d2]/90">
+          <div className="tv4-ticket-callout relative z-10 flex items-center gap-2 rounded-xl border border-dashed border-[#eac46e]/40 bg-black/25 px-4 py-2.5 text-xs text-[#f6e7d2]/90">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[#eac46e]" aria-hidden="true" />
             <span>
               Đã check-in lúc:{' '}
@@ -387,7 +416,7 @@ function TicketCard({ ticket, onHide }) {
             </span>
           </div>
         ) : checkInWindowText ? (
-          <div className="relative z-10 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-2.5 text-xs text-[#f6e7d2]/85">
+          <div className="tv4-ticket-callout relative z-10 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-2.5 text-xs text-[#f6e7d2]/85">
             <strong className="font-bold text-[#fff8ee]">
               Giờ nhận khách: {checkInWindowText}.
             </strong>{' '}
@@ -448,19 +477,7 @@ function TicketCard({ ticket, onHide }) {
       </div>
 
       {/* Right Unified Dark QR Stub */}
-      <div className="relative z-10 flex flex-col items-center justify-center gap-3.5 border-t border-dashed border-white/20 bg-[#160b11]/95 p-6 text-center md:border-l md:border-t-0">
-        {onHide && (
-          <button
-            type="button"
-            aria-label="Ẩn mã QR"
-            title="Ẩn mã QR"
-            onClick={onHide}
-            className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/35 text-[#f6e7d2] transition hover:bg-white/15 print:hidden"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
-
+      <div className="tv4-printable-ticket-stub relative z-10 flex flex-col items-center justify-center gap-3.5 border-t border-dashed border-white/20 bg-[#160b11]/95 p-6 text-center md:border-l md:border-t-0">
         {ticket.qrToken ? (
           <>
             <RealTicketQr qrToken={ticket.qrToken} ticketCode={ticket.ticketCode} />
@@ -475,6 +492,16 @@ function TicketCard({ ticket, onHide }) {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1 print:hidden">
+              <Button
+                type="button"
+                variant="primary"
+                disabled={!qrMatrix}
+                onClick={handleDownloadPdf}
+                className="whitespace-nowrap px-3 text-xs"
+              >
+                <FileDown className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Tải vé PDF
+              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -589,21 +616,13 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
   if (activeTicket) {
     return (
       <div className="flex flex-col gap-5">
-        <TicketCard
-          ticket={activeTicket}
-          onHide={
-            !useCustomerLookup
-              ? () => {
-                  lookupSessionRef.current += 1;
-                  setGuestTicket(null);
-                  setGuestError(null);
-                }
-              : undefined
-          }
-        />
+        <TicketCard ticket={activeTicket} />
         <div className="flex justify-center print:hidden">
           <Button asChild variant="outline">
-            <Link to={`/bookings/${activeTicket.bookingCode}`}>Xem thông tin đơn đặt vé</Link>
+            <Link to={`/bookings/${activeTicket.bookingCode}`}>
+              <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              Quay lại đơn đặt vé
+            </Link>
           </Button>
         </div>
       </div>
@@ -753,12 +772,14 @@ export function TicketDetailPage() {
             Chi tiết vé {normalizedTicketCode || rawTicketCode.toUpperCase()}
           </h1>
         </div>
-        <Button asChild variant="outline">
-          <Link to={accessToken ? '/account/bookings' : '/bookings'}>
-            <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
-            {accessToken ? 'Lịch sử đặt vé' : 'Tra cứu đơn'}
-          </Link>
-        </Button>
+        {accessToken && (
+          <Button asChild variant="outline">
+            <Link to="/account/bookings">
+              <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              Lịch sử đặt vé
+            </Link>
+          </Button>
+        )}
       </div>
 
       {!normalizedTicketCode ? (

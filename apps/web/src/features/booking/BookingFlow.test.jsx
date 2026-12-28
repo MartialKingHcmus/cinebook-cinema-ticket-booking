@@ -303,11 +303,10 @@ describe('TV4 Booking UI flow', () => {
     const bookedButton = screen.getByRole('button', { name: /Ghế B01/i });
     expect(bookedButton.hasAttribute('disabled')).toBe(true);
 
-    // Clicking one couple seat selects both seats atomically.
-    fireEvent.click(screen.getByRole('button', { name: /Ghế C01/i }));
-    expect(screen.getByRole('button', { name: /Ghế C02/i }).getAttribute('aria-pressed')).toBe(
-      'true',
-    );
+    // Clicking the unified couple seat selects both seats atomically.
+    const coupleButton = screen.getByRole('button', { name: /Ghế C01–C02/i });
+    fireEvent.click(coupleButton);
+    expect(coupleButton.getAttribute('aria-pressed')).toBe('true');
 
     fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
     const proceedBtn = await screen.findByRole('button', { name: /Tiếp tục thanh toán/i });
@@ -860,9 +859,9 @@ describe('TV4 Booking UI flow', () => {
 
     await waitFor(() => {
       expect(screen.getByText('1 / 8')).toBeTruthy();
-      expect(screen.getByRole('button', { name: /Ghế C02/i }).getAttribute('aria-pressed')).toBe(
-        'false',
-      );
+      expect(
+        screen.getByRole('button', { name: /Ghế C01–C02/i }).getAttribute('aria-pressed'),
+      ).toBe('false');
       expect(screen.getByRole('button', { name: /Ghế A01/i }).getAttribute('aria-pressed')).toBe(
         'true',
       );

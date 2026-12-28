@@ -263,11 +263,11 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
 
       <dl className="grid gap-3 rounded-lg bg-background p-4 text-sm sm:grid-cols-2">
         <div>
-          <dt className="text-xs text-muted-foreground">Người đặt (đã che)</dt>
+          <dt className="text-xs text-muted-foreground">Người đặt</dt>
           <dd className="font-bold">{booking.contactMasked.name}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Email (đã che)</dt>
+          <dt className="text-xs text-muted-foreground">Email</dt>
           <dd className="font-bold">{booking.contactMasked.email}</dd>
         </div>
         <div>
