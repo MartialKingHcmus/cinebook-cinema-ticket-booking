@@ -13,6 +13,7 @@ import {
 import { validMovieDate } from './movie-editor-date.js';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
@@ -1010,20 +1011,23 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
           {!moviesQuery.isPending && !moviesQuery.isError && movies.length > 0 && (
             <>
               <div className="rounded-control border border-border bg-surface">
-                <Table label="Bảng danh sách phim quản trị" className="min-w-[720px]">
-                  <TableHeader>
-                    <TableRow className="bg-background text-metadata uppercase text-muted-foreground">
-                      <TableHead>Phim</TableHead>
-                      <TableHead>Thời lượng</TableHead>
-                      <TableHead>Trạng thái</TableHead>
-                      <TableHead>Thể loại</TableHead>
-                      <TableHead>Thao tác</TableHead>
+                <Table label="Bảng danh sách phim quản trị" role="table" compact>
+                  <TableHeader role="rowgroup">
+                    <TableRow
+                      role="row"
+                      className="bg-background text-metadata uppercase text-muted-foreground"
+                    >
+                      <TableHead role="columnheader">Phim</TableHead>
+                      <TableHead role="columnheader">Thời lượng</TableHead>
+                      <TableHead role="columnheader">Trạng thái</TableHead>
+                      <TableHead role="columnheader">Thể loại</TableHead>
+                      <TableHead role="columnheader">Thao tác</TableHead>
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody role="rowgroup">
                     {movies.map((movie) => (
-                      <TableRow key={movie.id}>
-                        <TableCell>
+                      <TableRow role="row" key={movie.id}>
+                        <TableCell role="cell">
                           <div className="flex items-center gap-3">
                             {movie.posterUrl && (
                               <img
@@ -1045,17 +1049,17 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell className="text-foreground">
+                        <TableCell role="cell" className="text-foreground">
                           {movie.durationMinutes} phút
                         </TableCell>
-                        <TableCell>
+                        <TableCell role="cell">
                           <MovieStatusBadge status={movie.status} />
                         </TableCell>
-                        <TableCell className="text-metadata text-muted-foreground">
+                        <TableCell role="cell" className="text-metadata text-muted-foreground">
                           {(movie.genres ?? []).map((g) => g.name).join(', ') || '—'}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap items-center gap-2">
+                        <TableCell role="cell">
+                          <RowActions label={movie.title}>
                             <Button
                               type="button"
                               variant="outline"
@@ -1073,7 +1077,7 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                             >
                               Xóa
                             </Button>
-                          </div>
+                          </RowActions>
                         </TableCell>
                       </TableRow>
                     ))}

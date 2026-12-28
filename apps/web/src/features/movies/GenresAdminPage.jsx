@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Input } from '../../components/ui/fields.jsx';
@@ -85,6 +86,8 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
   const queryClient = useQueryClient();
   const mountedRef = useRef(true);
   const headingRef = useRef(null);
+  const addGenreRef = useRef(null);
+  const [creatingGenre, setCreatingGenre] = useState(false);
   const [editingGenre, setEditingGenre] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [feedback, setFeedback] = useState(null);
@@ -141,6 +144,7 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
         setEditingGenre(null);
         resetEdit({ name: '', slug: '' });
       } else {
+        setCreatingGenre(false);
         resetCreate({ name: '', slug: '' });
       }
       queryClient.invalidateQueries({ queryKey: ['tv3', 'genres'] });
@@ -177,6 +181,12 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
     },
   });
 
+  function closeCreate() {
+    setCreatingGenre(false);
+    setFeedback(null);
+    resetCreate({ name: '', slug: '' });
+  }
+
   function startEdit(genre) {
     if (!hasAuthContext) return;
     setEditingGenre(genre);
@@ -198,18 +208,33 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
 
   return (
     <section aria-labelledby="genres-admin-heading" className="space-y-6">
-      <header className="space-y-1">
-        <h1
-          ref={headingRef}
-          tabIndex={-1}
-          id="genres-admin-heading"
-          className="text-heading-md font-bold text-foreground"
-        >
-          Quản lý thể loại phim
-        </h1>
-        <p className="text-small text-muted-foreground">
-          Tạo, cập nhật hoặc xóa thể loại chưa gắn phim. Dữ liệu danh mục áp dụng cho toàn hệ thống.
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-56 space-y-1">
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            id="genres-admin-heading"
+            className="text-heading-md font-bold text-foreground"
+          >
+            Quản lý thể loại phim
+          </h1>
+          <p className="text-small text-muted-foreground">
+            Tạo, cập nhật hoặc xóa thể loại chưa gắn phim. Dữ liệu danh mục áp dụng cho toàn hệ
+            thống.
+          </p>
+        </div>
+        {hasAuthContext && (
+          <Button
+            ref={addGenreRef}
+            type="button"
+            onClick={() => {
+              setFeedback(null);
+              setCreatingGenre(true);
+            }}
+          >
+            Thêm thể loại
+          </Button>
+        )}
       </header>
 
       {!hasAuthContext ? (
@@ -225,7 +250,7 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
         </div>
       ) : (
         <>
-          {feedback && (
+          {feedback && !(creatingGenre && feedback.type === 'error') && (
             <div
               role={feedback.type === 'error' ? 'alert' : 'status'}
               className={`rounded-control border p-3 text-sm font-medium ${
@@ -238,53 +263,73 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
             </div>
           )}
 
-          {!editingGenre && (
-            <form
-              onSubmit={handleCreateSubmit((values) => {
-                if (!hasAuthContext) return;
-                setFeedback(null);
-                saveMutation.mutate({
-                  values,
-                  genreId: null,
-                  token: accessToken,
-                  scope: cacheScope,
-                });
-              })}
-              noValidate
-              className="space-y-4 rounded-control border border-border bg-surface p-4"
+          {creatingGenre && (
+            <Dialog
+              open
+              title="Thêm thể loại mới"
+              returnFocusRef={addGenreRef}
+              busy={saveMutation.isPending}
+              onClose={closeCreate}
             >
-              <h2 className="text-base font-semibold text-foreground">Thêm thể loại mới</h2>
+              <form
+                onSubmit={handleCreateSubmit((values) => {
+                  if (!hasAuthContext) return;
+                  setFeedback(null);
+                  saveMutation.mutate({
+                    values,
+                    genreId: null,
+                    token: accessToken,
+                    scope: cacheScope,
+                  });
+                })}
+                noValidate
+                className="space-y-4"
+              >
+                {feedback?.type === 'error' && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {feedback.message}
+                  </p>
+                )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Input
-                  label="Tên thể loại"
-                  type="text"
-                  error={createErrors.name?.message}
-                  {...registerCreate('name', {
-                    onBlur: () => {
-                      if (!getCreateValues('slug')) {
-                        setCreateValue('slug', slugifyVietnamese(getCreateValues('name')), {
-                          shouldValidate: true,
-                        });
-                      }
-                    },
-                  })}
-                />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input
+                    label="Tên thể loại"
+                    type="text"
+                    error={createErrors.name?.message}
+                    {...registerCreate('name', {
+                      onBlur: () => {
+                        if (!getCreateValues('slug')) {
+                          setCreateValue('slug', slugifyVietnamese(getCreateValues('name')), {
+                            shouldValidate: true,
+                          });
+                        }
+                      },
+                    })}
+                  />
 
-                <Input
-                  label="Slug"
-                  type="text"
-                  error={createErrors.slug?.message}
-                  {...registerCreate('slug')}
-                />
-              </div>
+                  <Input
+                    label="Slug"
+                    type="text"
+                    error={createErrors.slug?.message}
+                    {...registerCreate('slug')}
+                  />
+                </div>
 
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
-                  {saveMutation.isPending ? 'Đang lưu…' : 'Tạo thể loại'}
-                </Button>
-              </div>
-            </form>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={closeCreate}
+                    disabled={saveMutation.isPending}
+                  >
+                    Hủy
+                  </Button>
+                  <Button type="submit" disabled={saveMutation.isPending || !hasAuthContext}>
+                    {saveMutation.isPending ? 'Đang lưu…' : 'Tạo thể loại'}
+                  </Button>
+                </div>
+              </form>
+            </Dialog>
           )}
 
           {genresQuery.isPending && <LoadingState label="Đang tải danh sách thể loại…" />}
@@ -302,29 +347,38 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
           )}
           {!genresQuery.isPending && !genresQuery.isError && genres.length > 0 && (
             <div className="rounded-control border border-border bg-surface">
-              <Table label="Bảng danh sách thể loại" className="min-w-[520px]">
-                <TableHeader>
-                  <TableRow className="bg-background text-metadata uppercase text-muted-foreground">
-                    <TableHead>Tên thể loại</TableHead>
-                    <TableHead>Slug</TableHead>
-                    <TableHead>Thao tác</TableHead>
+              <Table compact label="Bảng danh sách thể loại" className="cine-catalog-rows">
+                <TableHeader role="rowgroup">
+                  <TableRow
+                    role="row"
+                    className="bg-background text-metadata uppercase text-muted-foreground"
+                  >
+                    <TableHead role="columnheader">Tên thể loại</TableHead>
+                    <TableHead role="columnheader">Slug</TableHead>
+                    <TableHead role="columnheader">Thao tác</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody role="rowgroup">
                   {genres.map((genre) => (
-                    <TableRow key={genre.id}>
-                      <TableCell className="font-medium text-foreground">{genre.name}</TableCell>
-                      <TableCell className="font-mono text-metadata text-muted-foreground">
+                    <TableRow role="row" key={genre.id}>
+                      <TableCell role="cell" className="font-medium text-foreground">
+                        {genre.name}
+                      </TableCell>
+                      <TableCell
+                        role="cell"
+                        className="cine-compact-full font-mono text-metadata text-muted-foreground"
+                      >
                         {genre.slug}
                       </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-2">
+                      <TableCell role="cell">
+                        <RowActions label={genre.name}>
                           <Button type="button" variant="outline" onClick={() => startEdit(genre)}>
                             Sửa
                           </Button>
                           <Button
                             type="button"
-                            variant="destructive"
+                            variant="outline"
+                            className="text-destructive hover:text-destructive"
                             onClick={() => {
                               if (!hasAuthContext) return;
                               setConfirmDeleteId(genre.id);
@@ -332,7 +386,7 @@ function GenresAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                           >
                             Xóa
                           </Button>
-                        </div>
+                        </RowActions>
                       </TableCell>
                     </TableRow>
                   ))}

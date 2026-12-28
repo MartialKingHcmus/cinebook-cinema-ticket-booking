@@ -5,6 +5,7 @@ import { CalendarRange, List, Plus } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
@@ -18,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamCompactTime } from '../../lib/format.js';
 import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
 import { ShowtimeFormDialog } from './ShowtimeFormDialog.jsx';
 import { getTodayVnDate, ShowtimeTimelineBoard } from './ShowtimeTimelineBoard.jsx';
@@ -710,20 +711,27 @@ function ShowtimesManagerPageContent({
             showtimes.length > 0 && (
               <>
                 <div className="rounded-control border border-border bg-surface">
-                  <Table label="Bảng danh sách suất chiếu quản trị" className="min-w-[780px]">
-                    <TableHeader>
-                      <TableRow className="bg-background text-metadata uppercase text-muted-foreground">
-                        <TableHead>Phim & Rạp</TableHead>
-                        <TableHead>Khung giờ (UTC+7)</TableHead>
-                        <TableHead>Định dạng</TableHead>
-                        <TableHead>Trạng thái</TableHead>
-                        <TableHead>Thao tác</TableHead>
+                  <Table
+                    compact
+                    label="Bảng danh sách suất chiếu quản trị"
+                    className="cine-catalog-rows"
+                  >
+                    <TableHeader role="rowgroup">
+                      <TableRow
+                        role="row"
+                        className="bg-background text-metadata uppercase text-muted-foreground"
+                      >
+                        <TableHead role="columnheader">Phim & Rạp</TableHead>
+                        <TableHead role="columnheader">Khung giờ (UTC+7)</TableHead>
+                        <TableHead role="columnheader">Định dạng</TableHead>
+                        <TableHead role="columnheader">Trạng thái</TableHead>
+                        <TableHead role="columnheader">Thao tác</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody>
+                    <TableBody role="rowgroup">
                       {showtimes.map((showtime) => (
-                        <TableRow key={showtime.id}>
-                          <TableCell>
+                        <TableRow role="row" key={showtime.id}>
+                          <TableCell role="cell">
                             <p className="font-medium text-foreground">
                               {movieTitleById.get(showtime.movieId) || showtime.movieId.slice(0, 8)}
                             </p>
@@ -732,24 +740,33 @@ function ShowtimesManagerPageContent({
                                 showtime.cinemaId.slice(0, 8)}
                             </p>
                           </TableCell>
-                          <TableCell className="text-metadata text-foreground">
-                            <p>{formatVietnamTime(showtime.startAt)}</p>
+                          <TableCell
+                            role="cell"
+                            className="cine-compact-full text-metadata tabular-nums text-foreground"
+                          >
+                            <p>{formatVietnamCompactTime(showtime.startAt)}</p>
                             <p className="text-muted-foreground">
-                              Hết dọn phòng (+{showtime.bufferMinutes ?? 15}p):{' '}
-                              {formatVietnamTime(showtime.occupiedUntilAt || showtime.endAt)}
+                              Hết dọn phòng (+{showtime.bufferMinutes ?? 15}p)
+                              <span className="block">
+                                {formatVietnamCompactTime(
+                                  showtime.occupiedUntilAt || showtime.endAt,
+                                )}
+                              </span>
                             </p>
                           </TableCell>
-                          <TableCell className="font-semibold text-foreground">
+                          <TableCell role="cell" className="font-semibold text-foreground">
                             <Badge>{showtime.format}</Badge>
                           </TableCell>
-                          <TableCell>
+                          <TableCell role="cell">
                             <Badge>
                               {SHOWTIME_STATUS_LABELS[showtime.status] ?? showtime.status}
                             </Badge>
                           </TableCell>
-                          <TableCell>
+                          <TableCell role="cell">
                             {showtime.status === 'draft' ? (
-                              <div className="flex flex-wrap items-center gap-2">
+                              <RowActions
+                                label={movieTitleById.get(showtime.movieId) ?? showtime.id}
+                              >
                                 <Button
                                   type="button"
                                   variant="outline"
@@ -768,7 +785,7 @@ function ShowtimesManagerPageContent({
                                 >
                                   Mở bán
                                 </Button>
-                              </div>
+                              </RowActions>
                             ) : (
                               <span className="text-metadata text-muted-foreground">
                                 Đã khóa chỉnh sửa

@@ -1,5 +1,5 @@
 import { Calendar, ChevronLeft, ChevronRight, Clock, Pencil, Plus, Rocket } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
@@ -10,7 +10,6 @@ const END_HOUR = 24;
 const TOTAL_MINUTES = (END_HOUR - START_HOUR) * 60;
 const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
 const DAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-const ROOM_COL_WIDTH = 224;
 const HOUR_WIDTH_PRESETS = {
   compact: { label: 'Vừa', px: 88 },
   wide: { label: 'Rộng', px: 124 },
@@ -114,10 +113,22 @@ export function ShowtimeTimelineBoard({
 }) {
   const [focusedShowtimeId, setFocusedShowtimeId] = useState(null);
   const [zoomKey, setZoomKey] = useState('wide');
+  const weekStripRef = useRef(null);
+
+  useEffect(() => {
+    const strip = weekStripRef.current;
+    const selected = strip?.querySelector('[aria-selected="true"]');
+    if (!selected) return;
+    const viewport = strip.getBoundingClientRect();
+    const tab = selected.getBoundingClientRect();
+    if (tab.left < viewport.left) strip.scrollLeft += tab.left - viewport.left;
+    else if (tab.right > viewport.right) strip.scrollLeft += tab.right - viewport.right;
+  }, [selectedDate]);
+
   const todayStr = getTodayVnDate();
   const weekDays = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
   const hourWidth = HOUR_WIDTH_PRESETS[zoomKey]?.px ?? HOUR_WIDTH_PRESETS.wide.px;
-  const gridMinWidth = ROOM_COL_WIDTH + HOURS.length * hourWidth;
+  const gridHoursWidth = HOURS.length * hourWidth;
 
   const showtimesByRoom = useMemo(() => {
     const map = new Map();
@@ -159,9 +170,9 @@ export function ShowtimeTimelineBoard({
   return (
     <div className="space-y-4">
       {/* Week Strip Navigation */}
-      <Card className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+      <Card className="min-w-0 p-3 sm:p-4">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <div className="flex w-full items-center gap-2 xl:w-auto">
             <Button
               type="button"
               variant="outline"
@@ -191,43 +202,48 @@ export function ShowtimeTimelineBoard({
           </div>
 
           <div
-            className="grid flex-1 grid-cols-7 gap-1.5 sm:max-w-2xl"
-            role="tablist"
-            aria-label="Chọn ngày trong tuần"
+            ref={weekStripRef}
+            className="min-w-0 basis-full overflow-x-auto xl:flex-1 xl:basis-[21rem]"
           >
-            {weekDays.map((day) => {
-              const isSelected = day.dateStr === selectedDate;
-              const isToday = day.dateStr === todayStr;
-              return (
-                <button
-                  key={day.dateStr}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => onSelectDate(day.dateStr)}
-                  className={`flex min-h-14 flex-col items-center justify-center rounded-xl border px-1.5 py-2 text-center transition-all ${
-                    isSelected
-                      ? 'border-primary bg-primary text-primary-foreground shadow-md -translate-y-0.5'
-                      : 'border-border bg-background/50 text-foreground hover:border-primary/60 hover:bg-background'
-                  }`}
-                >
-                  <span className="text-[11px] font-semibold uppercase opacity-80">
-                    {day.dayLabel}
-                  </span>
-                  <span className="mt-0.5 text-xs font-extrabold tabular-nums">
-                    {day.shortDate}
-                  </span>
-                  {isToday && (
-                    <span
-                      className={`mt-1 h-1.5 w-1.5 rounded-full ${
-                        isSelected ? 'bg-primary-foreground' : 'bg-primary'
-                      }`}
-                      aria-label="Hôm nay"
-                    />
-                  )}
-                </button>
-              );
-            })}
+            <div
+              className="grid min-w-[20.75rem] grid-cols-7 gap-1 py-1"
+              role="tablist"
+              aria-label="Chọn ngày trong tuần"
+            >
+              {weekDays.map((day) => {
+                const isSelected = day.dateStr === selectedDate;
+                const isToday = day.dateStr === todayStr;
+                return (
+                  <button
+                    key={day.dateStr}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => onSelectDate(day.dateStr)}
+                    className={`flex min-h-14 flex-col items-center justify-center min-w-11 rounded-xl border px-0.5 py-1 text-center whitespace-nowrap transition-all ${
+                      isSelected
+                        ? 'border-primary bg-primary text-primary-foreground shadow-md -translate-y-0.5'
+                        : 'border-border bg-background/50 text-foreground hover:border-primary/60 hover:bg-background'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold uppercase opacity-80">
+                      {day.dayLabel}
+                    </span>
+                    <span className="mt-0.5 text-xs font-extrabold tabular-nums">
+                      {day.shortDate}
+                    </span>
+                    {isToday && (
+                      <span
+                        className={`mt-1 h-1.5 w-1.5 rounded-full ${
+                          isSelected ? 'bg-primary-foreground' : 'bg-primary'
+                        }`}
+                        aria-label="Hôm nay"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </Card>
@@ -307,6 +323,7 @@ export function ShowtimeTimelineBoard({
               </button>
             ))}
           </div>
+          <span className="lg:hidden">Cuộn ngang để xem thêm khung giờ.</span>
           <span className="hidden lg:inline">
             Nhấn vào ô trống để thêm suất chiếu nhanh · Kéo ngang để xem đầy đủ khung giờ.
           </span>
@@ -320,12 +337,20 @@ export function ShowtimeTimelineBoard({
             Chưa có phòng chiếu nào trong phạm vi rạp đang chọn.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <div style={{ minWidth: `${gridMinWidth}px` }}>
+          <div
+            role="region"
+            aria-label="Trục thời gian suất chiếu"
+            tabIndex={0}
+            className="max-w-full overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          >
+            <div
+              className="cine-timeline-grid"
+              style={{ minWidth: `calc(var(--cine-timeline-room-width) + ${gridHoursWidth}px)` }}
+            >
               {/* Time Header Row */}
               <div
                 className="grid border-b border-border bg-background/70"
-                style={{ gridTemplateColumns: `${ROOM_COL_WIDTH}px 1fr` }}
+                style={{ gridTemplateColumns: 'var(--cine-timeline-room-width) minmax(0, 1fr)' }}
               >
                 <div className="sticky left-0 z-30 flex items-center border-r border-border bg-surface px-4 py-3.5 text-xs font-bold uppercase tracking-wider text-muted-foreground shadow-[4px_0_12px_-4px_rgba(0,0,0,0.35)]">
                   Phòng chiếu
@@ -355,7 +380,9 @@ export function ShowtimeTimelineBoard({
                     <div
                       key={room.id}
                       className="grid items-stretch"
-                      style={{ gridTemplateColumns: `${ROOM_COL_WIDTH}px 1fr` }}
+                      style={{
+                        gridTemplateColumns: 'var(--cine-timeline-room-width) minmax(0, 1fr)',
+                      }}
                     >
                       {/* Sticky Room Label */}
                       <div className="sticky left-0 z-20 flex flex-col justify-center border-r border-border bg-surface px-4 py-3.5 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.35)]">
@@ -451,7 +478,10 @@ export function ShowtimeTimelineBoard({
                               onClick={() =>
                                 setFocusedShowtimeId((prev) => (prev === st.id ? null : st.id))
                               }
-                              style={{ left: `${leftPct}%`, width: `${Math.max(widthPct, 4.5)}%` }}
+                              style={{
+                                left: `${leftPct}%`,
+                                width: `${Math.max(widthPct, 4.5)}%`,
+                              }}
                               className={`absolute inset-y-2 z-10 flex overflow-hidden rounded-xl border text-left shadow-sm transition-all ${style.border} ${style.bg} ${style.text} ${
                                 isFocused ? 'ring-2 ring-primary shadow-md' : ''
                               }`}

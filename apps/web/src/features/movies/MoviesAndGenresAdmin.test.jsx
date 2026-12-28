@@ -289,6 +289,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     expect(await screen.findByText('Hành động')).toBeTruthy();
 
     // Invalid slug triggers Zod validation error
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thể loại' }));
     fireEvent.change(screen.getByLabelText('Tên thể loại'), { target: { value: 'Kinh dị' } });
     fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'INVALID SLUG!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
@@ -362,6 +363,7 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     });
 
     renderWithQuery(<GenresAdminPage accessToken="admin-jwt" cacheScope="admin-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thể loại' }));
     fireEvent.change(screen.getByLabelText('Tên thể loại'), { target: { value: 'Tâm lý' } });
     fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'tam-ly' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo thể loại' }));
@@ -496,7 +498,9 @@ describe('TV3 Backoffice Admin UI (Movies & Genres)', () => {
     // Switch directly to session B without unmount: form values and edit mode must reset
     rerenderWithQuery(<GenresAdminPage accessToken="jwt-b" cacheScope="admin-b" />);
     expect(screen.queryByText('Chỉnh sửa thể loại: Hành động')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thể loại' }));
     expect(screen.getByLabelText('Tên thể loại').value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy', exact: true }));
 
     // Session B opens delete confirmation -> logout -> login as session C: no stale confirmation
     expect(await screen.findByText('Hành động')).toBeTruthy();

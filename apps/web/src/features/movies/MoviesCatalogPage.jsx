@@ -1,3 +1,4 @@
+import { Select } from '../../components/ui/fields.jsx';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { X } from 'lucide-react';
@@ -285,18 +286,13 @@ export function MoviesCatalogPage({ onSelectMovie, pageSize = 24 } = {}) {
                   Tất cả ngày
                 </button>
               )}
-              <label htmlFor="movies-time">Khung giờ</label>
-              <select
+              <Select
+                label="Khung giờ"
                 id="movies-time"
                 value={time}
                 onChange={(e) => updateFilters({ date: date || now, time: e.target.value })}
-              >
-                {TIME_OPTIONS.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                options={TIME_OPTIONS}
+              />
             </div>
           </MovieFilterMenu>
         </div>
