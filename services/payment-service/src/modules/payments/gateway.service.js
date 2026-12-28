@@ -34,7 +34,7 @@ export function simulatePayment(db, input) {
 }
 
 // Sample the DB clock after locking, just as for mock-result. Issuing a grant never emits an event.
-export function issueDemoGrant(db, paymentId, { secret, nodeEnv }) {
+export function issueDemoGrant(db, paymentId, { secret, nodeEnv, deploymentProfile = 'default' }) {
   return withLockedPayment(db, paymentId, (payment, now) => {
     if (payment.provider === 'VNPAY') return { outcome: 'NOT_FOUND' };
     if (payment.status !== 'PENDING') return { outcome: 'CONFLICT' };
@@ -48,6 +48,7 @@ export function issueDemoGrant(db, paymentId, { secret, nodeEnv }) {
       expiresAt,
       secret,
       nodeEnv,
+      deploymentProfile,
       now: issuedAt,
     });
     return { outcome: 'ISSUED', data: { paymentId: payment.id, demoGrant, expiresAt } };

@@ -1,11 +1,8 @@
+import { isMockPaymentAllowed } from '../../../../../infra/postgres/governance/deployment-profile.js';
 import { DomainError } from './errors.js';
 
-function assertMockPaymentEnabled(enabled, nodeEnv) {
-  if (
-    enabled !== true ||
-    process.env.NODE_ENV === 'production' ||
-    !['development', 'test'].includes(nodeEnv)
-  ) {
+function assertMockPaymentEnabled(enabled, nodeEnv, deploymentProfile = 'default') {
+  if (enabled !== true || !isMockPaymentAllowed({ nodeEnv, deploymentProfile })) {
     throw new DomainError(404, 'RESOURCE_NOT_FOUND', 'Mock payment is disabled');
   }
 }
@@ -71,6 +68,7 @@ export function createMockPaymentService({
   paymentClient,
   enabled = false,
   nodeEnv = process.env.NODE_ENV,
+  deploymentProfile = 'default',
   clock = () => new Date(),
 } = {}) {
   async function resolveBookingPaymentId(booking) {
@@ -92,7 +90,7 @@ export function createMockPaymentService({
   }
 
   async function submitMockPayment({ bookingCode, status, userId = null, email = null }) {
-    assertMockPaymentEnabled(enabled, nodeEnv);
+    assertMockPaymentEnabled(enabled, nodeEnv, deploymentProfile);
 
     const booking = await store.withTransaction(async (tx) => {
       const unlocked = await tx.findBookingSummaryByCodeUnlocked(bookingCode);

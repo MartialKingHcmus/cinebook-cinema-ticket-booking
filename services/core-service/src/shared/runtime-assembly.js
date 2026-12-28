@@ -55,6 +55,11 @@ import {
   createHttpPaymentClient,
   createHttpPaymentFactsClient,
 } from './s2s-clients.js';
+import {
+  assertCloudDemoConfig,
+  isMockPaymentAllowed,
+  resolveDeploymentProfile,
+} from '../../../../infra/postgres/governance/deployment-profile.js';
 import { createEd25519ServiceTokenSigner } from './service-auth.js';
 
 export const DEFERRED_INTEGRATION_BLOCKERS = Object.freeze({
@@ -149,6 +154,11 @@ export async function loadCoreRuntimeEntrypointOptions(
     enableGovD06PiiRedaction: isEnvFlagEnabled(env.ENABLE_GOV_D06_PII_REDACTION),
   });
 
+  const deploymentProfile = resolveDeploymentProfile(env);
+  if (deploymentProfile === 'cloud-demo') {
+    assertCloudDemoConfig(env, { service: 'Core' });
+  }
+
   const enableSeatReservations = isEnvFlagEnabled(env.ENABLE_TV4_SEAT_RESERVATIONS);
   const enableBookingTickets = isEnvFlagEnabled(env.ENABLE_TV4_BOOKING_TICKETS);
   const enableAdminBookings = isEnvFlagEnabled(env.ENABLE_TV4_ADMIN_BOOKINGS);
@@ -158,7 +168,8 @@ export async function loadCoreRuntimeEntrypointOptions(
     enableVnpay &&
     (!enableBookings ||
       !['development', 'test'].includes(env.NODE_ENV) ||
-      process.env.NODE_ENV === 'production')
+      process.env.NODE_ENV === 'production' ||
+      deploymentProfile === 'cloud-demo')
   ) {
     throw new Error('VNPAY Sandbox requires bookings in development or test');
   }
@@ -186,9 +197,9 @@ export async function loadCoreRuntimeEntrypointOptions(
         'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY requires ENABLE_TV4_BOOKINGS',
       );
     }
-    if (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(env.NODE_ENV)) {
+    if (!isMockPaymentAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile })) {
       throw new Error(
-        'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY is strictly forbidden outside development and test environments',
+        'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY is strictly forbidden outside development/test or explicit cloud-demo profile',
       );
     }
   }
@@ -317,6 +328,7 @@ export async function loadCoreRuntimeEntrypointOptions(
       notifyPolicy: 'gov-d09',
       enableMockPaymentProxy,
       nodeEnv: env.NODE_ENV,
+      deploymentProfile,
     };
   }
 
@@ -850,6 +862,7 @@ export function mountCoreProtectedFeatureRouters({
       notifyPolicy: 'gov-d09',
       enableMockPaymentProxy: bConfig.enableMockPaymentProxy === true,
       nodeEnv: bConfig.nodeEnv,
+      deploymentProfile: bConfig.deploymentProfile,
       availabilityBus,
     });
     app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));

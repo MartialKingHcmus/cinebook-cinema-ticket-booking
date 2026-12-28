@@ -6,6 +6,11 @@ import { paymentRoutes } from '../modules/payments/payments.routes.js';
 import { assertDemoGrantAllowed } from '../modules/payments/demo-grant.js';
 import { createDemoRouter } from '../modules/payments/demo.routes.js';
 import { createWebhookWorker } from '../modules/webhooks/runtime.js';
+import {
+  assertCloudDemoConfig,
+  isMockPaymentAllowed,
+  resolveDeploymentProfile,
+} from '../../../../infra/postgres/governance/deployment-profile.js';
 import { createHttpWebhookDispatcher } from './webhook-dispatcher.js';
 
 function isEnvFlagEnabled(value) {
@@ -43,8 +48,17 @@ function collectDisallowedDemoSecretMatches(env = {}, s2s = {}) {
 }
 
 export function assertPaymentEntrypointSecurity(env = process.env) {
-  // The injected configuration must never enable Sandbox in a production process.
-  if (isEnvFlagEnabled(env.ENABLE_PAYMENT_VNPAY) && process.env.NODE_ENV === 'production') {
+  const deploymentProfile = resolveDeploymentProfile(env);
+  if (deploymentProfile === 'cloud-demo') {
+    assertCloudDemoConfig(env, { service: 'Payment' });
+  }
+  // The injected configuration must never enable Sandbox in a production or cloud-demo process.
+  if (
+    isEnvFlagEnabled(env.ENABLE_PAYMENT_VNPAY) &&
+    (process.env.NODE_ENV === 'production' ||
+      env.NODE_ENV === 'production' ||
+      deploymentProfile === 'cloud-demo')
+  ) {
     throw new Error('Payment startup blocked: VNPAY Sandbox is forbidden in production');
   }
   if (isEnvFlagEnabled(env.ENABLE_DEFERRED_PAYMENT_WEBHOOKS)) {
@@ -54,10 +68,10 @@ export function assertPaymentEntrypointSecurity(env = process.env) {
   }
   if (
     isEnvFlagEnabled(env.ENABLE_PAYMENT_DEMO_MODE) &&
-    (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(env.NODE_ENV))
+    !isMockPaymentAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile })
   ) {
     throw new Error(
-      'Payment startup blocked: ENABLE_PAYMENT_DEMO_MODE is strictly forbidden outside development and test environments',
+      'Payment startup blocked: ENABLE_PAYMENT_DEMO_MODE is strictly forbidden outside development/test or explicit cloud-demo profile',
     );
   }
 }
@@ -74,6 +88,7 @@ export async function loadPaymentRuntimeEntrypointOptions(
   if (vnpayConfig && (!enableInternalApi || !enableWebhookWorker)) {
     throw new Error('VNPAY requires the Payment internal API and webhook worker');
   }
+  const deploymentProfile = resolveDeploymentProfile(env);
   const enableDemoMode = isEnvFlagEnabled(env.ENABLE_PAYMENT_DEMO_MODE);
 
   let demoConfig;
@@ -84,13 +99,18 @@ export async function loadPaymentRuntimeEntrypointOptions(
       );
     }
     const grantSecret = env.PAYMENT_DEMO_GRANT_SECRET;
-    assertDemoGrantAllowed({ secret: grantSecret, nodeEnv: env.NODE_ENV });
+    assertDemoGrantAllowed({ secret: grantSecret, nodeEnv: env.NODE_ENV, deploymentProfile });
     if (collectDisallowedDemoSecretMatches(env).has(grantSecret)) {
       throw new Error(
         'Payment startup blocked: PAYMENT_DEMO_GRANT_SECRET must be distinct from API keys, webhook secrets, and signing keys',
       );
     }
-    demoConfig = Object.freeze({ enabled: true, grantSecret, nodeEnv: env.NODE_ENV });
+    demoConfig = Object.freeze({
+      enabled: true,
+      grantSecret,
+      nodeEnv: env.NODE_ENV,
+      deploymentProfile,
+    });
   }
 
   let internalConfig;
@@ -158,6 +178,7 @@ export function createPaymentInternalRouter({ database, settings, internalConfig
         db: database,
         enabled: true,
         nodeEnv: internalConfig.demo.nodeEnv ?? internalConfig.nodeEnv,
+        deploymentProfile: internalConfig.demo.deploymentProfile,
         demoSecret: internalConfig.demo.grantSecret,
         apiKey: internalConfig.coreToPaymentApiKey,
         previousApiKey: internalConfig.coreToPaymentApiKeyPrevious,
