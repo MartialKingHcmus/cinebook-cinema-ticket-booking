@@ -1240,12 +1240,19 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           seatIds: [fixtures.seatF05Id],
           expiresAt: new Date(Date.now() + 7 * 60 * 1000),
         });
+        // Use one atomic PostgreSQL statement_timestamp() so start_at, end_at, and
+        // occupied_until_at never drift across Date.now() ticks (ck_showtimes_buffer_consistent)
+        // and the 350ms pricing wait deterministically crosses start_at (+250ms) on the DB clock.
         await db('showtimes')
           .where({ id: fixtures.showtimeNearId })
           .update({
-            start_at: new Date(Date.now() + 250).toISOString(),
-            end_at: new Date(Date.now() + 120 * 60 * 1000).toISOString(),
-            occupied_until_at: new Date(Date.now() + 135 * 60 * 1000).toISOString(),
+            start_at: db.raw("pg_catalog.statement_timestamp() + INTERVAL '250 milliseconds'"),
+            end_at: db.raw(
+              "pg_catalog.statement_timestamp() + INTERVAL '250 milliseconds' + INTERVAL '120 minutes'",
+            ),
+            occupied_until_at: db.raw(
+              "pg_catalog.statement_timestamp() + INTERVAL '250 milliseconds' + INTERVAL '120 minutes' + buffer_minutes * INTERVAL '1 minute'",
+            ),
           });
         const modShowtimePass = createBookingsModule({
           database: db,
