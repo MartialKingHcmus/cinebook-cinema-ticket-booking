@@ -39,7 +39,7 @@ function renderWithQuery(ui) {
 }
 
 describe('RoomsAdminPage', () => {
-  it('supports standalone cinema selection, opening inline SeatLayoutEditorPage, and confirming status toggle', async () => {
+  it('supports a scoped catalogue, draft-protected seat layout dialog, and confirming status toggle', async () => {
     const requestUrls = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
       const requestUrl = String(url);
@@ -126,8 +126,38 @@ describe('RoomsAdminPage', () => {
     expect(await screen.findByText('Phòng 01 - IMAX')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Danh sách phòng chiếu' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sơ đồ ghế' }));
-    expect(await screen.findByText(/Trình chỉnh sửa sơ đồ ghế/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ngừng hoạt động' }));
+    await waitFor(() =>
+      expect(requestUrls.some((url) => url.includes('status=INACTIVE'))).toBe(true),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Tất cả' }));
+    fireEvent.change(screen.getByLabelText('Tìm tên phòng'), { target: { value: 'phong 01' } });
+    expect(await screen.findByText('Phòng 01 - IMAX')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Định dạng hỗ trợ'), { target: { value: '3D' } });
+    expect(await screen.findByText('Không tìm thấy phòng chiếu')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sơ đồ ghế' }));
+    const layout = screen.getByRole('dialog', { name: 'Sơ đồ ghế · Phòng 01 - IMAX' });
+    expect(await within(layout).findByText(/Trình chỉnh sửa sơ đồ ghế/i)).toBeTruthy();
+    expect(layout.className).toContain('w-full');
+    fireEvent.click(within(layout).getByRole('button', { name: 'Phóng to sơ đồ' }));
+    expect(within(layout).getByRole('button', { name: 'Đặt lại tỷ lệ sơ đồ' }).textContent).toBe(
+      '110%',
+    );
+    const normalSeat = await within(layout).findByRole('button', {
+      name: /Ghế A01 - NORMAL - ACTIVE/i,
+    });
+    fireEvent.click(within(layout).getByRole('button', { name: 'Ghế VIP' }));
+    fireEvent.click(normalSeat);
+    fireEvent.click(within(layout).getByRole('button', { name: 'Đóng' }));
+    let discard = screen.getByRole('dialog', { name: 'Bỏ thay đổi sơ đồ ghế?' });
+    fireEvent.click(within(discard).getByRole('button', { name: 'Tiếp tục chỉnh sửa' }));
+    expect(within(layout).getByRole('button', { name: /Ghế A01 - VIP - ACTIVE/i })).toBeTruthy();
+    fireEvent.click(within(layout).getByRole('button', { name: 'Đóng' }));
+    discard = screen.getByRole('dialog', { name: 'Bỏ thay đổi sơ đồ ghế?' });
+    fireEvent.click(within(discard).getByRole('button', { name: 'Bỏ thay đổi' }));
+    expect(screen.queryByRole('dialog', { name: 'Sơ đồ ghế · Phòng 01 - IMAX' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Vô hiệu hóa' }));
     const dialog = screen.getByRole('dialog');
@@ -139,6 +169,99 @@ describe('RoomsAdminPage', () => {
         expect.objectContaining({ method: 'PATCH' }),
       );
     });
+  });
+
+  it('creates room dimensions without writing seats and edits only supported metadata fields', async () => {
+    const requests = [];
+    const room = {
+      id: ROOM_ID,
+      cinemaId: CINEMA_ID,
+      name: 'Phòng 01',
+      screenType: '2D',
+      supportedFormats: ['2D'],
+      totalRows: 4,
+      totalCols: 6,
+      layoutVersion: 1,
+      status: 'ACTIVE',
+    };
+    const createdId = '40000000-0000-4000-8000-000000000002';
+    const respond = (body) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
+      if (init.method === 'POST' || init.method === 'PATCH') {
+        const data = JSON.parse(init.body);
+        requests.push({ method: init.method, url: String(url), data });
+        return respond({
+          data: { ...room, ...data, id: init.method === 'POST' ? createdId : ROOM_ID },
+          meta: { requestId: 'saved' },
+        });
+      }
+      return respond({
+        data: [room],
+        meta: { page: 1, pageSize: 50, totalItems: 1, totalPages: 1, requestId: 'r' },
+      });
+    });
+    const onSelectRoom = vi.fn();
+    renderWithQuery(
+      <RoomsAdminPage cinemaId={CINEMA_ID} accessToken="admin-jwt" onSelectRoom={onSelectRoom} />,
+    );
+    await screen.findByText('Phòng 01');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phòng chiếu' }));
+    let dialog = screen.getByRole('dialog', { name: 'Thêm phòng chiếu mới' });
+    expect(within(dialog).getByText('60 ô lưới')).toBeTruthy();
+    expect(within(dialog).getByText(/không tự tạo ghế/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Tên phòng'), {
+      target: { value: 'Phòng mới' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tăng số hàng' }));
+    expect(within(dialog).getByLabelText('Số hàng').value).toBe('7');
+    fireEvent.change(within(dialog).getByLabelText('Số cột'), { target: { value: '8' } });
+    expect(within(dialog).getByText('56 ô lưới')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo phòng chiếu' }));
+    await waitFor(() =>
+      expect(onSelectRoom).toHaveBeenCalledWith(expect.objectContaining({ id: createdId })),
+    );
+    expect(requests).toEqual([
+      expect.objectContaining({
+        method: 'POST',
+        data: {
+          name: 'Phòng mới',
+          screenType: '2D',
+          supportedFormats: ['2D'],
+          totalRows: 7,
+          totalCols: 8,
+          status: 'ACTIVE',
+        },
+      }),
+    ]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa thông tin Phòng 01' }));
+    dialog = screen.getByRole('dialog', { name: 'Sửa thông tin phòng chiếu' });
+    expect(within(dialog).queryByLabelText('Số hàng')).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText('Tên phòng'), {
+      target: { value: 'Phòng đổi tên' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Loại màn hình chính'), {
+      target: { value: 'IMAX' },
+    });
+    expect(
+      within(dialog)
+        .getByRole('button', { name: 'IMAX', pressed: true })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]).toMatchObject({
+      method: 'PATCH',
+      url: expect.stringContaining('/admin/rooms/' + ROOM_ID),
+      data: { name: 'Phòng đổi tên', screenType: 'IMAX', supportedFormats: ['2D', 'IMAX'] },
+    });
+    expect(requests[1].data).not.toHaveProperty('totalRows');
+    expect(requests[1].data).not.toHaveProperty('status');
   });
 
   it('renders error state when loading rooms fails', async () => {
