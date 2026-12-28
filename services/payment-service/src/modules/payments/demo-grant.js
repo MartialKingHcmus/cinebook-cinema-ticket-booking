@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { isMockPaymentAllowed } from '../../../../../infra/postgres/governance/deployment-profile.js';
 
 export const DEMO_GRANT_PURPOSE = 'payment-demo-mock-result';
 export const MAX_DEMO_GRANT_TTL_MS = 15 * 60 * 1000;
@@ -12,9 +13,15 @@ const grantPayloadSchema = z.strictObject({
   expiresAt: z.iso.datetime(),
 });
 
-export function assertDemoGrantAllowed({ secret, nodeEnv = process.env.NODE_ENV } = {}) {
-  if (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(nodeEnv)) {
-    throw new Error('Demo payment grants are disabled outside development and test environments');
+export function assertDemoGrantAllowed({
+  secret,
+  nodeEnv = process.env.NODE_ENV,
+  deploymentProfile = 'default',
+} = {}) {
+  if (!isMockPaymentAllowed({ nodeEnv, deploymentProfile })) {
+    throw new Error(
+      'Demo payment grants are disabled outside development/test or explicit cloud-demo profile',
+    );
   }
   if (
     typeof secret !== 'string' ||
@@ -38,9 +45,10 @@ export function createDemoGrantToken({
   expiresAt,
   secret,
   nodeEnv = process.env.NODE_ENV,
+  deploymentProfile = 'default',
   now = Date.now(),
 } = {}) {
-  assertDemoGrantAllowed({ secret, nodeEnv });
+  assertDemoGrantAllowed({ secret, nodeEnv, deploymentProfile });
   const normalizedId = z.uuid().toLowerCase().parse(paymentId);
   const normalizedExpiry = z.iso.datetime().parse(expiresAt);
   const expiryMs = Date.parse(normalizedExpiry);
@@ -62,9 +70,10 @@ export function createDemoGrantToken({
 export function createDemoGrantVerifier({
   secret,
   nodeEnv = process.env.NODE_ENV,
+  deploymentProfile = 'default',
   clock = Date.now,
 } = {}) {
-  assertDemoGrantAllowed({ secret, nodeEnv });
+  assertDemoGrantAllowed({ secret, nodeEnv, deploymentProfile });
   return function verifyGrant(token) {
     if (typeof token !== 'string') return null;
     const match = TOKEN_REGEX.exec(token);

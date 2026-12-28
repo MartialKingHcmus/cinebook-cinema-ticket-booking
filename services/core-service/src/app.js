@@ -27,6 +27,7 @@ import { createPublicCinemasRouter } from './modules/cinemas/cinemas.routes.js';
 import { createPublicCombosRouter } from './modules/combos/combos.routes.js';
 import { createPublicGenresRouter } from './modules/genres/genres.routes.js';
 import { createPublicMoviesRouter } from './modules/movies/movies.routes.js';
+import { createPublicShareMoviesRouter } from './modules/movies/movies-share.routes.js';
 import { createPublicPricingRouter } from './modules/pricing/pricing.routes.js';
 import { createPublicRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createPublicSeatsRouter } from './modules/seats/seats.routes.js';
@@ -92,26 +93,23 @@ export function createApp({
   );
   app.use(cookieParser());
   app.use(compression());
-  app.use(
-    express.json({
-      limit: '1mb',
-      verify: (req, _res, buf) => {
-        const pathname = req.originalUrl?.split('?')[0] ?? '';
-        if (/^\/internal\/payment-events\/?$/.test(pathname)) {
-          req.rawBody = buf;
-        }
-      },
-    }),
-  );
-  app.use(
-    rateLimit({
-      windowMs: 60_000,
-      limit: 120,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      handler: createRateLimitExceededHandler(),
-    }),
-  );
+  const globalJsonParser = express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      const pathname = req.originalUrl?.split('?')[0] ?? '';
+      if (/^\/internal\/payment-events\/?$/.test(pathname)) {
+        req.rawBody = buf;
+      }
+    },
+  });
+  app.use((req, res, next) => {
+    const pathname = req.originalUrl?.split('?')[0] ?? '';
+    // EXT-02 CR-07: exclude /api/v1/auth/google/* from global 1mb JSON parser (GET callback parses no JSON; POST enforces strict 8 KiB parser).
+    if (/^\/api\/v1\/auth\/google(\/|$)/.test(pathname)) {
+      return next();
+    }
+    return globalJsonParser(req, res, next);
+  });
   app.get('/health', (req, res) => sendSuccess(res, req, { status: 'ok', service: 'core' }));
   app.get('/ready', async (req, res) => {
     try {
@@ -125,6 +123,17 @@ export function createApp({
       return sendErrorResponse(res, req, 503, 'SERVICE_UNAVAILABLE', 'Service is not ready');
     }
   });
+  const globalRateLimitWindowMs = settings?.globalRateLimit?.windowMs ?? 60_000;
+  const globalRateLimitMax = settings?.globalRateLimit?.max ?? 120;
+  app.use(
+    rateLimit({
+      windowMs: globalRateLimitWindowMs,
+      limit: globalRateLimitMax,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      handler: createRateLimitExceededHandler(),
+    }),
+  );
   const openapi = createOpenApi();
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
@@ -148,6 +157,13 @@ export function createApp({
   app.use(
     '/api/v1/movies',
     ...withRouteBase('/api/v1/movies', createPublicMoviesRouter({ database })),
+  );
+  app.use(
+    '/share/movies',
+    ...withRouteBase(
+      '/share/movies',
+      createPublicShareMoviesRouter({ database, webOrigin: settings.webOrigin }),
+    ),
   );
   app.use(
     '/api/v1/genres',
@@ -174,11 +190,19 @@ export function createApp({
           bcryptCost: authConfig.bcryptCost,
           secureCookie: authConfig.secureCookie,
           notificationClient,
+          oidcConfig: authConfig.oidcConfig ?? null,
           rateLimitMiddleware: authConfig.rateLimitMiddleware,
           logger: appLogger,
         })
       : null);
   if (resolvedAuthModule) {
+    // EXT-02: Mount /api/v1/auth/google strictly when validated oidcConfig enables oidcRouter (flags default false).
+    if (resolvedAuthModule.oidcRouter) {
+      app.use(
+        '/api/v1/auth/google',
+        ...withRouteBase('/api/v1/auth/google', resolvedAuthModule.oidcRouter),
+      );
+    }
     app.use('/api/v1/auth', ...withRouteBase('/api/v1/auth', resolvedAuthModule.authRouter));
     app.use('/api/v1/users', ...withRouteBase('/api/v1/users', resolvedAuthModule.usersRouter));
     app.use(

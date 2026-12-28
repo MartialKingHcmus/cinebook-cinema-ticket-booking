@@ -151,7 +151,7 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
         CORE_TO_PAYMENT_API_KEY: primaryKey,
         S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
       }),
-    ).rejects.toThrow(/forbidden outside development and test/i);
+    ).rejects.toThrow(/forbidden outside development\/test or explicit cloud-demo profile/i);
 
     const runtimeOptions = await loadPaymentRuntimeEntrypointOptions({
       NODE_ENV: 'test',
@@ -208,7 +208,7 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
           CORE_TO_PAYMENT_API_KEY: primaryKey,
           S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
         }),
-      ).rejects.toThrow(/forbidden outside development and test/i);
+      ).rejects.toThrow(/forbidden outside development\/test or explicit cloud-demo profile/i);
     }
 
     for (const reused of [primaryKey, prevKey, webhookSecret, priv1]) {
@@ -237,5 +237,134 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
       S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
     });
     expect(disabledDemoOptions.internalConfig.demo).toBeUndefined();
+  });
+
+  it('enforces explicit cloud-demo profile invariants and demo grant binding under NODE_ENV=production', async () => {
+    const { createDemoGrantToken } = await import('../src/modules/payments/demo-grant.js');
+    const k1 = await generateKeyPair('EdDSA', { extractable: true });
+    const spki1 = await exportSPKI(k1.publicKey);
+    const primaryKey = 'a'.repeat(32);
+    const webhookSecret = 'w'.repeat(32);
+    const grantSecret = 'd'.repeat(32);
+
+    const buildCloudDemoEnv = (overrides = {}) => ({
+      NODE_ENV: 'production',
+      CINEBOOK_DEPLOYMENT_PROFILE: 'cloud-demo',
+      WEB_ORIGIN: 'https://cinebook-demo.example.test',
+      DB_GOVERNANCE_MODE: 'governed',
+      DB_SSL_MODE: 'verify-full',
+      DB_SSL_ROOT_CERT: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
+      ENABLE_PAYMENT_INTERNAL_API: 'true',
+      ENABLE_PAYMENT_DEMO_MODE: 'true',
+      PAYMENT_DEMO_GRANT_SECRET: grantSecret,
+      CORE_TO_PAYMENT_API_KEY: primaryKey,
+      PAYMENT_WEBHOOK_SECRET: webhookSecret,
+      S2S_ED25519_PUBLIC_KEYS_JSON: JSON.stringify({ k1: spki1 }),
+      ...overrides,
+    });
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      // Negative matrix
+      const badCases = [
+        [{ CINEBOOK_DEPLOYMENT_PROFILE: undefined }, /forbidden outside development\/test/i],
+        [{ CINEBOOK_DEPLOYMENT_PROFILE: 'production' }, /forbidden outside development\/test/i],
+        [{ CINEBOOK_DEPLOYMENT_PROFILE: 'demo' }, /CINEBOOK_DEPLOYMENT_PROFILE/],
+        [{ NODE_ENV: 'development' }, /requires NODE_ENV=production/],
+        [{ WEB_ORIGIN: 'http://cinebook-demo.example.test' }, /WEB_ORIGIN/],
+        [{ DB_GOVERNANCE_MODE: 'legacy' }, /DB_GOVERNANCE_MODE=governed/],
+        [{ DB_SSL_MODE: 'disable' }, /DB_SSL_MODE=verify-full/],
+        [{ DB_SSL_ROOT_CERT: '' }, /DB_SSL_ROOT_CERT/],
+        [{ ENABLE_PAYMENT_VNPAY: 'true' }, /VNPay/i],
+        [{ PAYMENT_DEMO_GRANT_SECRET: primaryKey }, /distinct/i],
+        [{ PAYMENT_DEMO_GRANT_SECRET: webhookSecret }, /distinct/i],
+        [{ PAYMENT_DEMO_GRANT_SECRET: 'short' }, /at least 32/i],
+      ];
+      for (const [override, pattern] of badCases) {
+        await expect(
+          loadPaymentRuntimeEntrypointOptions(buildCloudDemoEnv(override)),
+        ).rejects.toThrow(pattern);
+      }
+
+      // Spoofing nodeEnv='development' under real NODE_ENV=production with profile='production' stays blocked
+      expect(() =>
+        createDemoGrantToken({
+          paymentId: randomUUID(),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          secret: grantSecret,
+          nodeEnv: 'development',
+          deploymentProfile: 'production',
+        }),
+      ).toThrow(/disabled/i);
+
+      // Default-off inside cloud-demo
+      const offOpts = await loadPaymentRuntimeEntrypointOptions(
+        buildCloudDemoEnv({ ENABLE_PAYMENT_DEMO_MODE: 'false', PAYMENT_DEMO_GRANT_SECRET: '' }),
+      );
+      expect(offOpts.internalConfig.demo).toBeUndefined();
+
+      // Valid cloud-demo mounts demo router with payment-bound, expiring HMAC grant checks
+      const opts = await loadPaymentRuntimeEntrypointOptions(buildCloudDemoEnv());
+      expect(opts.internalConfig.demo.deploymentProfile).toBe('cloud-demo');
+      expect(opts.internalConfig.demo.nodeEnv).toBe('production');
+
+      const paymentId = randomUUID();
+      const otherPaymentId = randomUUID();
+      const db = Object.assign(() => ({}), { raw: async () => ({ rows: [{ '?column?': 1 }] }) });
+      const app = createApp({
+        database: db,
+        settings: { webOrigin: 'https://cinebook-demo.example.test' },
+        internalRouter: createPaymentInternalRouter({
+          database: db,
+          settings: { webOrigin: 'https://cinebook-demo.example.test' },
+          internalConfig: opts.internalConfig,
+        }),
+      });
+
+      const validGrant = createDemoGrantToken({
+        paymentId,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        secret: grantSecret,
+        nodeEnv: 'production',
+        deploymentProfile: 'cloud-demo',
+      });
+      const wrongPaymentRes = await request(app)
+        .post(`/internal/payments/${otherPaymentId}/mock-result`)
+        .set('X-Api-Key', primaryKey)
+        .set('Authorization', `Bearer ${validGrant}`)
+        .set(REQUEST_ID_HEADER, randomUUID())
+        .send({ status: 'SUCCEEDED' });
+      expect(wrongPaymentRes.status).toBe(403);
+
+      const expiredGrant = createDemoGrantToken({
+        paymentId,
+        expiresAt: new Date(Date.now() - 1_000).toISOString(),
+        secret: grantSecret,
+        nodeEnv: 'production',
+        deploymentProfile: 'cloud-demo',
+        now: Date.now() - 10_000,
+      });
+      const expiredRes = await request(app)
+        .post(`/internal/payments/${paymentId}/mock-result`)
+        .set('X-Api-Key', primaryKey)
+        .set('Authorization', `Bearer ${expiredGrant}`)
+        .set(REQUEST_ID_HEADER, randomUUID())
+        .send({ status: 'SUCCEEDED' });
+      expect(expiredRes.status).toBe(401);
+
+      const tamperedRes = await request(app)
+        .post(`/internal/payments/${paymentId}/mock-result`)
+        .set('X-Api-Key', primaryKey)
+        .set(
+          'Authorization',
+          `Bearer ${validGrant.slice(0, -1)}${validGrant.endsWith('0') ? '1' : '0'}`,
+        )
+        .set(REQUEST_ID_HEADER, randomUUID())
+        .send({ status: 'SUCCEEDED' });
+      expect(tamperedRes.status).toBe(401);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
   });
 });

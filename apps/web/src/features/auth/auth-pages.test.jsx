@@ -2,13 +2,23 @@
 import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AppProviders } from '../../app/providers.jsx';
 import { AuthRuntimeContext } from './auth-runtime-context.jsx';
+import { googleOidcApi } from './google-oidc.api.js';
 import { LoginPage, ChangePasswordPage, RegisterPage, VerifyEmailPage } from './auth-pages.jsx';
 
 it('does not redirect a superseded login', async () => {
+  vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValue({
+    enabled: false,
+    signupEnabled: false,
+    linkingEnabled: false,
+  });
   const login = vi.fn().mockResolvedValue(null);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   const router = createMemoryRouter(
     [
       { path: '/login', element: <LoginPage /> },
@@ -17,9 +27,11 @@ it('does not redirect a superseded login', async () => {
     { initialEntries: ['/login'] },
   );
   render(
-    <AuthRuntimeContext.Provider value={{ login }}>
-      <RouterProvider router={router} />
-    </AuthRuntimeContext.Provider>,
+    <QueryClientProvider client={queryClient}>
+      <AuthRuntimeContext.Provider value={{ login }}>
+        <RouterProvider router={router} />
+      </AuthRuntimeContext.Provider>
+    </QueryClientProvider>,
   );
   fireEvent.change(document.getElementById('login-email'), {
     target: { value: 'user@example.test' },
@@ -160,4 +172,41 @@ it('passes the in-memory bearer to change-password once and expires the old sess
   expect(new Headers(options.headers).get('Authorization')).toBe('Bearer test-only');
   expect(JSON.parse(options.body)).toEqual({ currentPassword, newPassword });
   expect(expireSession).toHaveBeenCalledTimes(1);
+});
+
+it('shows a logout-first message on LoginPage when bound cross-owner login returns 409 OIDC_RESTART_REQUIRED (P6B-F02)', async () => {
+  vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValue({
+    enabled: false,
+    signupEnabled: false,
+    linkingEnabled: false,
+  });
+  const login = vi.fn().mockRejectedValue({
+    status: 409,
+    code: 'OIDC_RESTART_REQUIRED',
+    message: 'Browser binding changed owner; retry sign-in',
+  });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const router = createMemoryRouter(
+    [
+      { path: '/login', element: <LoginPage /> },
+      { path: '/register', element: <p>reg</p> },
+      { path: '/resend-verification', element: <p>resend</p> },
+      { path: '/forgot-password', element: <p>forgot</p> },
+    ],
+    { initialEntries: ['/login'] },
+  );
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AuthRuntimeContext.Provider value={{ login, status: 'anonymous', busy: false, error: null }}>
+        <RouterProvider router={router} />
+      </AuthRuntimeContext.Provider>
+    </QueryClientProvider>,
+  );
+  fireEvent.change(document.getElementById('login-email'), { target: { value: 'b@example.test' } });
+  fireEvent.change(document.getElementById('login-password'), { target: { value: 'Pass#123456' } });
+  fireEvent.submit(document.querySelector('form'));
+  await screen.findByText(/đăng xuất tài khoản hiện tại trước khi đăng nhập tài khoản mới/i);
+  expect(login).toHaveBeenCalledTimes(1);
 });

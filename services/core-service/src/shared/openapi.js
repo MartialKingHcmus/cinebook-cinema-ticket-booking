@@ -6,6 +6,7 @@ import {
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { registerAuthAndUsersOpenApi } from '../modules/auth/auth.schemas.js';
+import { registerGoogleOidcOpenApi } from '../modules/auth/oidc.openapi.js';
 import { registerAdminBookingsOpenApi } from '../modules/admin-bookings/schemas.js';
 import {
   registerCustomerBookingTicketsOpenApi,
@@ -85,6 +86,7 @@ export function createOpenApi() {
     },
   });
   registerAuthAndUsersOpenApi(registry);
+  registerGoogleOidcOpenApi(registry);
   registerSeatReservationsOpenApi(registry);
   registerBookingsOpenApi(registry);
   registerMockPaymentOpenApi(registry);

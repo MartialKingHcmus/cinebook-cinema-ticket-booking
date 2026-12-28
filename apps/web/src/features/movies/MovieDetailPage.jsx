@@ -28,6 +28,14 @@ function formatReleaseDate(value) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+function isSafePosterUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  if (/^\/images\/posters\/[a-z0-9][a-z0-9_-]*\.(?:svg|png|jpe?g|webp)$/i.test(url)) {
+    return true;
+  }
+  return isSafeHttpUrl(url);
+}
+
 export function MovieDetailPage({
   movieId: movieIdProp,
   onSelectShowtime,
@@ -35,7 +43,7 @@ export function MovieDetailPage({
 } = {}) {
   const params = useParams();
   const movieId = movieIdProp ?? params.movieId;
-  const [imageError, setImageError] = useState(false);
+  const [failedPosterUrl, setFailedPosterUrl] = useState(null);
 
   const movieQuery = useQuery({
     queryKey: movieQueryKeys.detail(movieId),
@@ -77,7 +85,7 @@ export function MovieDetailPage({
   }
 
   const releaseLabel = formatReleaseDate(movie.releaseDate);
-  const showPoster = Boolean(movie.posterUrl) && !imageError;
+  const showPoster = isSafePosterUrl(movie.posterUrl) && failedPosterUrl !== movie.posterUrl;
   const safeTrailerUrl = isSafeHttpUrl(movie.trailerUrl) ? movie.trailerUrl : null;
 
   return (
@@ -107,7 +115,7 @@ export function MovieDetailPage({
                   width={240}
                   height={360}
                   loading="eager"
-                  onError={() => setImageError(true)}
+                  onError={() => setFailedPosterUrl(movie.posterUrl)}
                   className="h-full w-full object-cover"
                 />
               ) : (

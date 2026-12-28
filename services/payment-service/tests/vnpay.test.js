@@ -1,6 +1,9 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { Writable } from 'node:stream';
+import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { createSafeHttpSerializers } from '@cinebook/contracts/request-context';
 import { createApp } from '../src/app.js';
 import { loadVnpayConfig } from '../src/config/vnpay-env.js';
 import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway.service.js';
@@ -85,6 +88,14 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
     expect(loadVnpayConfig(env)).toEqual(config);
+    const sandboxUrl = 'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html';
+    expect(loadVnpayConfig({ ...env, PAYMENT_VNPAY_SANDBOX_URL: sandboxUrl })).toEqual({
+      ...config,
+      sandboxUrl,
+    });
+    expect(() =>
+      loadVnpayConfig({ ...env, PAYMENT_VNPAY_SANDBOX_URL: 'https://example.test' }),
+    ).toThrow();
     expect(() => loadVnpayConfig({ ...env, NODE_ENV: 'production' })).toThrow();
     expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_HASH_SECRET: 'invalid' })).toThrow();
   });
@@ -110,6 +121,41 @@ describe('VNPAY configuration and checkout', () => {
     }
   });
 
+  it('redacts signed IPN query parameters from access logs and sets no-store (VN92-F03)', async () => {
+    const lines = [];
+    const destination = new Writable({
+      write(chunk, _encoding, callback) {
+        lines.push(chunk.toString('utf8'));
+        callback();
+      },
+    });
+    const testLogger = pino(
+      { level: 'info', serializers: createSafeHttpSerializers() },
+      destination,
+    );
+    const app = createApp({
+      database: { raw: async () => ({ rows: [{ '?column?': 1 }] }) },
+      settings: { webOrigin },
+      logger: testLogger,
+      vnpayConfig: config,
+    });
+    const sentinelRef = 'deadbeef'.repeat(4);
+    const sentinelHash = 'cafebabe'.repeat(16);
+    const res = await request(app)
+      .get(`${ipn}?vnp_TxnRef=${sentinelRef}&vnp_SecureHash=${sentinelHash}&vnp_Amount=9500000`)
+      .expect(200);
+
+    expect(res.body.RspCode).toBe('97');
+    expect(res.headers['cache-control']).toBe('no-store');
+    const serializedLogs = lines.join('');
+    expect(serializedLogs.length).toBeGreaterThan(0);
+    expect(serializedLogs).not.toContain(sentinelRef);
+    expect(serializedLogs).not.toContain(sentinelHash);
+    expect(serializedLogs).not.toContain('vnp_SecureHash');
+    expect(serializedLogs).not.toContain('vnp_TxnRef');
+    expect(serializedLogs).toContain('/api/v1/payments/vnpay/ipn');
+  });
+
   it('publishes the paired opt-in fields and case-insensitive hex constraints', () => {
     const { paths } = createOpenApi();
     const schema = paths['/internal/payments'].post.requestBody.content['application/json'].schema;
@@ -129,10 +175,13 @@ describe('VNPAY configuration and checkout', () => {
     }
   });
 
-  it('signs the VNPAY sandbox URL with server amount, UTC+7 dates and a result route', () => {
+  it.each([
+    'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+    'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html',
+  ])('signs checkout to %s with server amount, UTC+7 dates and a result route', (sandboxUrl) => {
     const url = new URL(
       buildVnpayCheckoutUrl(
-        config,
+        sandboxUrl.includes('.vnpayment.') ? config : { ...config, sandboxUrl },
         {
           id: 'a2f8dd14-70cb-49b3-b9c4-ce38e9b6ac77',
           booking_reference: 'CBKTEST',
@@ -143,7 +192,7 @@ describe('VNPAY configuration and checkout', () => {
         { webOrigin, customerIp: '192.0.2.1' },
       ),
     );
-    expect(url.origin + url.pathname).toBe('https://sandbox.vnpayment.vn/paymentv2/vpcpay.html');
+    expect(url.origin + url.pathname).toBe(sandboxUrl);
     const [signedQuery, hash] = url.search.slice(1).split('&vnp_SecureHash=');
     expect(hash).toBe(hmac(signedQuery));
     expect(signedQuery).toContain('vnp_OrderInfo=Thanh+toan+don+');

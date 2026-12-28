@@ -10,6 +10,10 @@ export const authCustomerRoutes = [
     lazy: async () => ({ Component: (await import('./auth-pages.jsx')).RegisterPage }),
   },
   {
+    path: 'auth/google/complete',
+    lazy: async () => ({ Component: (await import('./google-oidc-pages.jsx')).GoogleCompletePage }),
+  },
+  {
     path: 'verify-email',
     lazy: async () => ({ Component: (await import('./auth-pages.jsx')).VerifyEmailPage }),
   },
@@ -19,6 +23,7 @@ export const authCustomerRoutes = [
   },
   {
     path: 'forgot-password',
+    action: async (args) => (await import('./auth-route-actions.js')).forgotPasswordAction(args),
     lazy: async () => ({ Component: (await import('./auth-pages.jsx')).ForgotPasswordPage }),
   },
   {

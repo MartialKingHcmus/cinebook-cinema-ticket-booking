@@ -163,6 +163,36 @@ export const staffAttendeeItemSchema = z.object({
   checkedInAt: z.string().nullable(),
 });
 
+export const staffCheckInVerifyEligibleDtoSchema = z.object({
+  eligible: z.literal(true),
+  status: z.literal('PENDING_CONFIRMATION'),
+  ticketCode: ticketCodeSchema,
+  bookingCode: bookingCodeSchema,
+  seatCode: z.string(),
+  customerName: z.string(),
+  showtimeId: z.uuid(),
+  showtimeStartAt: z.string(),
+  showtimeEndAt: z.string(),
+});
+
+export const staffCheckInVerifyWrongShowtimeDtoSchema = z.object({
+  eligible: z.literal(false),
+  status: z.literal('WRONG_SHOWTIME'),
+  reasonCode: z.literal('TICKET_WRONG_SHOWTIME'),
+  targetShowtimeId: z.uuid(),
+  showtimeStartAt: z.string(),
+  showtimeEndAt: z.string(),
+  ticketCode: ticketCodeSchema,
+  bookingCode: bookingCodeSchema,
+  seatCode: z.string(),
+  customerName: z.string(),
+});
+
+export const staffCheckInVerifyResultDtoSchema = z.union([
+  staffCheckInVerifyEligibleDtoSchema,
+  staffCheckInVerifyWrongShowtimeDtoSchema,
+]);
+
 export const staffCheckInResultDtoSchema = z.object({
   ticketCode: ticketCodeSchema,
   bookingCode: bookingCodeSchema,
@@ -365,6 +395,63 @@ export function registerStaffBookingTicketsOpenApi(registry) {
       },
       404: {
         description: 'Showtime not found',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+    },
+  });
+
+  const checkInVerifyResponse = registry.register(
+    'StaffCheckInVerifyResponse',
+    createSuccessResponseSchema(staffCheckInVerifyResultDtoSchema),
+  );
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/staff/check-ins/verify',
+    operationId: 'verifyStaffTicket',
+    tags: ['Staff Check-in'],
+    security: [{ bearerAuth: [] }],
+    summary: 'Read-only pre-check of a QR ticket before official check-in confirmation',
+    description:
+      'Validates staff cluster scope, QR HMAC signature, showtime match, check-in window, and ticket/booking status without mutating ticket state. Returns eligible=false with targetShowtimeId only when the ticket belongs to another showtime within the same authorized cluster.',
+    request: {
+      body: {
+        required: true,
+        content: { 'application/json': { schema: staffCheckInBodySchema } },
+      },
+    },
+    responses: {
+      200: {
+        description:
+          'Ticket verified read-only (PENDING_CONFIRMATION) or wrong showtime inside authorized cluster (WRONG_SHOWTIME)',
+        content: { 'application/json': { schema: checkInVerifyResponse } },
+      },
+      401: {
+        description: 'Authentication required',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      403: {
+        description: 'Outside assigned cluster or insufficient role',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      404: {
+        description: 'Showtime or ticket not found',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      409: {
+        description: 'Ticket already checked in, cancelled, unconfirmed, or refund in progress',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      422: {
+        description:
+          'Validation failed, wrong showtime outside authorized cluster, or check-in window closed',
+        content: {
+          'application/json': {
+            schema: z.union([validationErrorResponseSchema, errorResponseSchema]),
+          },
+        },
+      },
+      503: {
+        description: 'QR signing secret or key version metadata unavailable',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },

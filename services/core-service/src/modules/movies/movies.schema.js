@@ -9,6 +9,7 @@ import {
   UUID_REGEX,
   isValidCalendarDate,
   isValidHttpUrl,
+  isValidPosterUrl,
   pageMetaSchema,
   simpleMetaSchema,
   strictPositiveIntQuery,
@@ -56,6 +57,20 @@ const nullableHttpUrl = z.union([
     .max(2048, 'URL tối đa 2048 ký tự.')
     .refine(isValidHttpUrl, 'URL phải hợp lệ và dùng giao thức http hoặc https.'),
 ]);
+
+const nullablePosterUrl = z.union([
+  z.null(),
+  z
+    .string()
+    .min(1, 'Không được để trống.')
+    .max(2048, 'URL tối đa 2048 ký tự.')
+    .refine(
+      isValidPosterUrl,
+      'URL poster phải là http/https hợp lệ hoặc đường dẫn nội bộ /images/posters/*.',
+    ),
+]);
+
+const posterUrlDtoSchema = z.string().refine(isValidPosterUrl).nullable();
 
 const nullableCalendarDate = z.union([
   z.null(),
@@ -154,7 +169,7 @@ export const createMovieBodySchema = z
     synopsis: nullableTrimmedText(10000).optional().default(null),
     director: nullableTrimmedText(200).optional().default(null),
     castNames: castNamesSchema.optional().default([]),
-    posterUrl: nullableHttpUrl.optional().default(null),
+    posterUrl: nullablePosterUrl.optional().default(null),
     backdropUrl: backdropUrlSchema.optional().default(null),
     trailerUrl: nullableHttpUrl.optional().default(null),
     ageRating: nullableTrimmedText(20).optional().default(null),
@@ -172,7 +187,7 @@ export const patchMovieBodySchema = z
     synopsis: nullableTrimmedText(10000).optional(),
     director: nullableTrimmedText(200).optional(),
     castNames: castNamesSchema.optional(),
-    posterUrl: nullableHttpUrl.optional(),
+    posterUrl: nullablePosterUrl.optional(),
     backdropUrl: backdropUrlSchema.optional(),
     trailerUrl: nullableHttpUrl.optional(),
     ageRating: nullableTrimmedText(20).optional(),
@@ -190,7 +205,7 @@ export const movieSummaryDtoSchema = z.object({
   title: z.string().min(1).max(200),
   slug: z.string().min(1).max(200),
   durationMinutes: z.number().int().min(1),
-  posterUrl: z.string().url().nullable(),
+  posterUrl: posterUrlDtoSchema,
   backdropUrl: backdropUrlSchema,
   ageRating: z.string().min(1).max(20).nullable(),
   releaseDate: z.string().nullable(),
@@ -215,7 +230,7 @@ export const movieSuggestionDtoSchema = z.object({
   id: z.string().uuid(),
   title: z.string().min(1).max(200),
   slug: z.string().min(1).max(200),
-  posterUrl: z.string().url().nullable(),
+  posterUrl: posterUrlDtoSchema,
   backdropUrl: backdropUrlSchema,
 });
 

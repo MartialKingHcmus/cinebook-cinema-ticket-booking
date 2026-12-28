@@ -47,6 +47,7 @@ export function createBookingsModule({
   notifyPolicy = 'legacy',
   enableMockPaymentProxy = false,
   nodeEnv = process.env.NODE_ENV,
+  deploymentProfile = 'default',
   availabilityBus = null,
 }) {
   const store = createPostgresBookingStore(database);
@@ -65,6 +66,7 @@ export function createBookingsModule({
           paymentClient,
           enabled: true,
           nodeEnv,
+          deploymentProfile,
         })
       : null;
   const checkoutService = createCheckoutService({

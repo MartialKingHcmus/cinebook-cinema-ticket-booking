@@ -248,7 +248,12 @@ export function createSeatReservationsService({
       throw new DomainError(503, 'PRICING_UNAVAILABLE', 'Seat pricing provider is unavailable');
     }
 
-    const seatMap = await store.getSeatMapData(showtimeId);
+    const useSnapshotFastPath =
+      typeof store.getSeatMapSnapshot === 'function' &&
+      typeof pricingProvider.quoteShowtimeSeatsFromSnapshot === 'function';
+    const seatMap = useSnapshotFastPath
+      ? await store.getSeatMapSnapshot(showtimeId)
+      : await store.getSeatMapData(showtimeId);
     if (!isShowtimePubliclyVisible(seatMap?.showtime)) {
       throw new DomainError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
     }
@@ -262,7 +267,14 @@ export function createSeatReservationsService({
       });
     }
 
-    const quotes = await pricingProvider.quoteShowtimeSeats(seatMap.showtime, seatMap.seats);
+    const quotes = useSnapshotFastPath
+      ? await pricingProvider.quoteShowtimeSeatsFromSnapshot(
+          seatMap.showtime,
+          seatMap.seats,
+          seatMap.candidateRules ?? [],
+          seatMap.serverNow,
+        )
+      : await pricingProvider.quoteShowtimeSeats(seatMap.showtime, seatMap.seats);
     if (!Array.isArray(quotes)) {
       throw new DomainError(503, 'PRICING_UNAVAILABLE', 'Invalid pricing quote response');
     }

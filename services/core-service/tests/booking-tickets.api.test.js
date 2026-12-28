@@ -23,6 +23,7 @@ import {
   publicBookingSummaryDtoSchema,
   staffAttendeeItemSchema,
   staffCheckInResultDtoSchema,
+  staffCheckInVerifyResultDtoSchema,
   ticketDetailDtoSchema,
 } from '../src/modules/booking-tickets/schemas.js';
 
@@ -313,12 +314,20 @@ function createMemoryRepository(initialNowIso = '2026-12-22T10:30:00.000Z') {
       const b = state.bookings.get(t.bookingId);
       return {
         ticketId: t.id,
+        ticketCode: t.ticketCode,
         bookingId: t.bookingId,
+        bookingCode: b.bookingCode,
         showtimeId: t.showtimeId,
+        ticketStatus: t.status,
+        checkedInAt: t.checkedInAt,
         qrKeyVersion: t.qrKeyVersion,
         qrTokenHash: t.qrTokenHash,
+        bookingStatus: b.status,
+        refundStatus: b.refundStatus,
         showtimeStartAt: b.showtimeStartAt,
         showtimeEndAt: b.showtimeEndAt,
+        seatCode: t.seatCode,
+        customerName: b.userId ? b.userFullName : b.guestName,
         serverNow: state.nowIso,
       };
     },
@@ -789,5 +798,140 @@ describe('booking-tickets API routes and wire contracts', () => {
       .send({ showtimeId: SHOWTIME_A, qrToken: guestQr });
     expect(domain422.status).toBe(422);
     expect(errorResponseSchema.parse(domain422.body).error.code).toBe('CHECKIN_WINDOW_CLOSED');
+  });
+
+  it('BE-02: POST /api/v1/staff/check-ins/verify is strictly read-only and matches OpenAPI contract across all status/scope cases', async () => {
+    const SHOWTIME_A2 = '01937650-1111-7000-8000-000000000003';
+    const repository = createMemoryRepository();
+    const origCheckIn = repository.checkInTicketAtomically.bind(repository);
+    let checkInCalls = 0;
+    repository.checkInTicketAtomically = async (...args) => {
+      checkInCalls += 1;
+      return origCheckIn(...args);
+    };
+    const origFindShowtime = repository.findShowtimeScope.bind(repository);
+    repository.findShowtimeScope = async (sid) => {
+      if (sid === SHOWTIME_A2) {
+        const aScope = await origFindShowtime(SHOWTIME_A);
+        return { ...aScope, showtimeId: SHOWTIME_A2 };
+      }
+      return origFindShowtime(sid);
+    };
+    const origFindByHash = repository.findTicketByQrHash.bind(repository);
+    const ticketOverrides = new Map();
+    repository.findTicketByQrHash = async (hash) => {
+      const base = await origFindByHash(hash);
+      if (!base) return null;
+      const ov = ticketOverrides.get(base.ticketId);
+      return ov ? { ...base, ...ov } : base;
+    };
+
+    const { app } = createTestApp(repository);
+    const custQr = deriveQrToken(TICKET_CUST_ID, 1, QR_SECRET);
+    const guestQr = deriveQrToken(TICKET_GUEST_ID, 1, QR_SECRET);
+
+    // 1. Valid read-only verify -> 200 PENDING_CONFIRMATION, zero mutation.
+    const okRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers['cache-control']).toBe('no-store');
+    expect(
+      createSuccessResponseSchema(staffCheckInVerifyResultDtoSchema).parse(okRes.body).data,
+    ).toMatchObject({
+      eligible: true,
+      status: 'PENDING_CONFIRMATION',
+      showtimeId: SHOWTIME_A,
+    });
+    expect(checkInCalls).toBe(0);
+
+    // Subsequent official check-in still succeeds (verify did NOT consume the ticket).
+    const officialRes = await request(app)
+      .post('/api/v1/staff/check-ins')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(officialRes.status).toBe(200);
+    expect(checkInCalls).toBe(1);
+
+    // 2. Duplicate already-checked-in -> 409 TICKET_ALREADY_USED.
+    const dupRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(dupRes.status).toBe(409);
+    expect(errorResponseSchema.parse(dupRes.body).error.code).toBe('TICKET_ALREADY_USED');
+
+    // 3. Invalid QR -> 404 TICKET_NOT_FOUND; cross-cluster staff -> 403.
+    const invalidRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: 'invalid-qr' });
+    expect(invalidRes.status).toBe(404);
+    expect(errorResponseSchema.parse(invalidRes.body).error.code).toBe('TICKET_NOT_FOUND');
+
+    const crossClusterRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_B, qrToken: custQr });
+    expect(crossClusterRes.status).toBe(403);
+
+    // 4. Wrong showtime in SAME cluster -> 200 WRONG_SHOWTIME with targetShowtimeId.
+    ticketOverrides.set(TICKET_CUST_ID, { showtimeId: SHOWTIME_A2 });
+    const sameClusterWrong = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(sameClusterWrong.status).toBe(200);
+    expect(
+      createSuccessResponseSchema(staffCheckInVerifyResultDtoSchema).parse(sameClusterWrong.body)
+        .data,
+    ).toMatchObject({
+      eligible: false,
+      status: 'WRONG_SHOWTIME',
+      reasonCode: 'TICKET_WRONG_SHOWTIME',
+      targetShowtimeId: SHOWTIME_A2,
+    });
+
+    // 5. Wrong showtime in OTHER cluster -> 422 without leaking targetShowtimeId.
+    ticketOverrides.set(TICKET_CUST_ID, { showtimeId: SHOWTIME_B });
+    const otherClusterWrong = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(otherClusterWrong.status).toBe(422);
+    expect(errorResponseSchema.parse(otherClusterWrong.body).error.code).toBe(
+      'TICKET_WRONG_SHOWTIME',
+    );
+    expect(JSON.stringify(otherClusterWrong.body)).not.toContain(SHOWTIME_B);
+
+    // 6. Closed window -> 422; cancelled / refund-in-progress -> 409.
+    const closedRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: guestQr });
+    expect(closedRes.status).toBe(422);
+    expect(errorResponseSchema.parse(closedRes.body).error.code).toBe('CHECKIN_WINDOW_CLOSED');
+
+    ticketOverrides.set(TICKET_CUST_ID, { showtimeId: SHOWTIME_A, bookingStatus: 'CANCELLED' });
+    const cancelRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(cancelRes.status).toBe(409);
+    expect(errorResponseSchema.parse(cancelRes.body).error.code).toBe('TICKET_CANCELLED');
+
+    ticketOverrides.set(TICKET_CUST_ID, {
+      showtimeId: SHOWTIME_A,
+      bookingStatus: 'CONFIRMED',
+      refundStatus: 'PENDING',
+      ticketStatus: 'VALID',
+    });
+    const refundRes = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .set('Authorization', 'Bearer staff-a')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(refundRes.status).toBe(409);
+    expect(errorResponseSchema.parse(refundRes.body).error.code).toBe('REFUND_IN_PROGRESS');
   });
 });

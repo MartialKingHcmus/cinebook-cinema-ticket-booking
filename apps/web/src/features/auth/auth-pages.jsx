@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LoginScene } from '../../routes/tet.jsx';
 import { Button } from '../../components/ui/button.jsx';
@@ -20,6 +20,7 @@ import { useAuthRuntime } from './auth-runtime-context.jsx';
 import { authApi } from './auth.api.js';
 import { authErrorMessage, applyValidationErrors } from './auth-errors.js';
 import { authQueryKeys } from './auth-query-keys.js';
+import { GoogleAccountLinkSection, GoogleSignInButton } from './google-oidc-pages.jsx';
 import {
   changePasswordSchema,
   emailOnlySchema,
@@ -42,7 +43,7 @@ function AuthCard({ title, intro, children }) {
 function Field({ id, label, error, ...inputProps }) {
   const errorId = `${id}-error`;
   return (
-    <div className="grid gap-1.5">
+    <div className="grid min-w-0 gap-1.5">
       <label htmlFor={id} className="text-sm font-semibold text-foreground">
         {label}
       </label>
@@ -53,7 +54,7 @@ function Field({ id, label, error, ...inputProps }) {
         aria-describedby={
           [inputProps['aria-describedby'], error && errorId].filter(Boolean).join(' ') || undefined
         }
-        className="cine-form-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        className="cine-form-input min-w-0 w-full max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       />
       {error ? (
         <p id={errorId} className="text-sm text-destructive-foreground" role="alert">
@@ -132,6 +133,13 @@ export function LoginPage() {
       if (!user) return;
       navigate(safeReturnTo(location.state?.from), { replace: true });
     } catch (error) {
+      // P6B-F02: bound cross-owner login without logout fails closed with 409 OIDC_RESTART_REQUIRED.
+      if (error?.status === 409 && error?.code === 'OIDC_RESTART_REQUIRED') {
+        setFormMessage(
+          'Trình duyệt này đang gắn với phiên đăng nhập của tài khoản khác. Vui lòng đăng xuất tài khoản hiện tại trước khi đăng nhập tài khoản mới.',
+        );
+        return;
+      }
       setServerErrors(error, form.setError, setFormMessage);
     }
   });
@@ -168,6 +176,7 @@ export function LoginPage() {
           {form.formState.isSubmitting || auth.busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
         </Button>
       </form>
+      <GoogleSignInButton returnKey="HOME" />
       <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <Link className="underline" to="/register">
           Tạo tài khoản
@@ -368,13 +377,43 @@ export function ResendVerificationPage() {
 }
 
 export function ForgotPasswordPage() {
+  const fetcher = useFetcher();
+  const submitting = useRef(false);
+  const pending = fetcher.state !== 'idle';
+  const form = useForm({ resolver: zodResolver(emailOnlySchema), defaultValues: { email: '' } });
+  const onSubmit = form.handleSubmit(async (values) => {
+    if (pending || submitting.current) return;
+    submitting.current = true;
+    try {
+      await fetcher.submit(values, { method: 'post' });
+    } finally {
+      submitting.current = false;
+    }
+  });
   return (
-    <EmailRequestPage
+    <AuthCard
       title="Quên mật khẩu"
-      description="Nếu email có tài khoản hợp lệ, hướng dẫn đặt lại mật khẩu sẽ được gửi đến email đó."
-      submitLabel="Gửi hướng dẫn"
-      action={authApi.forgotPassword}
-    />
+      intro="Nếu email có tài khoản hợp lệ, hướng dẫn đặt lại mật khẩu sẽ được gửi đến email đó."
+    >
+      {fetcher.data?.submitted ? (
+        <FormStatus>Nếu yêu cầu hợp lệ, bạn sẽ nhận được email hướng dẫn.</FormStatus>
+      ) : (
+        <form className="grid gap-4" onSubmit={onSubmit} noValidate aria-busy={pending}>
+          <Field
+            id="auth-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            {...form.register('email')}
+            error={form.formState.errors.email?.message}
+          />
+          <FormError error={fetcher.data?.error} />
+          <Button type="submit" disabled={pending}>
+            {pending ? 'Đang gửi…' : 'Gửi hướng dẫn'}
+          </Button>
+        </form>
+      )}
+    </AuthCard>
   );
 }
 
@@ -831,6 +870,7 @@ export function ProfilePage() {
                 <Link to="/change-password">Đổi mật khẩu</Link>
               </Button>
             </div>
+            <GoogleAccountLinkSection />
           </div>
         </div>
       ) : null}

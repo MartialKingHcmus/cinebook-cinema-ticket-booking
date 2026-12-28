@@ -929,11 +929,28 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17, Payment P01-P05, and Notification N01-N05', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17 + EXT-02 M1-M4 + DB-PERF-01, Payment P01-P05, and Notification N01-N05', async (t) => {
     if (!requireCluster(t)) return;
 
+    const dbPerf01Indexes = [
+      'idx_movies_status_release_id',
+      'idx_movie_genres_genre_movie',
+      'idx_showtimes_movie_start_id',
+      'idx_showtimes_cinema_start_id',
+      'idx_showtimes_status_start_id',
+      'idx_showtimes_active_lifecycle_end',
+    ];
+    const readDbPerf01Indexes = async () =>
+      cluster.withAdmin(coreDb, async (c) => {
+        const { rows } = await c.query(
+          `SELECT indexname FROM pg_catalog.pg_indexes WHERE schemaname = 'public' AND indexname = ANY($1::text[]) ORDER BY indexname`,
+          [dbPerf01Indexes],
+        );
+        return rows.map((row) => row.indexname);
+      });
+
     const specs = [
-      ['core', coreDb, 30, 9, 17],
+      ['core', coreDb, 34, 9, 22],
       ['payment', paymentDb, 4, 0, 5],
       ['notification', notificationDb, 3, 0, 5],
     ];
@@ -950,6 +967,9 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       assert.equal(up1.ownership.businessTables, expectedTables);
       assert.equal(up1.ownership.businessEnums, expectedEnums);
       assert.equal(up1.ownership.ledgerObjects, 4);
+      if (service === 'core') {
+        assert.deepEqual(await readDbPerf01Indexes(), [...dbPerf01Indexes].sort());
+      }
 
       // Idempotent second latest run applies 0 migrations.
       const upAgain = await runGovernedMigrations({
@@ -970,6 +990,9 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       });
       assert.equal(rb.result.rolledBack.length, expectedMigrations);
       assert.equal(rb.ownership.businessTables, 0);
+      if (service === 'core') {
+        assert.deepEqual(await readDbPerf01Indexes(), []);
+      }
 
       const up2 = await runGovernedMigrations({
         service,
@@ -980,6 +1003,26 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       assert.equal(up2.result.applied.length, expectedMigrations);
       assert.equal(up2.ownership.businessTables, expectedTables);
       assert.equal(up2.ownership.businessEnums, expectedEnums);
+      if (service === 'core') {
+        const appliedNames = up2.result.applied;
+        for (const extMig of [
+          '202612140017_tv4_add_vnpay_checkout_ip.js',
+          '202612270001_tv1_ext02_m1_auth_provenance_and_security_version.js',
+          '202612270002_tv1_ext02_m2_oidc_foundation_tables.js',
+          '202612270003_tv1_ext02_cr09_deferred_auth_invariants.js',
+          '202612270004_tv1_ext02_m4_nullable_password_hash.js',
+          '202612280001_tv1_db_perf_01_catalog_showtime_indexes.js',
+        ]) {
+          assert.ok(appliedNames.includes(extMig), `Missing Core migration ${extMig}`);
+        }
+        assert.deepEqual(await readDbPerf01Indexes(), [...dbPerf01Indexes].sort());
+      }
+      if (service === 'payment') {
+        assert.ok(
+          up2.result.applied.includes('202612270001_add_payment_provider.js'),
+          'Missing Payment P05 migration 202612270001_add_payment_provider.js',
+        );
+      }
     }
 
     // Core btree_gist remains owned by DBA superuser after full rollback/reapply.

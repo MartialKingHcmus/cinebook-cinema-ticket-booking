@@ -6,7 +6,7 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/**/*.js'],
       thresholds: { lines: 60 },
-      reporter: ['text', 'html'],
+      reporter: ['text', 'html', 'json-summary'],
     },
   },
 });

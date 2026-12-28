@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { parseBody, parseParams, parseQuery } from '@cinebook/contracts/http-validation';
 import { sendErrorResponse } from '@cinebook/contracts/http-errors';
 import { sendSuccess } from '@cinebook/contracts/http-responses';
+import { isMockPaymentAllowed } from '../../../../../infra/postgres/governance/deployment-profile.js';
 import { createDemoGrantVerifier } from './demo-grant.js';
 import { createRequireApiKeyMiddleware } from '../../shared/service-auth.js';
 import { issueDemoGrant, simulatePayment } from './gateway.service.js';
@@ -40,6 +41,7 @@ export function createDemoRouter({
   db,
   enabled = false,
   nodeEnv = process.env.NODE_ENV,
+  deploymentProfile = 'default',
   verifyGrant,
   demoSecret,
   apiKey,
@@ -47,15 +49,10 @@ export function createDemoRouter({
   requireCore,
 }) {
   const router = Router();
-  if (
-    enabled !== true ||
-    !['development', 'test'].includes(nodeEnv) ||
-    process.env.NODE_ENV === 'production'
-  )
-    return router;
+  if (enabled !== true || !isMockPaymentAllowed({ nodeEnv, deploymentProfile })) return router;
   // Receiver-only installations keep the injected verifier. Issuance always uses M06.5.
   if (demoSecret !== undefined) {
-    verifyGrant = createDemoGrantVerifier({ secret: demoSecret, nodeEnv });
+    verifyGrant = createDemoGrantVerifier({ secret: demoSecret, nodeEnv, deploymentProfile });
     if ([apiKey, previousApiKey].includes(demoSecret))
       throw new TypeError('Use a dedicated demo grant secret');
     requireCore = createRequireApiKeyMiddleware({
@@ -87,7 +84,11 @@ export function createDemoRouter({
       const { paymentId } = parseParams(demoParams, req.params);
       parseQuery(z.strictObject({}), req.query);
       parseBody(demoGrantBody, req.body === undefined ? {} : req.body);
-      const result = await issueDemoGrant(db, paymentId, { secret: demoSecret, nodeEnv });
+      const result = await issueDemoGrant(db, paymentId, {
+        secret: demoSecret,
+        nodeEnv,
+        deploymentProfile,
+      });
       if (result.outcome !== 'ISSUED') return sendDemoFailure(res, req, result.outcome);
       return sendSuccess(res, req, demoGrantResponse.parse(result.data), { noStore: true });
     });

@@ -1013,7 +1013,9 @@ describe('apiRequest shared M06.1 wire behavior', () => {
     const fetchMock = vi.fn().mockRejectedValue(abort);
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(apiRequest('/resource', { signal: controller.signal })).rejects.toBe(abort);
+    await expect(
+      apiRequest('/resource', { signal: controller.signal, timeoutMs: false }),
+    ).rejects.toBe(abort);
     expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
   });
 
@@ -1101,5 +1103,146 @@ describe('apiRequest shared M06.1 wire behavior', () => {
     expect(url).toBe('http://localhost:3001/api/v1/clusters');
     expect(init.headers.get('Content-Type')).toBe('application/json');
     expect(init.body).toBe('{"name":"North"}');
+  });
+
+  it.each([
+    [false, undefined, 15000],
+    [true, undefined, 15000],
+    [true, 320, 320],
+  ])(
+    'enforces the deadline with caller signal %s and timeout %s',
+    async (withSignal, timeoutMs, deadline) => {
+      vi.useFakeTimers();
+      try {
+        const caller = new AbortController();
+        const remove = vi.spyOn(caller.signal, 'removeEventListener');
+        const send = vi.fn(
+          (_url, { signal }) =>
+            new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            }),
+        );
+        vi.stubGlobal('fetch', send);
+        const pending = apiRequest('/movies', {
+          method: 'POST',
+          signal: withSignal ? caller.signal : undefined,
+          timeoutMs,
+        });
+        const check = expect(pending).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT', status: 0 });
+        await vi.advanceTimersByTimeAsync(deadline - 1);
+        expect(send.mock.calls[0][1].signal.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await check;
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(caller.signal.aborted).toBe(false);
+        if (withSignal) expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('propagates caller cancellation and rejects already aborted requests before fetch', async () => {
+    vi.useFakeTimers();
+    try {
+      const caller = new AbortController();
+      const remove = vi.spyOn(caller.signal, 'removeEventListener');
+      const send = vi.fn(
+        (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+      );
+      vi.stubGlobal('fetch', send);
+      const pending = apiRequest('/movies', { signal: caller.signal });
+      caller.abort();
+      await expect(pending).rejects.toBe(caller.signal.reason);
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(apiRequest('/movies', { signal: caller.signal, timeoutMs: 0 })).rejects.toBe(
+        caller.signal.reason,
+      );
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the deadline on success and allows explicit zero opt-out', async () => {
+    vi.useFakeTimers();
+    try {
+      const caller = new AbortController();
+      const remove = vi.spyOn(caller.signal, 'removeEventListener');
+      const send = vi.fn().mockImplementation(() => Promise.resolve(response(200, success([]))));
+      vi.stubGlobal('fetch', send);
+      await apiRequest('/movies', { signal: caller.signal });
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+      expect(vi.getTimerCount()).toBe(0);
+      await apiRequest('/movies', { signal: caller.signal, timeoutMs: 0 });
+      expect(send.mock.calls[1][1].signal).toBe(caller.signal);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the deadline active while reading the JSON body', async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn(async (_url, { signal }) => {
+        const res = response(200, success([]));
+        res.text = () =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        return res;
+      });
+      vi.stubGlobal('fetch', send);
+      const check = expect(apiRequest('/movies')).rejects.toMatchObject({
+        code: 'REQUEST_TIMEOUT',
+      });
+      await vi.advanceTimersByTimeAsync(15000);
+      await check;
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts hung requests with REQUEST_TIMEOUT when timeoutMs elapses', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn((_url, init) => {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const pending = apiRequest('/movies', { timeoutMs: 250 });
+      const assertion = expect(pending).rejects.toMatchObject({
+        status: 0,
+        code: 'REQUEST_TIMEOUT',
+        requestId: null,
+      });
+      await vi.advanceTimersByTimeAsync(250);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('combines caller signal and explicit timeoutMs, and skips timer when timeoutMs is false', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue(response(200, success([])));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await apiRequest('/movies', { signal: controller.signal, timeoutMs: 5000 });
+    expect(fetchMock.mock.calls[0][1].signal).not.toBe(controller.signal);
+
+    await apiRequest('/movies', { timeoutMs: false });
+    expect(fetchMock.mock.calls[1][1].signal).toBeUndefined();
   });
 });

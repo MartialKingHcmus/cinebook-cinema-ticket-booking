@@ -181,7 +181,7 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
       // 1. Check staff role & cluster scope BEFORE validating/revealing ticket existence.
       await assertStaffClusterAccess(actor, showtimeId);
 
-      // 2. Validate QR token format & look up by hash.
+      // 2. Validate QR token format & look up by hash (strictly read-only).
       if (!isValidQrTokenFormat(qrToken)) {
         throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
       }
@@ -207,7 +207,7 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
         throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
       }
 
-      // 3. Check showtime match. Only expose targetShowtimeId when staff has cluster access to it.
+      // 3. Check showtime match. Expose targetShowtimeId ONLY if staff has cluster access to it.
       if (ticketRecord.showtimeId !== showtimeId) {
         let canAccessTargetShowtime = false;
         try {

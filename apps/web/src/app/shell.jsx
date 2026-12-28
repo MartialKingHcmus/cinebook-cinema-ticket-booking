@@ -26,7 +26,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, matchPath, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { LoadingState } from '../components/async-state.jsx';
 import { useTheme } from './theme-provider.jsx';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 import { isCinemaSeason } from './cinema-season.js';
@@ -136,6 +137,24 @@ function SidebarLinks({ links, operations, profile, authenticated, close, onLogo
       })}
     </nav>
   );
+}
+
+// Avoid starting public discovery queries in the anonymous client right before
+// session restoration replaces QueryClient and remounts SessionBoundary.
+// Cap the wait so a stalled refresh or Web Lock never blocks public browsing.
+const PUBLIC_DISCOVERY_PATTERNS = ['/movies', '/movies/:movieId', '/showtimes'];
+const PUBLIC_BOOTSTRAP_DEFER_MS = 750;
+
+function PublicOutlet({ pathname, initializing }) {
+  const [elapsed, setElapsed] = useState(false);
+  const defer =
+    initializing && PUBLIC_DISCOVERY_PATTERNS.some((pattern) => matchPath(pattern, pathname));
+  useEffect(() => {
+    if (!defer || elapsed) return undefined;
+    const timer = setTimeout(() => setElapsed(true), PUBLIC_BOOTSTRAP_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [defer, elapsed]);
+  return defer && !elapsed ? <LoadingState label="Đang mở trang…" /> : <Outlet />;
 }
 
 export function Shell({ backoffice: isBackofficeProp = false } = {}) {
@@ -404,7 +423,22 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
           tabIndex={-1}
           className={home ? 'cine-main' : 'cine-main content-container py-10 sm:py-14'}
         >
-          <Outlet />
+          {auth?.status === 'expired' ? (
+            <p
+              className="mb-4 rounded-control border border-border bg-surface p-3 text-sm"
+              role="status"
+            >
+              Phiên đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại để tiếp tục.
+            </p>
+          ) : null}
+          {isBackofficeProp ? (
+            <Outlet />
+          ) : (
+            <PublicOutlet
+              pathname={location.pathname}
+              initializing={auth?.status === 'initializing'}
+            />
+          )}
         </main>
 
         {!workOnly && (

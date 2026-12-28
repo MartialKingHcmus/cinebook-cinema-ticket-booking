@@ -78,6 +78,7 @@ export const customerRoutes = [
   ...paymentResultRoutes.filter((route) => route.path !== 'payment/mock'),
   {
     path: 'payment/mock',
+    loader: async (args) => (await import('./mock-payment-loader.js')).mockPaymentLoader(args),
     lazy: async () => ({ Component: (await import('./mock-payment-route.jsx')).MockPaymentRoute }),
   },
   {

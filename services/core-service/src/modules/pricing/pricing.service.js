@@ -46,8 +46,55 @@ export function selectBestPricingRule(rules, { format, atTime }) {
   return candidates[0];
 }
 
-export function createPricingService({ repository, now = () => new Date() }) {
+export function quoteSeatPricesFromCandidateRules({
+  cinemaId,
+  format,
+  seatTypeCodes,
+  candidateRules,
+  atTime,
+}) {
+  const requestedSeatTypes = seatTypeCodes ?? DEFAULT_SEAT_TYPES;
+  const pricesBySeatType = {};
+  for (const seatTypeCode of requestedSeatTypes) {
+    const matching = candidateRules.filter((rule) => rule.seatTypeCode === seatTypeCode);
+    const winner = selectBestPricingRule(matching, { format, atTime });
+    if (!winner) {
+      throw new AppError(
+        422,
+        'PRICING_RULE_NOT_FOUND',
+        `No active valid pricing rule found for seat type ${seatTypeCode}`,
+        [{ path: 'seatTypeCodes', issue: `Missing pricing rule for ${seatTypeCode}` }],
+      );
+    }
+
+    if (seatTypeCode === 'COUPLE') {
+      pricesBySeatType[seatTypeCode] = {
+        ruleId: winner.id,
+        priceVnd: Math.floor(winner.priceVnd / 2),
+        groupPriceVnd: winner.priceVnd,
+      };
+    } else {
+      pricesBySeatType[seatTypeCode] = {
+        ruleId: winner.id,
+        priceVnd: winner.priceVnd,
+        groupPriceVnd: null,
+      };
+    }
+  }
+
   return {
+    cinemaId,
+    format,
+    atTime,
+    pricesBySeatType,
+  };
+}
+
+export function createPricingService({ repository, now } = {}) {
+  const hasCustomNow = now !== undefined;
+  const resolveNow = hasCustomNow ? now : () => new Date();
+  return {
+    supportsSnapshotQuote: !hasCustomNow && Boolean(repository?.isPostgresPricingRepository),
     async listPricingRules(query) {
       const result = await repository.listPricingRules(query);
       return { ...result, page: query.page, pageSize: query.pageSize };
@@ -143,7 +190,7 @@ export function createPricingService({ repository, now = () => new Date() }) {
           ? externalAtTime instanceof Date
             ? externalAtTime.toISOString()
             : new Date(externalAtTime).toISOString()
-          : now().toISOString();
+          : resolveNow().toISOString();
         const requestedSeatTypes = body.seatTypeCodes ?? DEFAULT_SEAT_TYPES;
         const candidates = await repository.findCandidateQuoteRules(
           {
@@ -156,40 +203,13 @@ export function createPricingService({ repository, now = () => new Date() }) {
           trx,
         );
 
-        const pricesBySeatType = {};
-        for (const seatTypeCode of requestedSeatTypes) {
-          const matching = candidates.filter((rule) => rule.seatTypeCode === seatTypeCode);
-          const winner = selectBestPricingRule(matching, { format: body.format, atTime });
-          if (!winner) {
-            throw new AppError(
-              422,
-              'PRICING_RULE_NOT_FOUND',
-              `No active valid pricing rule found for seat type ${seatTypeCode}`,
-              [{ path: 'seatTypeCodes', issue: `Missing pricing rule for ${seatTypeCode}` }],
-            );
-          }
-
-          if (seatTypeCode === 'COUPLE') {
-            pricesBySeatType[seatTypeCode] = {
-              ruleId: winner.id,
-              priceVnd: Math.floor(winner.priceVnd / 2),
-              groupPriceVnd: winner.priceVnd,
-            };
-          } else {
-            pricesBySeatType[seatTypeCode] = {
-              ruleId: winner.id,
-              priceVnd: winner.priceVnd,
-              groupPriceVnd: null,
-            };
-          }
-        }
-
-        return {
+        return quoteSeatPricesFromCandidateRules({
           cinemaId: cinema.id,
           format: body.format,
+          seatTypeCodes: requestedSeatTypes,
+          candidateRules: candidates,
           atTime,
-          pricesBySeatType,
-        };
+        });
       };
 
       if (externalTrx) {

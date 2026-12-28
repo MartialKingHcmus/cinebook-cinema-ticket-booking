@@ -2,7 +2,7 @@ import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { withRouteBase } from '@cinebook/contracts/request-context';
 import { Router } from 'express';
 import { z } from 'zod';
-import { loadCoreAuthConfig } from '../config/auth-env.js';
+import { loadCoreAuthConfig, loadGoogleOidcConfig } from '../config/auth-env.js';
 import { loadCoreS2sConfig } from '../config/s2s-env.js';
 import { resolveRoleScopedClusterIds } from '../middlewares/auth.js';
 import { createAdminBookingsModule } from '../modules/admin-bookings/index.js';
@@ -55,6 +55,11 @@ import {
   createHttpPaymentClient,
   createHttpPaymentFactsClient,
 } from './s2s-clients.js';
+import {
+  assertCloudDemoConfig,
+  isMockPaymentAllowed,
+  resolveDeploymentProfile,
+} from '../../../../infra/postgres/governance/deployment-profile.js';
 import { createEd25519ServiceTokenSigner } from './service-auth.js';
 
 export const DEFERRED_INTEGRATION_BLOCKERS = Object.freeze({
@@ -149,6 +154,11 @@ export async function loadCoreRuntimeEntrypointOptions(
     enableGovD06PiiRedaction: isEnvFlagEnabled(env.ENABLE_GOV_D06_PII_REDACTION),
   });
 
+  const deploymentProfile = resolveDeploymentProfile(env);
+  if (deploymentProfile === 'cloud-demo') {
+    assertCloudDemoConfig(env, { service: 'Core' });
+  }
+
   const enableSeatReservations = isEnvFlagEnabled(env.ENABLE_TV4_SEAT_RESERVATIONS);
   const enableBookingTickets = isEnvFlagEnabled(env.ENABLE_TV4_BOOKING_TICKETS);
   const enableAdminBookings = isEnvFlagEnabled(env.ENABLE_TV4_ADMIN_BOOKINGS);
@@ -158,13 +168,15 @@ export async function loadCoreRuntimeEntrypointOptions(
     enableVnpay &&
     (!enableBookings ||
       !['development', 'test'].includes(env.NODE_ENV) ||
-      process.env.NODE_ENV === 'production')
+      process.env.NODE_ENV === 'production' ||
+      deploymentProfile === 'cloud-demo')
   ) {
     throw new Error('VNPAY Sandbox requires bookings in development or test');
   }
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
   const enableBookingSweeper = isEnvFlagEnabled(env.ENABLE_CORE_BOOKING_SWEEPER);
+  const enableShowtimeLifecycleWorker = isEnvFlagEnabled(env.ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER);
   const enableMockPaymentProxy = isEnvFlagEnabled(env.ENABLE_CORE_MOCK_PAYMENT_PROXY);
   const enableSeatAvailabilityWs = isEnvFlagEnabled(env.ENABLE_TV4_SEAT_AVAILABILITY_WS);
 
@@ -185,9 +197,9 @@ export async function loadCoreRuntimeEntrypointOptions(
         'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY requires ENABLE_TV4_BOOKINGS',
       );
     }
-    if (process.env.NODE_ENV === 'production' || !['development', 'test'].includes(env.NODE_ENV)) {
+    if (!isMockPaymentAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile })) {
       throw new Error(
-        'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY is strictly forbidden outside development and test environments',
+        'Core startup blocked: ENABLE_CORE_MOCK_PAYMENT_PROXY is strictly forbidden outside development/test or explicit cloud-demo profile',
       );
     }
   }
@@ -208,7 +220,19 @@ export async function loadCoreRuntimeEntrypointOptions(
     hasPartialJwtEnv ||
     hasFeatureFlags;
 
-  const authConfig = requireAuth ? await loadAuthConfigFn(env, { requireAuth: true }) : undefined;
+  const loadedAuthConfig = requireAuth
+    ? await loadAuthConfigFn(env, { requireAuth: true })
+    : undefined;
+  const oidcConfig = loadGoogleOidcConfig(env, {
+    webOrigin: loadedAuthConfig?.webOrigin,
+    requireAuthEnabled: requireAuth,
+  });
+  const authConfig = loadedAuthConfig
+    ? Object.freeze({
+        ...loadedAuthConfig,
+        ...(oidcConfig.enabled ? { oidcConfig } : {}),
+      })
+    : undefined;
   const featureConfig = {};
 
   const needPaymentClient = enableAdminBookings || enableBookings;
@@ -304,6 +328,7 @@ export async function loadCoreRuntimeEntrypointOptions(
       notifyPolicy: 'gov-d09',
       enableMockPaymentProxy,
       nodeEnv: env.NODE_ENV,
+      deploymentProfile,
     };
   }
 
@@ -350,6 +375,29 @@ export async function loadCoreRuntimeEntrypointOptions(
     });
   }
 
+  let showtimeLifecycleWorkerConfig;
+  if (enableShowtimeLifecycleWorker) {
+    const parsedShowtimeLifecycle = z
+      .object({
+        CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS: z.coerce
+          .number()
+          .int()
+          .min(100)
+          .max(3_600_000)
+          .default(15_000),
+      })
+      .safeParse(env);
+    if (!parsedShowtimeLifecycle.success) {
+      throw new Error(
+        'Core Showtime Lifecycle Worker config invalid at CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS',
+      );
+    }
+    showtimeLifecycleWorkerConfig = Object.freeze({
+      enableShowtimeLifecycleWorker: true,
+      pollIntervalMs: parsedShowtimeLifecycle.data.CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS,
+    });
+  }
+
   const rawTrustedProxyIps =
     typeof env.WS_TRUSTED_PROXY_IPS === 'string' ? env.WS_TRUSTED_PROXY_IPS.trim() : '';
   const trustedProxyIps = rawTrustedProxyIps
@@ -371,8 +419,57 @@ export async function loadCoreRuntimeEntrypointOptions(
     featureConfig,
     notificationClient,
     workerConfig,
+    showtimeLifecycleWorkerConfig,
     ...(wsConfig ? { wsConfig } : {}),
   });
+}
+
+export function attachShowtimeLifecycleWorker({
+  lifecycle,
+  syncLifecycle,
+  database,
+  pollIntervalMs = 15_000,
+  logger,
+} = {}) {
+  const runSync =
+    typeof syncLifecycle === 'function'
+      ? syncLifecycle
+      : database
+        ? (() => {
+            const showtimesService = createShowtimesService({ database });
+            return () => showtimesService.syncLifecycle();
+          })()
+        : null;
+  if (!lifecycle || !runSync) {
+    throw new TypeError(
+      'attachShowtimeLifecycleWorker requires lifecycle and either syncLifecycle or database',
+    );
+  }
+  const loop = createPollingWorkerLoop({
+    name: 'core-showtime-lifecycle-worker',
+    tick: async () => {
+      const result = await runSync();
+      if (result && (result.startedCount > 0 || result.completedCount > 0)) {
+        logger?.info?.(
+          {
+            worker: 'core-showtime-lifecycle-worker',
+            startedCount: result.startedCount,
+            completedCount: result.completedCount,
+            at: result.at,
+          },
+          'showtime lifecycle synchronized',
+        );
+      }
+      return result;
+    },
+    pollIntervalMs,
+    // Run exactly one idempotent DB sync per interval rather than bursting.
+    isBusyResult: () => false,
+    logger,
+    isShuttingDown: () => lifecycle.isShuttingDown(),
+  });
+  lifecycle.registerCleanupHook('core-showtime-lifecycle-worker', () => loop.stop());
+  return loop;
 }
 
 export function attachCoreSeatAvailabilityWs({
@@ -765,6 +862,7 @@ export function mountCoreProtectedFeatureRouters({
       notifyPolicy: 'gov-d09',
       enableMockPaymentProxy: bConfig.enableMockPaymentProxy === true,
       nodeEnv: bConfig.nodeEnv,
+      deploymentProfile: bConfig.deploymentProfile,
       availabilityBus,
     });
     app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));

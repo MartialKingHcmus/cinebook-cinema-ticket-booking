@@ -849,6 +849,16 @@ export async function inspectMigrationLedgerState(client, profile) {
   });
 }
 
+// Approved non-owner routine owners provisioned exclusively by DBA/bootstrap (CR-06 V2.1).
+export const APPROVED_GOVERNED_ROUTINE_OWNERS = Object.freeze({
+  core: Object.freeze({
+    operator_update_oidc_policy: 'cb_core_policy_definer',
+    maintenance_expire_stale_oidc_transactions: 'cb_core_cleanup_definer',
+    maintenance_purge_expired_oidc_records: 'cb_core_cleanup_definer',
+  }),
+});
+const MIGRATION_FILE_NAME_PATTERN = /^[0-9]{12}_[a-z0-9_]+\.js$/;
+
 export async function verifyPostMigrationOwnership(client, profile) {
   const allowedExts = profile.requiredExtensions;
 
@@ -985,10 +995,15 @@ export async function verifyPostMigrationOwnership(client, profile) {
       }
       continue;
     }
-    if (proc.owner_name !== profile.ownerRole) {
+    const approvedNonOwner = APPROVED_GOVERNED_ROUTINE_OWNERS[profile.service]?.[proc.proc_name];
+    const expectedOwner =
+      proc.schema_name === BUSINESS_SCHEMA && approvedNonOwner
+        ? approvedNonOwner
+        : profile.ownerRole;
+    if (proc.owner_name !== expectedOwner) {
       throw new GovernanceError(
         'GOV2_OBJECT_OWNERSHIP_DRIFT',
-        `Routine "${proc.schema_name}.${proc.proc_name}" owned by "${proc.owner_name}", expected "${profile.ownerRole}"`,
+        `Routine "${proc.schema_name}.${proc.proc_name}" owned by "${proc.owner_name}", expected "${expectedOwner}"`,
       );
     }
   }
@@ -1181,6 +1196,7 @@ export async function runGovernedMigrations({
   expectedDatabase = undefined,
   action = 'latest',
   all = false,
+  migrationName = undefined,
   migrationsDirectory = undefined,
   seedsDirectory = undefined,
   seedSpecific = undefined,
@@ -1193,10 +1209,19 @@ export async function runGovernedMigrations({
   clientFactory = (opts) => new Client(opts),
 } = {}) {
   const profile = getServiceProfile(service);
-  if (!['latest', 'rollback', 'status', 'seed'].includes(action)) {
+  if (!['latest', 'rollback', 'down', 'status', 'seed'].includes(action)) {
     throw new GovernanceError(
       'GOV2_INVALID_ACTION',
-      'Migration action must be one of: latest, rollback, status, seed',
+      'Migration action must be one of: latest, rollback, down, status, seed',
+    );
+  }
+  if (
+    action === 'down' &&
+    (typeof migrationName !== 'string' || !MIGRATION_FILE_NAME_PATTERN.test(migrationName))
+  ) {
+    throw new GovernanceError(
+      'GOV2_INVALID_OPTION',
+      'Migration action "down" requires an exact migrationName matching ^[0-9]{12}_[a-z0-9_]+\\.js$',
     );
   }
   if (action === 'seed' && env?.NODE_ENV === 'production') {
@@ -1304,6 +1329,9 @@ export async function runGovernedMigrations({
       result = { batchNo, applied: log };
     } else if (action === 'rollback') {
       const [batchNo, log] = await migratorKnex.migrate.rollback(undefined, all);
+      result = { batchNo, rolledBack: log };
+    } else if (action === 'down') {
+      const [batchNo, log] = await migratorKnex.migrate.down({ name: migrationName });
       result = { batchNo, rolledBack: log };
     } else if (action === 'status') {
       const [completed, pending] = await migratorKnex.migrate.list();

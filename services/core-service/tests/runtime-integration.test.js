@@ -1052,21 +1052,261 @@ describe('Core runtime integration preparation (TASK 2)', () => {
         return composeText.slice(start, end);
       };
       const webBlock = section('web', 'db-governed-init');
+      const initBlock = section('db-governed-init', 'core-service');
       const coreBlock = section('core-service', 'payment-service');
       const paymentBlock = section('payment-service', 'notification-service');
+      const notifBlock = section('notification-service', 'core-db');
 
       expect(webBlock).not.toContain('PAYMENT_DEMO_GRANT_SECRET');
+      expect(webBlock).not.toContain('BREVO_API_KEY');
+      expect(initBlock).not.toContain('BREVO_API_KEY');
+      expect(initBlock).not.toContain('CINEBOOK_DEPLOYMENT_PROFILE');
       expect(coreBlock).toContain(
         'ENABLE_CORE_MOCK_PAYMENT_PROXY: ${ENABLE_CORE_MOCK_PAYMENT_PROXY:-false}',
       );
+      expect(coreBlock).toContain('CINEBOOK_DEPLOYMENT_PROFILE: ${CINEBOOK_DEPLOYMENT_PROFILE:-}');
       expect(coreBlock).toContain("ENABLE_GOV_D06_PII_REDACTION: 'false'");
       expect(coreBlock).not.toContain('PAYMENT_DEMO_GRANT_SECRET');
+      expect(coreBlock).not.toContain('BREVO_API_KEY');
       expect(paymentBlock).toContain(
         'ENABLE_PAYMENT_DEMO_MODE: ${ENABLE_PAYMENT_DEMO_MODE:-false}',
       );
+      expect(paymentBlock).toContain(
+        'CINEBOOK_DEPLOYMENT_PROFILE: ${CINEBOOK_DEPLOYMENT_PROFILE:-}',
+      );
       expect(paymentBlock).toContain('PAYMENT_DEMO_GRANT_SECRET: ${PAYMENT_DEMO_GRANT_SECRET:-}');
+      expect(paymentBlock).not.toContain('BREVO_API_KEY');
+      expect(notifBlock).not.toContain('CINEBOOK_DEPLOYMENT_PROFILE');
+      expect(notifBlock).toContain('EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-smtp}');
+      expect(notifBlock).toContain('SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}');
+      expect(notifBlock).toContain('SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}');
+      expect(notifBlock).toContain('BREVO_API_KEY: ${BREVO_API_KEY:-}');
+      expect(notifBlock).toContain('BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-}');
+      expect(notifBlock).toContain(
+        'NOTIFICATION_WORKER_TIMEOUT_MS: ${NOTIFICATION_WORKER_TIMEOUT_MS:-5000}',
+      );
+      expect(notifBlock).toContain(
+        'NOTIFICATION_WORKER_LEASE_MS: ${NOTIFICATION_WORKER_LEASE_MS:-30000}',
+      );
     } finally {
       await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
+  async function buildValidCloudDemoCoreEnv(overrides = {}) {
+    const authKp = await generateKeyPair('EdDSA', { extractable: true });
+    const s2sKp = await generateKeyPair('EdDSA', { extractable: true });
+    return {
+      NODE_ENV: 'production',
+      CINEBOOK_DEPLOYMENT_PROFILE: 'cloud-demo',
+      WEB_ORIGIN: 'https://cinebook-demo.example.test',
+      DB_GOVERNANCE_MODE: 'governed',
+      DB_SSL_MODE: 'verify-full',
+      DB_SSL_ROOT_CERT: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
+      ENABLE_CORE_AUTH: 'true',
+      ENABLE_CORE_AUTH_EMAIL: 'true',
+      ENABLE_TV4_SEAT_RESERVATIONS: 'true',
+      ENABLE_TV4_BOOKINGS: 'true',
+      ENABLE_CORE_MOCK_PAYMENT_PROXY: 'true',
+      JWT_ACCESS_KEY_ID: 'auth-k1',
+      JWT_ACCESS_PRIVATE_KEY: await exportPKCS8(authKp.privateKey),
+      JWT_ACCESS_PUBLIC_KEY: await exportSPKI(authKp.publicKey),
+      SEAT_HOLD_SECRET: 'h'.repeat(32),
+      SEAT_GUEST_SESSION_SECRET: 'g'.repeat(32),
+      SEAT_IP_HASH_PEPPER: 'i'.repeat(32),
+      TICKET_QR_SECRET_V1: 'q'.repeat(32),
+      PAYMENT_SERVICE_URL: 'https://payment-demo.example.test',
+      CORE_TO_PAYMENT_API_KEY: 'p'.repeat(32),
+      PAYMENT_WEBHOOK_SECRET: 'w'.repeat(32),
+      NOTIFICATION_SERVICE_URL: 'https://notif-demo.example.test',
+      S2S_ED25519_KEY_ID: 's2s-k1',
+      S2S_ED25519_PRIVATE_KEY: await exportPKCS8(s2sKp.privateKey),
+      ...overrides,
+    };
+  }
+
+  it('allows explicit cloud-demo with NODE_ENV=production while keeping all production security invariants', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const env = await buildValidCloudDemoCoreEnv();
+      const opts = await loadCoreRuntimeEntrypointOptions(env);
+      expect(opts.authConfig.secureCookie).toBe(true);
+      expect(opts.authConfig.bcryptCost).toBe(12);
+      expect(opts.featureConfig.seatReservations.requireDistinctSecrets).toBe(true);
+      expect(opts.featureConfig.bookings.enableMockPaymentProxy).toBe(true);
+      expect(opts.featureConfig.bookings.enableVnpay).toBe(false);
+      expect(opts.featureConfig.bookings.deploymentProfile).toBe('cloud-demo');
+      expect(opts.featureConfig.bookings.nodeEnv).toBe('production');
+
+      // Default-off inside cloud-demo: mock proxy stays disabled unless flag is explicitly true
+      const offEnv = await buildValidCloudDemoCoreEnv({
+        ENABLE_CORE_MOCK_PAYMENT_PROXY: 'false',
+      });
+      const offOpts = await loadCoreRuntimeEntrypointOptions(offEnv);
+      expect(offOpts.featureConfig.bookings.enableMockPaymentProxy).toBe(false);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  it('blocks production without cloud-demo, invalid profile, non-HTTPS origin, TLS downgrade, VNPay, and E2E rate-limit override', async () => {
+    const cases = [
+      [{ CINEBOOK_DEPLOYMENT_PROFILE: undefined }, /ENABLE_CORE_MOCK_PAYMENT_PROXY/],
+      [{ CINEBOOK_DEPLOYMENT_PROFILE: '' }, /ENABLE_CORE_MOCK_PAYMENT_PROXY/],
+      [{ CINEBOOK_DEPLOYMENT_PROFILE: 'production' }, /ENABLE_CORE_MOCK_PAYMENT_PROXY/],
+      [{ CINEBOOK_DEPLOYMENT_PROFILE: 'demo' }, /CINEBOOK_DEPLOYMENT_PROFILE/],
+      [{ CINEBOOK_DEPLOYMENT_PROFILE: 'CLOUD-DEMO' }, /CINEBOOK_DEPLOYMENT_PROFILE/],
+      [{ CINEBOOK_DEPLOYMENT_PROFILE: 'staging' }, /CINEBOOK_DEPLOYMENT_PROFILE/],
+      [{ NODE_ENV: 'development' }, /requires NODE_ENV=production/],
+      [{ WEB_ORIGIN: 'http://cinebook-demo.example.test' }, /WEB_ORIGIN/],
+      [{ WEB_ORIGIN: 'https://cinebook-demo.example.test/app' }, /WEB_ORIGIN/],
+      [{ WEB_ORIGIN: 'https://cinebook-demo.example.test?x=1' }, /WEB_ORIGIN/],
+      [{ WEB_ORIGIN: 'https://*.example.test' }, /WEB_ORIGIN/],
+      [{ WEB_ORIGIN: 'https://user:pass@cinebook-demo.example.test' }, /WEB_ORIGIN/],
+      [{ DB_GOVERNANCE_MODE: 'legacy' }, /DB_GOVERNANCE_MODE=governed/],
+      [{ DB_SSL_MODE: 'disable' }, /DB_SSL_MODE=verify-full/],
+      [{ DB_SSL_MODE: 'require' }, /DB_SSL_MODE=verify-full/],
+      [{ DB_SSL_ROOT_CERT: '' }, /DB_SSL_ROOT_CERT/],
+      [{ DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1' }, /plaintext database fixture/i],
+      [{ DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1' }, /plaintext database fixture/i],
+      [{ PGSSLMODE: 'require' }, /PGSSLMODE/],
+      [{ ENABLE_CORE_VNPAY_CHECKOUT: 'true' }, /VNPay/i],
+      [{ ENABLE_PAYMENT_VNPAY: 'true' }, /VNPay/i],
+      [{ CORE_ALLOW_E2E_RATE_LIMIT_BUDGET: 'true' }, /CORE_ALLOW_E2E_RATE_LIMIT_BUDGET/],
+      [{ CORE_GLOBAL_RATE_LIMIT_MAX: '400' }, /CORE_GLOBAL_RATE_LIMIT_MAX/],
+      [{ SEAT_GUEST_SESSION_SECRET: 'h'.repeat(32) }, /SEAT_GUEST_SESSION_SECRET/],
+      [{ SEAT_IP_HASH_PEPPER: 'h'.repeat(32) }, /SEAT_IP_HASH_PEPPER/],
+      [{ PAYMENT_WEBHOOK_SECRET: 'w'.repeat(24) }, /Webhook|PAYMENT_WEBHOOK_SECRET|32/i],
+    ];
+
+    for (const [override, pattern] of cases) {
+      const env = await buildValidCloudDemoCoreEnv(override);
+      await expect(loadCoreRuntimeEntrypointOptions(env)).rejects.toThrow(pattern);
+    }
+
+    // Even when mock proxy flag is false, invalid cloud-demo config must fail closed
+    const badDisabled = await buildValidCloudDemoCoreEnv({
+      ENABLE_CORE_MOCK_PAYMENT_PROXY: 'false',
+      ENABLE_CORE_VNPAY_CHECKOUT: 'true',
+    });
+    await expect(loadCoreRuntimeEntrypointOptions(badDisabled)).rejects.toThrow(/VNPay/i);
+  });
+
+  it('enforces ownership, duplicate replay/conflict, and ignores client-supplied profile headers/body', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const bookingId = randomUUID();
+      const paymentId = randomUUID();
+      const ownerId = randomUUID();
+      const otherUserId = randomUUID();
+      const booking = {
+        id: bookingId,
+        bookingCode: 'CBKDEMO123',
+        userId: ownerId,
+        guestEmail: null,
+        status: 'PENDING_PAYMENT',
+        paymentId,
+        paymentUrl: `https://cinebook-demo.example.test/payment/mock?paymentId=${paymentId}`,
+        expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      };
+      const store = {
+        withTransaction: async (fn) =>
+          fn({
+            findBookingSummaryByCodeUnlocked: async (code) =>
+              code === booking.bookingCode ? booking : null,
+            backfillBookingPaymentCoalesce: async () => booking,
+          }),
+      };
+      const paymentClient = {
+        getPaymentById: async () => ({ paymentId, status: 'PENDING' }),
+        requestDemoGrant: async () => ({ demoGrant: 'v1.fake.grant' }),
+        submitDemoPaymentResult: async () => ({ outcome: 'RECORDED' }),
+      };
+
+      // Without cloud-demo profile, production mock service rejects even with valid inputs
+      const prodService = createMockPaymentService({
+        store,
+        paymentClient,
+        enabled: true,
+        nodeEnv: 'production',
+        deploymentProfile: 'default',
+      });
+      await expect(
+        prodService.submitMockPayment({
+          bookingCode: booking.bookingCode,
+          status: 'SUCCEEDED',
+          userId: ownerId,
+        }),
+      ).rejects.toMatchObject({ status: 404, code: 'RESOURCE_NOT_FOUND' });
+
+      // Client header / body cannot override deployment profile
+      const demoDeniedRouter = createBookingsRouter({
+        checkoutService: { createBooking: vi.fn() },
+        refundService: { requestCancellation: vi.fn() },
+        mockPaymentService: prodService,
+        mockPaymentEnabled: true,
+        rateLimitMiddleware: false,
+      });
+      const spoofApp = express();
+      spoofApp.use(express.json());
+      spoofApp.use('/api/v1', demoDeniedRouter);
+      const bodySpoofRes = await request(spoofApp)
+        .post(`/api/v1/bookings/${booking.bookingCode}/mock-payment`)
+        .set('X-Cinebook-Deployment-Profile', 'cloud-demo')
+        .send({ status: 'SUCCEEDED', deploymentProfile: 'cloud-demo' });
+      expect(bodySpoofRes.status).toBe(422);
+
+      const headerSpoofRes = await request(spoofApp)
+        .post(`/api/v1/bookings/${booking.bookingCode}/mock-payment`)
+        .set('X-Cinebook-Deployment-Profile', 'cloud-demo')
+        .send({ status: 'SUCCEEDED' });
+      expect(headerSpoofRes.status).toBe(404);
+
+      // Cloud-demo profile enforces cross-account ownership + duplicate replay/conflict
+      const cloudDemoService = createMockPaymentService({
+        store,
+        paymentClient,
+        enabled: true,
+        nodeEnv: 'production',
+        deploymentProfile: 'cloud-demo',
+      });
+      await expect(
+        cloudDemoService.submitMockPayment({
+          bookingCode: booking.bookingCode,
+          status: 'SUCCEEDED',
+          userId: otherUserId,
+        }),
+      ).rejects.toMatchObject({ status: 404, code: 'BOOKING_NOT_FOUND' });
+
+      const first = await cloudDemoService.submitMockPayment({
+        bookingCode: booking.bookingCode,
+        status: 'SUCCEEDED',
+        userId: ownerId,
+      });
+      expect(first.outcome).toBe('SUCCEEDED');
+      expect(first.alreadyRecorded).toBe(false);
+
+      booking.status = 'CONFIRMED';
+      const replay = await cloudDemoService.submitMockPayment({
+        bookingCode: booking.bookingCode,
+        status: 'SUCCEEDED',
+        userId: ownerId,
+      });
+      expect(replay.alreadyRecorded).toBe(true);
+
+      await expect(
+        cloudDemoService.submitMockPayment({
+          bookingCode: booking.bookingCode,
+          status: 'FAILED',
+          userId: ownerId,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'PAYMENT_CONFLICT' });
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
     }
   });
 });

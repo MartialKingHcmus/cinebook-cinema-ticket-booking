@@ -6,6 +6,7 @@ import {
   loadNotificationS2sConfig,
   loadNotificationWorkerConfig,
 } from '../config/s2s-env.js';
+import { createBrevoHttpsTransport } from '../modules/notifications/brevo-https-transport.js';
 import { notificationRoutes } from '../modules/notifications/notifications.routes.js';
 import { createSmtpWorker } from '../modules/notifications/smtp-runtime.js';
 import { createEmailWorker } from '../modules/notifications/worker.service.js';
@@ -109,6 +110,7 @@ export async function attachNotificationEmailWorker({
   workerConfig,
   logger,
   createTransportFn = createTransport,
+  createBrevoTransportFn = createBrevoHttpsTransport,
   createWorkerFn,
 } = {}) {
   if (!database || !settings || !lifecycle || !workerConfig) {
@@ -117,7 +119,15 @@ export async function attachNotificationEmailWorker({
     );
   }
 
-  const transport = createTransportFn(buildSmtpTransportOptions(workerConfig));
+  const transport =
+    workerConfig.transport === 'brevo-https'
+      ? createBrevoTransportFn({
+          apiKey: workerConfig.brevo.apiKey,
+          senderName: workerConfig.brevo.senderName,
+          timeoutMs: workerConfig.schedule.timeoutMs,
+          logger,
+        })
+      : createTransportFn(buildSmtpTransportOptions(workerConfig));
 
   let processNext;
   if (typeof createWorkerFn === 'function') {

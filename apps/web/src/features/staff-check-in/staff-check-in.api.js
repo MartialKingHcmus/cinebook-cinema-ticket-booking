@@ -264,7 +264,6 @@ export function getShowtimeCheckInWindow(startAt, endAt, nowMs = Date.now()) {
     statusLabel,
   };
 }
-
 export async function verifyStaffTicket({ showtimeId, qrToken }, { accessToken, signal } = {}) {
   const payload = await apiRequest('/staff/check-ins/verify', {
     method: 'POST',
