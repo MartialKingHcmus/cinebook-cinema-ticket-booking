@@ -2721,3 +2721,90 @@
     scroll-margin-block-end: 24px;
   }
 }
+
+/* TV4 Staff Check-in responsive optimizations */
+@media (max-width: 767px), (max-height: 600px) {
+  .tv4-showtime-picker-dialog[open] {
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    border-width: 0;
+  }
+  .tv4-showtime-picker-dialog[open] > .tv4-showtime-picker-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media (max-width: 767px) {
+  .tv4-qr-scanner-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    width: 100%;
+    border-radius: 0;
+    border-width: 0;
+    background: #0b0708;
+    color: #fff8ed;
+    padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 0.875rem
+      calc(0.875rem + env(safe-area-inset-bottom, 0px));
+  }
+  .tv4-qr-scanner-panel .tv4-qr-viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    aspect-ratio: auto;
+  }
+}
+
+.tv4-qr-viewport {
+  container-type: size;
+}
+
+.tv4-qr-reticle {
+  width: min(64cqw, 64cqh, 15rem);
+  height: min(64cqw, 64cqh, 15rem);
+  max-width: 72%;
+  max-height: 72%;
+  aspect-ratio: 1 / 1;
+}
+
+@container cine-admin-table (width < 50rem) {
+  .tv4-attendees-table > caption {
+    display: block;
+    width: 100%;
+    margin-bottom: 0.5rem;
+  }
+  .tv4-attendees-table > tbody > tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 0.75rem;
+  }
+  .tv4-attendees-table > tbody > tr > td.tv4-attendees-seat {
+    grid-column: 1 / 2;
+    grid-row: 1;
+    align-self: center;
+  }
+  .tv4-attendees-table > tbody > tr > td.tv4-attendees-status {
+    grid-column: 2 / 3;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    text-align: end;
+  }
+  .tv4-attendees-table > tbody > tr > td.tv4-attendees-name {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .tv4-attendees-table > tbody > tr > td.tv4-attendees-meta {
+    grid-column: 1 / -1;
+  }
+}
