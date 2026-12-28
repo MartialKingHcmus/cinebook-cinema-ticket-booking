@@ -12,6 +12,7 @@ import * as mC08 from '../src/db/migrations/202612140008_tv2_create_seats.js';
 import * as mC09 from '../src/db/migrations/202612140009_create_movies_and_genres.js';
 import * as mC10 from '../src/db/migrations/202612140010_create_movie_genres.js';
 import * as mC11 from '../src/db/migrations/202612140011_create_showtimes.js';
+import * as mMovieBackdrops from '../src/db/migrations/202612280002_add_movie_backdrops.js';
 import * as genresRepo from '../src/modules/genres/genres.repository.js';
 import * as moviesRepo from '../src/modules/movies/movies.repository.js';
 import * as showtimesRepo from '../src/modules/showtimes/showtimes.repository.js';
@@ -714,7 +715,20 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
       ({ db } = await context.createSchema());
 
-      for (const migration of [mC01, mC02, mC03, mC04, mC05, mC06, mC07, mC08, mC09, mC10, mC11]) {
+      for (const migration of [
+        mC01,
+        mC02,
+        mC03,
+        mC04,
+        mC05,
+        mC06,
+        mC07,
+        mC08,
+        mC09,
+        mC10,
+        mC11,
+        mMovieBackdrops,
+      ]) {
         await migration.up(db);
       }
 

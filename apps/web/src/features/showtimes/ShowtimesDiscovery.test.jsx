@@ -48,6 +48,7 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
             {
               id: SHOWTIME_ID_1,
               movieId: MOVIE_ID_1,
+              movieTitle: 'Dune',
               cinemaId: CINEMA_ID_1,
               roomId: ROOM_ID_1,
               format: '2D',
@@ -59,12 +60,13 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
             },
             {
               id: SHOWTIME_ID_2,
-              movieId: MOVIE_ID_1,
+              movieId: '10000000-0000-4000-8000-000000000002',
+              movieTitle: 'Mắt Biếc',
               cinemaId: CINEMA_ID_1,
               roomId: ROOM_ID_1,
               format: '3D',
-              startAt: '2029-06-15T08:00:00.000Z',
-              endAt: '2029-06-15T10:00:00.000Z',
+              startAt: '2029-06-15T12:00:00.000Z',
+              endAt: '2029-06-15T14:00:00.000Z',
               status: 'started',
               isBookable: false,
               unavailableReason: 'STARTED',
@@ -79,6 +81,8 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
     renderWithApp(<ShowtimesPage onSelectShowtime={onSelectShowtime} />);
 
     expect(await screen.findByRole('heading', { name: 'Cinebook Nguyễn Trãi' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Dune' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Mắt Biếc' })).toBeTruthy();
     expect(screen.getByText('Đang mở bán')).toBeTruthy();
     expect(screen.getByText('Đã bắt đầu chiếu')).toBeTruthy();
 
@@ -119,7 +123,10 @@ describe('Customer Showtimes Discovery & Filter UI', () => {
     ).toBeTruthy();
 
     // Selecting date + invalid reversed window (18:00 -> 17:00) triggers range error.
-    fireEvent.change(screen.getByLabelText('Ngày chiếu'), { target: { value: '2029-06-15' } });
+    fireEvent.change(screen.getByLabelText('Ngày chiếu'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Ngày chiếu tùy chọn'), {
+      target: { value: '2029-06-15' },
+    });
     fireEvent.change(screen.getByLabelText('Đến giờ'), { target: { value: '17:00' } });
     expect(
       await screen.findByText('Giờ kết thúc phải lớn hơn giờ bắt đầu trong cùng ngày.'),

@@ -21,6 +21,7 @@ const SHOWTIME_SELECT_COLUMNS = [
   'showtimes.created_at',
   'showtimes.updated_at',
   'movies.status as movie_status',
+  'movies.title as movie_title',
   'cinemas.cluster_id as cluster_id',
 ];
 

@@ -5,6 +5,7 @@ const ThemeContext = createContext(null);
 export function ThemeProvider({ router, children }) {
   const theme = window.cinebookTheme;
   const [preference, setPreference] = useState(theme.read);
+  const [isDark, setIsDark] = useState(() => document.documentElement.dataset.theme !== 'light');
 
   useLayoutEffect(() => {
     function sync(event) {
@@ -23,7 +24,10 @@ export function ThemeProvider({ router, children }) {
 
   useLayoutEffect(() => {
     const media = preference === 'system' ? theme.systemLight() : null;
-    const update = () => theme.apply(router.state.location.pathname, preference, media);
+    const update = () => {
+      theme.apply(router.state.location.pathname, preference, media);
+      setIsDark(document.documentElement.dataset.theme !== 'light');
+    };
     update();
     const unsubscribe = preference ? null : router.subscribe(update);
     media?.addEventListener('change', update);
@@ -38,7 +42,20 @@ export function ThemeProvider({ router, children }) {
     setPreference(next);
     theme.save(next);
   }
-  return <ThemeContext.Provider value={{ preference, choose }}>{children}</ThemeContext.Provider>;
+
+  function toggleTheme() {
+    choose(isDark ? 'light' : 'dark');
+  }
+
+  return (
+    <ThemeContext.Provider value={{ preference, isDark, choose, toggleTheme }}>
+      {children}
+    </ThemeContext.Provider>
+  );
+}
+
+export function useTheme() {
+  return useContext(ThemeContext);
 }
 
 export function ThemeControl() {

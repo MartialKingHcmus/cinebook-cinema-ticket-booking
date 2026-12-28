@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   DEFAULT_CORE_SERVICE_ORIGIN,
@@ -283,5 +284,16 @@ describe('Cloudflare Worker reverse proxy', () => {
     } finally {
       console.error = originalError;
     }
+  });
+
+  it('keeps invocation_logs disabled and routes /share/movies/* first in wrangler.jsonc', () => {
+    const raw = readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
+    const normalized = raw.replace(/,(\s*[}\]])/g, '$1');
+    const config = JSON.parse(normalized);
+
+    assert.equal(config.observability?.enabled, true);
+    assert.equal(config.observability?.logs?.enabled, true);
+    assert.equal(config.observability?.logs?.invocation_logs, false);
+    assert.equal(config.assets?.run_worker_first?.includes('/share/movies/*'), true);
   });
 });

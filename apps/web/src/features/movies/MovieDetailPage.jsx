@@ -1,12 +1,15 @@
+import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useState } from 'react';
+import { MovieBackdrop } from './MovieBackdrop.jsx';
+import { displayMovieDuration } from './movie-presentation.js';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
-import { ArrowLeft, Calendar, Clock, ExternalLink, Film } from 'lucide-react';
+import { ArrowLeft, Calendar, Clock, Film } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
-import { Button } from '../../components/ui/button.jsx';
-import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { MovieTrailer } from './MovieTrailer.jsx';
+import { Badge } from '../../components/ui/feedback.jsx';
 import { ShowtimesDiscoverySection } from '../showtimes/ShowtimesDiscoverySection.jsx';
-import { MOVIE_STATUS_LABELS, fetchPublicMovie, movieQueryKeys } from './movies.api.js';
+import { fetchPublicMovie, movieQueryKeys } from './movies.api.js';
 
 function isSafeHttpUrl(url) {
   if (!url) return false;
@@ -81,13 +84,12 @@ export function MovieDetailPage({
     );
   }
 
-  const statusLabel = MOVIE_STATUS_LABELS[movie.status] ?? movie.status;
   const releaseLabel = formatReleaseDate(movie.releaseDate);
   const showPoster = isSafePosterUrl(movie.posterUrl) && failedPosterUrl !== movie.posterUrl;
   const safeTrailerUrl = isSafeHttpUrl(movie.trailerUrl) ? movie.trailerUrl : null;
 
   return (
-    <div className="space-y-8">
+    <div className="cine-detail-page space-y-8">
       <div>
         <Link
           to={backTo}
@@ -98,9 +100,13 @@ export function MovieDetailPage({
         </Link>
       </div>
 
-      <article>
-        <Card className="grid grid-cols-1 gap-6 sm:p-6 md:grid-cols-[240px_1fr]">
-          <div className="mx-auto w-full max-w-[240px]">
+      <article className="cine-detail-intro">
+        <div className="cine-detail-backdrop" aria-hidden="true">
+          <MovieBackdrop key={movie.id} movie={movie} />
+          <div />
+        </div>
+        <div className="cine-detail-card grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-5 md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_1fr] md:gap-x-10 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-x-12">
+          <div className="w-full self-start md:row-span-2">
             <div className="relative aspect-[2/3] w-full overflow-hidden rounded-control border border-border bg-background">
               {showPoster ? (
                 <img
@@ -108,7 +114,7 @@ export function MovieDetailPage({
                   alt={`Poster phim ${movie.title}`}
                   width={240}
                   height={360}
-                  loading="lazy"
+                  loading="eager"
                   onError={() => setFailedPosterUrl(movie.posterUrl)}
                   className="h-full w-full object-cover"
                 />
@@ -124,9 +130,12 @@ export function MovieDetailPage({
             </div>
           </div>
 
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-metadata">
-              <Badge>{statusLabel}</Badge>
+          <h1 className="display-wide min-w-0 self-center text-2xl font-extrabold sm:text-4xl md:self-start lg:text-5xl">
+            {movie.title}
+          </h1>
+          <div className="col-span-2 min-w-0 space-y-4 md:col-span-1">
+            <div className="cine-detail-facts flex flex-wrap items-center gap-2.5 text-metadata">
+              <MovieStatusBadge status={movie.status} />
               {movie.ageRating && (
                 <Badge className="border border-border bg-background text-foreground">
                   {movie.ageRating}
@@ -134,7 +143,7 @@ export function MovieDetailPage({
               )}
               <span className="inline-flex items-center gap-1 text-muted-foreground">
                 <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                {movie.durationMinutes} phút
+                {displayMovieDuration(movie)}
               </span>
               {releaseLabel && (
                 <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -143,10 +152,6 @@ export function MovieDetailPage({
                 </span>
               )}
             </div>
-
-            <h1 className="film-title text-heading-lg text-foreground sm:text-heading-xl">
-              {movie.title}
-            </h1>
 
             {Array.isArray(movie.genres) && movie.genres.length > 0 && (
               <ul aria-label="Thể loại phim" className="flex flex-wrap gap-2">
@@ -161,7 +166,7 @@ export function MovieDetailPage({
             )}
 
             {movie.synopsis && (
-              <p className="whitespace-pre-line text-small leading-relaxed text-foreground">
+              <p className="max-w-prose whitespace-pre-line leading-relaxed text-foreground">
                 {movie.synopsis}
               </p>
             )}
@@ -183,16 +188,11 @@ export function MovieDetailPage({
 
             {safeTrailerUrl && (
               <div className="pt-2">
-                <Button asChild variant="outline" className="min-h-11 gap-2">
-                  <a href={safeTrailerUrl} target="_blank" rel="noopener noreferrer">
-                    Xem trailer
-                    <ExternalLink aria-hidden="true" className="h-4 w-4" />
-                  </a>
-                </Button>
+                <MovieTrailer key={movie.id} title={movie.title} trailerUrl={safeTrailerUrl} />
               </div>
             )}
           </div>
-        </Card>
+        </div>
       </article>
 
       <ShowtimesDiscoverySection

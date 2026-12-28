@@ -1052,19 +1052,42 @@ describe('Core runtime integration preparation (TASK 2)', () => {
         return composeText.slice(start, end);
       };
       const webBlock = section('web', 'db-governed-init');
+      const initBlock = section('db-governed-init', 'core-service');
       const coreBlock = section('core-service', 'payment-service');
       const paymentBlock = section('payment-service', 'notification-service');
+      const notifBlock = section('notification-service', 'core-db');
 
       expect(webBlock).not.toContain('PAYMENT_DEMO_GRANT_SECRET');
+      expect(webBlock).not.toContain('BREVO_API_KEY');
+      expect(initBlock).not.toContain('BREVO_API_KEY');
+      expect(initBlock).not.toContain('CINEBOOK_DEPLOYMENT_PROFILE');
       expect(coreBlock).toContain(
         'ENABLE_CORE_MOCK_PAYMENT_PROXY: ${ENABLE_CORE_MOCK_PAYMENT_PROXY:-false}',
       );
+      expect(coreBlock).toContain('CINEBOOK_DEPLOYMENT_PROFILE: ${CINEBOOK_DEPLOYMENT_PROFILE:-}');
       expect(coreBlock).toContain("ENABLE_GOV_D06_PII_REDACTION: 'false'");
       expect(coreBlock).not.toContain('PAYMENT_DEMO_GRANT_SECRET');
+      expect(coreBlock).not.toContain('BREVO_API_KEY');
       expect(paymentBlock).toContain(
         'ENABLE_PAYMENT_DEMO_MODE: ${ENABLE_PAYMENT_DEMO_MODE:-false}',
       );
+      expect(paymentBlock).toContain(
+        'CINEBOOK_DEPLOYMENT_PROFILE: ${CINEBOOK_DEPLOYMENT_PROFILE:-}',
+      );
       expect(paymentBlock).toContain('PAYMENT_DEMO_GRANT_SECRET: ${PAYMENT_DEMO_GRANT_SECRET:-}');
+      expect(paymentBlock).not.toContain('BREVO_API_KEY');
+      expect(notifBlock).not.toContain('CINEBOOK_DEPLOYMENT_PROFILE');
+      expect(notifBlock).toContain('EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-smtp}');
+      expect(notifBlock).toContain('SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}');
+      expect(notifBlock).toContain('SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}');
+      expect(notifBlock).toContain('BREVO_API_KEY: ${BREVO_API_KEY:-}');
+      expect(notifBlock).toContain('BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-}');
+      expect(notifBlock).toContain(
+        'NOTIFICATION_WORKER_TIMEOUT_MS: ${NOTIFICATION_WORKER_TIMEOUT_MS:-5000}',
+      );
+      expect(notifBlock).toContain(
+        'NOTIFICATION_WORKER_LEASE_MS: ${NOTIFICATION_WORKER_LEASE_MS:-30000}',
+      );
     } finally {
       await new Promise((r) => server.close(r));
     }

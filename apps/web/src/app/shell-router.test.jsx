@@ -170,13 +170,10 @@ it('lazy-loads home and exposes active navigation and skip destination', async (
     '#main-content',
   );
   expect(document.getElementById('main-content').tabIndex).toBe(-1);
-  const customerNav = document.querySelector('nav[aria-label="Điều hướng chính"]');
-  expect([...customerNav.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-    '/',
-    '/movies',
-    '/showtimes',
-    '/bookings',
-  ]);
+  const customerNav = document.querySelector('nav[aria-label="Menu chính"]');
+  expect([...customerNav.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(
+    expect.arrayContaining(['/', '/movies', '/showtimes', '/bookings']),
+  );
   expect(document.querySelector('main a[href="/movies"]')).toBeTruthy();
   expect(document.querySelector('main a[href="/showtimes"]')).toBeTruthy();
 });
@@ -265,7 +262,7 @@ it('announces pending state and recovers from a lazy route failure', async () =>
   ]);
   await screen.findByRole('heading', { level: 1 });
   const navigation = router.navigate('/slow');
-  expect(await screen.findByRole('status')).toBeTruthy();
+  expect(await screen.findByText('Đang chuyển trang…')).toBeTruthy();
   release(null);
   await navigation;
   expect(await screen.findByText('Loaded')).toBeTruthy();

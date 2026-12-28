@@ -123,7 +123,7 @@ describe('PublicOutlet cold bootstrap query stability', () => {
   );
 
   it.each([
-    ['/movies', 'Khám phá phim', ['/genres', '/movies']],
+    ['/movies', 'Chọn phim cho bạn.', ['/genres', '/movies']],
     ['/showtimes', 'Lịch chiếu theo rạp', ['/cinemas', '/showtimes']],
   ])(
     'loads %s discovery reads once during cold customer bootstrap without bearer token',

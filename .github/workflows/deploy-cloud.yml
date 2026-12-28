@@ -119,7 +119,7 @@ jobs:
               exit 1
             fi
 
-            node --input-type=module -e "
+            HEAD_SHA="$HEAD_SHA" node --input-type=module -e "
               const sha = process.env.HEAD_SHA;
               const repo = process.env.GITHUB_REPOSITORY_VALUE;
               const token = process.env.GITHUB_TOKEN;
@@ -144,7 +144,7 @@ jobs:
                 throw new Error(\`No successful CI workflow run found for commit \${sha}\`);
               }
               console.log(\`Verified green CI run for exact commit \${sha}\`);
-            " HEAD_SHA="$HEAD_SHA"
+            "
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             HEAD_SHA="$CURRENT_SHA"
           else
@@ -271,7 +271,7 @@ jobs:
           fi
 
           # Print matching filenames ONLY — never print matched secret content into CI logs.
-          KEY_PATTERN='-----BEGIN [A-Z ]*PRIVATE KEY-----|xsmtpsib-[A-Za-z0-9-]+|rnd_[A-Za-z0-9]{16,}|npg_[A-Za-z0-9]{10,}'
+          KEY_PATTERN='-----BEGIN [A-Z ]*PRIVATE KEY-----|xsmtpsib-[A-Za-z0-9-]+|xkeysib-[A-Za-z0-9-]+|rnd_[A-Za-z0-9]{16,}|npg_[A-Za-z0-9]{10,}'
           MATCHED_KEY_FILES="$(grep -rlE "$KEY_PATTERN" apps/web/dist || true)"
           if [ -n "$MATCHED_KEY_FILES" ]; then
             echo "::error::Potential secret key detected in built files (content suppressed):"

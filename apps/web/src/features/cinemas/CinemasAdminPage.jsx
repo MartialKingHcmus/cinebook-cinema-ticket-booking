@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { useSearchParams } from 'react-router';
+import { Plus, Pencil } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
@@ -12,7 +11,6 @@ import { Pagination } from '../../components/ui/pagination.jsx';
 import {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -20,461 +18,313 @@ import {
 } from '../../components/ui/table.jsx';
 import {
   cinemaQueryKeys,
-  createCinema,
-  createCluster,
   listAdminCinemas,
   listAdminClusters,
   updateCinema,
   updateCluster,
 } from './cinemas.api.js';
+import { CinemaEditor } from './CinemaEditor.jsx';
 
-const createClusterSchema = z.object({
-  code: z.string().trim().min(1, 'Mã cụm rạp không được trống').max(64),
-  name: z.string().trim().min(1, 'Tên cụm rạp không được trống').max(200),
-  address: z.string().trim().max(500).optional(),
-});
+const pageSize = 50;
+const statuses = [
+  { value: '', label: 'Tất cả trạng thái' },
+  { value: 'ACTIVE', label: 'Đang hoạt động' },
+  { value: 'INACTIVE', label: 'Ngừng hoạt động' },
+];
+function normalize(value) {
+  return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+}
 
-const createCinemaSchema = z.object({
-  clusterId: z.string().uuid('Vui lòng chọn cụm rạp'),
-  name: z.string().trim().min(1, 'Tên rạp không được trống').max(200),
-  address: z.string().trim().min(1, 'Địa chỉ rạp không được trống').max(500),
-  phone: z.string().trim().max(50).optional(),
-});
+// The admin API supports structured filters only. Fetch remaining pages once per filter for text search.
+async function allPages(fetchPage) {
+  const first = await fetchPage(1);
+  const data = [...first.data];
+  for (let page = 2; page <= first.meta?.totalPages; page++)
+    data.push(...(await fetchPage(page)).data);
+  return { data, meta: first.meta };
+}
 
-function statusBadgeClass(status) {
-  return status === 'ACTIVE'
-    ? 'border border-success-foreground bg-surface text-success-foreground'
-    : 'border border-border bg-background text-muted-foreground';
+function DirectoryTable({ rows, cluster, clusterNames, onEdit, onToggle }) {
+  return (
+    <Table
+      label={cluster ? 'Danh sách cụm rạp' : 'Danh sách rạp chiếu'}
+      className="table-fixed [overflow-wrap:anywhere]"
+    >
+      <TableHeader>
+        <TableRow>
+          <TableHead>{cluster ? 'Cụm rạp' : 'Rạp chiếu'}</TableHead>
+          <TableHead className="hidden lg:table-cell">Địa chỉ</TableHead>
+          <TableHead className="w-44">Trạng thái</TableHead>
+          <TableHead className="w-36 text-right xl:w-56">Thao tác</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => {
+          const active = row.status === 'ACTIVE';
+          return (
+            <TableRow key={row.id}>
+              <TableCell className="align-middle">
+                <div className="font-bold">{row.name}</div>
+                <div className="text-small text-muted-foreground">
+                  {cluster ? '(' + row.code + ')' : (clusterNames.get(row.clusterId) ?? '—')}
+                </div>
+                <div className="lg:hidden">{row.address}</div>
+                {row.phone && <div className="text-small text-muted-foreground">{row.phone}</div>}
+              </TableCell>
+              <TableCell className="hidden align-middle lg:table-cell">
+                {row.address || '—'}
+              </TableCell>
+              <TableCell className="align-middle">
+                <Badge
+                  className={
+                    active
+                      ? 'border border-success-foreground bg-surface text-success-foreground'
+                      : 'border border-border bg-surface text-muted-foreground'
+                  }
+                >
+                  {active ? 'Đang hoạt động' : 'Ngừng hoạt động'}
+                </Badge>
+              </TableCell>
+              <TableCell className="align-middle">
+                <div className="flex flex-wrap justify-end gap-1">
+                  <Button
+                    variant="ghost"
+                    className="gap-1 px-3"
+                    aria-label={'Sửa ' + row.name}
+                    onClick={() => onEdit(row)}
+                  >
+                    <Pencil size={15} aria-hidden="true" />
+                    Sửa
+                  </Button>
+                  <Button
+                    variant={active ? 'outline' : 'secondary'}
+                    className="px-3"
+                    onClick={() => onToggle(row)}
+                  >
+                    {active ? 'Vô hiệu hóa' : 'Kích hoạt'}
+                  </Button>
+                </div>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
+  );
 }
 
 export function CinemasAdminPage({ accessToken } = {}) {
-  const queryClient = useQueryClient();
-  const [clustersPage, setClustersPage] = useState(1);
-  const [cinemasPage, setCinemasPage] = useState(1);
-  const [selectedClusterId, setSelectedClusterId] = useState('');
-  const [cinemaStatusFilter, setCinemaStatusFilter] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [confirmTarget, setConfirmTarget] = useState(null);
-
-  const clustersQuery = useQuery({
-    queryKey: cinemaQueryKeys.clusters({ page: clustersPage, pageSize: 50 }, accessToken),
-    queryFn: () => listAdminClusters({ page: clustersPage, pageSize: 50 }, accessToken),
+  const client = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const cluster = params.get('tab') === 'clusters';
+  const noun = cluster ? 'cụm rạp' : 'rạp chiếu';
+  const page = Math.max(1, parseInt(params.get('page'), 10) || 1);
+  const search = params.get('q') || '';
+  const keyword = normalize(search.trim());
+  const clusterId = cluster ? '' : params.get('clusterId') || '';
+  const status = statuses.find((item) => item.value === params.get('status'))?.value || '';
+  const [editor, setEditor] = useState(null);
+  const [target, setTarget] = useState(null);
+  const deactivate = target?.status === 'ACTIVE';
+  function change(key, value) {
+    const next = new URLSearchParams(params);
+    next.delete('page');
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: key === 'q', preventScrollReset: true });
+  }
+  const clusters = useQuery({
+    queryKey: cinemaQueryKeys.clusters({ allPages: true, pageSize }, accessToken),
+    queryFn: () => allPages((page) => listAdminClusters({ page, pageSize }, accessToken)),
   });
-
-  const cinemasQuery = useQuery({
+  const filters = { clusterId, status, pageSize };
+  const cinemas = useQuery({
     queryKey: cinemaQueryKeys.adminCinemas(
-      {
-        page: cinemasPage,
-        pageSize: 50,
-        clusterId: selectedClusterId || undefined,
-        status: cinemaStatusFilter || undefined,
-      },
+      { ...filters, ...(keyword ? { allPages: true } : { page }) },
       accessToken,
     ),
-    queryFn: ({ signal }) =>
-      listAdminCinemas(
-        {
-          page: cinemasPage,
-          pageSize: 50,
-          clusterId: selectedClusterId || undefined,
-          status: cinemaStatusFilter || undefined,
-        },
-        accessToken,
-        { signal },
-      ),
-  });
-
-  const clusterForm = useForm({
-    resolver: zodResolver(createClusterSchema),
-    defaultValues: { code: '', name: '', address: '' },
-  });
-
-  const cinemaForm = useForm({
-    resolver: zodResolver(createCinemaSchema),
-    defaultValues: { clusterId: '', name: '', address: '', phone: '' },
-  });
-
-  const createClusterMutation = useMutation({
-    mutationFn: (values) =>
-      createCluster(
-        { code: values.code, name: values.name, address: values.address || null },
-        accessToken,
-      ),
-    onSuccess: () => {
-      setActionError('');
-      clusterForm.reset();
-      queryClient.invalidateQueries({ queryKey: cinemaQueryKeys.all });
+    queryFn: ({ signal }) => {
+      const fetchPage = (page) => listAdminCinemas({ ...filters, page }, accessToken, { signal });
+      return keyword ? allPages(fetchPage) : fetchPage(page);
     },
-    onError: (err) => setActionError(err.message),
+    enabled: !cluster,
   });
-
-  const toggleClusterStatusMutation = useMutation({
-    mutationFn: ({ id, status }) => updateCluster(id, { status }, accessToken),
-    onSuccess: () => {
-      setActionError('');
-      setConfirmTarget(null);
-      queryClient.invalidateQueries({ queryKey: cinemaQueryKeys.all });
-    },
-    onError: (err) => {
-      setActionError(err.message);
-      setConfirmTarget(null);
-    },
-  });
-
-  const createCinemaMutation = useMutation({
-    mutationFn: (values) =>
-      createCinema(
-        {
-          clusterId: values.clusterId,
-          name: values.name,
-          address: values.address,
-          phone: values.phone || null,
-        },
-        accessToken,
-      ),
-    onSuccess: () => {
-      setActionError('');
-      cinemaForm.reset();
-      queryClient.invalidateQueries({ queryKey: cinemaQueryKeys.all });
-    },
-    onError: (err) => setActionError(err.message),
-  });
-
-  const toggleCinemaStatusMutation = useMutation({
-    mutationFn: ({ id, status }) => updateCinema(id, { status }, accessToken),
-    onSuccess: () => {
-      setActionError('');
-      setConfirmTarget(null);
-      queryClient.invalidateQueries({ queryKey: cinemaQueryKeys.all });
-    },
-    onError: (err) => {
-      setActionError(err.message);
-      setConfirmTarget(null);
-    },
-  });
-
-  const clusters = clustersQuery.data?.data ?? [];
-  const clustersTotalPages = clustersQuery.data?.meta?.totalPages ?? 1;
-  const cinemas = cinemasQuery.data?.data ?? [];
-  const cinemasTotalPages = cinemasQuery.data?.meta?.totalPages ?? 1;
-  const isStatusMutating =
-    toggleClusterStatusMutation.isPending || toggleCinemaStatusMutation.isPending;
-
-  const clusterFilterOptions = [
-    { value: '', label: 'Tất cả cụm rạp' },
-    ...clusters.map((cl) => ({ value: cl.id, label: cl.name })),
-  ];
-
-  const clusterSelectOptions = [
-    { value: '', label: '-- Chọn cụm rạp --' },
-    ...clusters.map((cl) => ({ value: cl.id, label: cl.name })),
-  ];
-
-  const statusFilterOptions = [
-    { value: '', label: 'Tất cả trạng thái' },
-    { value: 'ACTIVE', label: 'ACTIVE' },
-    { value: 'INACTIVE', label: 'INACTIVE' },
-  ];
-
-  function handleConfirmStatusChange() {
-    if (!confirmTarget || isStatusMutating) return;
-    if (confirmTarget.kind === 'cluster') {
-      toggleClusterStatusMutation.mutate({
-        id: confirmTarget.id,
-        status: confirmTarget.nextStatus,
-      });
-      return;
-    }
-    toggleCinemaStatusMutation.mutate({
-      id: confirmTarget.id,
-      status: confirmTarget.nextStatus,
-    });
+  const options = (clusters.data?.data ?? []).map((row) => ({ value: row.id, label: row.name }));
+  const query = cluster ? clusters : cinemas;
+  const local = cluster || Boolean(keyword);
+  const results = (query.data?.data ?? []).filter(
+    (row) =>
+      (!cluster || !status || row.status === status) &&
+      (!keyword || normalize([row.name, row.address, row.code].join(' ')).includes(keyword)),
+  );
+  const pages = local ? Math.ceil(results.length / pageSize) : (query.data?.meta?.totalPages ?? 0);
+  const rows = local ? results.slice((page - 1) * pageSize, page * pageSize) : results;
+  function refresh() {
+    setEditor(null);
+    setTarget(null);
+    return client.invalidateQueries({ queryKey: cinemaQueryKeys.all });
   }
-
+  const toggle = useMutation({
+    mutationFn: () =>
+      (cluster ? updateCluster : updateCinema)(
+        target.id,
+        { status: deactivate ? 'INACTIVE' : 'ACTIVE' },
+        accessToken,
+      ),
+    onSuccess: refresh,
+  });
+  const tabIndex = cluster ? 1 : 0;
+  function selectTab(index) {
+    setParams(index ? { tab: 'clusters' } : {}, { preventScrollReset: true });
+  }
   return (
-    <div className="space-y-6">
-      <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-heading-md font-bold text-foreground">
-            Quản lý Cụm rạp &amp; Rạp chiếu
-          </h1>
-          <p className="text-small text-muted-foreground">
-            Quản trị cấu trúc cụm rạp, rạp chiếu và trạng thái hoạt động.
-          </p>
-        </div>
-      </header>
-
-      {actionError && (
-        <div
-          role="alert"
-          className="rounded-control border border-destructive bg-surface p-4 text-small text-destructive"
+    <div className="min-w-0 space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-heading-md font-bold text-foreground">Quản lý rạp chiếu</h1>
+        <Button
+          className="gap-2"
+          disabled={!cluster && !options.length}
+          onClick={() => setEditor({})}
         >
-          {actionError}
+          <Plus size={18} aria-hidden="true" />
+          Thêm {noun}
+        </Button>
+      </header>
+      <Card className="min-w-0 space-y-4 p-5">
+        <div role="tablist" aria-label="Danh mục rạp" className="flex gap-6 border-b border-border">
+          {['Rạp chiếu', 'Cụm rạp'].map((label, index) => (
+            <button
+              key={label}
+              role="tab"
+              id={'directory-' + index}
+              aria-controls="directory-panel"
+              aria-selected={index === tabIndex}
+              tabIndex={index === tabIndex ? 0 : -1}
+              className="border-b-2 border-transparent px-1 pb-3 font-bold text-muted-foreground aria-selected:border-primary aria-selected:text-primary"
+              onClick={() => selectTab(index)}
+              onKeyDown={(event) => {
+                const to = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[
+                  event.key
+                ];
+                if (to === undefined) return;
+                event.preventDefault();
+                event.currentTarget.parentElement.children[to].focus();
+                selectTab(to);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="min-w-0 space-y-4 p-5">
-          <h2 className="text-heading-sm font-bold text-foreground">
-            Cụm rạp (<span className="tabular-nums">{clusters.length}</span>)
-          </h2>
-          <form
-            noValidate
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2"
-            onSubmit={clusterForm.handleSubmit((vals) => createClusterMutation.mutate(vals))}
-          >
-            <Input
-              id="cluster-code"
-              label="Mã cụm rạp"
-              placeholder="VD: HCM-CENTRAL"
-              error={clusterForm.formState.errors.code?.message}
-              {...clusterForm.register('code')}
-            />
-            <Input
-              id="cluster-name"
-              label="Tên cụm rạp"
-              placeholder="VD: Cinebook TP.HCM Trung Tâm"
-              error={clusterForm.formState.errors.name?.message}
-              {...clusterForm.register('name')}
-            />
-            <div className="sm:col-span-2">
+        <div
+          id="directory-panel"
+          role="tabpanel"
+          aria-labelledby={'directory-' + tabIndex}
+          className="space-y-4"
+        >
+          <div className="grid gap-3 sm:grid-cols-2 xl:flex xl:items-end">
+            <div className="sm:col-span-2 xl:flex-1">
               <Input
-                id="cluster-address"
-                label="Địa chỉ (tùy chọn)"
-                error={clusterForm.formState.errors.address?.message}
-                {...clusterForm.register('address')}
+                label="Tìm kiếm"
+                type="search"
+                placeholder={cluster ? 'Tên, mã hoặc địa chỉ cụm' : 'Tên hoặc địa chỉ rạp'}
+                value={search}
+                onChange={(e) => change('q', e.target.value)}
               />
             </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" loading={createClusterMutation.isPending}>
-                {createClusterMutation.isPending ? 'Đang lưu…' : 'Thêm cụm rạp'}
-              </Button>
-            </div>
-          </form>
-
-          {clustersQuery.isLoading ? (
-            <LoadingState label="Đang tải cụm rạp…" />
-          ) : clustersQuery.isError ? (
-            <ErrorState
-              message={clustersQuery.error.message}
-              onRetry={() => clustersQuery.refetch()}
-            />
-          ) : clusters.length === 0 ? (
-            <EmptyState title="Chưa có cụm rạp" description="Hãy tạo cụm rạp đầu tiên ở trên." />
-          ) : (
-            <Table label="Danh sách cụm rạp" className="min-w-[42rem]">
-              <TableCaption>Danh sách cụm rạp có thể cuộn ngang theo vùng.</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Cụm rạp</TableHead>
-                  <TableHead>Địa chỉ</TableHead>
-                  <TableHead>Trạng thái</TableHead>
-                  <TableHead>Thao tác</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {clusters.map((cluster) => {
-                  const nextStatus = cluster.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-                  return (
-                    <TableRow key={cluster.id}>
-                      <TableCell>
-                        <p className="font-semibold text-foreground">{cluster.name}</p>
-                        <p className="text-metadata text-muted-foreground">({cluster.code})</p>
-                      </TableCell>
-                      <TableCell className="text-small text-muted-foreground">
-                        {cluster.address || '—'}
-                      </TableCell>
-                      <TableCell>
-                        <Badge className={statusBadgeClass(cluster.status)}>{cluster.status}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          type="button"
-                          variant={cluster.status === 'ACTIVE' ? 'outline' : 'secondary'}
-                          disabled={isStatusMutating}
-                          onClick={() =>
-                            setConfirmTarget({
-                              kind: 'cluster',
-                              id: cluster.id,
-                              name: cluster.name,
-                              nextStatus,
-                            })
-                          }
-                        >
-                          {cluster.status === 'ACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-          {clustersTotalPages > 1 && (
-            <Pagination
-              label="Phân trang cụm rạp"
-              page={clustersPage}
-              totalPages={clustersTotalPages}
-              onPageChange={setClustersPage}
-              disabled={clustersQuery.isFetching}
-            />
-          )}
-        </Card>
-
-        <Card className="min-w-0 space-y-4 p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <h2 className="text-heading-sm font-bold text-foreground">
-              Rạp chiếu (<span className="tabular-nums">{cinemas.length}</span>)
-            </h2>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {!cluster && (
+              <div className="xl:w-64">
+                <Select
+                  label="Cụm rạp"
+                  value={clusterId}
+                  options={[{ value: '', label: 'Tất cả cụm rạp' }, ...options]}
+                  onChange={(e) => change('clusterId', e.target.value)}
+                />
+              </div>
+            )}
+            <div className="xl:w-56">
               <Select
-                label="Lọc rạp theo cụm"
-                value={selectedClusterId}
-                options={clusterFilterOptions}
-                onChange={(e) => {
-                  setSelectedClusterId(e.target.value);
-                  setCinemasPage(1);
-                }}
-              />
-              <Select
-                label="Lọc rạp theo trạng thái"
-                value={cinemaStatusFilter}
-                options={statusFilterOptions}
-                onChange={(e) => {
-                  setCinemaStatusFilter(e.target.value);
-                  setCinemasPage(1);
-                }}
+                label="Trạng thái"
+                aria-label={cluster ? 'Lọc cụm theo trạng thái' : 'Lọc rạp theo trạng thái'}
+                options={statuses}
+                value={status}
+                onChange={(e) => change('status', e.target.value)}
               />
             </div>
           </div>
-
-          <form
-            noValidate
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2"
-            onSubmit={cinemaForm.handleSubmit((vals) => createCinemaMutation.mutate(vals))}
-          >
-            <Select
-              id="cinema-cluster"
-              label="Cụm rạp"
-              options={clusterSelectOptions}
-              error={cinemaForm.formState.errors.clusterId?.message}
-              {...cinemaForm.register('clusterId')}
-            />
-            <Input
-              id="cinema-name"
-              label="Tên rạp"
-              placeholder="VD: Cinebook Nguyễn Trãi"
-              error={cinemaForm.formState.errors.name?.message}
-              {...cinemaForm.register('name')}
-            />
-            <Input
-              id="cinema-address"
-              label="Địa chỉ rạp"
-              error={cinemaForm.formState.errors.address?.message}
-              {...cinemaForm.register('address')}
-            />
-            <Input
-              id="cinema-phone"
-              label="Số điện thoại"
-              error={cinemaForm.formState.errors.phone?.message}
-              {...cinemaForm.register('phone')}
-            />
-            <div className="sm:col-span-2">
-              <Button type="submit" loading={createCinemaMutation.isPending}>
-                {createCinemaMutation.isPending ? 'Đang lưu…' : 'Thêm rạp chiếu'}
-              </Button>
-            </div>
-          </form>
-
-          {cinemasQuery.isLoading ? (
-            <LoadingState label="Đang tải danh sách rạp…" />
-          ) : cinemasQuery.isError ? (
-            <ErrorState
-              message={cinemasQuery.error.message}
-              onRetry={() => cinemasQuery.refetch()}
-            />
-          ) : cinemas.length === 0 ? (
-            <EmptyState title="Chưa có rạp chiếu" description="Hãy thêm rạp thuộc một cụm rạp." />
-          ) : (
-            <Table label="Danh sách rạp chiếu" className="min-w-[42rem]">
-              <TableCaption>Danh sách rạp chiếu có thể cuộn ngang theo vùng.</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Rạp chiếu</TableHead>
-                  <TableHead>Liên hệ</TableHead>
-                  <TableHead>Trạng thái</TableHead>
-                  <TableHead>Thao tác</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {cinemas.map((cinema) => {
-                  const nextStatus = cinema.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-                  return (
-                    <TableRow key={cinema.id}>
-                      <TableCell>
-                        <p className="font-semibold text-foreground">{cinema.name}</p>
-                        <p className="text-metadata text-muted-foreground">{cinema.address}</p>
-                      </TableCell>
-                      <TableCell className="text-small tabular-nums text-muted-foreground">
-                        {cinema.phone || '—'}
-                      </TableCell>
-                      <TableCell>
-                        <Badge className={statusBadgeClass(cinema.status)}>{cinema.status}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          type="button"
-                          variant={cinema.status === 'ACTIVE' ? 'outline' : 'secondary'}
-                          disabled={isStatusMutating}
-                          onClick={() =>
-                            setConfirmTarget({
-                              kind: 'cinema',
-                              id: cinema.id,
-                              name: cinema.name,
-                              nextStatus,
-                            })
-                          }
-                        >
-                          {cinema.status === 'ACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+          {clusters.isPending && <LoadingState label="Đang tải cụm rạp…" />}
+          {clusters.isError && (
+            <ErrorState message={clusters.error.message} onRetry={() => clusters.refetch()} />
           )}
-          {cinemasTotalPages > 1 && (
+          {!cluster && clusters.isSuccess && !options.length && (
+            <Button variant="outline" onClick={() => selectTab(1)}>
+              Tạo cụm rạp trước khi thêm rạp chiếu
+            </Button>
+          )}
+          {!cluster && cinemas.isPending && <LoadingState label="Đang tải rạp chiếu…" />}
+          {!cluster && cinemas.isError && (
+            <ErrorState message={cinemas.error.message} onRetry={() => cinemas.refetch()} />
+          )}
+          {query.isSuccess &&
+            (rows.length ? (
+              <DirectoryTable
+                rows={rows}
+                cluster={cluster}
+                clusterNames={new Map(options.map((o) => [o.value, o.label]))}
+                onEdit={(record) => setEditor({ record })}
+                onToggle={(record) => {
+                  toggle.reset();
+                  setTarget(record);
+                }}
+              />
+            ) : (
+              <EmptyState title={keyword ? 'Không tìm thấy ' + noun : 'Chưa có ' + noun} />
+            ))}
+          {(keyword || clusterId || status || (page > pages && page > 1)) && (
+            <Button variant="ghost" onClick={() => selectTab(tabIndex)}>
+              Xóa bộ lọc
+            </Button>
+          )}
+          {pages > 1 && (
             <Pagination
-              label="Phân trang rạp chiếu"
-              page={cinemasPage}
-              totalPages={cinemasTotalPages}
-              onPageChange={setCinemasPage}
-              disabled={cinemasQuery.isFetching}
+              label={'Phân trang ' + noun}
+              page={page}
+              totalPages={pages}
+              onPageChange={(value) => change('page', value)}
+              disabled={query.isFetching}
             />
           )}
-        </Card>
-      </div>
-
+        </div>
+      </Card>
+      {editor && (
+        <CinemaEditor
+          cluster={cluster}
+          record={editor.record}
+          options={options}
+          selectedClusterId={clusterId}
+          accessToken={accessToken}
+          onClose={() => setEditor(null)}
+          onSaved={refresh}
+        />
+      )}
       <ConfirmDialog
-        open={Boolean(confirmTarget)}
-        onClose={() => {
-          if (!isStatusMutating) setConfirmTarget(null);
-        }}
-        onConfirm={handleConfirmStatusChange}
-        loading={isStatusMutating}
-        variant={confirmTarget?.nextStatus === 'INACTIVE' ? 'destructive' : 'primary'}
-        title={
-          confirmTarget?.nextStatus === 'INACTIVE'
-            ? 'Xác nhận vô hiệu hóa'
-            : 'Xác nhận kích hoạt lại'
-        }
+        open={Boolean(target)}
+        onClose={() => setTarget(null)}
+        onConfirm={() => toggle.mutate()}
+        loading={toggle.isPending}
+        variant={deactivate ? 'destructive' : 'primary'}
+        title={deactivate ? 'Xác nhận vô hiệu hóa' : 'Xác nhận kích hoạt lại'}
         description={
-          confirmTarget
-            ? `Chuyển ${confirmTarget.kind === 'cluster' ? 'cụm rạp' : 'rạp'} "${confirmTarget.name}" sang trạng thái ${confirmTarget.nextStatus}?`
-            : ''
+          <>
+            {deactivate ? 'Vô hiệu hóa' : 'Kích hoạt lại'} {noun} “{target?.name}”?
+            {toggle.isError && (
+              <span className="block text-destructive" role="alert">
+                {toggle.error.message}
+              </span>
+            )}
+          </>
         }
-        confirmLabel={confirmTarget?.nextStatus === 'INACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
+        confirmLabel={deactivate ? 'Vô hiệu hóa' : 'Kích hoạt'}
       />
     </div>
   );

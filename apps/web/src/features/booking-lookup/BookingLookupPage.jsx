@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { AlertTriangle, CheckCircle2, Clock3, Search, Ticket } from 'lucide-react';
 import { z } from 'zod';
+import { navigationFor } from '../../app/navigation.js';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
@@ -21,11 +22,35 @@ import {
 } from './booking-lookup.api.js';
 
 const STATUS_META = {
-  PENDING_PAYMENT: { label: 'Chờ thanh toán', tone: 'text-warning-foreground' },
-  CONFIRMED: { label: 'Đã xác nhận', tone: 'text-success-foreground' },
-  PAYMENT_FAILED: { label: 'Thanh toán thất bại', tone: 'text-destructive' },
-  EXPIRED: { label: 'Đã hết hạn', tone: 'text-muted-foreground' },
-  CANCELLED: { label: 'Đã hủy', tone: 'text-muted-foreground' },
+  PENDING_PAYMENT: {
+    label: 'Chờ thanh toán',
+    className:
+      'border border-[var(--warning-foreground)]/45 bg-[var(--warning-foreground)]/12 text-warning-foreground font-bold',
+  },
+  CONFIRMED: {
+    label: 'Đã xác nhận',
+    className:
+      'border border-[var(--primary)]/45 bg-[var(--primary)]/14 text-[var(--primary)] font-bold',
+  },
+  PAYMENT_FAILED: {
+    label: 'Thanh toán thất bại',
+    className:
+      'border border-[var(--destructive)]/45 bg-[var(--destructive)]/12 text-destructive font-bold',
+  },
+  EXPIRED: {
+    label: 'Đã hết hạn',
+    className: 'border border-[var(--border)] bg-[var(--surface-elevated)] text-muted-foreground',
+  },
+  CANCELLED: {
+    label: 'Đã hủy',
+    className: 'border border-[var(--border)] bg-[var(--surface-elevated)] text-muted-foreground',
+  },
+};
+
+const TICKET_STATUS_LABEL = {
+  VALID: 'Hợp lệ',
+  CHECKED_IN: 'Đã check-in',
+  CANCELLED: 'Đã hủy',
 };
 
 const REFUND_LABELS = {
@@ -68,7 +93,7 @@ function getCancelErrorMessage(error) {
   }
 }
 
-function BookingDetailSection({ normalizedCode, accessToken }) {
+function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal, checkIn }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
@@ -200,7 +225,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
           <p className="font-mono text-xl font-bold text-foreground">{booking.bookingCode}</p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
-          <Badge className={statusMeta.tone}>{statusMeta.label}</Badge>
+          <Badge className={statusMeta.className}>{statusMeta.label}</Badge>
           {booking.refundStatus !== 'NONE' && (
             <Badge>{REFUND_LABELS[booking.refundStatus] ?? booking.refundStatus}</Badge>
           )}
@@ -224,7 +249,10 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       )}
 
       <div className="space-y-1">
-        <h2 className="font-display text-xl font-bold leading-[1.35]">
+        <h2
+          className="font-sans text-xl font-bold leading-[1.35]"
+          style={{ fontFamily: 'var(--font-sans)' }}
+        >
           {booking.showtime.movieTitle}
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -275,17 +303,25 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
             {booking.tickets.map((ticket) => (
               <li
                 key={ticket.ticketCode}
-                className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm"
+                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--primary)]/30 bg-[var(--surface-elevated)] px-4 py-3 text-sm shadow-sm"
               >
-                <div>
-                  <p className="font-mono font-bold">{ticket.ticketCode}</p>
-                  <p className="text-xs text-muted-foreground">
-                    Ghế {ticket.seatCode} · {ticket.status}
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-[var(--foreground)]">
+                    {ticket.ticketCode}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                    Ghế {ticket.seatCode} · {TICKET_STATUS_LABEL[ticket.status] ?? ticket.status}
                   </p>
                 </div>
-                <Button asChild variant="outline" className="px-3 py-1 text-xs">
-                  <Link to={`/tickets/${encodeURIComponent(ticket.ticketCode)}`}>Xem vé</Link>
-                </Button>
+                {personal && (
+                  <Button
+                    asChild
+                    variant="primary"
+                    className="shrink-0 px-4 py-1.5 text-xs font-bold"
+                  >
+                    <Link to={`/tickets/${encodeURIComponent(ticket.ticketCode)}`}>Xem vé</Link>
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -293,14 +329,21 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
       )}
 
       <div className="flex flex-wrap gap-3 border-t border-border pt-4">
-        {sandboxUrl && (
+        {checkIn && (
+          <Button asChild>
+            <Link to={'/staff/check-ins?showtimeId=' + encodeURIComponent(booking.showtime.id)}>
+              Soát vé suất này
+            </Link>
+          </Button>
+        )}
+        {!workOnly && sandboxUrl && (
           <Button asChild>
             <a href={sandboxUrl} referrerPolicy="no-referrer">
               Tiếp tục thanh toán
             </a>
           </Button>
         )}
-        {safeContinueUrl && (
+        {!workOnly && safeContinueUrl && (
           <Button asChild>
             <Link
               to={safeContinueUrl + '&bookingCode=' + encodeURIComponent(booking.bookingCode)}
@@ -311,7 +354,7 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
           </Button>
         )}
 
-        {booking.canCancel && !showCancelForm && (
+        {!workOnly && booking.canCancel && !showCancelForm && (
           <Button
             type="button"
             variant="destructive"
@@ -397,7 +440,8 @@ function BookingDetailSection({ normalizedCode, accessToken }) {
 export function BookingLookupPage() {
   const { bookingCode: paramCode } = useParams();
   const navigate = useNavigate();
-  const { accessToken } = useAuth();
+  const { accessToken, user, bookingNavigation } = useAuth();
+  const { workOnly, personal, checkIn } = bookingNavigation ?? navigationFor(user);
 
   const normalizedCode = paramCode ? bookingCodeSchema.safeParse(paramCode).data : undefined;
 
@@ -413,7 +457,12 @@ export function BookingLookupPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <Card className="space-y-3 p-5">
-        <h1 className="font-display text-2xl font-bold leading-[1.35]">Tra cứu đơn đặt vé</h1>
+        <h1
+          className="font-sans text-2xl font-bold leading-[1.35]"
+          style={{ fontFamily: 'var(--font-sans)' }}
+        >
+          Tra cứu đơn đặt vé
+        </h1>
         <form
           onSubmit={searchForm.handleSubmit(({ code }) => {
             navigate(`/bookings/${encodeURIComponent(code)}`);
@@ -451,6 +500,9 @@ export function BookingLookupPage() {
       ) : (
         <BookingDetailSection
           key={normalizedCode}
+          workOnly={workOnly}
+          personal={personal}
+          checkIn={checkIn}
           normalizedCode={normalizedCode}
           accessToken={accessToken}
         />

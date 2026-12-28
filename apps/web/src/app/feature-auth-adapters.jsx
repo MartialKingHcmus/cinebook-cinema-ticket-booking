@@ -1,3 +1,4 @@
+import { navigationFor } from './navigation.js';
 import { LoadingState } from '../components/async-state.jsx';
 import { useMemo } from 'react';
 import { Outlet } from 'react-router';
@@ -30,11 +31,19 @@ export function PublicBookingBoundary({ children }) {
     isRouteGroupReady('customer-booking-session') &&
     auth.isAuthenticated &&
     auth.user?.roles?.includes('customer');
+  // Keep navigation permissions separate from the customer-only booking credentials.
   const value = useMemo(
     () =>
       allowCustomerSession
         ? auth
-        : { ...auth, accessToken: null, sessionScope: null, user: null, isAuthenticated: false },
+        : {
+            ...auth,
+            accessToken: null,
+            sessionScope: null,
+            user: null,
+            isAuthenticated: false,
+            bookingNavigation: navigationFor(auth.isAuthenticated ? auth.user : null),
+          },
     [allowCustomerSession, auth],
   );
   if (auth.authStatus === 'initializing') return <LoadingState label="Đang khôi phục phiên…" />;

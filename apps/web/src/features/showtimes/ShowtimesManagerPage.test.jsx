@@ -139,10 +139,8 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     );
     expect(await screen.findByText(/Tích hợp phạm vi rạp\/phòng theo cụm quản lý/)).toBeTruthy();
 
-    expect(screen.getByLabelText('Rạp chiếu').disabled).toBe(true);
-    expect(screen.getByLabelText('Phòng chiếu').disabled).toBe(true);
     expect(screen.getByLabelText('Lọc theo rạp').disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Tạo suất nháp' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Thêm suất chiếu' }).disabled).toBe(true);
 
     expect(requestedUrls.some((url) => url.includes('/cinemas'))).toBe(false);
   });
@@ -218,7 +216,8 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     // Render without passing custom listManagerCinemas / listManagerRooms props
     renderWithQuery(<ShowtimesManagerPage accessToken="mgr-default-jwt" cacheScope="mgr-nt-1" />);
 
-    const cinemaSelect = screen.getByLabelText('Rạp chiếu');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm suất chiếu' }));
+    const cinemaSelect = await screen.findByLabelText('Rạp chiếu');
     await waitFor(() => {
       expect(cinemaSelect.disabled).toBe(false);
       expect(
@@ -308,7 +307,8 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       />,
       client,
     );
-    expect(await screen.findByText('Mở bán')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
+    expect(await screen.findByRole('button', { name: 'Mở bán' })).toBeTruthy();
 
     activeFormat = '3D';
     rerenderWithQuery(
@@ -319,8 +319,9 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
         listManagerRooms={mockScopedRooms}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
     await waitFor(() => {
-      expect(screen.getAllByText('3D').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('3D').length).toBeGreaterThanOrEqual(1);
     });
 
     // Logout: must not render cached protected showtime or publish button
@@ -440,9 +441,11 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
         listManagerRooms={mockScopedRooms}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
     expect(await screen.findByText('Dune 2')).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText('Phim'), { target: { value: MOVIE_ID } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm suất chiếu' }));
+    fireEvent.change(await screen.findByLabelText('Phim'), { target: { value: MOVIE_ID } });
     fireEvent.change(screen.getByLabelText('Rạp chiếu'), { target: { value: CINEMA_ID } });
     expect(await screen.findByText('Phòng IMAX 01 (2D/IMAX)')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Phòng chiếu'), { target: { value: ROOM_ID } });
@@ -468,7 +471,7 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tạo suất nháp' }));
     expect(await screen.findByText('Đã tạo suất chiếu nháp.')).toBeTruthy();
 
-    // Publish draft with inline confirmation
+    // Publish draft with confirmation dialog
     fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận mở bán' }));
     await waitFor(() => {
@@ -547,11 +550,13 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       />,
       client,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
     expect(await screen.findByText('Dune 2')).toBeTruthy();
 
-    // Session A opens edit form & publish confirmation
+    // Session A opens edit dialog & publish confirmation
     fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
     expect(screen.getByText('Chỉnh sửa suất chiếu nháp')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
     fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
     expect(screen.getByRole('button', { name: 'Xác nhận mở bán' })).toBeTruthy();
 
@@ -570,6 +575,7 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
         listManagerRooms={mockScopedRooms}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
     expect(await screen.findByText('Dune 2')).toBeTruthy();
     expect(screen.queryByText('Chỉnh sửa suất chiếu nháp')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Xác nhận mở bán' })).toBeNull();
@@ -606,6 +612,7 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     expect(screen.queryByText('Đã mở bán suất chiếu thành công.')).toBeNull();
 
     // Session C starts pending error publish, switches to session D before it settles
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
     expect(await screen.findByText('Dune 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận mở bán' }));
@@ -644,10 +651,10 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       ),
     ).toBeNull();
 
-    // In session D, open edit form then swap room provider -> edit/confirm/roomId must reset
+    // In session D, open edit dialog then swap room provider -> edit/confirm/roomId must reset
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
     expect(await screen.findByText('Dune 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
     expect(screen.getByText('Chỉnh sửa suất chiếu nháp')).toBeTruthy();
 
     const alternateRoomsProvider = async () => ({
@@ -675,9 +682,8 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       />,
     );
     expect(await screen.findByText(/Tích hợp phạm vi rạp\/phòng theo cụm quản lý/)).toBeTruthy();
-    expect(screen.getByLabelText('Rạp chiếu').disabled).toBe(true);
-    expect(screen.getByLabelText('Phòng chiếu').disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Tạo suất nháp' }).disabled).toBe(true);
+    expect(screen.getByLabelText('Lọc theo rạp').disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Thêm suất chiếu' }).disabled).toBe(true);
     expect(requestedUrls.some((url) => url.includes('/cinemas'))).toBe(false);
     expect(mutationCalls).toHaveLength(2);
   });

@@ -34,6 +34,13 @@ export const registerSchema = z.strictObject({
   phone: phoneSchema.optional().or(z.literal('')),
 });
 
+export const registerFormSchema = registerSchema
+  .extend({ confirmPassword: z.string().min(1, 'Nhập lại mật khẩu.') })
+  .refine((values) => values.password === values.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Mật khẩu xác nhận không khớp.',
+  });
+
 export const emailOnlySchema = z.strictObject({ email: emailSchema });
 
 export const resetPasswordSchema = z

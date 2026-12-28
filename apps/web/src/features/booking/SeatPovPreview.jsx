@@ -10,6 +10,70 @@ import {
   computeSeatPovMetrics,
 } from './booking.helpers.js';
 
+const POV_BASE_W = 640;
+const POV_BASE_H = 360;
+
+// Computes CSS matrix3d mapping source rectangle (0,0)-(srcW,srcH) onto dst quad [tl,tr,br,bl].
+function computeQuadMatrix3d(srcW, srcH, dstPts) {
+  if (!Array.isArray(dstPts) || dstPts.length !== 4) return null;
+  const srcPts = [
+    [0, 0],
+    [srcW, 0],
+    [srcW, srcH],
+    [0, srcH],
+  ];
+
+  const A = [];
+  const b = [];
+  for (let i = 0; i < 4; i += 1) {
+    const [sx, sy] = srcPts[i];
+    const [dx, dy] = dstPts[i];
+    if (![sx, sy, dx, dy].every(Number.isFinite)) return null;
+    A.push([sx, sy, 1, 0, 0, 0, -dx * sx, -dx * sy]);
+    b.push(dx);
+    A.push([0, 0, 0, sx, sy, 1, -dy * sx, -dy * sy]);
+    b.push(dy);
+  }
+
+  // Gaussian elimination with partial pivoting on 8x8 linear system
+  const n = 8;
+  for (let col = 0; col < n; col += 1) {
+    let pivotRow = col;
+    for (let row = col + 1; row < n; row += 1) {
+      if (Math.abs(A[row][col]) > Math.abs(A[pivotRow][col])) {
+        pivotRow = row;
+      }
+    }
+    if (Math.abs(A[pivotRow][col]) < 1e-10) return null;
+    if (pivotRow !== col) {
+      [A[col], A[pivotRow]] = [A[pivotRow], A[col]];
+      [b[col], b[pivotRow]] = [b[pivotRow], b[col]];
+    }
+    const pivot = A[col][col];
+    for (let row = col + 1; row < n; row += 1) {
+      const factor = A[row][col] / pivot;
+      for (let j = col; j < n; j += 1) {
+        A[row][j] -= factor * A[col][j];
+      }
+      b[row] -= factor * b[col];
+    }
+  }
+
+  const h = new Array(n).fill(0);
+  for (let row = n - 1; row >= 0; row -= 1) {
+    let sum = b[row];
+    for (let j = row + 1; j < n; j += 1) {
+      sum -= A[row][j] * h[j];
+    }
+    h[row] = sum / A[row][row];
+  }
+  if (!h.every(Number.isFinite)) return null;
+
+  const [h11, h12, h13, h21, h22, h23, h31, h32] = h;
+  const values = [h11, h21, 0, h31, h12, h22, 0, h32, 0, 0, 1, 0, h13, h23, 0, 1];
+  return `matrix3d(${values.map((v) => v.toFixed(6)).join(',')})`;
+}
+
 function PovAuditoriumSvg({
   seat,
   maxCol,
@@ -17,6 +81,7 @@ function PovAuditoriumSvg({
   seats,
   selectedSeats,
   movieTitle,
+  movieImageUrl = null,
   lookOffset,
   camCol,
   camRow,
@@ -24,6 +89,33 @@ function PovAuditoriumSvg({
   const uid = useId().replace(/:/g, '');
   const screenGradId = `povScreenGrad-${uid}`;
   const lampGlowId = `povLampGlow-${uid}`;
+  const wrapRef = useRef(null);
+  const [viewportSize, setViewportSize] = useState({ width: POV_BASE_W, height: POV_BASE_H });
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [movieImageUrl]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof window === 'undefined') return undefined;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewportSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    if (typeof window.ResizeObserver !== 'function') {
+      window.addEventListener('resize', updateSize);
+      return () => window.removeEventListener('resize', updateSize);
+    }
+    const observer = new window.ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const scene = useMemo(
     () =>
       buildPovSceneGeometry({
@@ -39,101 +131,165 @@ function PovAuditoriumSvg({
     [seat, maxCol, maxRow, seats, selectedSeats, lookOffset, camCol, camRow],
   );
 
+  const screenMatrix3d = useMemo(() => {
+    if (!movieImageUrl || imgFailed || !scene.screenCorners) return null;
+    const scaleX = viewportSize.width / POV_BASE_W;
+    const scaleY = viewportSize.height / POV_BASE_H;
+    const scaledCorners = scene.screenCorners.map(([x, y]) => [x * scaleX, y * scaleY]);
+    return computeQuadMatrix3d(POV_BASE_W, POV_BASE_H, scaledCorners);
+  }, [movieImageUrl, imgFailed, scene.screenCorners, viewportSize.height, viewportSize.width]);
+
+  const showProjectedImage = Boolean(movieImageUrl && !imgFailed && screenMatrix3d);
+
   return (
-    <svg viewBox={scene.viewBox} className="h-full w-full select-none" aria-hidden="true">
-      <defs>
-        <linearGradient id={screenGradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#0D1930" />
-          <stop offset="65%" stopColor="#1B2A48" />
-          <stop offset="100%" stopColor="#3B2E1B" />
-        </linearGradient>
-        <radialGradient id={lampGlowId} cx="50%" cy="62%" r="48%">
-          <stop offset="0%" stopColor="#F5CF55" stopOpacity="0.45" />
-          <stop offset="55%" stopColor="#F5CF55" stopOpacity="0.12" />
-          <stop offset="100%" stopColor="#05080F" stopOpacity="0" />
-        </radialGradient>
-      </defs>
+    <div ref={wrapRef} className="relative h-full w-full overflow-hidden">
+      {/* Layer 1: Auditorium room walls, ceiling, sconces & fallback screen */}
+      <svg
+        viewBox={scene.viewBox}
+        className="absolute inset-0 h-full w-full select-none"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={screenGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1b0e15" />
+            <stop offset="65%" stopColor="#2f1722" />
+            <stop offset="100%" stopColor="#462d1b" />
+          </linearGradient>
+          <radialGradient id={lampGlowId} cx="50%" cy="62%" r="48%">
+            <stop offset="0%" stopColor="#F5CF55" stopOpacity="0.45" />
+            <stop offset="55%" stopColor="#F5CF55" stopOpacity="0.12" />
+            <stop offset="100%" stopColor="#05080F" stopOpacity="0" />
+          </radialGradient>
+        </defs>
 
-      {scene.roomPolys.map((p, idx) => (
-        <polygon
-          key={`rp-${idx}`}
-          points={p.points}
-          fill={p.fill}
-          fillOpacity={p.fillOpacity ?? 1}
-          stroke={p.stroke ?? undefined}
-          strokeWidth={p.strokeWidth ?? 1}
-        />
-      ))}
-
-      {scene.roomLines.map((l, idx) => (
-        <line
-          key={`rl-${idx}`}
-          x1={l.p1[0]}
-          y1={l.p1[1]}
-          x2={l.p2[0]}
-          y2={l.p2[1]}
-          stroke={l.stroke}
-          strokeWidth={l.width}
-        />
-      ))}
-
-      {scene.sconces.map((s, idx) => (
-        <g key={`sc-${idx}`}>
-          <circle cx={s.x} cy={s.y} r="9" fill="rgba(245,207,85,0.16)" />
-          <rect x={s.x - 1.5} y={s.y - 4.5} width="3" height="9" fill="#F5CF55" opacity="0.85" />
-        </g>
-      ))}
-
-      {scene.screenQuad && (
-        <g>
+        {scene.roomPolys.map((p, idx) => (
           <polygon
-            points={scene.screenQuad}
-            fill={`url(#${screenGradId})`}
-            stroke="#F5CF55"
-            strokeOpacity="0.8"
-            strokeWidth="1.8"
+            key={`rp-${idx}`}
+            points={p.points}
+            fill={p.fill}
+            fillOpacity={p.fillOpacity ?? 1}
+            stroke={p.stroke ?? undefined}
+            strokeWidth={p.strokeWidth ?? 1}
           />
-          <polygon points={scene.screenQuad} fill={`url(#${lampGlowId})`} />
-          {scene.screenCenterProj && (
-            <text
-              x={scene.screenCenterProj[0]}
-              y={scene.screenCenterProj[1] + 5}
-              textAnchor="middle"
-              fill="#F5F2EB"
-              fillOpacity="0.86"
-              fontSize="13"
-              fontWeight="700"
-              letterSpacing="3.5"
-            >
-              {(movieTitle || 'MÀN HÌNH CHIẾU').toUpperCase().slice(0, 26)}
-            </text>
-          )}
-        </g>
+        ))}
+
+        {scene.roomLines.map((l, idx) => (
+          <line
+            key={`rl-${idx}`}
+            x1={l.p1[0]}
+            y1={l.p1[1]}
+            x2={l.p2[0]}
+            y2={l.p2[1]}
+            stroke={l.stroke}
+            strokeWidth={l.width}
+          />
+        ))}
+
+        {scene.sconces.map((s, idx) => (
+          <g key={`sc-${idx}`}>
+            <circle cx={s.x} cy={s.y} r="9" fill="rgba(245,207,85,0.16)" />
+            <rect x={s.x - 1.5} y={s.y - 4.5} width="3" height="9" fill="#F5CF55" opacity="0.85" />
+          </g>
+        ))}
+
+        {scene.screenQuad && !showProjectedImage && (
+          <g>
+            <polygon
+              points={scene.screenQuad}
+              fill={`url(#${screenGradId})`}
+              stroke="#F5CF55"
+              strokeOpacity="0.8"
+              strokeWidth="1.8"
+            />
+            <polygon points={scene.screenQuad} fill={`url(#${lampGlowId})`} />
+            {scene.screenCenterProj && (
+              <text
+                x={scene.screenCenterProj[0]}
+                y={scene.screenCenterProj[1] + 5}
+                textAnchor="middle"
+                fill="#F5F2EB"
+                fillOpacity="0.86"
+                fontSize="13"
+                fontWeight="700"
+                letterSpacing="3.5"
+              >
+                {(movieTitle || 'MÀN HÌNH CHIẾU').toUpperCase().slice(0, 26)}
+              </text>
+            )}
+          </g>
+        )}
+      </svg>
+
+      {/* Layer 2: Movie artwork warped via projective homography onto the 3D cinema screen */}
+      {showProjectedImage && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-0 overflow-hidden"
+          style={{
+            width: `${POV_BASE_W}px`,
+            height: `${POV_BASE_H}px`,
+            transformOrigin: '0 0',
+            transform: screenMatrix3d,
+          }}
+        >
+          <img
+            data-testid="pov-screen-movie-image"
+            src={movieImageUrl}
+            alt=""
+            aria-hidden="true"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover brightness-[0.95] contrast-[1.06]"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse at 50% 45%, rgba(255,244,214,0.06) 0%, rgba(12,6,10,0.42) 100%)',
+            }}
+          />
+        </div>
       )}
 
-      {scene.fgPolys.map((p, idx) => (
-        <polygon
-          key={`fp-${idx}`}
-          points={p.points}
-          fill={p.fill}
-          fillOpacity={p.fillOpacity ?? 1}
-          stroke={p.stroke ?? undefined}
-          strokeWidth={p.strokeWidth ?? 1}
-        />
-      ))}
+      {/* Layer 3: Golden screen bezel & foreground seat rows overlapping the lower screen edge */}
+      <svg
+        viewBox={scene.viewBox}
+        className="pointer-events-none absolute inset-0 h-full w-full select-none"
+        aria-hidden="true"
+      >
+        {scene.screenQuad && showProjectedImage && (
+          <polygon
+            points={scene.screenQuad}
+            fill="none"
+            stroke="#eac46e"
+            strokeOpacity="0.88"
+            strokeWidth="2.2"
+          />
+        )}
 
-      {scene.fgLines.map((l, idx) => (
-        <line
-          key={`fl-${idx}`}
-          x1={l.p1[0]}
-          y1={l.p1[1]}
-          x2={l.p2[0]}
-          y2={l.p2[1]}
-          stroke={l.stroke}
-          strokeWidth={l.width}
-        />
-      ))}
-    </svg>
+        {scene.fgPolys.map((p, idx) => (
+          <polygon
+            key={`fp-${idx}`}
+            points={p.points}
+            fill={p.fill}
+            fillOpacity={p.fillOpacity ?? 1}
+            stroke={p.stroke ?? undefined}
+            strokeWidth={p.strokeWidth ?? 1}
+          />
+        ))}
+
+        {scene.fgLines.map((l, idx) => (
+          <line
+            key={`fl-${idx}`}
+            x1={l.p1[0]}
+            y1={l.p1[1]}
+            x2={l.p2[0]}
+            y2={l.p2[1]}
+            stroke={l.stroke}
+            strokeWidth={l.width}
+          />
+        ))}
+      </svg>
+    </div>
   );
 }
 
@@ -166,6 +322,7 @@ export function SeatPovPreview({
   seats = [],
   selectedSeats = [],
   movieTitle = '',
+  movieImageUrl = null,
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [lookOffset, setLookOffset] = useState({ x: 0, y: 0 });
@@ -315,42 +472,37 @@ export function SeatPovPreview({
             seats={seats}
             selectedSeats={selectedSeats}
             movieTitle={movieTitle}
+            movieImageUrl={movieImageUrl}
             lookOffset={lookOffset}
             camCol={animatedCam.col}
             camRow={animatedCam.row}
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border bg-surface-elevated/40 px-4 py-2.5 text-xs text-muted-foreground">
-          <span>
-            {seat
-              ? `${metrics.depthLabel} · ${metrics.positionLabel} · ${metrics.zoneLabel}`
-              : metrics.zoneLabel}
-          </span>
-          <span className="text-[11px] font-medium text-foreground/80">
-            Mô phỏng phối cảnh theo sơ đồ ghế (không phải ảnh thực tế)
-          </span>
+        <div className="border-t border-border bg-surface-elevated/40 px-4 py-2.5 text-center text-[11px] font-medium text-muted-foreground">
+          Mô phỏng phối cảnh theo sơ đồ ghế (không phải ảnh thực tế)
         </div>
       </Card>
 
       <Dialog
+        wide
         open={modalOpen}
         onClose={closeModal}
         title={`Ghế ${metrics.seatCode} — ${metrics.zoneLabel}`}
         returnFocusRef={triggerRef}
       >
-        <div className="space-y-3">
-          <div
-            role="region"
-            aria-label={`Khung mô phỏng góc nhìn từ ghế ${metrics.seatCode}`}
-            tabIndex={0}
-            data-testid="pov-modal-viewport"
-            data-look-x={lookOffset.x}
-            data-look-y={lookOffset.y}
-            className="aspect-[16/9] max-h-[70dvh] w-full overflow-hidden rounded-control bg-cinematic-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            onMouseMove={handleMouseMove}
-            onKeyDown={handleViewportKeyDown}
-          >
+        <div
+          role="region"
+          aria-label={`Khung mô phỏng góc nhìn từ ghế ${metrics.seatCode}`}
+          tabIndex={0}
+          data-testid="pov-modal-viewport"
+          data-look-x={lookOffset.x}
+          data-look-y={lookOffset.y}
+          className="aspect-[16/9] max-h-[75dvh] w-full overflow-hidden rounded-control bg-cinematic-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          onMouseMove={handleMouseMove}
+          onKeyDown={handleViewportKeyDown}
+        >
+          {modalOpen && (
             <PovAuditoriumSvg
               seat={seat}
               maxCol={maxCol}
@@ -358,15 +510,12 @@ export function SeatPovPreview({
               seats={seats}
               selectedSeats={selectedSeats}
               movieTitle={movieTitle}
+              movieImageUrl={movieImageUrl}
               lookOffset={lookOffset}
               camCol={animatedCam.col}
               camRow={animatedCam.row}
             />
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Dùng phím mũi tên để nghiêng góc nhìn, nhấn Home hoặc 0 để đưa về chính diện, Escape để
-            đóng. Đây là mô phỏng phối cảnh từ tọa độ sơ đồ ghế, không phải ảnh chụp thực tế.
-          </p>
+          )}
         </div>
       </Dialog>
     </>

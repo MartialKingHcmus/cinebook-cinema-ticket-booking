@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
+import { QrCameraScanner } from './QrCameraScanner.jsx';
 import { ShowtimeAttendeesPage } from './ShowtimeAttendeesPage.jsx';
 import { StaffCheckInPage } from './StaffCheckInPage.jsx';
 
@@ -53,9 +54,27 @@ describe('TV4 staff check-in & attendees UI', () => {
     vi.restoreAllMocks();
   });
 
-  it('submits check-in successfully, clears qrToken input, and handles conflict/window errors', async () => {
+  it('verifies ticket first (pending confirmation), admits on confirm, clears qrToken, and handles conflict/window errors', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TK9F4K2M8A',
+              bookingCode: 'CBK9F4K2M8',
+              seatCode: 'C5',
+              customerName: 'Nguyễn Văn A',
+              showtimeId: SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T12:30:00.000Z',
+              showtimeEndAt: '2026-12-26T14:30:00.000Z',
+            },
+          },
+          200,
+        ),
+      )
       .mockResolvedValueOnce(
         apiResponse(
           {
@@ -94,32 +113,42 @@ describe('TV4 staff check-in & attendees UI', () => {
 
     const qrInput = screen.getByLabelText(/Mã QR vé/i);
     fireEvent.change(qrInput, { target: { value: 'qr_valid_ticket_1' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Hợp lệ, chờ xác nhận/i)).toBeTruthy();
+    });
+    expect(screen.getByText('Nguyễn Văn A')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận vào rạp/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Check-in thành công/i)).toBeTruthy();
     });
-    expect(screen.getByText('Nguyễn Văn A')).toBeTruthy();
     expect(qrInput.value).toBe('');
 
-    const [url, options] = fetchSpy.mock.calls[0];
-    expect(url).toMatch(/\/staff\/check-ins$/);
-    expect(JSON.parse(options.body)).toEqual({
+    const [verifyUrl, verifyOpts] = fetchSpy.mock.calls[0];
+    expect(verifyUrl).toMatch(/\/staff\/check-ins\/verify$/);
+    expect(JSON.parse(verifyOpts.body)).toEqual({
+      showtimeId: SHOWTIME_ID,
+      qrToken: 'qr_valid_ticket_1',
+    });
+
+    const [checkInUrl, checkInOpts] = fetchSpy.mock.calls[1];
+    expect(checkInUrl).toMatch(/\/staff\/check-ins$/);
+    expect(JSON.parse(checkInOpts.body)).toEqual({
       showtimeId: SHOWTIME_ID,
       qrToken: 'qr_valid_ticket_1',
     });
 
     fireEvent.change(qrInput, { target: { value: 'qr_valid_ticket_1' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
     await waitFor(() => {
       expect(screen.getByText(/Vé đã được sử dụng/i)).toBeTruthy();
     });
 
     fireEvent.change(qrInput, { target: { value: 'qr_late_ticket' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
     await waitFor(() => {
       expect(screen.getByText(/Ngoài khung giờ check-in/i)).toBeTruthy();
     });
@@ -195,6 +224,26 @@ describe('TV4 staff check-in & attendees UI', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
       const body = options?.body ? JSON.parse(options.body) : {};
+      if (String(url).endsWith('/staff/check-ins/verify')) {
+        return Promise.resolve(
+          apiResponse(
+            {
+              data: {
+                eligible: true,
+                status: 'PENDING_CONFIRMATION',
+                ticketCode: 'TKAAAA1111',
+                bookingCode: 'CBKAAAA111',
+                seatCode: 'A1',
+                customerName: 'Khách A Cũ',
+                showtimeId: body.showtimeId,
+                showtimeStartAt: '2026-12-26T12:30:00.000Z',
+                showtimeEndAt: '2026-12-26T14:30:00.000Z',
+              },
+            },
+            200,
+          ),
+        );
+      }
       if (body.showtimeId === SHOWTIME_ID) {
         return promiseA;
       }
@@ -232,8 +281,8 @@ describe('TV4 staff check-in & attendees UI', () => {
     );
 
     fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_showtime_a' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào rạp/i }));
 
     await router.navigate(`/staff/check-ins?showtimeId=${SHOWTIME_B}`);
     await waitFor(() => {
@@ -266,14 +315,44 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(screen.queryByText('Khách A Cũ')).toBeNull();
   });
 
-  it('shows explicit messages for TICKET_WRONG_SHOWTIME and BOOKING_NOT_CONFIRMED', async () => {
+  it('shows explicit messages for TICKET_WRONG_SHOWTIME (with target showtime redirect) and BOOKING_NOT_CONFIRMED', async () => {
+    const TARGET_SHOWTIME_ID = '88888888-8888-4888-8888-888888888888';
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         apiResponse(
           {
-            error: { code: 'TICKET_WRONG_SHOWTIME', message: 'Wrong showtime' },
+            data: {
+              eligible: false,
+              status: 'WRONG_SHOWTIME',
+              reasonCode: 'TICKET_WRONG_SHOWTIME',
+              targetShowtimeId: TARGET_SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T15:00:00.000Z',
+              showtimeEndAt: '2026-12-26T17:00:00.000Z',
+              ticketCode: 'TKTGT11111',
+              bookingCode: 'CBKTGT1111',
+              seatCode: 'E2',
+              customerName: 'Khách Đúng Suất',
+            },
           },
-          422,
+          200,
+        ),
+      )
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TKTGT11111',
+              bookingCode: 'CBKTGT1111',
+              seatCode: 'E2',
+              customerName: 'Khách Đúng Suất',
+              showtimeId: TARGET_SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T15:00:00.000Z',
+              showtimeEndAt: '2026-12-26T17:00:00.000Z',
+            },
+          },
+          200,
         ),
       )
       .mockResolvedValueOnce(
@@ -291,15 +370,19 @@ describe('TV4 staff check-in & attendees UI', () => {
 
     const qrInput = screen.getByLabelText(/Mã QR vé/i);
     fireEvent.change(qrInput, { target: { value: 'qr_wrong_showtime' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
     await waitFor(() => {
       expect(screen.getByText(/Vé không thuộc suất chiếu này/i)).toBeTruthy();
     });
 
-    fireEvent.change(qrInput, { target: { value: 'qr_unconfirmed' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận check-in/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận vào phòng/i }));
+    // Redirect staff directly to the ticket's valid showtime
+    fireEvent.click(screen.getByRole('button', { name: /Chuyển sang suất chiếu hợp lệ/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/ID suất chiếu/i).value).toBe(TARGET_SHOWTIME_ID);
+    });
+
+    fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_unconfirmed' } });
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
     await waitFor(() => {
       expect(screen.getByText(/Đơn đặt vé chưa được xác nhận/i)).toBeTruthy();
     });
@@ -440,6 +523,47 @@ describe('TV4 staff check-in & attendees UI', () => {
     );
     expect(serializedKeys).not.toContain('jwt-staff-a');
     expect(serializedKeys).not.toContain('jwt-staff-b');
+  });
+
+  it('supports uploading a QR image file in QrCameraScanner and invokes onDetect with decoded token', async () => {
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    const mockBitmap = { width: 200, height: 200, close: vi.fn() };
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+    const originalMediaDevices = navigator.mediaDevices;
+
+    window.createImageBitmap = vi.fn().mockResolvedValue(mockBitmap);
+    window.BarcodeDetector = class MockBarcodeDetector {
+      async detect() {
+        return [{ rawValue: 'CBK.ScannedFromImageToken_0123456789abcdef' }];
+      }
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      render(<QrCameraScanner active onDetect={onDetect} onClose={onClose} />);
+      expect(screen.getByRole('button', { name: /Quét từ ảnh QR/i })).toBeTruthy();
+
+      const fileInput = screen.getByLabelText(/Chọn ảnh chứa mã QR vé/i);
+      const fakeFile = new File(['png-bytes'], 'cinebook-ticket.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [fakeFile] } });
+
+      await waitFor(() => {
+        expect(onDetect).toHaveBeenCalledWith('CBK.ScannedFromImageToken_0123456789abcdef');
+      });
+      expect(mockBitmap.close).toHaveBeenCalled();
+    } finally {
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+    }
   });
 });
 

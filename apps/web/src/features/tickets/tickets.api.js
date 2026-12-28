@@ -140,7 +140,11 @@ export function getBookingStatusMeta(status) {
     case 'CONFIRMED':
       return {
         label: 'Đã xác nhận',
-        style: { color: 'var(--success-foreground)', borderColor: 'var(--success-foreground)' },
+        style: {
+          color: 'var(--primary)',
+          borderColor: 'color-mix(in srgb, var(--primary) 55%, transparent)',
+          backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+        },
       };
     case 'PENDING_PAYMENT':
       return {
@@ -186,13 +190,17 @@ export function getTicketStatusMeta(status) {
   switch (status) {
     case 'VALID':
       return {
-        label: 'Hợp lệ — Sẵn sàng check-in',
-        style: { color: 'var(--success-foreground)', borderColor: 'var(--success-foreground)' },
+        label: 'Chưa sử dụng',
+        style: {
+          color: 'var(--foreground)',
+          borderColor: 'var(--border)',
+          backgroundColor: 'var(--surface-elevated)',
+        },
       };
     case 'CHECKED_IN':
       return {
-        label: 'Đã check-in',
-        style: { color: 'var(--info-foreground)', borderColor: 'var(--info-foreground)' },
+        label: 'Đã sử dụng',
+        style: { color: 'var(--muted-foreground)', borderColor: 'var(--border)' },
       };
     case 'CANCELLED':
       return {

@@ -122,23 +122,15 @@ describe('BookingLookupPage (T4-03)', () => {
       vnp_SecureHash: 'b'.repeat(128),
     });
     const paymentUrl = 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?' + params;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              data: {
-                ...baseBooking,
-                paymentUrl,
-                status: 'PENDING_PAYMENT',
-                expiresAt: new Date(Date.now() + 60_000).toISOString(),
-              },
-              meta: { requestId: 'sandbox-lookup-test' },
-            }),
-            { headers: { 'Content-Type': 'application/json' } },
-          ),
-      ),
+    mockApiFetch(async () =>
+      canonicalApiResponse({
+        data: {
+          ...baseBooking,
+          paymentUrl,
+          status: 'PENDING_PAYMENT',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      }),
     );
 
     renderLookup('/bookings/' + baseBooking.bookingCode);

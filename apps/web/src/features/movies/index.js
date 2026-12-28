@@ -1,3 +1,5 @@
+export { MovieBackdrop } from './MovieBackdrop.jsx';
+export { displayMovieDuration } from './movie-presentation.js';
 export { GenresAdminPage } from './GenresAdminPage.jsx';
 export { MovieCard } from './MovieCard.jsx';
 export { MovieDetailPage } from './MovieDetailPage.jsx';

@@ -147,6 +147,7 @@
                           "slug": "chuyen-tau-cuoi-cung",
                           "durationMinutes": 120,
                           "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                          "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                           "ageRating": "T13",
                           "releaseDate": "2026-12-01",
                           "status": "now_showing",
@@ -529,7 +530,8 @@
                           "id": "10000000-0000-4000-8000-000000000001",
                           "title": "Chuyến tàu cuối cùng",
                           "slug": "chuyen-tau-cuoi-cung",
-                          "posterUrl": "https://example.com/cinebook/poster-demo.jpg"
+                          "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                          "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg"
                         }
                       ],
                       "meta": {
@@ -886,6 +888,7 @@
                         "slug": "chuyen-tau-cuoi-cung",
                         "durationMinutes": 120,
                         "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                        "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                         "ageRating": "T13",
                         "releaseDate": "2026-12-01",
                         "status": "now_showing",
@@ -1828,6 +1831,7 @@
                         {
                           "id": "50000000-0000-4000-8000-000000000001",
                           "movieId": "10000000-0000-4000-8000-000000000001",
+                          "movieTitle": "Phim Demo",
                           "cinemaId": "30000000-0000-4000-8000-000000000001",
                           "roomId": "40000000-0000-4000-8000-000000000001",
                           "format": "2D",
@@ -2310,6 +2314,7 @@
                         {
                           "id": "50000000-0000-4000-8000-000000000001",
                           "movieId": "10000000-0000-4000-8000-000000000001",
+                          "movieTitle": "Phim Demo",
                           "cinemaId": "30000000-0000-4000-8000-000000000001",
                           "roomId": "40000000-0000-4000-8000-000000000001",
                           "format": "2D",
@@ -2858,6 +2863,7 @@
                         {
                           "id": "50000000-0000-4000-8000-000000000001",
                           "movieId": "10000000-0000-4000-8000-000000000001",
+                          "movieTitle": "Phim Demo",
                           "cinemaId": "30000000-0000-4000-8000-000000000001",
                           "roomId": "40000000-0000-4000-8000-000000000001",
                           "format": "2D",
@@ -3295,6 +3301,7 @@
                       "data": {
                         "id": "50000000-0000-4000-8000-000000000001",
                         "movieId": "10000000-0000-4000-8000-000000000001",
+                        "movieTitle": "Phim Demo",
                         "cinemaId": "30000000-0000-4000-8000-000000000001",
                         "roomId": "40000000-0000-4000-8000-000000000001",
                         "format": "2D",
@@ -3801,6 +3808,7 @@
                           "slug": "chuyen-tau-cuoi-cung",
                           "durationMinutes": 120,
                           "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                          "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                           "ageRating": "T13",
                           "releaseDate": "2026-12-01",
                           "status": "now_showing",
@@ -4311,6 +4319,7 @@
                         "slug": "chuyen-tau-cuoi-cung",
                         "durationMinutes": 120,
                         "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                        "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                         "ageRating": "T13",
                         "releaseDate": "2026-12-01",
                         "status": "now_showing",
@@ -5007,6 +5016,7 @@
                     "director": "Đạo diễn mẫu",
                     "castNames": ["Diễn viên mẫu"],
                     "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                    "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                     "trailerUrl": null,
                     "ageRating": "T13",
                     "releaseDate": "2026-12-01",
@@ -5076,6 +5086,7 @@
                         "slug": "chuyen-tau-cuoi-cung",
                         "durationMinutes": 120,
                         "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                        "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                         "ageRating": "T13",
                         "releaseDate": "2026-12-01",
                         "status": "now_showing",
@@ -5663,6 +5674,7 @@
                         "slug": "chuyen-tau-cuoi-cung",
                         "durationMinutes": 120,
                         "posterUrl": "https://example.com/cinebook/poster-demo.jpg",
+                        "backdropUrl": "https://example.com/cinebook/backdrop-demo.jpg",
                         "ageRating": "T13",
                         "releaseDate": "2026-12-01",
                         "status": "now_showing",
@@ -9368,6 +9380,7 @@
                         {
                           "id": "50000000-0000-4000-8000-000000000001",
                           "movieId": "10000000-0000-4000-8000-000000000001",
+                          "movieTitle": "Phim Demo",
                           "cinemaId": "30000000-0000-4000-8000-000000000001",
                           "roomId": "40000000-0000-4000-8000-000000000001",
                           "format": "2D",
@@ -9943,6 +9956,7 @@
                       "data": {
                         "id": "50000000-0000-4000-8000-000000000001",
                         "movieId": "10000000-0000-4000-8000-000000000001",
+                        "movieTitle": "Phim Demo",
                         "cinemaId": "30000000-0000-4000-8000-000000000001",
                         "roomId": "40000000-0000-4000-8000-000000000001",
                         "format": "2D",
@@ -10768,6 +10782,7 @@
                       "data": {
                         "id": "50000000-0000-4000-8000-000000000001",
                         "movieId": "10000000-0000-4000-8000-000000000001",
+                        "movieTitle": "Phim Demo",
                         "cinemaId": "30000000-0000-4000-8000-000000000001",
                         "roomId": "40000000-0000-4000-8000-000000000001",
                         "format": "2D",
@@ -11349,6 +11364,7 @@
                       "data": {
                         "id": "50000000-0000-4000-8000-000000000001",
                         "movieId": "10000000-0000-4000-8000-000000000001",
+                        "movieTitle": "Phim Demo",
                         "cinemaId": "30000000-0000-4000-8000-000000000001",
                         "roomId": "40000000-0000-4000-8000-000000000001",
                         "format": "2D",
@@ -12171,6 +12187,7 @@
                       "data": {
                         "id": "50000000-0000-4000-8000-000000000001",
                         "movieId": "10000000-0000-4000-8000-000000000001",
+                        "movieTitle": "Phim Demo",
                         "cinemaId": "30000000-0000-4000-8000-000000000001",
                         "roomId": "40000000-0000-4000-8000-000000000001",
                         "format": "2D",
@@ -13056,6 +13073,11 @@
             "minimum": 1,
             "maximum": 2147483647
           },
+          "backdropUrl": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "description": "HTTP(S) URL or same-origin image path."
+          },
           "posterUrl": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -13091,6 +13113,7 @@
           "slug",
           "durationMinutes",
           "posterUrl",
+          "backdropUrl",
           "ageRating",
           "releaseDate",
           "status",
@@ -13121,6 +13144,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2147483647
+          },
+          "backdropUrl": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "description": "HTTP(S) URL or same-origin image path."
           },
           "posterUrl": {
             "type": ["string", "null"],
@@ -13187,6 +13215,7 @@
           "slug",
           "durationMinutes",
           "posterUrl",
+          "backdropUrl",
           "ageRating",
           "releaseDate",
           "status",
@@ -13221,6 +13250,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2147483647
+          },
+          "backdropUrl": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "description": "HTTP(S) URL or same-origin image path."
           },
           "posterUrl": {
             "type": ["string", "null"],
@@ -13297,6 +13331,7 @@
           "slug",
           "durationMinutes",
           "posterUrl",
+          "backdropUrl",
           "ageRating",
           "releaseDate",
           "status",
@@ -13329,6 +13364,11 @@
             "maxLength": 200,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           },
+          "backdropUrl": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "description": "HTTP(S) URL or same-origin image path."
+          },
           "posterUrl": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -13337,7 +13377,7 @@
             "pattern": "^https?://"
           }
         },
-        "required": ["id", "title", "slug", "posterUrl"]
+        "required": ["id", "title", "slug", "posterUrl", "backdropUrl"]
       },
       "ShowtimePublic": {
         "type": "object",
@@ -13347,6 +13387,7 @@
             "type": "string",
             "format": "uuid"
           },
+          "movieTitle": { "type": "string" },
           "movieId": {
             "type": "string",
             "format": "uuid"
@@ -13388,6 +13429,7 @@
         "required": [
           "id",
           "movieId",
+          "movieTitle",
           "cinemaId",
           "roomId",
           "format",
@@ -13407,6 +13449,7 @@
             "type": "string",
             "format": "uuid"
           },
+          "movieTitle": { "type": "string" },
           "movieId": {
             "type": "string",
             "format": "uuid"
@@ -13472,6 +13515,7 @@
         "required": [
           "id",
           "movieId",
+          "movieTitle",
           "cinemaId",
           "roomId",
           "format",
@@ -13508,6 +13552,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2147483647
+          },
+          "backdropUrl": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "description": "HTTP(S) URL or same-origin image path."
           },
           "posterUrl": {
             "type": ["string", "null"],
@@ -13600,6 +13649,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2147483647
+          },
+          "backdropUrl": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "description": "HTTP(S) URL or same-origin image path."
           },
           "posterUrl": {
             "type": ["string", "null"],

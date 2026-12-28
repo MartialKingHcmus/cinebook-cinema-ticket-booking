@@ -29,6 +29,7 @@ function selectMovieColumns(knex) {
     'movies.director',
     'movies.cast_names',
     'movies.poster_url',
+    'movies.backdrop_url',
     'movies.trailer_url',
     'movies.age_rating',
     knex.raw("to_char(movies.release_date, 'YYYY-MM-DD') as release_date"),
@@ -110,7 +111,13 @@ export async function listMovies(
 
 export async function suggestMovies(db, { q, limit, statuses }) {
   return db('movies')
-    .select(['movies.id', 'movies.title', 'movies.slug', 'movies.poster_url'])
+    .select([
+      'movies.id',
+      'movies.title',
+      'movies.slug',
+      'movies.poster_url',
+      'movies.backdrop_url',
+    ])
     .whereIn('movies.status', statuses)
     .whereRaw("movies.title ILIKE ? ESCAPE '\\'", [`%${escapeLikeLiteral(q)}%`])
     .orderBy([
@@ -140,6 +147,7 @@ export async function updateMovie(trx, id, patch) {
   if (patch.synopsis !== undefined) updateFields.synopsis = patch.synopsis;
   if (patch.director !== undefined) updateFields.director = patch.director;
   if (patch.castNames !== undefined) updateFields.cast_names = patch.castNames;
+  if (patch.backdropUrl !== undefined) updateFields.backdrop_url = patch.backdropUrl;
   if (patch.posterUrl !== undefined) updateFields.poster_url = patch.posterUrl;
   if (patch.trailerUrl !== undefined) updateFields.trailer_url = patch.trailerUrl;
   if (patch.ageRating !== undefined) updateFields.age_rating = patch.ageRating;

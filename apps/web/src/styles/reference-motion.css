@@ -1,0 +1,684 @@
+/* Visual motion primitives ported from the user-provided Medi-Cine source. No audio code or media. */
+/* Decorative layer (D37): sky, garland, side menu and the red button sweep.
+   Nothing here carries information; every animation stands still with reduced motion. */
+
+/* Primary button whose seasonal red sweeps in from the left. White on it is >= 4.6:1. */
+@utility sweep {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: color 300ms;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(100deg, var(--color-berry), var(--color-berry-deep));
+    transform: translateX(-112%) skewX(-14deg);
+    transition: transform 420ms var(--ease-enter);
+  }
+  @media (hover: hover) {
+    &:hover {
+      color: white;
+    }
+    &:hover::before {
+      transform: scaleX(1.02);
+    }
+  }
+}
+
+/* The sky drifts a little slower than the page (scroll-driven, so it costs nothing at rest). */
+@utility sky-drift {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: sky-drift linear both;
+    animation-timeline: scroll(root);
+  }
+}
+@keyframes sky-drift {
+  to {
+    translate: -3% -7%;
+  }
+}
+
+/* Lights in the garland: opacity and scale only. */
+@utility garland-glow {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  margin-top: -13px;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  opacity: 0.6;
+  background: radial-gradient(
+    circle,
+    #fff 0 7%,
+    var(--glow) 16%,
+    color-mix(in srgb, var(--glow) 45%, transparent) 38%,
+    transparent 70%
+  );
+  @media (prefers-reduced-motion: no-preference) {
+    animation: garland-glow 2.8s var(--ease-in-out) infinite;
+  }
+}
+@keyframes garland-glow {
+  0%,
+  100% {
+    opacity: 0.2;
+    scale: 0.75;
+  }
+  50% {
+    opacity: 1;
+    scale: 1.12;
+  }
+}
+
+/* Side menu: a modal dialog that slides from the left edge, both ways. */
+@utility side-menu {
+  translate: -102% 0;
+  transition:
+    translate 260ms var(--ease-enter),
+    overlay 260ms allow-discrete,
+    display 260ms allow-discrete;
+  &[open] {
+    translate: 0 0;
+    @starting-style {
+      translate: -102% 0;
+    }
+  }
+  &::backdrop {
+    background: rgb(2 8 10 / 0.55);
+    backdrop-filter: blur(5px);
+    opacity: 0;
+    transition:
+      opacity 260ms ease-out,
+      overlay 260ms allow-discrete,
+      display 260ms allow-discrete;
+  }
+  &[open]::backdrop {
+    opacity: 1;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &,
+    &::backdrop {
+      transition: none;
+    }
+  }
+}
+
+/* The menu starts like a projector: the reel in the logo turns once and slows down, the rule is
+   drawn from it, the lines arrive one after another and the account links rise in last. */
+@utility menu-row {
+  animation: menu-row-in 320ms var(--ease-enter) backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility menu-row-up {
+  --menu-from: 0 12px;
+}
+@utility menu-rule {
+  transform-origin: left;
+  animation: menu-rule-in 520ms var(--ease-enter) 90ms backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-menu[open] a:not(:hover) .logo-reel {
+    animation: reel-turn 900ms var(--ease-enter);
+  }
+}
+@keyframes menu-row-in {
+  from {
+    opacity: 0;
+    translate: var(--menu-from, -18px 0);
+  }
+}
+@keyframes menu-rule-in {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Lower half of a printed offer: two notches and a perforation along its top edge. */
+@utility ticket-stub {
+  position: relative;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+  background:
+    radial-gradient(circle 9px at 0 0, transparent 97%, #17383b) 0 0 / 51% 100% no-repeat,
+    radial-gradient(circle 9px at 100% 0, transparent 97%, #17383b) 100% 0 / 51% 100% no-repeat;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -1px 16px auto;
+    border-top: 2px dashed rgb(228 238 236 / 0.4);
+  }
+}
+
+/* The pop-up coupon: a notch at each end of the fold between picture and code (from 640 px). */
+@utility coupon {
+  overflow: hidden;
+  background: #17383b;
+  @media (width >= 40rem) {
+    mask:
+      radial-gradient(circle 13px at 48.5% 0, transparent 97%, #000) 0 0 / 100% 51% no-repeat,
+      radial-gradient(circle 13px at 48.5% 100%, transparent 97%, #000) 0 100% / 100% 51% no-repeat;
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 22px auto 22px 48.5%;
+      border-left: 3px dotted #17383b;
+      translate: -3px 0;
+    }
+  }
+}
+@utility offer-popup {
+  &::backdrop {
+    background: rgb(3 8 9 / 0.78);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[open] {
+      animation: coupon-in 420ms var(--ease-enter);
+    }
+  }
+}
+@keyframes coupon-in {
+  from {
+    opacity: 0;
+    transform: translateY(32px) scale(0.95) rotate(-1.2deg);
+  }
+}
+
+/* Sleigh ride: reindeer and sleigh are drawn pictures, moved by components/season/sleigh.ts. */
+@utility sleigh-ride {
+  position: absolute;
+  inset: 0;
+  & > canvas {
+    position: absolute;
+    inset: 0;
+  }
+}
+@utility sleigh-car {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+  background-repeat: no-repeat;
+}
+@utility sleigh-sled {
+  background-image: url(/reference-medi-cine/art/sleigh.webp);
+  background-size: 230px 160px;
+}
+/* Four gallop pictures side by side. */
+@utility sleigh-deer {
+  background-image: url(/reference-medi-cine/art/deer.webp);
+  background-size: 680px 150px;
+}
+/* The one in front has a glowing nose. */
+@utility sleigh-lead {
+  &::after {
+    content: '';
+    position: absolute;
+    left: 129px;
+    top: 34px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: radial-gradient(circle, #ff5a48 0 20%, rgb(255 60 50 / 0.5) 26%, transparent 70%);
+  }
+}
+
+/* Home hero and poster rails (D37, F9-06). The clock of the hero is a CSS animation, so hover,
+   keyboard focus and "Dừng tự chuyển" pause it in place, and reduced motion never starts it. */
+
+/* The picture dissolves into the sky instead of ending on a hard line. */
+@utility hero-stage {
+  mask: linear-gradient(#000 70%, transparent 97%);
+}
+@utility hero-wipe {
+  animation: hero-wipe 900ms cubic-bezier(0.65, 0, 0.2, 1) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: enter-opacity 250ms both;
+  }
+}
+@keyframes hero-wipe {
+  from {
+    clip-path: polygon(100% 0, 100% 0, 118% 100%, 118% 100%);
+  }
+  to {
+    clip-path: polygon(-18% 0, 100% 0, 118% 100%, 0 100%);
+  }
+}
+@utility hero-settle {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: hero-settle 7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+@keyframes hero-settle {
+  from {
+    transform: scale(1.09);
+  }
+}
+/* House colour behind the words, clear over the subject on the right. */
+@utility hero-shade {
+  background:
+    linear-gradient(
+      90deg,
+      var(--color-house) 22%,
+      color-mix(in srgb, var(--color-house) 90%, transparent) 38%,
+      transparent 70%
+    ),
+    linear-gradient(0deg, rgb(47 27 32 / 0.75), transparent 36%);
+  @media (width < 80rem) {
+    background:
+      linear-gradient(
+        90deg,
+        var(--color-house) 22%,
+        color-mix(in srgb, var(--color-house) 88%, transparent) 52%,
+        transparent 84%
+      ),
+      linear-gradient(0deg, rgb(47 27 32 / 0.75), transparent 36%);
+  }
+  @media (width < 64rem) {
+    background: linear-gradient(
+      0deg,
+      var(--color-house) 30%,
+      rgb(47 27 32 / 0.86) 62%,
+      rgb(47 27 32 / 0.3)
+    );
+  }
+}
+@utility hero-shade-hot {
+  background:
+    linear-gradient(
+      90deg,
+      rgb(47 27 32 / 0.9) 4%,
+      rgb(47 27 32 / 0.62) 42%,
+      rgb(47 27 32 / 0.5) 100%
+    ),
+    linear-gradient(0deg, rgb(47 27 32 / 0.8), transparent 46%);
+}
+/* An offer or event: dark only under the words, the lit sign stays as bright as it is. */
+@utility hero-shade-campaign {
+  background:
+    linear-gradient(90deg, var(--color-house) 10%, rgb(47 27 32 / 0.82) 34%, transparent 54%),
+    linear-gradient(0deg, rgb(47 27 32 / 0.7), transparent 30%);
+  @media (width < 64rem) {
+    background: linear-gradient(
+      0deg,
+      var(--color-house) 42%,
+      rgb(47 27 32 / 0.92) 68%,
+      transparent 75%
+    );
+  }
+}
+/* Moonlit snow at the foot of the hero. */
+@utility hero-ridge {
+  background: url(/reference-medi-cine/art/ridge.webp) var(--ridge-x, -620px) 0 / auto 100% repeat-x;
+  mask: linear-gradient(#000 52%, transparent);
+}
+
+/* A title rises word by word; the padding keeps Vietnamese marks inside each word's window. */
+@utility hero-word {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  padding-block: 0.16em;
+  margin-block: -0.16em;
+  & > span {
+    display: inline-block;
+  }
+}
+@utility hero-word-in {
+  & > span {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: hero-word-in 600ms var(--ease-enter) both;
+      animation-delay: calc(220ms + var(--i) * 45ms);
+    }
+  }
+}
+@keyframes hero-word-in {
+  from {
+    transform: translateY(128%);
+  }
+}
+
+/* Seven seconds on one slide. Its end moves the hero on. */
+@utility hero-clock {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--color-lamp);
+  transform-origin: left;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: hero-clock 7s linear both;
+  }
+  @media (hover: hover) {
+    .hero-zone:hover & {
+      animation-play-state: paused;
+    }
+  }
+  .hero-zone:has(:focus-visible) &,
+  [data-stopped] & {
+    animation-play-state: paused;
+  }
+}
+@keyframes hero-clock {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* "Phim hot tháng 12": a neon sign that catches after a flicker, once.
+   Never more than three flashes within a second (WCAG 2.3.1). */
+@utility neon {
+  color: #fff8e6;
+  text-shadow:
+    0 0 1px #fff,
+    0 0 9px #ffd27a,
+    0 0 26px #ff9d3c,
+    0 0 60px rgb(255 120 40 / 0.75);
+  @media (prefers-reduced-motion: no-preference) {
+    animation: neon 1.15s steps(1) both;
+  }
+}
+@utility neon-teal {
+  color: #fff1e6;
+  text-shadow:
+    0 0 1px #fff,
+    0 0 9px #ffa986,
+    0 0 26px #d4503a,
+    0 0 60px rgb(184 41 27 / 0.8);
+  animation-delay: 280ms;
+}
+@keyframes neon {
+  0% {
+    opacity: 0.12;
+  }
+  18% {
+    opacity: 1;
+  }
+  24% {
+    opacity: 0.3;
+  }
+  46%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* A poster in a perforated stamp frame, lying a little askew. */
+@utility stamp {
+  --h: 5px;
+  padding: 8px;
+  background: #f5efe2;
+  rotate: var(--r);
+  mask:
+    radial-gradient(circle 3.4px, transparent 96%, #000) calc(var(--h) * -1) calc(var(--h) * -1) /
+      calc(var(--h) * 2) calc(var(--h) * 2),
+    linear-gradient(#000 0 0) 50% / calc(100% - 8px) calc(100% - 8px) no-repeat;
+  transition:
+    rotate 350ms var(--ease-enter),
+    translate 350ms var(--ease-enter);
+  @media (width < 40rem) {
+    padding: 6px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    animation: stamp-deal 620ms calc(250ms + var(--i) * 70ms) var(--ease-enter) both;
+  }
+  @media (hover: hover) {
+    &:hover {
+      rotate: 0deg;
+      translate: 0 -8px;
+    }
+  }
+  &:focus-visible {
+    rotate: 0deg;
+    /* The mask would cut an outside outline away. */
+    outline-offset: -6px;
+    outline-width: 4px;
+  }
+}
+@keyframes stamp-deal {
+  from {
+    opacity: 0;
+    transform: translate(60px, -34px) rotate(9deg);
+  }
+}
+
+/* The poster under that action zooms a little further than elsewhere and goes soft. */
+@utility poster-soften {
+  & > img {
+    transition:
+      transform 500ms var(--ease-enter),
+      filter 350ms;
+  }
+  @media (hover: hover) {
+    a:hover > * > & > img {
+      scale: 1.04;
+      filter: blur(2.5px) saturate(0.85);
+    }
+  }
+}
+
+/* The action that rises over a dimmed poster; it repeats what the link already does. */
+@utility poster-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(5 12 14 / 0.5);
+  opacity: 0;
+  transition: opacity 250ms;
+  & > span {
+    transform: translateY(14px) scale(0.94);
+    transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  @media (hover: hover) {
+    a:hover > * > & {
+      opacity: 1;
+    }
+    a:hover > * > & > span {
+      transform: none;
+    }
+  }
+  a:focus-visible > * > & {
+    opacity: 1;
+  }
+  a:focus-visible > * > & > span {
+    transform: none;
+  }
+}
+
+/* Each Home section has its own light in the same sky. */
+@utility band {
+  position: relative;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -90px calc(50% - 50vw);
+    z-index: -1;
+    pointer-events: none;
+    background: var(--band-light);
+    opacity: var(--band-opacity, 1);
+    mask: linear-gradient(transparent, #000 30% 70%, transparent);
+  }
+}
+@utility band-teal {
+  --band-light: radial-gradient(60% 70% at 18% 40%, rgb(184 41 27 / 0.2), transparent 70%);
+}
+@utility band-nebula {
+  --band-light:
+    linear-gradient(90deg, rgb(47 27 32 / 0.2), rgb(47 27 32 / 0.5)),
+    url(/reference-medi-cine/art/nebula.webp) 50% 42% / cover;
+  --band-opacity: 0.22;
+}
+@utility band-bokeh {
+  --band-light:
+    linear-gradient(rgb(47 27 32 / 0.55) 0 0),
+    url(/reference-medi-cine/art/hero-bokeh.webp) 50% 50% / cover;
+  --band-opacity: 0.26;
+}
+
+/* Home below the rails (D37): the month's picks (F9-11) and the services walk-through (F9-12). */
+
+@utility band-dusk {
+  --band-light: radial-gradient(50% 80% at 84% 50%, rgb(88 116 206 / 0.16), transparent 70%);
+}
+
+/* An outlined digit behind each poster; the filled copy is uncovered from the bottom up. */
+@utility rank-digit {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 46%;
+  overflow: visible;
+  & path {
+    fill: none;
+    stroke: var(--primary);
+    stroke-width: 3;
+    stroke-linejoin: round;
+  }
+  & .rank-fill {
+    fill: var(--primary);
+    stroke: none;
+    clip-path: inset(100% 0 0 0);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: clip-path 550ms var(--ease-enter);
+    }
+  }
+  @media (hover: hover) {
+    .rank:hover & .rank-fill {
+      clip-path: inset(-20% -20% 0 0);
+    }
+  }
+  .rank:focus-visible & .rank-fill {
+    clip-path: inset(-20% -20% 0 0);
+  }
+}
+@utility rank-poster {
+  transition: transform 350ms var(--ease-enter);
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .rank:hover & {
+      transform: translateY(-8px) rotate(1.2deg);
+    }
+  }
+}
+
+/* The scroll position at which a service is the current one: its share of the way the still part travels. */
+@utility service-stop {
+  position: absolute;
+  top: calc((100% - 100svh + var(--header-h)) * var(--at));
+  scroll-margin-top: var(--header-h);
+}
+@utility service-step {
+  position: relative;
+  padding-left: 1.625rem;
+  transition: color 500ms;
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    background: var(--color-aisle);
+  }
+  &::after {
+    background: var(--color-lamp);
+    transform: scaleY(var(--done, 0));
+    transform-origin: top;
+  }
+}
+@utility service-text {
+  display: grid;
+  transition:
+    grid-template-rows 650ms var(--ease-enter),
+    opacity 350ms;
+}
+@utility service-picture {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(100% 0 0 0);
+  transition: clip-path 1100ms cubic-bezier(0.65, 0, 0.2, 1);
+  & > img {
+    scale: 1.12;
+    transition: scale 1400ms var(--ease-enter);
+  }
+  &[data-on] {
+    clip-path: inset(0);
+    & > img {
+      scale: 1;
+    }
+  }
+}
+
+/* Lumi, the assistant's usher (F9-13). It leans over to listen; the greeting comes once and leaves. */
+@utility lumi-mood {
+  animation: enter-opacity 200ms both;
+}
+/* The resting frame leaves once the new one covers it, or its other arm would show through. */
+@utility lumi-rest {
+  opacity: 0;
+  transition: opacity 120ms 100ms;
+}
+@utility lumi-lean {
+  filter: drop-shadow(0 8px 14px rgb(0 0 0 / 0.45));
+  transform-origin: 50% 100%;
+  transition: rotate 350ms var(--ease-enter);
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .group:hover & {
+      rotate: -6deg;
+    }
+  }
+}
+@utility lumi-hello {
+  animation:
+    enter-opacity 300ms 2.6s both,
+    lumi-bye 250ms 10s forwards;
+}
+@keyframes lumi-bye {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* "Bắp nước" in the header: a few kernels jump out of the button under the pointer. */
+@utility popcorn {
+  position: absolute;
+  top: 0.25rem;
+  left: 50%;
+  z-index: -1;
+  & > svg {
+    position: absolute;
+    left: -0.5rem;
+    width: 1rem;
+    opacity: 0;
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .group:hover & > svg {
+      animation: popcorn 850ms calc(var(--i) * 40ms) cubic-bezier(0.2, 0.8, 0.3, 1) both;
+    }
+  }
+}
+@keyframes popcorn {
+  0% {
+    opacity: 0;
+    transform: none;
+  }
+  15% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 1;
+    transform: translate(var(--x), var(--y)) rotate(var(--r));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(var(--x) * 1.3), 0.5rem) rotate(calc(var(--r) * 1.6));
+  }
+}

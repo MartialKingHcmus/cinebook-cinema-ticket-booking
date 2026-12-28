@@ -23,7 +23,7 @@ Tài liệu mô tả quy trình **Continuous Deployment (CD)** có kiểm chứn
   - Bước `preflight` xác minh commit tồn tại, là tổ tiên của nhánh được phép, **và có một lượt `CI` đã `success` cho đúng `release_sha` đó**.
 - **Thứ tự deploy tuần tự:** Khi `target=all`, `deploy-backend` **phải deploy xong, khớp provenance commit SHA và `/ready` HTTP 200** rồi `deploy-frontend` mới bắt đầu build và deploy.
 - **Kiểm chứng provenance backend:** `scripts/render-deploy-and-verify.mjs` gọi `POST /v1/services/{id}/deploys` với `{ commitId: releaseSha }`, theo dõi đúng `deployId` mới tạo đến khi `status === 'live'`, đối chiếu `deploy.commit.id === releaseSha`, sau đó mới kiểm tra `/ready`.
-- **An toàn log & secret:** Mọi job gắn `environment: cloud-demo`. Quét secret trong `apps/web/dist` dùng `grep -rlE` (chỉ in tên file vi phạm, không bao giờ in nội dung secret). Worker log lỗi có cấu trúc đã che UUID, mã đặt vé, mã vé và token trên đường dẫn (`redactPathname`).
+- **An toàn log & secret:** Mọi job gắn `environment: cloud-demo`. Quét secret trong `apps/web/dist` dùng `grep -rlE` (chỉ in tên file vi phạm, không bao giờ in nội dung secret; bao gồm cả `xsmtpsib-` và `xkeysib-` của Brevo). Worker đặt `observability.logs.invocation_logs: false` để tránh Cloudflare tự ghi URL/query thô; log lỗi có cấu trúc đã che UUID, mã đặt vé, mã vé và token trên đường dẫn (`redactPathname`).
 
 ## 3. Cấu hình GitHub Environment `cloud-demo`
 
@@ -58,11 +58,17 @@ Vào **GitHub Repository → Settings → Environments → `cloud-demo`** (khuy�
 
 CD pipeline **không tự động chạy `migrate:latest`** lên Neon nhằm tránh rủi ro khóa/hỏng schema và do Neon Managed Postgres không cấp `rolsuper` cho owner database mặc định.
 
+Baseline schema hiện tại sau PR #114 (`23a3948`):
+
+- `core_db`: **23 migrations** (bao gồm `202612280002_add_movie_backdrops.js` thêm cột `movies.backdrop_url`).
+- `payment_db`: **5 migrations**.
+- `notification_db`: **5 migrations**.
+
 Khi có migration mới trên `main`/`develop`:
 
-1. Chạy script migration theo governance từ máy quản trị / pipeline DBA riêng (dùng host direct `:5432`, TLS `verify-full`).
+1. Kiểm tra tương thích schema Neon và chạy script migration theo governance từ máy quản trị / pipeline DBA riêng (dùng host direct `:5432`, TLS `verify-full`).
 2. Re-apply governed ACLs (`SET ROLE cb_<service>_owner`) để runtime role `cb_*_app` có quyền tối thiểu trên bảng mới.
-3. Sau khi schema tương thích xong mới kích hoạt `Deploy Cloud`.
+3. Sau khi schema tương thích xong mới kích hoạt `Deploy Cloud` (auto-deploy luôn tắt mặc định cho tới khi migration và bản phát hành được duyệt).
 
 ## 5. Kiểm tra cục bộ trước khi mở PR
 

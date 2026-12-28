@@ -267,6 +267,7 @@ describe('showtimes Zod schemas & DTO allowlists', () => {
       sellable_seat_count: 10,
       status: 'on_sale',
       movie_status: 'now_showing',
+      movie_title: 'Dune',
       created_by: USER_ID,
       created_at: new Date('2029-06-01T00:00:00.000Z'),
       updated_at: new Date('2029-06-01T01:00:00.000Z'),
@@ -274,6 +275,7 @@ describe('showtimes Zod schemas & DTO allowlists', () => {
     const now = new Date('2029-06-15T10:00:00.000Z');
 
     const publicDto = toShowtimePublicDto(row, now);
+    expect(publicDto.movieTitle).toBe('Dune');
     expect(Object.keys(publicDto).sort()).toEqual([
       'cinemaId',
       'endAt',
@@ -281,6 +283,7 @@ describe('showtimes Zod schemas & DTO allowlists', () => {
       'id',
       'isBookable',
       'movieId',
+      'movieTitle',
       'roomId',
       'startAt',
       'status',
