@@ -5,13 +5,15 @@ import {
   buildUpstreamRequest,
   handleRequest,
   isProxyPath,
+  redactPathname,
   resolveUpstreamOrigin,
 } from './worker.js';
 
 describe('Cloudflare Worker reverse proxy', () => {
-  it('routes API, WebSocket, health, readiness, and Swagger paths to upstream', () => {
+  it('routes API, WebSocket, SSR share, health, readiness, and Swagger paths to upstream', () => {
     assert.equal(isProxyPath('/api/v1/movies'), true);
     assert.equal(isProxyPath('/ws/showtimes/abc'), true);
+    assert.equal(isProxyPath('/share/movies/10000000-0000-4000-8000-000000000001'), true);
     assert.equal(isProxyPath('/health'), true);
     assert.equal(isProxyPath('/ready'), true);
     assert.equal(isProxyPath('/docs'), true);
@@ -20,10 +22,31 @@ describe('Cloudflare Worker reverse proxy', () => {
 
     assert.equal(isProxyPath('/'), false);
     assert.equal(isProxyPath('/movies'), false);
+    assert.equal(isProxyPath('/share/movies-guide'), false);
     assert.equal(isProxyPath('/assets/index.js'), false);
     assert.equal(isProxyPath('/document-help'), false);
     assert.equal(isProxyPath('/api-guide'), false);
     assert.equal(isProxyPath(''), false);
+  });
+
+  it('redacts UUIDs, booking codes, ticket codes, and opaque path tokens in logs', () => {
+    assert.equal(
+      redactPathname('/api/v1/showtimes/10000000-0000-4000-8000-000000000001/seats'),
+      '/api/v1/showtimes/:uuid/seats',
+    );
+    assert.equal(
+      redactPathname('/api/v1/bookings/CBKHQD52KXZBS/mock-payment'),
+      '/api/v1/bookings/:bookingCode/mock-payment',
+    );
+    assert.equal(
+      redactPathname('/api/v1/tickets/TKVSR9Z88W/access'),
+      '/api/v1/tickets/:ticketCode/access',
+    );
+    assert.equal(
+      redactPathname('/api/v1/verify/abcdefghijklmnopqrstuvwxyz012345'),
+      '/api/v1/verify/:token',
+    );
+    assert.equal(redactPathname(''), '/');
   });
 
   it('validates CORE_SERVICE_ORIGIN strictly as an https exact origin', () => {
@@ -78,6 +101,50 @@ describe('Cloudflare Worker reverse proxy', () => {
     assert.equal(upstream.headers.get('idempotency-key'), '11111111-1111-4111-8111-111111111111');
     assert.equal(upstream.headers.get('x-hold-token'), 'hld_v1.sample');
     assert.notEqual(upstream.body, null);
+  });
+
+  it('proxies /share/movies/:id SSR HTML and security headers without hitting env.ASSETS', async () => {
+    let assetCalled = false;
+    let capturedUrl = null;
+    const movieId = '10000000-0000-4000-8000-000000000001';
+    const ssrHtml =
+      '<!doctype html><html lang="vi"><head><title>Test Movie</title></head><body><h1>Test Movie</h1></body></html>';
+
+    const res = await handleRequest(
+      new Request(`https://cinebook.example/share/movies/${movieId}`),
+      {
+        CORE_SERVICE_ORIGIN: 'https://cinebook-core.onrender.com',
+        ASSETS: {
+          fetch: async () => {
+            assetCalled = true;
+            return new Response('spa', { status: 200 });
+          },
+        },
+      },
+      async (req) => {
+        capturedUrl = req.url;
+        return new Response(ssrHtml, {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'content-security-policy': "default-src 'none'",
+            'x-frame-options': 'DENY',
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'no-store',
+          },
+        });
+      },
+    );
+
+    assert.equal(assetCalled, false);
+    assert.equal(capturedUrl, `https://cinebook-core.onrender.com/share/movies/${movieId}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(res.headers.get('content-security-policy'), "default-src 'none'");
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(await res.text(), ssrHtml);
   });
 
   it('preserves WebSocket upgrade headers on GET requests', async () => {
@@ -141,14 +208,15 @@ describe('Cloudflare Worker reverse proxy', () => {
     assert.equal(res.status, 200);
   });
 
-  it('fails closed with 502 JSON on invalid upstream origin', async () => {
+  it('fails closed with 502 JSON on invalid upstream origin and redacts pathname', async () => {
     const errors = [];
     const originalError = console.error;
     console.error = (msg) => errors.push(msg);
 
     try {
+      const bookingCode = 'CBKHQD52KXZBS';
       const res = await handleRequest(
-        new Request('https://cinebook.example/api/v1/movies'),
+        new Request(`https://cinebook.example/api/v1/bookings/${bookingCode}?email=a@b.test`),
         {
           CORE_SERVICE_ORIGIN: 'http://insecure.example.com',
           ASSETS: { fetch: async () => new Response('asset', { status: 200 }) },
@@ -161,25 +229,34 @@ describe('Cloudflare Worker reverse proxy', () => {
       const body = await res.json();
       assert.equal(body.error.code, 'UPSTREAM_MISCONFIGURED');
       assert.equal(errors.length, 1);
+      assert.equal(errors[0].includes(bookingCode), false);
+      assert.equal(errors[0].includes('a@b.test'), false);
       const parsedLog = JSON.parse(errors[0]);
       assert.equal(parsedLog.event, 'upstream_origin_invalid');
+      assert.equal(parsedLog.pathname, '/api/v1/bookings/:bookingCode');
     } finally {
       console.error = originalError;
     }
   });
 
-  it('returns 502 JSON and logs structured error without leaking headers on fetch failure', async () => {
+  it('returns 502 JSON and logs structured redacted error without leaking headers or IDs', async () => {
     const errors = [];
     const originalError = console.error;
     console.error = (msg) => errors.push(msg);
 
     try {
+      const ticketCode = 'TKVSR9Z88W';
+      const showtimeId = '31000000-0000-4000-8000-000000000001';
+      const opaqueToken = 'abcdefghijklmnopqrstuvwxyz012345';
       const res = await handleRequest(
-        new Request('https://cinebook.example/api/v1/bookings', {
-          method: 'POST',
-          headers: { Authorization: 'Bearer super-secret-token' },
-          body: JSON.stringify({ holdId: '1' }),
-        }),
+        new Request(
+          `https://cinebook.example/api/v1/tickets/${ticketCode}/showtime/${showtimeId}/${opaqueToken}?secret=xyz`,
+          {
+            method: 'POST',
+            headers: { Authorization: 'Bearer super-secret-token' },
+            body: JSON.stringify({ holdId: '1' }),
+          },
+        ),
         {
           CORE_SERVICE_ORIGIN: 'https://cinebook-core.onrender.com',
           ASSETS: { fetch: async () => new Response('asset', { status: 200 }) },
@@ -195,10 +272,14 @@ describe('Cloudflare Worker reverse proxy', () => {
       assert.equal(body.error.code, 'BAD_GATEWAY');
       assert.equal(errors.length, 1);
       assert.equal(errors[0].includes('super-secret-token'), false);
+      assert.equal(errors[0].includes(ticketCode), false);
+      assert.equal(errors[0].includes(showtimeId), false);
+      assert.equal(errors[0].includes(opaqueToken), false);
+      assert.equal(errors[0].includes('secret=xyz'), false);
       const parsedLog = JSON.parse(errors[0]);
       assert.equal(parsedLog.event, 'upstream_proxy_error');
       assert.equal(parsedLog.method, 'POST');
-      assert.equal(parsedLog.pathname, '/api/v1/bookings');
+      assert.equal(parsedLog.pathname, '/api/v1/tickets/:ticketCode/showtime/:uuid/:token');
     } finally {
       console.error = originalError;
     }

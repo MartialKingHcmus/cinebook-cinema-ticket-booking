@@ -17,9 +17,15 @@ on:
           - frontend
           - backend
           - smoke-only
+      release_sha:
+        description: Exact 40-char lowercase Git commit SHA to deploy (required for all/frontend/backend)
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: deploy-cloud-${{ github.ref }}
@@ -27,10 +33,13 @@ concurrency:
 
 jobs:
   preflight:
-    name: Preflight & Secret Check
+    name: Preflight, Provenance & Secret Check
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      (vars.ENABLE_CLOUD_AUTO_DEPLOY == 'true' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    environment: cloud-demo
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -39,20 +48,28 @@ jobs:
       run_frontend: ${{ steps.plan.outputs.run_frontend }}
       run_backend: ${{ steps.plan.outputs.run_backend }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - id: plan
-        name: Resolve deploy plan
+        name: Resolve and verify release plan
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_VALUE: ${{ github.ref }}
           INPUT_TARGET: ${{ inputs.target }}
+          INPUT_RELEASE_SHA: ${{ inputs.release_sha }}
           WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           CURRENT_SHA: ${{ github.sha }}
+          ALLOW_DEVELOP_DISPATCH: ${{ vars.CLOUD_ALLOW_DEVELOP_DISPATCH }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY_VALUE: ${{ github.repository }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TARGET="${INPUT_TARGET:-all}"
-            HEAD_SHA="$CURRENT_SHA"
           else
             TARGET="all"
-            HEAD_SHA="${WORKFLOW_RUN_SHA:-$CURRENT_SHA}"
           fi
 
           RUN_FRONTEND="false"
@@ -76,6 +93,68 @@ jobs:
               ;;
           esac
 
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$TARGET" != "smoke-only" ]; then
+            if [ "$GITHUB_REF_VALUE" = "refs/heads/main" ]; then
+              echo "Allowed manual deploy branch: main"
+            elif [ "$GITHUB_REF_VALUE" = "refs/heads/develop" ] && [ "$ALLOW_DEVELOP_DISPATCH" = "true" ]; then
+              echo "Allowed manual deploy branch: develop (CLOUD_ALLOW_DEVELOP_DISPATCH=true)"
+            else
+              echo "::error::Manual deploy is forbidden from branch ${GITHUB_REF_VALUE}. Only main is allowed (or develop when CLOUD_ALLOW_DEVELOP_DISPATCH=true)."
+              exit 1
+            fi
+
+            HEAD_SHA="$(printf '%s' "$INPUT_RELEASE_SHA" | tr '[:upper:]' '[:lower:]' | xargs)"
+            if ! printf '%s' "$HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "::error::release_sha must be a full 40-character hex Git commit SHA for target=${TARGET}."
+              exit 1
+            fi
+
+            if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+              echo "::error::Commit ${HEAD_SHA} does not exist in repository history."
+              exit 1
+            fi
+
+            if ! git merge-base --is-ancestor "$HEAD_SHA" HEAD; then
+              echo "::error::Commit ${HEAD_SHA} is not an ancestor of ${GITHUB_REF_VALUE}."
+              exit 1
+            fi
+
+            node --input-type=module -e "
+              const sha = process.env.HEAD_SHA;
+              const repo = process.env.GITHUB_REPOSITORY_VALUE;
+              const token = process.env.GITHUB_TOKEN;
+              const res = await fetch(
+                \`https://api.github.com/repos/\${repo}/actions/runs?head_sha=\${sha}&status=completed&per_page=100\`,
+                {
+                  headers: {
+                    Authorization: \`Bearer \${token}\`,
+                    Accept: 'application/vnd.github+json',
+                    'X-GitHub-Api-Version': '2022-11-28',
+                  },
+                  signal: AbortSignal.timeout(30_000),
+                },
+              );
+              if (!res.ok) {
+                throw new Error(\`GitHub Actions API check failed (HTTP \${res.status})\`);
+              }
+              const data = await res.json();
+              const runs = Array.isArray(data?.workflow_runs) ? data.workflow_runs : [];
+              const greenCi = runs.some((run) => run.name === 'CI' && run.conclusion === 'success');
+              if (!greenCi) {
+                throw new Error(\`No successful CI workflow run found for commit \${sha}\`);
+              }
+              console.log(\`Verified green CI run for exact commit \${sha}\`);
+            " HEAD_SHA="$HEAD_SHA"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            HEAD_SHA="$CURRENT_SHA"
+          else
+            HEAD_SHA="$(printf '%s' "${WORKFLOW_RUN_SHA:-$CURRENT_SHA}" | tr '[:upper:]' '[:lower:]')"
+            if ! printf '%s' "$HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "::error::Invalid workflow_run head_sha."
+              exit 1
+            fi
+          fi
+
           {
             echo "target=$TARGET"
             echo "head_sha=$HEAD_SHA"
@@ -90,9 +169,7 @@ jobs:
           RUN_BACKEND: ${{ steps.plan.outputs.run_backend }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          RENDER_DEPLOY_HOOK_CORE: ${{ secrets.RENDER_DEPLOY_HOOK_CORE }}
-          RENDER_DEPLOY_HOOK_PAYMENT: ${{ secrets.RENDER_DEPLOY_HOOK_PAYMENT }}
-          RENDER_DEPLOY_HOOK_NOTIFICATION: ${{ secrets.RENDER_DEPLOY_HOOK_NOTIFICATION }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
           MISSING=()
           if [ "$RUN_FRONTEND" = "true" ]; then
@@ -100,87 +177,57 @@ jobs:
             [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || MISSING+=("CLOUDFLARE_ACCOUNT_ID")
           fi
           if [ "$RUN_BACKEND" = "true" ]; then
-            [ -n "$RENDER_DEPLOY_HOOK_CORE" ] || MISSING+=("RENDER_DEPLOY_HOOK_CORE")
-            [ -n "$RENDER_DEPLOY_HOOK_PAYMENT" ] || MISSING+=("RENDER_DEPLOY_HOOK_PAYMENT")
-            [ -n "$RENDER_DEPLOY_HOOK_NOTIFICATION" ] || MISSING+=("RENDER_DEPLOY_HOOK_NOTIFICATION")
+            [ -n "$RENDER_API_KEY" ] || MISSING+=("RENDER_API_KEY")
           fi
 
           if [ "${#MISSING[@]}" -gt 0 ]; then
-            echo "::error::Missing required GitHub Actions secrets: ${MISSING[*]}"
+            echo "::error::Missing required secrets in environment 'cloud-demo': ${MISSING[*]}"
             echo "See docs/deploy/cloud-cd-runbook.md for setup instructions."
             exit 1
           fi
-          echo "All required secrets are configured."
+          echo "All required secrets are configured in environment 'cloud-demo'."
 
   deploy-backend:
-    name: Deploy Backend (Render)
+    name: Deploy Backend (Render — Exact SHA)
     needs: preflight
     if: needs.preflight.outputs.run_backend == 'true'
     environment: cloud-demo
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Trigger Render Deploy Hooks
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.head_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test Render provenance verifier
+        run: node --test scripts/render-deploy-and-verify.test.js
+
+      - name: Trigger Render deploys for exact SHA and verify live provenance
         env:
-          HOOK_CORE: ${{ secrets.RENDER_DEPLOY_HOOK_CORE }}
-          HOOK_PAYMENT: ${{ secrets.RENDER_DEPLOY_HOOK_PAYMENT }}
-          HOOK_NOTIFICATION: ${{ secrets.RENDER_DEPLOY_HOOK_NOTIFICATION }}
-        run: |
-          trigger_hook() {
-            local name="$1"
-            local hook_url="$2"
-            local status
-            status="$(curl --fail-with-body --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' -X POST "$hook_url")"
-            echo "Triggered Render deploy hook for ${name} (HTTP ${status})"
-          }
-
-          trigger_hook "cinebook-core" "$HOOK_CORE"
-          trigger_hook "cinebook-payment" "$HOOK_PAYMENT"
-          trigger_hook "cinebook-notification" "$HOOK_NOTIFICATION"
-
-      - name: Wait for Render services to become ready
-        env:
-          CORE_ORIGIN: ${{ vars.CLOUD_CORE_ORIGIN || 'https://cinebook-core.onrender.com' }}
-          PAYMENT_ORIGIN: ${{ vars.CLOUD_PAYMENT_ORIGIN || 'https://cinebook-payment.onrender.com' }}
-          NOTIFICATION_ORIGIN: ${{ vars.CLOUD_NOTIFICATION_ORIGIN || 'https://cinebook-notification.onrender.com' }}
-        run: |
-          echo "Waiting 25s for Render rollout to begin..."
-          sleep 25
-
-          check_ready() {
-            local url="$1"
-            local body
-            body="$(curl --silent --max-time 20 -w '\n%{http_code}' "$url" || true)"
-            local code
-            code="$(printf '%s' "$body" | tail -n1)"
-            if [ "$code" = "200" ] && printf '%s' "$body" | grep -q '"status":"ready"'; then
-              return 0
-            fi
-            return 1
-          }
-
-          for attempt in $(seq 1 32); do
-            CORE_OK=0
-            PAYMENT_OK=0
-            NOTIF_OK=0
-            check_ready "${CORE_ORIGIN%/}/ready" && CORE_OK=1
-            check_ready "${PAYMENT_ORIGIN%/}/ready" && PAYMENT_OK=1
-            check_ready "${NOTIFICATION_ORIGIN%/}/ready" && NOTIF_OK=1
-            echo "Readiness poll ${attempt}/32: core=${CORE_OK} payment=${PAYMENT_OK} notification=${NOTIF_OK}"
-            if [ "$CORE_OK" -eq 1 ] && [ "$PAYMENT_OK" -eq 1 ] && [ "$NOTIF_OK" -eq 1 ]; then
-              echo "All Render backend services report ready."
-              exit 0
-            fi
-            sleep 15
-          done
-
-          echo "::error::Timed out waiting for Render services to become ready."
-          exit 1
+          RELEASE_SHA: ${{ needs.preflight.outputs.head_sha }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID_CORE: ${{ vars.RENDER_SERVICE_ID_CORE }}
+          RENDER_SERVICE_ID_PAYMENT: ${{ vars.RENDER_SERVICE_ID_PAYMENT }}
+          RENDER_SERVICE_ID_NOTIFICATION: ${{ vars.RENDER_SERVICE_ID_NOTIFICATION }}
+          CLOUD_CORE_ORIGIN: ${{ vars.CLOUD_CORE_ORIGIN || 'https://cinebook-core.onrender.com' }}
+          CLOUD_PAYMENT_ORIGIN: ${{ vars.CLOUD_PAYMENT_ORIGIN || 'https://cinebook-payment.onrender.com' }}
+          CLOUD_NOTIFICATION_ORIGIN: ${{ vars.CLOUD_NOTIFICATION_ORIGIN || 'https://cinebook-notification.onrender.com' }}
+          RENDER_DEPLOY_TIMEOUT_SECONDS: '600'
+        run: node scripts/render-deploy-and-verify.mjs
 
   deploy-frontend:
     name: Deploy Frontend (Cloudflare Worker)
-    needs: preflight
-    if: needs.preflight.outputs.run_frontend == 'true'
+    needs: [preflight, deploy-backend]
+    if: >-
+      always() &&
+      needs.preflight.result == 'success' &&
+      needs.preflight.outputs.run_frontend == 'true' &&
+      (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
     environment: cloud-demo
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -200,17 +247,46 @@ jobs:
       - name: Test Cloudflare Worker proxy
         run: node --test infra/cloudflare-worker/worker.test.js
 
-      - name: Build web SPA
+      - name: Build web SPA with same-origin API base URL
+        env:
+          VITE_API_BASE_URL: /api/v1
+          VITE_SEAT_AVAILABILITY_WS_ENABLED: ${{ vars.CLOUD_SEAT_AVAILABILITY_WS_ENABLED || 'false' }}
         run: npm run build -w @cinebook/web
 
-      - name: Verify built bundle and scan for leaked secrets
+      - name: Verify built bundle, API base URL, and scan for leaked secrets (filenames only)
         run: |
           test -s apps/web/dist/index.html
-          if grep -rnE '-----BEGIN [A-Z ]*PRIVATE KEY-----|xsmtpsib-[A-Za-z0-9-]+' apps/web/dist; then
-            echo "::error::Potential secret detected in apps/web/dist"
+
+          if ! grep -rlF '"/api/v1"' apps/web/dist/assets >/dev/null; then
+            echo "::error::Built SPA assets do not contain same-origin VITE_API_BASE_URL (/api/v1)."
             exit 1
           fi
-          echo "Web bundle verified clean."
+
+          # Allow at most the unused fallback constant in seat-availability-ws.js;
+          # api-client.js and booking.api.js must both be compiled to "/api/v1".
+          LOCALHOST_COUNT="$(grep -rohF 'http://localhost:3001/api/v1' apps/web/dist/assets | wc -l | tr -d ' ')"
+          if [ "$LOCALHOST_COUNT" -gt 1 ]; then
+            echo "::error::Unexpected localhost:3001 API base URL occurrences in dist/assets (count=${LOCALHOST_COUNT})."
+            exit 1
+          fi
+
+          # Print matching filenames ONLY — never print matched secret content into CI logs.
+          KEY_PATTERN='-----BEGIN [A-Z ]*PRIVATE KEY-----|xsmtpsib-[A-Za-z0-9-]+|rnd_[A-Za-z0-9]{16,}|npg_[A-Za-z0-9]{10,}'
+          MATCHED_KEY_FILES="$(grep -rlE "$KEY_PATTERN" apps/web/dist || true)"
+          if [ -n "$MATCHED_KEY_FILES" ]; then
+            echo "::error::Potential secret key detected in built files (content suppressed):"
+            printf '%s\n' "$MATCHED_KEY_FILES"
+            exit 1
+          fi
+          # Check app bundles for embedded Postgres credentials (docs HTML may contain placeholder URLs).
+          DB_URL_PATTERN='postgresql://[^[:space:]'\''"]+:[^[:space:]'\''"]+@'
+          MATCHED_DB_FILES="$(grep -rlE "$DB_URL_PATTERN" apps/web/dist/index.html apps/web/dist/assets || true)"
+          if [ -n "$MATCHED_DB_FILES" ]; then
+            echo "::error::Embedded database URL detected in app bundle (content suppressed):"
+            printf '%s\n' "$MATCHED_DB_FILES"
+            exit 1
+          fi
+          echo "Web bundle verified clean (same-origin /api/v1, 0 secret hits)."
 
       - name: Deploy Cloudflare Worker
         env:
@@ -236,6 +312,7 @@ jobs:
       needs.deploy-backend.result != 'cancelled' &&
       needs.deploy-frontend.result != 'failure' &&
       needs.deploy-frontend.result != 'cancelled'
+    environment: cloud-demo
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -248,7 +325,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run cloud smoke checks
+      - name: Run cloud smoke checks (including SSR /share/movies/:id)
         env:
           CLOUD_WEB_ORIGIN: ${{ vars.CLOUD_WEB_ORIGIN || 'https://cinebook-web.cinebook-hoang.workers.dev' }}
           CLOUD_CORE_ORIGIN: ${{ vars.CLOUD_CORE_ORIGIN || 'https://cinebook-core.onrender.com' }}
@@ -256,4 +333,5 @@ jobs:
           CLOUD_NOTIFICATION_ORIGIN: ${{ vars.CLOUD_NOTIFICATION_ORIGIN || 'https://cinebook-notification.onrender.com' }}
           SMOKE_MAX_WAIT_SECONDS: '120'
           SMOKE_CHECK_OPENAPI: 'true'
+          SMOKE_CHECK_SSR: 'true'
         run: node scripts/cloud-smoke-check.mjs

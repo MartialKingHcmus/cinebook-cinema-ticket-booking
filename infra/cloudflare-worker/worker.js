@@ -1,7 +1,12 @@
 export const DEFAULT_CORE_SERVICE_ORIGIN = 'https://cinebook-core.onrender.com';
 
-export const PROXY_PREFIXES = Object.freeze(['/api/', '/ws/', '/docs/']);
+export const PROXY_PREFIXES = Object.freeze(['/api/', '/ws/', '/share/movies/', '/docs/']);
 export const PROXY_EXACT_PATHS = Object.freeze(['/health', '/ready', '/docs', '/openapi.json']);
+
+const UUID_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const BOOKING_CODE_REGEX = /\bCBK[A-Z0-9]{4,16}\b/gi;
+const TICKET_CODE_REGEX = /\bTK[A-Z0-9]{4,16}\b/gi;
+const OPAQUE_SEGMENT_REGEX = /[A-Za-z0-9_-]{24,}/g;
 
 export function isProxyPath(pathname) {
   if (typeof pathname !== 'string' || pathname.length === 0) {
@@ -11,6 +16,17 @@ export function isProxyPath(pathname) {
     PROXY_EXACT_PATHS.includes(pathname) ||
     PROXY_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
+}
+
+export function redactPathname(pathname) {
+  if (typeof pathname !== 'string' || pathname.length === 0) {
+    return '/';
+  }
+  return pathname
+    .replace(UUID_REGEX, ':uuid')
+    .replace(BOOKING_CODE_REGEX, ':bookingCode')
+    .replace(TICKET_CODE_REGEX, ':ticketCode')
+    .replace(OPAQUE_SEGMENT_REGEX, ':token');
 }
 
 export function resolveUpstreamOrigin(env) {
@@ -74,7 +90,7 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
   const url = new URL(request.url);
 
   // Same-origin reverse proxy to Render core-service so HttpOnly + Secure + SameSite=Strict
-  // refresh tokens, guest seat-hold cookies, WebSocket upgrades, and Swagger UI share one origin.
+  // refresh tokens, guest seat-hold cookies, WebSocket upgrades, SSR share pages, and Swagger UI share one origin.
   if (!isProxyPath(url.pathname)) {
     return env.ASSETS.fetch(request);
   }
@@ -87,7 +103,7 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
       JSON.stringify({
         level: 'error',
         event: 'upstream_origin_invalid',
-        pathname: url.pathname,
+        pathname: redactPathname(url.pathname),
         errorName: error instanceof Error ? error.name : 'UnknownError',
       }),
     );
@@ -103,7 +119,7 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
         level: 'error',
         event: 'upstream_proxy_error',
         method: request.method,
-        pathname: url.pathname,
+        pathname: redactPathname(url.pathname),
         errorName: error instanceof Error ? error.name : 'UnknownError',
       }),
     );

@@ -20,6 +20,15 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function escapeHtml(text) {
+  return String(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 async function fetchWithTimeout(url, timeoutMs = 30_000) {
   const startedAt = Date.now();
   const res = await fetch(url, {
@@ -38,6 +47,8 @@ async function fetchWithTimeout(url, timeoutMs = 30_000) {
     status: res.status,
     ms: Date.now() - startedAt,
     contentType: (res.headers.get('content-type') ?? '').split(';')[0].trim(),
+    headers: res.headers,
+    text,
     json,
   };
 }
@@ -125,6 +136,50 @@ function writeSummary(results) {
   appendFileSync(summaryPath, `${lines.join('\n')}\n`, 'utf8');
 }
 
+async function runMovieShareSsrCheck(webOrigin, sampleMovie) {
+  if (!sampleMovie?.id) {
+    return {
+      name: 'edge:GET /share/movies/:id (SSR)',
+      url: `${webOrigin}/share/movies/:id`,
+      ok: false,
+      status: 0,
+      ms: 0,
+      detail: 'no sample movie returned from /api/v1/movies',
+    };
+  }
+  const url = `${webOrigin}/share/movies/${encodeURIComponent(sampleMovie.id)}`;
+  return runEdgeCheck('edge:GET /share/movies/:id (SSR)', url, (res) => {
+    const html = res.text ?? '';
+    const hasDoctype = html.toLowerCase().includes('<!doctype html>');
+    const hasCanonical = html.includes('rel="canonical"');
+    const escapedTitle = sampleMovie.title ? escapeHtml(sampleMovie.title) : '';
+    const hasTitle =
+      !sampleMovie.title || html.includes(sampleMovie.title) || html.includes(escapedTitle);
+    const isNotSpaShell = !html.includes('<div id="root">');
+    const hasCsp = Boolean(res.headers.get('content-security-policy'));
+    const hasFrameDeny = res.headers.get('x-frame-options')?.toUpperCase() === 'DENY';
+    const hasNosniff = res.headers.get('x-content-type-options')?.toLowerCase() === 'nosniff';
+    const hasNoStore = (res.headers.get('cache-control') ?? '').toLowerCase().includes('no-store');
+
+    const failures = [];
+    if (res.status !== 200) failures.push(`HTTP ${res.status}`);
+    if (res.contentType !== 'text/html') failures.push(`type=${res.contentType}`);
+    if (!hasDoctype) failures.push('missing doctype');
+    if (!hasCanonical) failures.push('missing canonical');
+    if (!hasTitle) failures.push('missing movie title');
+    if (!isNotSpaShell) failures.push('returned SPA shell instead of SSR');
+    if (!hasCsp) failures.push('missing CSP');
+    if (!hasFrameDeny) failures.push('missing X-Frame-Options: DENY');
+    if (!hasNosniff) failures.push('missing X-Content-Type-Options: nosniff');
+    if (!hasNoStore) failures.push('missing Cache-Control: no-store');
+
+    return {
+      ok: failures.length === 0,
+      detail: failures.length === 0 ? 'SSR HTML + security headers verified' : failures.join(', '),
+    };
+  });
+}
+
 async function main() {
   const webOrigin = normalizeOrigin(
     process.env.CLOUD_WEB_ORIGIN,
@@ -150,6 +205,7 @@ async function main() {
   const rawMaxWait = Number.parseInt(process.env.SMOKE_MAX_WAIT_SECONDS ?? '120', 10);
   const maxWaitSeconds = Number.isFinite(rawMaxWait) && rawMaxWait > 0 ? rawMaxWait : 120;
   const checkOpenApi = (process.env.SMOKE_CHECK_OPENAPI ?? 'true').trim().toLowerCase() !== 'false';
+  const checkSsr = (process.env.SMOKE_CHECK_SSR ?? 'true').trim().toLowerCase() !== 'false';
   const deadlineMs = Date.now() + maxWaitSeconds * 1000;
 
   const readyResults = await Promise.all([
@@ -158,6 +214,7 @@ async function main() {
     waitForReady('render:notification /ready', `${notificationOrigin}/ready`, deadlineMs),
   ]);
 
+  let sampleMovie = null;
   const edgeChecks = [
     runEdgeCheck('edge:GET /', `${webOrigin}/`, (res) => ({
       ok: res.status === 200 && res.contentType === 'text/html',
@@ -171,10 +228,15 @@ async function main() {
       ok: res.status === 200 && res.json?.data?.status === 'ready',
       detail: res.json?.data?.status ?? 'unexpected body',
     })),
-    runEdgeCheck('edge:GET /api/v1/movies', `${webOrigin}/api/v1/movies?pageSize=2`, (res) => ({
-      ok: res.status === 200 && Array.isArray(res.json?.data),
-      detail: Array.isArray(res.json?.data) ? `${res.json.data.length} items` : 'invalid data',
-    })),
+    runEdgeCheck('edge:GET /api/v1/movies', `${webOrigin}/api/v1/movies?pageSize=2`, (res) => {
+      if (Array.isArray(res.json?.data) && res.json.data.length > 0) {
+        sampleMovie = res.json.data[0];
+      }
+      return {
+        ok: res.status === 200 && Array.isArray(res.json?.data),
+        detail: Array.isArray(res.json?.data) ? `${res.json.data.length} items` : 'invalid data',
+      };
+    }),
     runEdgeCheck('edge:GET /api/v1/cinemas', `${webOrigin}/api/v1/cinemas`, (res) => ({
       ok: res.status === 200 && Array.isArray(res.json?.data),
       detail: Array.isArray(res.json?.data) ? `${res.json.data.length} items` : 'invalid data',
@@ -198,6 +260,10 @@ async function main() {
   }
 
   const edgeResults = await Promise.all(edgeChecks);
+  if (checkSsr) {
+    edgeResults.push(await runMovieShareSsrCheck(webOrigin, sampleMovie));
+  }
+
   const results = [...readyResults, ...edgeResults];
 
   for (const r of results) {
