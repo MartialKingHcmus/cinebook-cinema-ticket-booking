@@ -496,12 +496,13 @@ export function createSeatAvailabilityWsServer({
     // Ensure signal-triggered server.close() drains upgraded WS clients immediately instead of
     // waiting forever when lifecycle.shutdown() calls server.close() before cleanupHooks.
     if (typeof httpServer.close === 'function') {
-      originalServerClose = httpServer.close.bind(httpServer);
+      const boundClose = httpServer.close.bind(httpServer);
+      originalServerClose = boundClose;
       const wrappedClose = (...args) => {
         if (!closed) {
-          void close();
+          void close().catch(() => {});
         }
-        return originalServerClose(...args);
+        return boundClose(...args);
       };
       httpServer.close = wrappedClose;
     }
@@ -510,8 +511,10 @@ export function createSeatAvailabilityWsServer({
     return () => close();
   }
 
-  async function close() {
-    if (closed) return;
+  let shutdownPromise = null;
+
+  function close() {
+    if (shutdownPromise) return shutdownPromise;
     closed = true;
     stopHeartbeat();
     if (attachedServer) {
@@ -535,13 +538,15 @@ export function createSeatAvailabilityWsServer({
         client.terminate();
       }
     }
-    await new Promise((resolve) => {
+    shutdownPromise = new Promise((resolve) => {
       wss.close(() => resolve());
+    }).then(() => {
+      logger?.info?.(
+        { component: 'seat-availability-ws' },
+        'seat availability WebSocket server closed',
+      );
     });
-    logger?.info?.(
-      { component: 'seat-availability-ws' },
-      'seat availability WebSocket server closed',
-    );
+    return shutdownPromise;
   }
 
   function getStats() {
