@@ -120,3 +120,286 @@ test.describe('Responsive - báo cáo quản trị', () => {
     });
   }
 });
+
+test.describe('Responsive - soát vé & danh sách khách', () => {
+  const showtimeA = '22222222-2222-4222-8222-222222222222';
+  const showtimeB = '33333333-3333-4333-8333-333333333333';
+
+  async function mockStaffApi(page) {
+    const corsHeaders = (route) => ({
+      'access-control-allow-origin': new URL(webOrigin).origin,
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers':
+        route.request().headers()['access-control-request-headers'] ||
+        'authorization, content-type',
+    });
+
+    await page.route('**/api/v1/**', (route) => {
+      const headers = corsHeaders(route);
+      if (route.request().method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers });
+      }
+      const url = new URL(route.request().url());
+      const path = url.pathname;
+      let body = null;
+      try {
+        body = route.request().postDataJSON?.() || null;
+      } catch {
+        body = null;
+      }
+
+      if (path.endsWith('/auth/refresh')) {
+        return route.fulfill({
+          headers,
+          json: {
+            data: {
+              accessToken: 'staff-responsive-fixture',
+              tokenType: 'Bearer',
+              expiresIn: 900,
+              user: {
+                id,
+                email: 'staff-responsive@example.test',
+                fullName: 'Nhân viên thử nghiệm',
+                status: 'ACTIVE',
+                roles: ['staff'],
+              },
+            },
+            meta: { requestId: id },
+          },
+        });
+      }
+
+      if (path.endsWith('/showtimes')) {
+        const now = Date.now();
+        const items = [showtimeA, showtimeB].map((stId, idx) => ({
+          id: stId,
+          movieId: `movie-${idx + 1}`,
+          cinemaId: 'cinema-1',
+          roomId: `room-${idx + 1}`,
+          format: idx === 0 ? 'IMAX' : '2D',
+          startAt: new Date(now + (idx === 0 ? 15 : 95) * 60_000).toISOString(),
+          endAt: new Date(now + (idx === 0 ? 135 : 215) * 60_000).toISOString(),
+          status: 'on_sale',
+        }));
+        return route.fulfill({
+          headers,
+          json: {
+            data: url.searchParams.get('status') === 'started' ? [] : items,
+            meta: { requestId: id },
+          },
+        });
+      }
+
+      if (path.endsWith('/movies')) {
+        return route.fulfill({
+          headers,
+          json: {
+            data: [
+              { id: 'movie-1', title: 'Wildwood', posterUrl: null, ageRating: 'T13' },
+              {
+                id: 'movie-2',
+                title: 'Chuyến Tàu Mùa Xuân Đặc Biệt',
+                posterUrl: null,
+                ageRating: 'P',
+              },
+            ],
+            meta: { requestId: id },
+          },
+        });
+      }
+
+      if (path.endsWith('/cinemas')) {
+        return route.fulfill({
+          headers,
+          json: {
+            data: [{ id: 'cinema-1', name: 'Cinebook Central' }],
+            meta: { requestId: id },
+          },
+        });
+      }
+
+      if (path.endsWith('/rooms')) {
+        return route.fulfill({
+          headers,
+          json: {
+            data: [
+              { id: 'room-1', name: 'Phòng 03' },
+              { id: 'room-2', name: 'Phòng 05' },
+            ],
+            meta: { requestId: id },
+          },
+        });
+      }
+
+      if (path.endsWith('/staff/check-ins/verify')) {
+        if (body?.qrToken === 'qr-wrong') {
+          if (body?.showtimeId === showtimeA) {
+            return route.fulfill({
+              headers,
+              json: {
+                data: {
+                  eligible: false,
+                  status: 'WRONG_SHOWTIME',
+                  reasonCode: 'TICKET_WRONG_SHOWTIME',
+                  targetShowtimeId: showtimeB,
+                  showtimeStartAt: new Date(Date.now() + 95 * 60_000).toISOString(),
+                  ticketCode: 'TKWRONG123',
+                  bookingCode: 'CBKWRONG1',
+                  seatCode: 'E2',
+                  customerName: 'Trần Đúng Suất',
+                },
+                meta: { requestId: id },
+              },
+            });
+          }
+          return route.fulfill({
+            headers,
+            json: {
+              data: {
+                eligible: true,
+                status: 'PENDING_CONFIRMATION',
+                ticketCode: 'TKWRONG123',
+                bookingCode: 'CBKWRONG1',
+                seatCode: 'E2',
+                customerName: 'Trần Đúng Suất',
+                showtimeId: showtimeB,
+                showtimeStartAt: new Date(Date.now() + 95 * 60_000).toISOString(),
+                showtimeEndAt: new Date(Date.now() + 215 * 60_000).toISOString(),
+              },
+              meta: { requestId: id },
+            },
+          });
+        }
+        return route.fulfill({
+          headers,
+          json: {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TKVALID001',
+              bookingCode: 'CBKVALID1',
+              seatCode: 'F05',
+              customerName: 'Nguyễn Văn A',
+              showtimeId: body?.showtimeId || showtimeA,
+              showtimeStartAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+              showtimeEndAt: new Date(Date.now() + 135 * 60_000).toISOString(),
+            },
+            meta: { requestId: id },
+          },
+        });
+      }
+
+      if (path.endsWith('/attendees')) {
+        return route.fulfill({
+          headers,
+          json: {
+            data: [
+              {
+                ticketCode: 'TKATTEND001',
+                bookingCode: 'CBKATTEND1',
+                bookingStatus: 'CONFIRMED',
+                ticketStatus: 'VALID',
+                seatCode: 'F05',
+                seatType: 'VIP',
+                customerName: 'Nguyễn Văn An Khang Thịnh Vượng',
+                checkedInAt: null,
+              },
+              {
+                ticketCode: 'TKATTEND002',
+                bookingCode: 'CBKATTEND2',
+                bookingStatus: 'CONFIRMED',
+                ticketStatus: 'CHECKED_IN',
+                seatCode: 'G06',
+                seatType: 'STANDARD',
+                customerName: 'Lê Thị Bình',
+                checkedInAt: new Date().toISOString(),
+              },
+            ],
+            meta: { page: 1, pageSize: 20, totalItems: 2, totalPages: 1, requestId: id },
+          },
+        });
+      }
+
+      return route.fulfill({ headers, json: { data: [], meta: { requestId: id } } });
+    });
+  }
+
+  for (const vp of [
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+    { width: 430, height: 932 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+    { width: 640, height: 360 },
+    { width: 844, height: 390 },
+  ]) {
+    test(`không tràn ngang ở ${vp.width}×${vp.height} (soát vé & khách)`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await mockStaffApi(page);
+
+      await page.goto(`${webOrigin}/staff/check-ins?showtimeId=${showtimeA}`);
+      await expect(page.getByRole('heading', { level: 1, name: 'Soát vé' })).toBeVisible();
+      const overflowCheckIn = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      );
+      expect(overflowCheckIn).toBe(true);
+
+      await page.goto(`${webOrigin}/staff/showtimes/${showtimeA}/attendees`);
+      await expect(
+        page.getByRole('heading', { level: 1, name: 'Khách tham dự suất chiếu' }),
+      ).toBeVisible();
+      await expect(page.getByText('TKATTEND001')).toBeVisible();
+      const overflowAttendees = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      );
+      expect(overflowAttendees).toBe(true);
+    });
+  }
+
+  test('hộp chọn suất có chiều cao danh sách đủ dùng ở 360×640, camera không cắt khung ngắm và đổi suất đúng giữ kết quả xác minh', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await mockStaffApi(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: async () => new MediaStream(),
+        },
+      });
+    });
+
+    await page.goto(`${webOrigin}/staff/check-ins?showtimeId=${showtimeA}`);
+    await page.getByRole('button', { name: 'Đổi suất' }).click();
+    const list = page.getByRole('listbox', { name: 'Danh sách suất chiếu' });
+    await expect(list).toBeVisible();
+    const scrollAreaHeight = await list.evaluate(
+      (el) => el.parentElement.getBoundingClientRect().height,
+    );
+    expect(scrollAreaHeight).toBeGreaterThanOrEqual(260);
+    await page.getByRole('button', { name: 'Đóng chọn suất chiếu' }).click();
+
+    // Camera reticle must fit cleanly inside viewport container
+    await page.getByRole('button', { name: 'Quét mã QR' }).click();
+    const viewport = page.locator('.tv4-qr-viewport');
+    const reticle = page.locator('.tv4-qr-reticle');
+    await expect(reticle).toBeVisible();
+    const vBox = await viewport.boundingBox();
+    const rBox = await reticle.boundingBox();
+    expect(rBox.width).toBeLessThanOrEqual(vBox.width);
+    expect(rBox.height).toBeLessThanOrEqual(vBox.height);
+    await page.getByRole('button', { name: 'Đóng', exact: true }).click();
+
+    // Wrong showtime redirect must preserve & display re-verified ticket
+    await page.getByLabel('Mã QR vé').fill('qr-wrong');
+    await page.getByRole('button', { name: 'Kiểm tra vé' }).click();
+    await expect(page.getByText('Vé không thuộc suất chiếu này')).toBeVisible();
+    await page.getByRole('button', { name: 'Chuyển sang suất chiếu hợp lệ' }).click();
+    await expect(page.getByText('Trần Đúng Suất')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Xác nhận vào rạp' })).toBeVisible();
+  });
+});

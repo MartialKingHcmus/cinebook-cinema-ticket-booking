@@ -1314,21 +1314,28 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       const qrToken = (await custPage.getByTestId('ticket-qr-token').innerText()).trim();
       expect(qrToken.length).toBeGreaterThan(0);
 
-      // Staff check-in succeeds once (HTTP 200)
+      // Staff check-in succeeds once (2-step: verify -> confirm admission)
       await loginViaUi(staffPage, STAFF_EMAIL, STAFF_PASSWORD);
-      await staffPage.goto(`${BASE_URL}/staff/check-ins`);
-      await staffPage.fill('[name="showtimeId"]', checkInShowtimeId);
+      await staffPage.goto(`${BASE_URL}/staff/check-ins?showtimeId=${checkInShowtimeId}`);
       await staffPage.fill('[name="qrToken"]', qrToken);
+      const [firstVerifyRes] = await Promise.all([
+        staffPage.waitForResponse(
+          (res) =>
+            res.request().method() === 'POST' &&
+            new URL(res.url()).pathname.endsWith('/staff/check-ins/verify'),
+        ),
+        staffPage.getByRole('button', { name: 'Kiểm tra vé', exact: true }).click(),
+      ]);
+      expect(firstVerifyRes.status()).toBe(200);
+      await expect(staffPage.getByText(/Vé hợp lệ/i).first()).toBeVisible();
+
       const [firstCheckInRes] = await Promise.all([
         staffPage.waitForResponse(
           (res) =>
             res.request().method() === 'POST' &&
             new URL(res.url()).pathname.endsWith('/staff/check-ins'),
         ),
-        (async () => {
-          await staffPage.getByRole('button', { name: 'Xác nhận check-in', exact: true }).click();
-          await clickDialogConfirm(staffPage, 'Xác nhận vào phòng');
-        })(),
+        staffPage.getByRole('button', { name: 'Xác nhận vào rạp', exact: true }).click(),
       ]);
       expect(firstCheckInRes.status()).toBe(200);
       ticketCheckedIn = true;
@@ -1336,21 +1343,17 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
         staffPage.getByText('Check-in thành công', { exact: true }).first(),
       ).toBeVisible();
 
-      // Duplicate check-in must return HTTP 409 and show alert
-      await staffPage.fill('[name="showtimeId"]', checkInShowtimeId);
+      // Duplicate check-in must be rejected at verify step (HTTP 409) and show alert
       await staffPage.fill('[name="qrToken"]', qrToken);
-      const [dupCheckInRes] = await Promise.all([
+      const [dupVerifyRes] = await Promise.all([
         staffPage.waitForResponse(
           (res) =>
             res.request().method() === 'POST' &&
-            new URL(res.url()).pathname.endsWith('/staff/check-ins'),
+            new URL(res.url()).pathname.endsWith('/staff/check-ins/verify'),
         ),
-        (async () => {
-          await staffPage.getByRole('button', { name: 'Xác nhận check-in', exact: true }).click();
-          await clickDialogConfirm(staffPage, 'Xác nhận vào phòng');
-        })(),
+        staffPage.getByRole('button', { name: 'Kiểm tra vé', exact: true }).click(),
       ]);
-      expect(dupCheckInRes.status()).toBe(409);
+      expect(dupVerifyRes.status()).toBe(409);
       await expect(staffPage.getByRole('alert')).toBeVisible();
 
       // Attendees table renders checked-in ticket
