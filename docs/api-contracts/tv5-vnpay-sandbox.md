@@ -15,7 +15,7 @@ Hợp đồng đề xuất của TV5 cho TV1 và TV4. Xem [ADR-0002](../adr/0002
 - Core tạo `bookingCode` bằng `generateBookingCode()` trong `bookings/crypto.js` với tiền tố `CBK` và 10 ký tự Crockford Base32. Checkout truyền nguyên mã này trong `bookingReference`. UUID `bookingId` được dùng riêng cho `Idempotency-Key`. Core lưu riêng IP VNPAY trong `bookings.vnpay_checkout_ip` (C17) cùng transaction tạo booking. NULL khi tạo là MOCK, kể cả đơn cũ. Core xóa IP sau khi ghi paymentId hoặc kết thúc đơn; không đưa cột này vào response hay log. C17 từ chối rollback khi còn dữ liệu retry. Áp dụng C17 và Payment P05 trên DB Extension cô lập.
 - Với IPN thành công, Payment kiểm tra ngày lịch hợp lệ theo UTC+7. Thời gian thu phải từ giây tạo giao dịch đến tối đa 60 giây sau đồng hồ DB. Payment vẫn ghi nhận tiền thu sau `expires_at` để Core đối soát. Nếu không thể phát vé, Core giữ đơn hết hạn và đưa khoản hoàn sang `MANUAL_REVIEW` khi Payment trả mã yêu cầu đối soát.
 - IPN dùng chung giới hạn 120 request mỗi phút theo IP của Payment. Nếu nhận HTTP 429, cần đối soát các giao dịch còn chờ. TV1 và TV5 cần kiểm tra cấu hình proxy và hạn mức trước khi mở ingress.
-- Checkout, trang tra cứu và trang kết quả chỉ tiếp tục sang Sandbox nếu URL trả về khớp origin và mã đơn hiện tại. Trạng thái lấy từ Core. Cần TV1 mount route và kiểm thử với merchant Sandbox trước khi nghiệm thu.
+- Checkout, trang tra cứu và trang kết quả chỉ tiếp tục sang Sandbox nếu URL trả về khớp origin và mã đơn hiện tại. Route `/payment/result` được app mount cho cả Guest và Customer. Trạng thái lấy từ Core sau Return URL hoặc khi tải lại trang.
 
 ## Cấu hình thử nghiệm
 
