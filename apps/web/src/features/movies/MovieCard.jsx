@@ -12,11 +12,11 @@ function formatReleaseDate(value) {
 }
 
 export function MovieCard({ movie, onSelectMovie, to }) {
-  const [imageError, setImageError] = useState(false);
+  const [failedPosterUrl, setFailedPosterUrl] = useState(null);
   const destination = to ?? `/movies/${movie.id}`;
   const statusLabel = MOVIE_STATUS_LABELS[movie.status] ?? movie.status;
   const releaseLabel = formatReleaseDate(movie.releaseDate);
-  const showPoster = Boolean(movie.posterUrl) && !imageError;
+  const showPoster = Boolean(movie.posterUrl) && failedPosterUrl !== movie.posterUrl;
 
   const content = (
     <>
@@ -28,7 +28,7 @@ export function MovieCard({ movie, onSelectMovie, to }) {
             width={320}
             height={480}
             loading="lazy"
-            onError={() => setImageError(true)}
+            onError={() => setFailedPosterUrl(movie.posterUrl)}
             className="h-full w-full object-cover"
           />
         ) : (

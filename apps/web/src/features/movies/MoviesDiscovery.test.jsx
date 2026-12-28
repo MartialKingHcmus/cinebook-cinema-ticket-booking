@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MovieDetailPage } from './MovieDetailPage.jsx';
 import { MovieSearchBox } from './MovieSearchBox.jsx';
@@ -287,6 +287,71 @@ describe('Customer Movie Discovery & Search UI', () => {
     const showtimeReq = requestedUrls.find((u) => u.includes(`/movies/${MOVIE_ID_1}/showtimes`));
     expect(showtimeReq).toBeTruthy();
     expect(showtimeReq).not.toContain('movieId=');
+  });
+
+  it('F-REG-07 & F-REG-09: resets poster error state when navigating from Movie A (broken) to Movie B (valid local SVG)', async () => {
+    const MOVIE_ID_2 = '10000000-0000-4000-8000-000000000002';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/showtimes') || urlStr.includes('/cinemas')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0, requestId: 'r-empty' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      const isMovieB = urlStr.includes(MOVIE_ID_2);
+      return new Response(
+        JSON.stringify({
+          data: {
+            id: isMovieB ? MOVIE_ID_2 : MOVIE_ID_1,
+            title: isMovieB ? 'Mùa gió qua sân' : 'Phim A lỗi ảnh',
+            slug: isMovieB ? 'mua-gio-qua-san' : 'phim-a-loi-anh',
+            durationMinutes: 100,
+            posterUrl: isMovieB
+              ? '/images/posters/poster-mua-gio-qua-san.svg'
+              : 'https://broken.invalid/poster-a.jpg',
+            ageRating: 'T13',
+            releaseDate: '2026-12-01',
+            status: 'now_showing',
+            genres: [],
+            synopsis: null,
+            director: null,
+            castNames: [],
+            trailerUrl: null,
+          },
+          meta: { requestId: isMovieB ? 'r-b' : 'r-a' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithApp(
+      <Routes>
+        <Route
+          path="/movies/:movieId"
+          element={
+            <>
+              <Link to={`/movies/${MOVIE_ID_2}`}>Chuyển sang phim B</Link>
+              <MovieDetailPage />
+            </>
+          }
+        />
+      </Routes>,
+      { initialEntries: [`/movies/${MOVIE_ID_1}`] },
+    );
+    const imgA = await screen.findByAltText('Poster phim Phim A lỗi ảnh');
+    fireEvent.error(imgA);
+    expect(
+      await screen.findByLabelText('Poster chữ thay thế cho phim Phim A lỗi ảnh'),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Chuyển sang phim B' }));
+    const imgB = await screen.findByAltText('Poster phim Mùa gió qua sân');
+    expect(imgB.getAttribute('src')).toBe('/images/posters/poster-mua-gio-qua-san.svg');
+    expect(screen.queryByLabelText('Poster chữ thay thế cho phim Mùa gió qua sân')).toBeNull();
   });
 
   it('exports lazy movieRoutes and adminMovieRoutes fragments resolving to TV3 pages', async () => {
