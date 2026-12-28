@@ -644,4 +644,123 @@ describe('TV4 tickets & customer history UI', () => {
     expect(serializedKeys).not.toContain('jwt-ticket-a');
     expect(serializedKeys).not.toContain('jwt-ticket-b');
   });
+
+  it('renders a real scannable SVG QR code with download/print controls and no persistent storage leaks', async () => {
+    mockApiFetch(async () => ({
+      ok: true,
+      json: async () => ({
+        data: {
+          ticketCode: 'TKREALQR01',
+          bookingCode: 'CBKREALQR1',
+          status: 'VALID',
+          seatCode: 'D5',
+          seatType: 'COUPLE',
+          qrToken: 'CBK.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcDE',
+          showtime: {
+            movieTitle: 'Địa Đạo: Mặt Trời Trong Bóng Tối',
+            cinemaName: 'Cinebook Quận 1',
+            roomName: 'Phòng IMAX 01',
+            startAt: '2026-12-30T12:30:00.000Z',
+          },
+          checkedInAt: null,
+        },
+      }),
+    }));
+
+    renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
+      initialEntry: '/tickets/TKREALQR01',
+      accessToken: 'jwt-real-qr-token',
+    });
+
+    const qrSvg = await screen.findByTestId('ticket-qr-svg');
+    expect(qrSvg.tagName.toLowerCase()).toBe('svg');
+    expect(qrSvg.getAttribute('role')).toBe('img');
+    const pathEl = qrSvg.querySelector('path');
+    expect(pathEl).toBeTruthy();
+    expect(pathEl.getAttribute('d')).toMatch(/^M\d+ \d+h\d+v1h-\d+z/);
+
+    expect(screen.getByTestId('ticket-qr-token').textContent).toBe(
+      'CBK.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcDE',
+    );
+    expect(screen.getByRole('button', { name: /Sao chép mã QR/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Tải ảnh QR/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /In vé/i })).toBeTruthy();
+
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('supports quick status filter pills synced with /account/bookings URL params', async () => {
+    const fetchSpy = mockApiFetch(async () => ({
+      ok: true,
+      json: async () => ({
+        data: [],
+        meta: { page: 1, pageSize: 10, totalItems: 0, totalPages: 1 },
+      }),
+    }));
+
+    renderWithProviders([{ path: '/account/bookings', Component: MyBookingsPage }], {
+      initialEntry: '/account/bookings',
+      accessToken: 'jwt-pills-token',
+    });
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Đã xác nhận' }));
+
+    await waitFor(() => {
+      expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('status=CONFIRMED'))).toBe(
+        true,
+      );
+    });
+  });
+
+  it('shows guest validation errors without the "Lỗi: " prefix', async () => {
+    renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
+      initialEntry: '/tickets/TKPT1N1WTD',
+      accessToken: null,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Mở vé & mã QR/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Mã đơn phải bắt đầu bằng CBK và gồm 7–16 ký tự chữ in hoa hoặc số\./i),
+      ).toBeTruthy();
+      expect(screen.getByText(/Vui lòng nhập email đã dùng khi đặt vé\./i)).toBeTruthy();
+    });
+    expect(screen.queryByText(/Lỗi:/i)).toBeNull();
+  });
+
+  it('renders a blurred movie backdrop when showtime artwork URL is provided', async () => {
+    mockApiFetch(async () => ({
+      ok: true,
+      json: async () => ({
+        data: {
+          ticketCode: 'TKBGDEMO01',
+          bookingCode: 'CBKBGDEMO1',
+          status: 'VALID',
+          seatCode: 'J07',
+          seatType: 'COUPLE',
+          qrToken: 'CBK.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcDE',
+          showtime: {
+            movieTitle: 'Avengers: Ngày Tận Thế',
+            cinemaName: 'CGV Vincom Landmark 81',
+            roomName: 'Phòng 01 - IMAX',
+            startAt: '2026-12-30T11:00:00.000Z',
+            backdropUrl: '/reference-medi-cine/backdrops/avengers.webp',
+          },
+          checkedInAt: null,
+        },
+      }),
+    }));
+
+    renderWithProviders([{ path: '/tickets/:ticketCode', Component: TicketDetailPage }], {
+      initialEntry: '/tickets/TKBGDEMO01',
+      accessToken: 'jwt-bg-token',
+    });
+
+    const backdropImg = await screen.findByTestId('ticket-movie-backdrop');
+    expect(backdropImg.getAttribute('src')).toBe('/reference-medi-cine/backdrops/avengers.webp');
+    expect(backdropImg.className).toContain('blur-[1.5px]');
+  });
 });
