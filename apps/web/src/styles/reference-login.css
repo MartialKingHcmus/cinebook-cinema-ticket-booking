@@ -60,7 +60,13 @@
   aspect-ratio: 1;
   translate: -50% -50%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgb(255 246 218 / 0.96) 0 3.5%, rgb(255 214 138 / 0.7) 8%, rgb(255 180 80 / 0.26) 24%, transparent 62%);
+  background: radial-gradient(
+    circle,
+    rgb(255 246 218 / 0.96) 0 3.5%,
+    rgb(255 214 138 / 0.7) 8%,
+    rgb(255 180 80 / 0.26) 24%,
+    transparent 62%
+  );
   transition: opacity 250ms;
   [data-lit='false'] & {
     opacity: 0;
@@ -73,7 +79,13 @@
   filter: blur(9px);
   mix-blend-mode: screen;
   transition: opacity 300ms;
-  background: radial-gradient(circle at var(--lens-x) var(--lens-y), rgb(255 224 160 / 0.82), rgb(255 198 108 / 0.36) 22vw, rgb(255 190 96 / 0.15) 52vw, transparent 74vw);
+  background: radial-gradient(
+    circle at var(--lens-x) var(--lens-y),
+    rgb(255 224 160 / 0.82),
+    rgb(255 198 108 / 0.36) 22vw,
+    rgb(255 190 96 / 0.15) 52vw,
+    transparent 74vw
+  );
   clip-path: polygon(
     var(--lens-x) calc(var(--lens-y) - 10px),
     var(--card-x) var(--card-top),
@@ -137,8 +149,15 @@
     z-index: -1;
     border-radius: inherit;
     padding: 1.5px;
-    background: linear-gradient(100deg, rgb(255 214 138 / 0.95), rgb(255 200 110 / 0.3) 34%, rgb(94 128 127 / 0.5) 70%);
-    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    background: linear-gradient(
+      100deg,
+      rgb(255 214 138 / 0.95),
+      rgb(255 200 110 / 0.3) 34%,
+      rgb(94 128 127 / 0.5) 70%
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
     transition: opacity 400ms;
   }
   &::after {
@@ -184,7 +203,10 @@
   }
   & input,
   & button {
-    transition: background-color 250ms, color 250ms, border-color 250ms;
+    transition:
+      background-color 250ms,
+      color 250ms,
+      border-color 250ms;
   }
   & div:has(> input)::before {
     content: '';
@@ -201,7 +223,9 @@
     transform-origin: 100% 50%;
     opacity: 0;
     pointer-events: none;
-    transition: transform 320ms var(--ease-enter), opacity 200ms;
+    transition:
+      transform 320ms var(--ease-enter),
+      opacity 200ms;
   }
   &[data-on='true'] div:has(> input)::before {
     transform: none;

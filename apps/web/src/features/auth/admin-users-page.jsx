@@ -99,7 +99,8 @@ export function AdminUsersPage() {
     queryFn: () => listAdminClusters({ page: 1, pageSize: 100 }, auth.accessToken),
   });
   const clusterOptions = useMemo(
-    () => (clusterDirectoryQuery.data?.data ?? []).map((item) => ({ id: item.id, name: item.name })),
+    () =>
+      (clusterDirectoryQuery.data?.data ?? []).map((item) => ({ id: item.id, name: item.name })),
     [clusterDirectoryQuery.data],
   );
   const useClusterDropdown = clusterOptions.length > 0 && !manualClusterInput;
@@ -424,7 +425,10 @@ export function AdminUsersPage() {
                   {rolesMutation.isPending ? 'Đang lưu…' : 'Lưu vai trò'}
                 </Button>
               </form>
-              <form className="grid min-w-0 gap-3 border-t border-border pt-4" onSubmit={submitClusters}>
+              <form
+                className="grid min-w-0 gap-3 border-t border-border pt-4"
+                onSubmit={submitClusters}
+              >
                 <h3 className="font-semibold">Phân công cụm rạp</h3>
                 <div className="grid min-w-0 gap-3">
                   {clusterAssignments.map((assignment, index) => (

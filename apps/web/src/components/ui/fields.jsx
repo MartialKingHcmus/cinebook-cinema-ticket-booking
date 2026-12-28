@@ -136,10 +136,7 @@ export function Select({
   const [open, setOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
 
-  const parsedOptions = useMemo(
-    () => parseSelectOptions(options, children),
-    [options, children],
-  );
+  const parsedOptions = useMemo(() => parseSelectOptions(options, children), [options, children]);
 
   const isControlled = value !== undefined;
   const [uncontrolledValue, setUncontrolledValue] = useState(() =>
@@ -291,9 +288,7 @@ export function Select({
           className,
         )}
       >
-        <span className="truncate">
-          {selectedOption ? selectedOption.label : 'Chọn một mục…'}
-        </span>
+        <span className="truncate">{selectedOption ? selectedOption.label : 'Chọn một mục…'}</span>
         <ChevronDown
           className={cn(
             'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150',

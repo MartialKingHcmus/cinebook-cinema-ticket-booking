@@ -139,13 +139,7 @@ function getEdgeColor(status, refundStatus) {
 
 const TICKET_BAR_PATTERN = [2, 1, 3, 1, 2, 2, 1, 3, 1, 2, 1, 1, 3, 2, 1, 2, 1, 3, 1, 2];
 
-function BookingTicketPanel({
-  bookingId,
-  sessionId,
-  accessToken,
-  canAttemptAdminCancel,
-  onClose,
-}) {
+function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdminCancel, onClose }) {
   const queryClient = useQueryClient();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
@@ -921,7 +915,10 @@ export function ManagerBookingsPage() {
                 <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
-                      <CalendarClock className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" />
+                      <CalendarClock
+                        className="h-3.5 w-3.5 text-[var(--primary)]"
+                        aria-hidden="true"
+                      />
                       Khoảng thời gian tạo đơn (giờ Việt Nam UTC+7)
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">

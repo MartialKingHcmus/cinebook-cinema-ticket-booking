@@ -26,7 +26,16 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Link, matchPath, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import {
+  Link,
+  matchPath,
+  Navigate,
+  NavLink,
+  Outlet,
+  useLocation,
+  useMatches,
+  useNavigate,
+} from 'react-router';
 import { LoadingState } from '../components/async-state.jsx';
 import { useTheme } from './theme-provider.jsx';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
@@ -118,6 +127,7 @@ function SidebarLinks({ links, operations, profile, authenticated, close, onLogo
                   <button
                     type="button"
                     title="Đăng xuất"
+                    aria-label="Đăng xuất khỏi phiên"
                     className="cine-sidebar-link"
                     onClick={() => {
                       close();
@@ -157,8 +167,15 @@ function PublicOutlet({ pathname, initializing }) {
   return defer && !elapsed ? <LoadingState label="Đang mở trang…" /> : <Outlet />;
 }
 
-export function Shell({ backoffice: isBackofficeProp = false } = {}) {
+const BACKOFFICE_AREA_LABELS = {
+  admin: 'Quản trị',
+  manager: 'Quản lý',
+  staff: 'Nhân viên',
+};
+
+export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRole } = {}) {
   const location = useLocation();
+  const matches = useMatches();
   const navigate = useNavigate();
   const auth = useAuthRuntime();
   const theme = useTheme();
@@ -181,16 +198,19 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
   const season = isCinemaSeason();
   const [motionOverride, setMotionOverride] = useState(null);
   const [systemReduced, setSystemReduced] = useState(
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    () =>
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
   const motionEnabled = !systemReduced && (motionOverride ?? true);
   const isDark = theme?.isDark ?? true;
 
   useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setSystemReduced(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
   }, []);
 
   useEffect(() => {
@@ -431,6 +451,22 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
               Phiên đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại để tiếp tục.
             </p>
           ) : null}
+          {isBackofficeProp && (
+            <nav aria-label="Đường dẫn" className="mb-4 text-xs text-muted-foreground">
+              <ol className="flex flex-wrap items-center gap-1.5">
+                <li>{BACKOFFICE_AREA_LABELS[backofficeRole] ?? 'Vận hành'}</li>
+                {matches
+                  .map((match) => match.handle?.breadcrumb)
+                  .filter(Boolean)
+                  .map((crumb) => (
+                    <li key={crumb} className="flex items-center gap-1.5">
+                      <span aria-hidden="true">/</span>
+                      <span className="font-medium text-foreground">{crumb}</span>
+                    </li>
+                  ))}
+              </ol>
+            </nav>
+          )}
           {isBackofficeProp ? (
             <Outlet />
           ) : (

@@ -591,7 +591,8 @@ function ShowtimesManagerPageContent({
                   value: 'draft',
                   label: SHOWTIME_STATUS_LABELS.draft,
                   dot: 'border border-dashed border-amber-400 bg-amber-500/35',
-                  active: 'border-amber-400 bg-amber-500/20 text-foreground ring-1 ring-amber-400/60',
+                  active:
+                    'border-amber-400 bg-amber-500/20 text-foreground ring-1 ring-amber-400/60',
                 },
                 {
                   value: 'on_sale',

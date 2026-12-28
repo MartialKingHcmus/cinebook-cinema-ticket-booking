@@ -71,7 +71,10 @@ export function LoginPage() {
 
           <div className="grid gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="cine-login-password" className="text-sm font-semibold text-foreground">
+              <label
+                htmlFor="cine-login-password"
+                className="text-sm font-semibold text-foreground"
+              >
                 Mật khẩu
               </label>
               <Link

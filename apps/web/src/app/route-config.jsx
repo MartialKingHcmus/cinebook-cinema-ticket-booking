@@ -1,37 +1,137 @@
 import { routeRoles } from './navigation.js';
 import { applyRouteReadiness } from './route-readiness-routes.js';
 import { RouteFrame } from './route-frame.jsx';
-import { AppShell } from './shell.jsx';
+import { AppShell, BackofficeShell } from './shell.jsx';
 import { RouteError } from '../components/route-error.jsx';
 import { LoadingState } from '../components/async-state.jsx';
 import { routes as paymentResultRoutes } from '../features/payment-result/index.js';
-import { authCustomerRoutes, RequireAuth } from '../features/auth/index.js';
-import { BackofficeShell } from './shell.jsx';
+import { RequireAuth } from '../features/auth/protected-route.jsx';
 import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
-import { bookingLookupRoutes } from '../features/booking-lookup/index.js';
-import { ticketsRoutes } from '../features/tickets/index.js';
-import { movieRoutes, adminMovieRoutes } from '../features/movies/index.js';
-import { showtimeRoutes, managerShowtimeRoutes } from '../features/showtimes/index.js';
-import { adminBookingsRoutes } from '../features/admin-bookings/index.js';
 import { bookingRoutes } from '../features/booking/index.js';
-import { staffCheckInRoutes } from '../features/staff-check-in/index.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 
-function routesUnderParent(routes, parentPath) {
-  const prefix = `${parentPath}/`;
-  return routes
-    .filter((route) => route.path.startsWith(prefix))
-    .map((route) => ({ ...route, path: route.path.slice(prefix.length) }));
-}
+const lazyMovieRoutes = [
+  {
+    path: 'movies',
+    lazy: async () => ({
+      Component: (await import('../features/movies/MoviesCatalogPage.jsx')).MoviesCatalogPage,
+    }),
+  },
+  {
+    path: 'movies/:movieId',
+    lazy: async () => ({
+      Component: (await import('../features/movies/MovieDetailPage.jsx')).MovieDetailPage,
+    }),
+  },
+];
 
-const guestBookingRoutes = [
-  ...bookingLookupRoutes,
-  ...ticketsRoutes.filter((route) => route.path === 'tickets/:ticketCode'),
-].map(({ path, ...feature }) => ({
-  path,
-  Component: PublicBookingBoundary,
-  children: [{ index: true, ...feature }],
-}));
+const lazyShowtimeRoutes = [
+  {
+    path: 'showtimes',
+    lazy: async () => ({
+      Component: (await import('../features/showtimes/ShowtimesPage.jsx')).ShowtimesPage,
+    }),
+  },
+];
+
+const lazyBookingLookupRoutes = [
+  {
+    path: 'bookings',
+    lazy: async () => ({
+      Component: (await import('../features/booking-lookup/BookingLookupPage.jsx'))
+        .BookingLookupPage,
+    }),
+  },
+  {
+    path: 'bookings/:bookingCode',
+    lazy: async () => ({
+      Component: (await import('../features/booking-lookup/BookingLookupPage.jsx'))
+        .BookingLookupPage,
+    }),
+  },
+];
+
+const lazyGuestTicketRoute = {
+  path: 'tickets/:ticketCode',
+  lazy: async () => ({
+    Component: (await import('../features/tickets/TicketDetailPage.jsx')).TicketDetailPage,
+  }),
+};
+
+const lazyAuthCustomerRoutes = [
+  {
+    path: 'register',
+    lazy: async () => ({
+      Component: (await import('../features/auth/auth-pages.jsx')).RegisterPage,
+    }),
+  },
+  {
+    path: 'auth/google/complete',
+    lazy: async () => ({
+      Component: (await import('../features/auth/google-oidc-pages.jsx')).GoogleCompletePage,
+    }),
+  },
+  {
+    path: 'verify-email',
+    lazy: async () => ({
+      Component: (await import('../features/auth/auth-pages.jsx')).VerifyEmailPage,
+    }),
+  },
+  {
+    path: 'resend-verification',
+    lazy: async () => ({
+      Component: (await import('../features/auth/auth-pages.jsx')).ResendVerificationPage,
+    }),
+  },
+  {
+    path: 'forgot-password',
+    action: async (args) =>
+      (await import('../features/auth/auth-route-actions.js')).forgotPasswordAction(args),
+    lazy: async () => ({
+      Component: (await import('../features/auth/auth-pages.jsx')).ForgotPasswordPage,
+    }),
+  },
+  {
+    path: 'reset-password',
+    lazy: async () => ({
+      Component: (await import('../features/auth/auth-pages.jsx')).ResetPasswordPage,
+    }),
+  },
+  {
+    path: 'profile',
+    handle: { readinessGroup: 'account-profile' },
+    Component: RequireAuth,
+    children: [
+      {
+        index: true,
+        lazy: async () => ({
+          Component: (await import('../features/auth/auth-pages.jsx')).ProfilePage,
+        }),
+      },
+    ],
+  },
+  {
+    path: 'change-password',
+    handle: { readinessGroup: 'account-security' },
+    Component: RequireAuth,
+    children: [
+      {
+        index: true,
+        lazy: async () => ({
+          Component: (await import('../features/auth/auth-pages.jsx')).ChangePasswordPage,
+        }),
+      },
+    ],
+  },
+];
+
+const guestBookingRoutes = [...lazyBookingLookupRoutes, lazyGuestTicketRoute].map(
+  ({ path, ...feature }) => ({
+    path,
+    Component: PublicBookingBoundary,
+    children: [{ index: true, ...feature }],
+  }),
+);
 
 function RequireCustomer() {
   return <RequireAuth roles={routeRoles.history} />;
@@ -41,9 +141,14 @@ const bookingHistoryRoute = {
   path: 'account/bookings',
   handle: { readinessGroup: 'customer-bookings' },
   Component: RequireCustomer,
-  children: ticketsRoutes
-    .filter((route) => route.path === 'account/bookings')
-    .map(({ path: _path, ...feature }) => ({ index: true, ...feature })),
+  children: [
+    {
+      index: true,
+      lazy: async () => ({
+        Component: (await import('../features/tickets/MyBookingsPage.jsx')).MyBookingsPage,
+      }),
+    },
+  ],
 };
 
 const developerShowcaseRoutes = import.meta.env.DEV
@@ -72,8 +177,8 @@ function InitialRouteFallback() {
 // Public feature routes are registered below; protected modules stay unmounted until Auth/RBAC and owner contracts are accepted.
 export const customerRoutes = [
   { index: true, lazy: async () => ({ Component: (await import('../routes/home.jsx')).HomePage }) },
-  ...movieRoutes,
-  ...showtimeRoutes,
+  ...lazyMovieRoutes,
+  ...lazyShowtimeRoutes,
   // TV5 exports both routes; TV1 supplies the sole Mock adapter boundary.
   ...paymentResultRoutes.filter((route) => route.path !== 'payment/mock'),
   {
@@ -91,7 +196,7 @@ export const customerRoutes = [
     path: 'login',
     lazy: async () => ({ Component: (await import('../routes/login.jsx')).LoginPage }),
   },
-  ...authCustomerRoutes.filter((route) => route.path !== 'login'),
+  ...lazyAuthCustomerRoutes,
   ...developerShowcaseRoutes,
   {
     path: '*',
@@ -125,35 +230,72 @@ function ManagerShell() {
   return <BackofficeShell role={role} />;
 }
 
-const managerShowtimeAppRoutes = managerShowtimeRoutes.map((route) => ({
-  ...route,
-  handle: { breadcrumb: 'Suất chiếu' },
-  lazy: async () => ({
-    Component: (await import('./manager-showtimes-route.jsx')).ManagerShowtimesRoute,
-  }),
-}));
+const managerShowtimeAppRoutes = [
+  {
+    path: 'showtimes',
+    handle: { breadcrumb: 'Suất chiếu' },
+    lazy: async () => ({
+      Component: (await import('./manager-showtimes-route.jsx')).ManagerShowtimesRoute,
+    }),
+  },
+];
 
-const managerBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'manager').map((route) => ({
-  ...route,
-  handle: { breadcrumb: 'Đặt chỗ', readinessGroup: 'manager-bookings' },
-}));
-const adminBookingAppRoutes = routesUnderParent(adminBookingsRoutes, 'admin').map((route) => ({
-  ...route,
-  handle: { breadcrumb: 'Đặt chỗ', readinessGroup: 'admin-bookings' },
-}));
-const adminMovieAppRoutes = adminMovieRoutes.map((route) => ({
-  ...route,
-  handle: {
-    breadcrumb: route.path === 'movies' ? 'Phim' : 'Thể loại',
-    readinessGroup: 'admin-catalog',
+const managerBookingAppRoutes = [
+  {
+    path: 'bookings',
+    handle: { breadcrumb: 'Đặt chỗ', readinessGroup: 'manager-bookings' },
+    lazy: async () => ({
+      Component: (await import('../features/admin-bookings/ManagerBookingsPage.jsx'))
+        .ManagerBookingsPage,
+    }),
   },
-  lazy: async () => {
-    const adapters = await import('./catalog-route-adapters.jsx');
-    return {
-      Component: route.path === 'movies' ? adapters.AdminMoviesRoute : adapters.AdminGenresRoute,
-    };
+];
+
+const adminBookingAppRoutes = [
+  {
+    path: 'bookings',
+    handle: { breadcrumb: 'Đặt chỗ', readinessGroup: 'admin-bookings' },
+    lazy: async () => ({
+      Component: (await import('../features/admin-bookings/ManagerBookingsPage.jsx'))
+        .ManagerBookingsPage,
+    }),
   },
-}));
+];
+
+const adminMovieAppRoutes = [
+  {
+    path: 'movies',
+    handle: { breadcrumb: 'Phim', readinessGroup: 'admin-catalog' },
+    lazy: async () => ({
+      Component: (await import('./catalog-route-adapters.jsx')).AdminMoviesRoute,
+    }),
+  },
+  {
+    path: 'genres',
+    handle: { breadcrumb: 'Thể loại', readinessGroup: 'admin-catalog' },
+    lazy: async () => ({
+      Component: (await import('./catalog-route-adapters.jsx')).AdminGenresRoute,
+    }),
+  },
+];
+
+const staffCheckInAppRoutes = [
+  {
+    path: 'check-ins',
+    handle: { breadcrumb: 'Soát vé', readinessGroup: 'staff-checkin' },
+    lazy: async () => ({
+      Component: (await import('../features/staff-check-in/StaffCheckInPage.jsx')).StaffCheckInPage,
+    }),
+  },
+  {
+    path: 'showtimes/:showtimeId/attendees',
+    handle: { breadcrumb: 'Soát vé', readinessGroup: 'staff-checkin' },
+    lazy: async () => ({
+      Component: (await import('../features/staff-check-in/ShowtimeAttendeesPage.jsx'))
+        .ShowtimeAttendeesPage,
+    }),
+  },
+];
 
 function reportsRoute(area) {
   return {
@@ -239,10 +381,7 @@ const staffRoute = {
   children: [
     {
       Component: StaffShell,
-      children: routesUnderParent(staffCheckInRoutes, 'staff').map((route) => ({
-        ...route,
-        handle: { breadcrumb: 'Soát vé', readinessGroup: 'staff-checkin' },
-      })),
+      children: staffCheckInAppRoutes,
     },
   ],
 };

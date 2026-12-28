@@ -89,9 +89,27 @@ describe('Button compatibility & semantic variants (B10.A)', () => {
     expect(link.className).not.toContain('text-white');
 
     cleanup();
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({data:[],meta:{totalItems:0}}), { status:200, headers:{'Content-Type':'application/json'} })));
-    const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/?season=off']}><HomePage /></MemoryRouter></QueryClientProvider>);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ data: [], meta: { totalItems: 0, requestId: 'req-home-test' } }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/?season=off']}>
+          <HomePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
     const homeLink = await screen.findByRole('link', { name: 'Khám phá phim' });
     expect(homeLink.tagName).toBe('A');
     expect(homeLink.getAttribute('href')).toBe('/movies');

@@ -715,6 +715,7 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                 noValidate
                 className="space-y-5"
               >
+                {!editingMovie && <h2 className="sr-only">Thêm phim mới</h2>}
                 {feedback?.type === 'error' && (
                   <p
                     role="alert"

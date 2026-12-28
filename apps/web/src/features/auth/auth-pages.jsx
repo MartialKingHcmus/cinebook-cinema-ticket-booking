@@ -722,7 +722,10 @@ export function ProfilePage() {
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${statusMeta.tone}`}
                 >
-                  <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`}
+                    aria-hidden="true"
+                  />
                   {statusMeta.label}
                 </span>
                 {roleLabels.map((roleLabel) => (
@@ -753,7 +756,10 @@ export function ProfilePage() {
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <ShieldCheck
+                    className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
                   <div className="min-w-0">
                     <dt className="text-xs text-muted-foreground">Quyền truy cập</dt>
                     <dd className="font-medium text-foreground">{roleLabels.join(', ')}</dd>

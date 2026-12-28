@@ -34,7 +34,8 @@ export function MovieCard({ movie, onSelectMovie, to, showStatus = false }) {
         )}
         <span className="poster-veil" aria-hidden="true">
           <span>
-            {soon ? <CalendarDays size={18} /> : <Ticket size={18} />} {soon ? 'Chi tiết' : 'Đặt vé'}
+            {soon ? <CalendarDays size={18} /> : <Ticket size={18} />}{' '}
+            {soon ? 'Chi tiết' : 'Đặt vé'}
           </span>
         </span>
       </div>

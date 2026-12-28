@@ -71,6 +71,7 @@ export function ShowtimeFormDialog({
         </header>
 
         <form onSubmit={onSubmit} noValidate className="space-y-4 px-6 py-5">
+          {!editingShowtime && <h2 className="sr-only">Tạo suất chiếu nháp mới</h2>}
           <Select label="Phim" error={errors.movieId?.message} {...register('movieId')}>
             <option value="">Chọn phim</option>
             {movies.map((movie) => (

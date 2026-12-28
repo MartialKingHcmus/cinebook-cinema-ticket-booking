@@ -130,7 +130,9 @@ export function MovieDetailPage({
             </div>
           </div>
 
-          <h1 className="display-wide min-w-0 self-center text-2xl font-extrabold sm:text-4xl md:self-start lg:text-5xl">{movie.title}</h1>
+          <h1 className="display-wide min-w-0 self-center text-2xl font-extrabold sm:text-4xl md:self-start lg:text-5xl">
+            {movie.title}
+          </h1>
           <div className="col-span-2 min-w-0 space-y-4 md:col-span-1">
             <div className="cine-detail-facts flex flex-wrap items-center gap-2.5 text-metadata">
               <MovieStatusBadge status={movie.status} />
@@ -184,7 +186,11 @@ export function MovieDetailPage({
               )}
             </dl>
 
-            {safeTrailerUrl && <div className="pt-2"><MovieTrailer key={movie.id} title={movie.title} trailerUrl={safeTrailerUrl}/></div>}
+            {safeTrailerUrl && (
+              <div className="pt-2">
+                <MovieTrailer key={movie.id} title={movie.title} trailerUrl={safeTrailerUrl} />
+              </div>
+            )}
           </div>
         </div>
       </article>

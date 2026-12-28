@@ -608,7 +608,11 @@ async function collectFailureDiagnostics(activeCtx) {
 }
 
 async function navigateAdminSidebar(page, linkLabel, expectedPathname) {
-  const nav = page.getByRole('navigation', { name: 'Điều hướng điều hành' });
+  const sidebar = page.locator('aside.cine-sidebar').first();
+  if ((await sidebar.count()) > 0) {
+    await sidebar.hover().catch(() => {});
+  }
+  const nav = page.getByRole('navigation', { name: /Điều hướng điều hành|Menu chính/ });
   await nav.getByRole('link', { name: linkLabel, exact: true }).click();
   await page.waitForURL((u) => u.pathname === expectedPathname);
   await page.waitForLoadState('networkidle');
@@ -1096,6 +1100,7 @@ async function run() {
       recordTraceReq('readGenres', genresRead.status, genresRead.payload);
 
       await navigateAdminSidebar(page, 'Phim', '/admin/movies');
+      await page.getByRole('button', { name: 'Thêm phim mới', exact: true }).click();
       const createMovieForm = page.locator('form', {
         has: page.getByRole('heading', { name: 'Thêm phim mới', exact: true }),
       });
@@ -1117,7 +1122,11 @@ async function run() {
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/movies'),
         ),
-        createMovieForm.getByRole('button', { name: 'Tạo phim', exact: true }).click(),
+        page
+          .locator('dialog[open], [role="dialog"]')
+          .first()
+          .getByRole('button', { name: 'Tạo phim', exact: true })
+          .click(),
       ]);
       assert.equal(movieRes.status(), 201, 'Create movie must return HTTP 201');
       const moviePayload = await movieRes.json();
@@ -1138,6 +1147,7 @@ async function run() {
       // Step 6: Create & publish future showtime via /admin/showtimes UI
       currentStage = 'b43-showtime-publish-discovery';
       await navigateAdminSidebar(page, 'Suất chiếu', '/admin/showtimes');
+      await page.getByRole('button', { name: 'Thêm suất chiếu', exact: true }).click();
       const createShowtimeForm = page.locator('form', {
         has: page.getByRole('heading', { name: 'Tạo suất chiếu nháp mới', exact: true }),
       });
@@ -1185,6 +1195,10 @@ async function run() {
       assert.equal(createShowPayload.data?.status, 'draft');
       recordTraceReq('createShowtimeDraft', createShowRes.status(), createShowPayload);
 
+      const listViewBtn = page.getByRole('button', { name: 'Danh sách', exact: true });
+      if ((await listViewBtn.count()) > 0) {
+        await listViewBtn.click();
+      }
       const showtimeRow = page.locator('tr', { hasText: b43Ids.movieTitle });
       await showtimeRow.waitFor({ state: 'visible' });
       await showtimeRow.getByRole('button', { name: 'Mở bán', exact: true }).click();
@@ -1679,15 +1693,15 @@ async function run() {
       assert.equal(mgrErrors.length, 0);
       await closeTrackedContext(mgrTracked);
 
-      // Staff Check-in 200 + duplicate conflict 409
+      // Staff Check-in 200 (2-step verify -> confirm) + duplicate conflict 409
       const staffTracked = await openTrackedContext();
       const { page: staffPage, events: staffEvents, pageErrors: staffErrors } = staffTracked;
       await uiLogin(staffPage, 'staff@example.test', DEMO_PASSWORD);
       await staffPage.goto(`${BASE_URL}/staff/check-ins`, { waitUntil: 'networkidle' });
       await staffPage.fill('[name="showtimeId"]', showtimeCheckIn.id);
       await staffPage.fill('[name="qrToken"]', checkInQr);
-      await staffPage.getByRole('button', { name: 'Xác nhận check-in', exact: true }).click();
-      await clickDialogButton(staffPage, 'Xác nhận vào phòng');
+      await staffPage.getByRole('button', { name: 'Kiểm tra vé', exact: true }).click();
+      await staffPage.getByRole('button', { name: 'Xác nhận vào rạp', exact: true }).click();
       await staffPage.getByText('Check-in thành công', { exact: true }).first().waitFor();
 
       // Duplicate check-in must return HTTP 409 conflict
@@ -1697,10 +1711,7 @@ async function run() {
         staffPage.waitForResponse(
           (r) => r.url().includes('/staff/check-ins') && r.request().method() === 'POST',
         ),
-        (async () => {
-          await staffPage.getByRole('button', { name: 'Xác nhận check-in', exact: true }).click();
-          await clickDialogButton(staffPage, 'Xác nhận vào phòng');
-        })(),
+        staffPage.getByRole('button', { name: 'Kiểm tra vé', exact: true }).click(),
       ]);
       assert.equal(
         dupRes.status(),
