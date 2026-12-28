@@ -1429,14 +1429,19 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
     const port = server.address().port;
     const client = await connectWs(`ws://127.0.0.1:${port}/ws/v1/showtimes/${SHOWTIME_A}/seats`);
     await waitForMessage(client.messages, (m) => m.type === 'seat_availability.connected');
+    expect(bus.getStats().subscriberCount).toBe(1);
     const closeCodePromise = new Promise((resolve) => {
       client.ws.once('close', (code) => resolve(code));
     });
-    await new Promise((resolve, reject) => {
+    const httpClosed = new Promise((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
+    const shutdown = wsServer.close();
+    expect(wsServer.close()).toBe(shutdown);
+    await Promise.all([httpClosed, shutdown]);
     expect(await closeCodePromise).toBe(1001);
     expect(wsServer.getStats().closed).toBe(true);
     expect(wsServer.getStats().connectedClients).toBe(0);
+    expect(bus.getStats().subscriberCount).toBe(0);
   });
 });
