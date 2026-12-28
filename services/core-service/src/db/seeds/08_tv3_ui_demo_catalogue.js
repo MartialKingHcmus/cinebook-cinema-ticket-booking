@@ -78,6 +78,14 @@ export async function seed(knex, env = process.env) {
       if (movieById.get(movie.id)?.slug !== movie.slug)
         throw new Error(`UI demo movie fixture ID conflict: ${movie.id}`);
     }
+    // Backfill only missing artwork for the matching demo fixture. Never replace admin edits.
+    for (const movie of movies) {
+      if (movie.backdrop_url)
+        await trx('movies')
+          .where({ id: movie.id, slug: movie.slug, title: movie.title })
+          .whereNull('backdrop_url')
+          .update({ backdrop_url: movie.backdrop_url });
+    }
     const links = catalogue.flatMap((movie) =>
       movie.genres.map((genre) => ({
         movie_id: movie.id,

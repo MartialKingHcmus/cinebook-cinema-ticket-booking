@@ -13,6 +13,7 @@ const seedDir = fileURLToPath(new URL('../src/db/seeds', import.meta.url));
 
 it('keeps a stable demo catalogue and performs no database writes in production', async () => {
   expect(movies).toHaveLength(40);
+  expect(movies.filter((movie) => movie.backdropUrl)).toHaveLength(31);
   expect(new Set(movies.map((movie) => movie.id)).size).toBe(40);
   expect(movies.filter((movie) => movie.status === 'now_showing')).toHaveLength(22);
   expect(movies.filter((movie) => movie.status === 'coming_soon')).toHaveLength(18);
@@ -64,6 +65,23 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
           ),
         );
       const first = await counts();
+      const artworkFixtures = movies.filter((movie) => movie.backdropUrl);
+      const persistedArtwork = await db('movies')
+        .whereIn(
+          'id',
+          movies.map((movie) => movie.id),
+        )
+        .select('id', 'backdrop_url');
+      expect(new Map(persistedArtwork.map((movie) => [movie.id, movie.backdrop_url]))).toEqual(
+        new Map(movies.map((movie) => [movie.id, movie.backdropUrl ?? null])),
+      );
+      const [missingArtwork, customArtwork, renamedMovie] = artworkFixtures;
+      await db('movies').where('id', missingArtwork.id).update({ backdrop_url: null });
+      const customUrl = 'https://example.com/admin-edited-backdrop.jpg';
+      await db('movies').where('id', customArtwork.id).update({ backdrop_url: customUrl });
+      await db('movies')
+        .where('id', renamedMovie.id)
+        .update({ title: 'Admin-renamed movie', backdrop_url: null });
       expect(first[0]).toBe(52);
       expect(first[2]).toBe(30);
       const added = await db('showtimes')
@@ -88,6 +106,16 @@ describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI)(
         .update({ status: 'BLOCKED' });
       await db.seed.run(cfg);
       expect(await counts()).toEqual(first);
+      expect(await db('movies').where('id', missingArtwork.id).first()).toMatchObject({
+        backdrop_url: missingArtwork.backdropUrl,
+      });
+      expect(await db('movies').where('id', customArtwork.id).first()).toMatchObject({
+        backdrop_url: customUrl,
+      });
+      expect(await db('movies').where('id', renamedMovie.id).first()).toMatchObject({
+        title: 'Admin-renamed movie',
+        backdrop_url: null,
+      });
       expect(
         await db('showtime_seats')
           .where({ showtime_id: seat.showtime_id, seat_id: seat.seat_id })
