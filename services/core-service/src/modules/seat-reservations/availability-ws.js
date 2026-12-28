@@ -496,12 +496,13 @@ export function createSeatAvailabilityWsServer({
     // Ensure signal-triggered server.close() drains upgraded WS clients immediately instead of
     // waiting forever when lifecycle.shutdown() calls server.close() before cleanupHooks.
     if (typeof httpServer.close === 'function') {
-      originalServerClose = httpServer.close.bind(httpServer);
+      const boundClose = httpServer.close.bind(httpServer);
+      originalServerClose = boundClose;
       const wrappedClose = (...args) => {
         if (!closed) {
           void close();
         }
-        return originalServerClose(...args);
+        return boundClose(...args);
       };
       httpServer.close = wrappedClose;
     }
