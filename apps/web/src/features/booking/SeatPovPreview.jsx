@@ -133,9 +133,14 @@ function PovAuditoriumSvg({
 
   const screenMatrix3d = useMemo(() => {
     if (!movieImageUrl || imgFailed || !scene.screenCorners) return null;
-    const scaleX = viewportSize.width / POV_BASE_W;
-    const scaleY = viewportSize.height / POV_BASE_H;
-    const scaledCorners = scene.screenCorners.map(([x, y]) => [x * scaleX, y * scaleY]);
+    // Match the SVG viewBox's centered, uniform meet transform.
+    const scale = Math.min(viewportSize.width / POV_BASE_W, viewportSize.height / POV_BASE_H);
+    const offsetX = (viewportSize.width - POV_BASE_W * scale) / 2;
+    const offsetY = (viewportSize.height - POV_BASE_H * scale) / 2;
+    const scaledCorners = scene.screenCorners.map(([x, y]) => [
+      x * scale + offsetX,
+      y * scale + offsetY,
+    ]);
     return computeQuadMatrix3d(POV_BASE_W, POV_BASE_H, scaledCorners);
   }, [movieImageUrl, imgFailed, scene.screenCorners, viewportSize.height, viewportSize.width]);
 
@@ -327,6 +332,7 @@ export function SeatPovPreview({
   const [modalOpen, setModalOpen] = useState(false);
   const [lookOffset, setLookOffset] = useState({ x: 0, y: 0 });
   const triggerRef = useRef(null);
+  const dragRef = useRef(null);
   const metrics = computeSeatPovMetrics(seat, maxCol, maxRow, seats);
 
   const bounds = useMemo(() => {
@@ -397,6 +403,7 @@ export function SeatPovPreview({
   }, [seat?.seatId]);
 
   const closeModal = () => {
+    dragRef.current = null;
     setLookOffset({ x: 0, y: 0 });
     setModalOpen(false);
   };
@@ -407,6 +414,27 @@ export function SeatPovPreview({
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
     setLookOffset(clampLookOffset(nx * MAX_LOOK_X, -ny * MAX_LOOK_Y));
+  };
+
+  const startTouchPan = (event) => {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+
+  const moveTouchPan = (event) => {
+    const drag = dragRef.current;
+    if (drag?.id !== event.pointerId) return;
+    const { width, height } = event.currentTarget.getBoundingClientRect();
+    if (!width || !height) return;
+    const dx = (2 * MAX_LOOK_X * (event.clientX - drag.x)) / width;
+    const dy = (-2 * MAX_LOOK_Y * (event.clientY - drag.y)) / height;
+    dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    setLookOffset((previous) => clampLookOffset(previous.x + dx, previous.y + dy));
+  };
+
+  const endTouchPan = (event) => {
+    if (dragRef.current?.id === event.pointerId) dragRef.current = null;
   };
 
   const handleViewportKeyDown = (e) => {
@@ -463,7 +491,9 @@ export function SeatPovPreview({
 
         <div
           className="relative aspect-[16/9] w-full overflow-hidden bg-cinematic-background"
-          onMouseMove={handleMouseMove}
+          onPointerMove={(event) => {
+            if (event.pointerType === 'mouse') handleMouseMove(event);
+          }}
         >
           <PovAuditoriumSvg
             seat={seat}
@@ -490,6 +520,13 @@ export function SeatPovPreview({
         onClose={closeModal}
         title={`Ghế ${metrics.seatCode} — ${metrics.zoneLabel}`}
         returnFocusRef={triggerRef}
+        className="tv4-pov-dialog"
+        contentClassName="tv4-pov-dialog-body"
+        footer={
+          <Button type="button" variant="outline" onClick={() => setLookOffset({ x: 0, y: 0 })}>
+            Đặt lại góc nhìn
+          </Button>
+        }
       >
         <div
           role="region"
@@ -498,8 +535,15 @@ export function SeatPovPreview({
           data-testid="pov-modal-viewport"
           data-look-x={lookOffset.x}
           data-look-y={lookOffset.y}
-          className="aspect-[16/9] max-h-[75dvh] w-full overflow-hidden rounded-control bg-cinematic-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          onMouseMove={handleMouseMove}
+          className="tv4-pov-dialog-viewport aspect-video w-full touch-none overflow-hidden rounded-control bg-cinematic-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          onPointerDown={startTouchPan}
+          onPointerMove={(event) => {
+            if (event.pointerType === 'mouse') handleMouseMove(event);
+            else moveTouchPan(event);
+          }}
+          onPointerUp={endTouchPan}
+          onPointerCancel={endTouchPan}
+          onLostPointerCapture={endTouchPan}
           onKeyDown={handleViewportKeyDown}
         >
           {modalOpen && (

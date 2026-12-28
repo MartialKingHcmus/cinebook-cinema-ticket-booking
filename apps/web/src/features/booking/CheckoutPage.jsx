@@ -261,8 +261,44 @@ export function CheckoutPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <form
+        onSubmit={handleSubmit}
+        className="cine-checkout-form grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]"
+      >
         <div className="space-y-6">
+          {!accessToken && (
+            <Card className="space-y-4 p-5">
+              <h2 className="text-base font-bold">Thông tin nhận vé (Khách)</h2>
+
+              <Input
+                id="guestName"
+                label="Họ và tên"
+                type="text"
+                autoComplete="name"
+                error={form.formState.errors.guestName?.message}
+                {...form.register('guestName')}
+              />
+
+              <Input
+                id="guestEmail"
+                label="Email nhận vé QR"
+                type="email"
+                autoComplete="email"
+                error={form.formState.errors.guestEmail?.message}
+                {...form.register('guestEmail')}
+              />
+
+              <Input
+                id="guestPhone"
+                label="Số điện thoại"
+                type="tel"
+                autoComplete="tel"
+                error={form.formState.errors.guestPhone?.message}
+                {...form.register('guestPhone')}
+              />
+            </Card>
+          )}
+
           <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
             <h2 className="inline-flex items-center gap-2 text-base font-bold">
               <ShoppingBag aria-hidden="true" size={18} />
@@ -308,7 +344,7 @@ export function CheckoutPage() {
                               quantity: Math.max(0, qty - 1),
                             })
                           }
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground hover:bg-surface-hover disabled:opacity-40"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground hover:bg-surface-hover disabled:opacity-40"
                         >
                           <Minus aria-hidden="true" size={14} />
                         </button>
@@ -329,7 +365,7 @@ export function CheckoutPage() {
                               quantity: Math.min(MAX_COMBO_QUANTITY, qty + 1),
                             })
                           }
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground hover:bg-surface-hover disabled:opacity-40"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground hover:bg-surface-hover disabled:opacity-40"
                         >
                           <Plus aria-hidden="true" size={14} />
                         </button>
@@ -340,39 +376,6 @@ export function CheckoutPage() {
               </ul>
             )}
           </section>
-
-          {!accessToken && (
-            <Card className="space-y-4 p-5">
-              <h2 className="text-base font-bold">Thông tin nhận vé (Khách)</h2>
-
-              <Input
-                id="guestName"
-                label="Họ và tên"
-                type="text"
-                autoComplete="name"
-                error={form.formState.errors.guestName?.message}
-                {...form.register('guestName')}
-              />
-
-              <Input
-                id="guestEmail"
-                label="Email nhận vé QR"
-                type="email"
-                autoComplete="email"
-                error={form.formState.errors.guestEmail?.message}
-                {...form.register('guestEmail')}
-              />
-
-              <Input
-                id="guestPhone"
-                label="Số điện thoại"
-                type="tel"
-                autoComplete="tel"
-                error={form.formState.errors.guestPhone?.message}
-                {...form.register('guestPhone')}
-              />
-            </Card>
-          )}
         </div>
 
         <Card className="space-y-4 p-5">
