@@ -622,7 +622,7 @@ describe('GOV.3 & GOV.4 disposable PostgreSQL 17 integration & security matrix',
       { migrator: migPw, app: appPw },
       { targetDatabase: coreComposeDb, devPairs: coreDevPairs },
     );
-    assert.equal(secondCoreInspect.classifiedRelationCount, 30);
+    assert.equal(secondCoreInspect.classifiedRelationCount, 34);
 
     await bootstrapDatabaseGovernance(
       cluster.urlFor(notifComposeDb),

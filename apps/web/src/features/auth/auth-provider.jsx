@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { registerAuthRecoveryHandler } from '../../lib/api-client.js';
 import { useAuth } from '../../app/auth-context.js';
 import { authApi } from './auth.api.js';
+import { googleOidcApi } from './google-oidc.api.js';
 import { authResponseSchema } from './auth.schemas.js';
 import { AuthRuntimeContext } from './auth-runtime-context.jsx';
 
@@ -169,17 +170,27 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
   );
 
   const logout = useCallback(async () => {
-    ++generationRef.current;
+    const logoutGeneration = ++generationRef.current;
     sessionTokensRef.current.clear();
     tokenRef.current = null;
     sessionRef.current.endSession();
     setState(anonymousState('anonymous'));
     publish('logout');
     try {
-      await withAuthLock(() => authApi.logout(), channelRef.current);
-      return { localOnly: false };
+      const outcome = await withAuthLock(async () => {
+        // Prevent a delayed tab logout from revoking a newer session established before lock acquisition.
+        if (logoutGeneration !== generationRef.current) {
+          return { localOnly: true, superseded: true };
+        }
+        await authApi.logout();
+        return { localOnly: false };
+      }, channelRef.current);
+      return outcome;
     } catch (error) {
       if (typeof error?.code === 'string' && error.code.startsWith('AUTH_')) {
+        if (logoutGeneration !== generationRef.current) {
+          return { localOnly: true, superseded: true };
+        }
         try {
           await authApi.logout();
           return { localOnly: false, coordinationUnavailable: true };
@@ -197,6 +208,65 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
     if (stateRef.current.status !== 'authenticated') return;
     setState((previous) => ({ ...previous, user }));
   }, []);
+
+  const completeGoogleLogin = useCallback(
+    async ({ confirmationId }) => {
+      const generation = ++generationRef.current;
+      setState((previous) => ({ ...previous, busy: true, error: null }));
+      try {
+        const response = await withAuthLock(
+          () => googleOidcApi.completeLogin(confirmationId),
+          channelRef.current,
+        );
+        if (generation !== generationRef.current) return null;
+        acceptTokenResponse(response, { newSession: true });
+        if (!publish('session-replaced')) throw coordinationErrorRef.current;
+        return response.user;
+      } catch (error) {
+        if (generation === generationRef.current) {
+          setState((previous) => ({ ...previous, busy: false, error }));
+        }
+        throw error;
+      }
+    },
+    [acceptTokenResponse, publish],
+  );
+
+  const completeGoogleLink = useCallback(
+    async ({ confirmationId }) => {
+      const generation = generationRef.current;
+      setState((previous) => ({ ...previous, busy: true, error: null }));
+      try {
+        const result = await withAuthLock(
+          () => googleOidcApi.completeLink(confirmationId, tokenRef.current),
+          channelRef.current,
+        );
+        if (generation !== generationRef.current) return null;
+        ++generationRef.current;
+        sessionTokensRef.current.clear();
+        tokenRef.current = null;
+        sessionRef.current.endSession();
+        setState(anonymousState('anonymous'));
+        publish('logout');
+        return result;
+      } catch (error) {
+        if (generation === generationRef.current) {
+          setState((previous) => ({ ...previous, busy: false, error }));
+        }
+        throw error;
+      }
+    },
+    [publish],
+  );
+
+  const reconcileLostGoogleComplete = useCallback(async () => {
+    try {
+      const token = await refreshSession({ force: true, replaceSession: true });
+      return { reconciled: Boolean(token) };
+    } catch {
+      return { reconciled: false };
+    }
+  }, [refreshSession]);
 
   const expireSession = useCallback(
     (error) => {
@@ -368,11 +438,17 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
       refreshSession,
       replaceUser,
       expireSession,
+      completeGoogleLogin,
+      completeGoogleLink,
+      reconcileLostGoogleComplete,
     }),
     [
+      completeGoogleLink,
+      completeGoogleLogin,
       expireSession,
       login,
       logout,
+      reconcileLostGoogleComplete,
       refreshSession,
       replaceUser,
       session.accessToken,

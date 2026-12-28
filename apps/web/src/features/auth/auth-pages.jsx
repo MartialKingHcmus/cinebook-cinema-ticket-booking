@@ -9,6 +9,7 @@ import { useAuthRuntime } from './auth-runtime-context.jsx';
 import { authApi } from './auth.api.js';
 import { authErrorMessage, applyValidationErrors } from './auth-errors.js';
 import { authQueryKeys } from './auth-query-keys.js';
+import { GoogleAccountLinkSection, GoogleSignInButton } from './google-oidc-pages.jsx';
 import {
   changePasswordSchema,
   emailOnlySchema,
@@ -119,6 +120,13 @@ export function LoginPage() {
       if (!user) return;
       navigate(safeReturnTo(location.state?.from), { replace: true });
     } catch (error) {
+      // P6B-F02: bound cross-owner login without logout fails closed with 409 OIDC_RESTART_REQUIRED.
+      if (error?.status === 409 && error?.code === 'OIDC_RESTART_REQUIRED') {
+        setFormMessage(
+          'Trình duyệt này đang gắn với phiên đăng nhập của tài khoản khác. Vui lòng đăng xuất tài khoản hiện tại trước khi đăng nhập tài khoản mới.',
+        );
+        return;
+      }
       setServerErrors(error, form.setError, setFormMessage);
     }
   });
@@ -155,6 +163,7 @@ export function LoginPage() {
           {form.formState.isSubmitting || auth.busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
         </Button>
       </form>
+      <GoogleSignInButton returnKey="HOME" />
       <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <Link className="underline" to="/register">
           Tạo tài khoản
@@ -588,6 +597,7 @@ export function ProfilePage() {
           <Link className="mt-5 inline-block underline" to="/change-password">
             Đổi mật khẩu
           </Link>
+          <GoogleAccountLinkSection />
         </>
       ) : null}
     </AuthCard>

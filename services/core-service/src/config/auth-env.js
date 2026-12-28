@@ -180,3 +180,166 @@ export async function loadCoreAuthConfig(env = process.env, { requireAuth = fals
   config.publicKeys = Object.freeze(publicKeys);
   return Object.freeze(config);
 }
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const CANONICAL_GOOGLE_CALLBACK_PATH = '/api/v1/auth/google/callback';
+
+function parseStrictBoolFlag(raw, name) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return false;
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'true') return true;
+  if (normalized === 'false') return false;
+  throw new Error(`Core Google OIDC config invalid at ${name}: must be "true" or "false"`);
+}
+
+export function loadGoogleOidcConfig(
+  env = process.env,
+  { webOrigin = undefined, requireAuthEnabled = false } = {},
+) {
+  const nodeEnv = String(env.NODE_ENV ?? 'development')
+    .trim()
+    .toLowerCase();
+  const enabled = parseStrictBoolFlag(env.GOOGLE_OIDC_ENABLED, 'GOOGLE_OIDC_ENABLED');
+  const linkingEnabled = parseStrictBoolFlag(
+    env.GOOGLE_OIDC_LINK_ENABLED,
+    'GOOGLE_OIDC_LINK_ENABLED',
+  );
+  const signupEnabled = parseStrictBoolFlag(
+    env.GOOGLE_OIDC_SIGNUP_ENABLED,
+    'GOOGLE_OIDC_SIGNUP_ENABLED',
+  );
+  const allowLocalhostHttpCallback = parseStrictBoolFlag(
+    env.GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK,
+    'GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK',
+  );
+
+  if (signupEnabled) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_SIGNUP_ENABLED: Google-only signup is blocked pending recovery policy approval',
+    );
+  }
+  if (allowLocalhostHttpCallback && nodeEnv === 'production') {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK: forbidden when NODE_ENV=production',
+    );
+  }
+
+  if (!enabled) {
+    return Object.freeze({
+      enabled: false,
+      linkingEnabled: false,
+      signupEnabled: false,
+      allowLocalhostHttpCallbackForDevOnly: false,
+    });
+  }
+
+  if (!requireAuthEnabled) {
+    throw new Error(
+      'Core Google OIDC config invalid: GOOGLE_OIDC_ENABLED=true requires ENABLE_CORE_AUTH=true',
+    );
+  }
+
+  const resolvedWebOrigin = webOrigin
+    ? parseWebOrigin(webOrigin)
+    : parseWebOrigin(env.WEB_ORIGIN ?? 'http://localhost:5173');
+  const parsedWebOrigin = new URL(resolvedWebOrigin);
+  if (nodeEnv === 'production' && parsedWebOrigin.protocol !== 'https:') {
+    throw new Error(
+      'Core Google OIDC config invalid at WEB_ORIGIN: https:// is required when NODE_ENV=production',
+    );
+  }
+
+  const clientId =
+    typeof env.GOOGLE_OIDC_CLIENT_ID === 'string' ? env.GOOGLE_OIDC_CLIENT_ID.trim() : '';
+  if (!clientId) {
+    throw new Error('Core Google OIDC config invalid at GOOGLE_OIDC_CLIENT_ID: required');
+  }
+
+  const clientSecret =
+    typeof env.GOOGLE_OIDC_CLIENT_SECRET === 'string' ? env.GOOGLE_OIDC_CLIENT_SECRET : '';
+  if (clientSecret.trim().length === 0) {
+    throw new Error('Core Google OIDC config invalid at GOOGLE_OIDC_CLIENT_SECRET: required');
+  }
+
+  const rawRedirect =
+    typeof env.GOOGLE_OIDC_REDIRECT_URI === 'string' ? env.GOOGLE_OIDC_REDIRECT_URI.trim() : '';
+  let parsedRedirect;
+  try {
+    parsedRedirect = new URL(rawRedirect);
+  } catch {
+    throw new Error('Core Google OIDC config invalid at GOOGLE_OIDC_REDIRECT_URI: invalid URL');
+  }
+  if (
+    parsedRedirect.username !== '' ||
+    parsedRedirect.password !== '' ||
+    parsedRedirect.hash !== '' ||
+    parsedRedirect.search !== ''
+  ) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_REDIRECT_URI: credentials, query, and fragment are forbidden',
+    );
+  }
+
+  // Three strictly separated callback modes:
+  //   1) test: isolated loopback HTTP allowed for synthetic fixtures (127.0.0.1 / localhost / [::1]).
+  //   2) development: HTTPS default; HTTP http://localhost:<port>/api/v1/auth/google/callback allowed
+  //      ONLY with explicit GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK=true and matching localhost WEB_ORIGIN
+  //      (issuerUrl stays strictly https://accounts.google.com).
+  //   3) production: HTTPS strictly required for issuer, redirect URI, and WEB_ORIGIN.
+  const isTestLoopback = nodeEnv === 'test' && LOOPBACK_HOSTS.has(parsedRedirect.hostname);
+  const isApprovedDevLocalhost =
+    nodeEnv === 'development' &&
+    allowLocalhostHttpCallback &&
+    parsedRedirect.protocol === 'http:' &&
+    parsedRedirect.hostname === 'localhost' &&
+    parsedRedirect.pathname === CANONICAL_GOOGLE_CALLBACK_PATH &&
+    parsedWebOrigin.protocol === 'http:' &&
+    parsedWebOrigin.hostname === 'localhost';
+  if (parsedRedirect.protocol !== 'https:' && !isTestLoopback && !isApprovedDevLocalhost) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_REDIRECT_URI: https:// is required (or approved localhost dev callback with GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK=true matching http://localhost WEB_ORIGIN)',
+    );
+  }
+
+  const txKeyRaw = typeof env.GOOGLE_OIDC_TX_KEY === 'string' ? env.GOOGLE_OIDC_TX_KEY.trim() : '';
+  if (!txKeyRaw) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_TX_KEY: required (32-byte base64)',
+    );
+  }
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(txKeyRaw)) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_TX_KEY: must be valid 32-byte base64',
+    );
+  }
+  const txKeyBuf = Buffer.from(txKeyRaw, 'base64');
+  if (txKeyBuf.length !== 32) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_TX_KEY: must decode to exact 32 bytes',
+    );
+  }
+
+  const txKeyVersion =
+    typeof env.GOOGLE_OIDC_TX_KEY_VERSION === 'string' && env.GOOGLE_OIDC_TX_KEY_VERSION.trim()
+      ? env.GOOGLE_OIDC_TX_KEY_VERSION.trim()
+      : 'k1';
+  if (!KEY_ID_REGEX.test(txKeyVersion)) {
+    throw new Error(
+      'Core Google OIDC config invalid at GOOGLE_OIDC_TX_KEY_VERSION: must match ^[A-Za-z0-9_-]{1,32}$',
+    );
+  }
+
+  return Object.freeze({
+    enabled: true,
+    linkingEnabled,
+    signupEnabled: false,
+    allowLocalhostHttpCallbackForDevOnly: isApprovedDevLocalhost,
+    clientId,
+    clientSecret,
+    redirectUri: parsedRedirect.toString(),
+    txKeyBase64: txKeyRaw,
+    txKeyVersion,
+    issuerUrl: 'https://accounts.google.com',
+    webOrigin: resolvedWebOrigin,
+  });
+}
