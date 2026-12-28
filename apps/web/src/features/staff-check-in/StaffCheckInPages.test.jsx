@@ -849,6 +849,136 @@ describe('TV4 staff check-in & attendees UI', () => {
       });
     }
   });
+
+  it('ignores stale QR image decode results and errors after QR edit, showtime change, or unmount', async () => {
+    const OTHER_SHOWTIME_ID = '66666666-6666-4666-8666-666666666666';
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+    const mockBitmap = { width: 100, height: 100, close: vi.fn() };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    let resolveDecodeA;
+    let rejectDecodeB;
+    let resolveDecodeC;
+    let decodeCall = 0;
+
+    window.createImageBitmap = vi.fn().mockResolvedValue(mockBitmap);
+    window.BarcodeDetector = class DeferredBarcodeDetector {
+      detect() {
+        decodeCall += 1;
+        if (decodeCall === 1) {
+          return new Promise((resolve) => {
+            resolveDecodeA = resolve;
+          });
+        }
+        if (decodeCall === 2) {
+          return new Promise((_resolve, reject) => {
+            rejectDecodeB = reject;
+          });
+        }
+        return new Promise((resolve) => {
+          resolveDecodeC = resolve;
+        });
+      }
+    };
+
+    try {
+      // Case 1: User uploads image A, then edits QR to B before A finishes decoding
+      const view = renderWithProviders(
+        [{ path: '/staff/check-ins', Component: StaffCheckInPage }],
+        { initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}` },
+      );
+
+      const quickInput = screen.getByLabelText(/Chọn ảnh QR từ thiết bị/i);
+      const qrInput = screen.getByLabelText(/Mã QR vé/i);
+      const showtimeInput = screen.getByLabelText(/ID suất chiếu/i);
+
+      fireEvent.change(quickInput, {
+        target: { files: [new File(['img-a'], 'a.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(resolveDecodeA).toBeTypeOf('function'));
+
+      fireEvent.change(qrInput, { target: { value: 'qr_manual_B' } });
+      resolveDecodeA([{ rawValue: 'qr_stale_A' }]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(qrInput.value).toBe('qr_manual_B');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Case 2: User uploads image B, then changes showtime before B rejects
+      fireEvent.change(quickInput, {
+        target: { files: [new File(['img-b'], 'b.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(rejectDecodeB).toBeTypeOf('function'));
+
+      fireEvent.change(showtimeInput, { target: { value: OTHER_SHOWTIME_ID } });
+      rejectDecodeB(new Error('decode failed'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Case 3: Component unmounts before image C resolves
+      fireEvent.change(quickInput, {
+        target: { files: [new File(['img-c'], 'c.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(resolveDecodeC).toBeTypeOf('function'));
+
+      view.unmount();
+      resolveDecodeC([{ rawValue: 'qr_after_unmount' }]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+    }
+  });
+
+  it('ignores stale file decode inside QrCameraScanner after camera closes', async () => {
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+    const originalMediaDevices = navigator.mediaDevices;
+    const mockBitmap = { width: 100, height: 100, close: vi.fn() };
+    let resolveDecode;
+
+    window.createImageBitmap = vi.fn().mockResolvedValue(mockBitmap);
+    window.BarcodeDetector = class DeferredCameraFileDetector {
+      detect() {
+        return new Promise((resolve) => {
+          resolveDecode = resolve;
+        });
+      }
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      const { rerender } = render(<QrCameraScanner active onDetect={onDetect} onClose={onClose} />);
+      const fileInput = screen.getByLabelText(/Chọn ảnh chứa mã QR vé/i);
+      fireEvent.change(fileInput, {
+        target: { files: [new File(['img'], 'cam.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(resolveDecode).toBeTypeOf('function'));
+
+      rerender(<QrCameraScanner active={false} onDetect={onDetect} onClose={onClose} />);
+      resolveDecode([{ rawValue: 'qr_stale_camera_file' }]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(onDetect).not.toHaveBeenCalled();
+    } finally {
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+    }
+  });
 });
 
 const TEST_REQUEST_ID = '123e4567-e89b-42d3-a456-426614174000';

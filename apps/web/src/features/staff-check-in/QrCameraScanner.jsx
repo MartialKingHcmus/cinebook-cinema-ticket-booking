@@ -34,10 +34,30 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
   const fileInputRef = useRef(null);
   const onDetectRef = useRef(onDetect);
   const onCloseRef = useRef(onClose);
+  const mountedRef = useRef(true);
+  const activeRef = useRef(active);
+  const fileDecodeIdRef = useRef(0);
   const [cameraError, setCameraError] = useState(null);
   const [fileError, setFileError] = useState(null);
   const [decodingFile, setDecodingFile] = useState(false);
   const [statusText, setStatusText] = useState('Đang khởi động camera…');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fileDecodeIdRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeRef.current = active;
+    if (!active) {
+      fileDecodeIdRef.current += 1;
+      setDecodingFile(false);
+      setFileError(null);
+    }
+  }, [active]);
 
   useEffect(() => {
     onDetectRef.current = onDetect;
@@ -186,10 +206,15 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
     event.target.value = '';
     if (!file) return;
 
+    const decodeId = fileDecodeIdRef.current + 1;
+    fileDecodeIdRef.current = decodeId;
     setFileError(null);
     setDecodingFile(true);
     try {
       const decoded = await decodeQrFromImageFile(file);
+      if (!mountedRef.current || !activeRef.current || fileDecodeIdRef.current !== decodeId) {
+        return;
+      }
       if (decoded) {
         onDetectRef.current?.(decoded);
       } else {
@@ -198,9 +223,14 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
         );
       }
     } catch {
+      if (!mountedRef.current || !activeRef.current || fileDecodeIdRef.current !== decodeId) {
+        return;
+      }
       setFileError('Không thể đọc file ảnh đã chọn.');
     } finally {
-      setDecodingFile(false);
+      if (mountedRef.current && fileDecodeIdRef.current === decodeId) {
+        setDecodingFile(false);
+      }
     }
   }
 

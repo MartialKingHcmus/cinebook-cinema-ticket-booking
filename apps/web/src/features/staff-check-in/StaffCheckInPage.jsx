@@ -116,6 +116,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const [manualOpen, setManualOpen] = useState(false);
   const mountedRef = useRef(true);
   const attemptIdRef = useRef(0);
+  const imageDecodeIdRef = useRef(0);
   const activeCheckInRef = useRef(false);
   const focusTimerRef = useRef(null);
   const quickFileInputRef = useRef(null);
@@ -128,6 +129,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       mountedRef.current = false;
       activeCheckInRef.current = false;
       attemptIdRef.current += 1;
+      imageDecodeIdRef.current += 1;
       if (focusTimerRef.current !== null) {
         window.clearTimeout(focusTimerRef.current);
         focusTimerRef.current = null;
@@ -139,6 +141,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     register,
     handleSubmit,
     watch,
+    getValues,
     setValue,
     resetField,
     setFocus,
@@ -157,6 +160,8 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     if (initialShowtimeId === lastUrlShowtimeIdRef.current) return;
     lastUrlShowtimeIdRef.current = initialShowtimeId;
     attemptIdRef.current += 1;
+    imageDecodeIdRef.current += 1;
+    setDecodingImage(false);
     setSelectedShowtime(null);
     setVerifiedTicket(null);
     setCheckInError(null);
@@ -199,6 +204,8 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
 
   const invalidateActiveAttempt = useCallback(() => {
     attemptIdRef.current += 1;
+    imageDecodeIdRef.current += 1;
+    setDecodingImage(false);
     setVerifiedTicket(null);
     setCheckInError(null);
     setLastResult(null);
@@ -302,6 +309,8 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     ({ showtimeId, qrToken }) => {
       if (activeCheckInRef.current || checkInMutation.isPending) return;
       attemptIdRef.current += 1;
+      imageDecodeIdRef.current += 1;
+      setDecodingImage(false);
       setImageError(null);
       setCheckInError(null);
       setLastResult(null);
@@ -357,24 +366,19 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
 
   const handleQrDetected = useCallback(
     (rawToken) => {
-      if (activeCheckInRef.current || checkInMutation.isPending) return;
+      if (!mountedRef.current || activeCheckInRef.current || checkInMutation.isPending) return;
       const cleaned = rawToken.trim();
       setCameraOpen(false);
       setImageError(null);
       invalidateActiveAttempt();
       setValue('qrToken', cleaned, { shouldValidate: true, shouldDirty: true });
-      const validShowtime = showtimeIdSchema.safeParse(currentShowtimeId);
+      const latestShowtimeId = getValues('showtimeId') ?? '';
+      const validShowtime = showtimeIdSchema.safeParse(latestShowtimeId);
       if (validShowtime.success && cleaned) {
         triggerVerify({ showtimeId: validShowtime.data, qrToken: cleaned });
       }
     },
-    [
-      checkInMutation.isPending,
-      currentShowtimeId,
-      invalidateActiveAttempt,
-      setValue,
-      triggerVerify,
-    ],
+    [checkInMutation.isPending, getValues, invalidateActiveAttempt, setValue, triggerVerify],
   );
 
   const handleQuickImageSelected = async (event) => {
@@ -382,10 +386,25 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     event.target.value = '';
     if (!file || activeCheckInRef.current || checkInMutation.isPending) return;
 
+    const decodeId = imageDecodeIdRef.current + 1;
+    imageDecodeIdRef.current = decodeId;
+    const expectedAttempt = attemptIdRef.current;
+    const expectedShowtime = (getValues('showtimeId') ?? '').trim();
+    const expectedQr = (getValues('qrToken') ?? '').trim();
+
+    const isStale = () =>
+      !mountedRef.current ||
+      imageDecodeIdRef.current !== decodeId ||
+      attemptIdRef.current !== expectedAttempt ||
+      activeCheckInRef.current ||
+      (getValues('showtimeId') ?? '').trim() !== expectedShowtime ||
+      (getValues('qrToken') ?? '').trim() !== expectedQr;
+
     setImageError(null);
     setDecodingImage(true);
     try {
       const decoded = await decodeQrFromImageFile(file);
+      if (isStale()) return;
       if (decoded) {
         handleQrDetected(decoded);
       } else {
@@ -394,24 +413,33 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
         );
       }
     } catch {
+      if (isStale()) return;
       setImageError('Không thể đọc file ảnh đã chọn.');
     } finally {
-      setDecodingImage(false);
+      if (mountedRef.current && imageDecodeIdRef.current === decodeId) {
+        setDecodingImage(false);
+      }
     }
   };
 
   const handleConfirmCheckIn = () => {
     if (activeCheckInRef.current || checkInMutation.isPending) return;
     if (!effectiveVerifiedTicket) return;
+    const latestShowtimeId = (getValues('showtimeId') ?? '').trim();
+    const latestQrToken = (getValues('qrToken') ?? '').trim();
     if (
-      effectiveVerifiedTicket.showtimeId !== normalizedShowtimeId ||
-      effectiveVerifiedTicket.qrToken !== normalizedQrToken
+      effectiveVerifiedTicket.showtimeId !== latestShowtimeId ||
+      effectiveVerifiedTicket.qrToken !== latestQrToken
     ) {
       invalidateActiveAttempt();
       return;
     }
+    setCameraOpen(false);
+    setPickerOpen(false);
     activeCheckInRef.current = true;
     attemptIdRef.current += 1;
+    imageDecodeIdRef.current += 1;
+    setDecodingImage(false);
     checkInMutation.mutate({
       showtimeId: effectiveVerifiedTicket.showtimeId,
       qrToken: effectiveVerifiedTicket.qrToken,
@@ -871,6 +899,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                       ref={quickFileInputRef}
                       type="file"
                       accept="image/*"
+                      disabled={isAdmitting}
                       onChange={handleQuickImageSelected}
                       className="sr-only"
                       aria-label="Chọn ảnh QR từ thiết bị"
