@@ -276,14 +276,54 @@ describe.skipIf(!runDbTests)(
       ).rejects.toThrow(/terminal_at is immutable/);
     });
 
-    it('keeps users.password_hash NOT NULL (M4 strictly deferred)', async () => {
+    it('enforces users.password_hash nullability contract for current migration stage (pre-M4 vs post-M4)', async () => {
+      const m4Name = '202612270004_tv1_ext02_m4_nullable_password_hash.js';
+      const { rows: migTableRows } = await adminPool.query(
+        `SELECT to_regclass('migration_meta.knex_migrations') AS meta_tbl,
+                to_regclass('public.knex_migrations') AS pub_tbl`,
+      );
+      const ledgerTable = migTableRows[0].meta_tbl
+        ? 'migration_meta.knex_migrations'
+        : migTableRows[0].pub_tbl
+          ? 'public.knex_migrations'
+          : null;
+      expect(ledgerTable).not.toBeNull();
+      const { rows: m4AppliedRows } = await adminPool.query(
+        `SELECT 1 FROM ${ledgerTable} WHERE name = $1 LIMIT 1`,
+        [m4Name],
+      );
+      const m4Applied = m4AppliedRows.length > 0;
+
       const {
         rows: [col],
       } = await adminPool.query(
         `SELECT is_nullable FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash'`,
       );
-      expect(col.is_nullable).toBe('NO');
+      const { rows: nonBlankRows } = await adminPool.query(
+        `SELECT conname FROM pg_catalog.pg_constraint c
+         JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+         WHERE n.nspname = 'public' AND t.relname = 'users' AND c.conname = 'ck_users_password_hash_nonblank'`,
+      );
+
+      if (!m4Applied) {
+        // Pre-M4 stage: password_hash must stay strictly NOT NULL and M4 check constraint absent.
+        expect(col.is_nullable).toBe('NO');
+        expect(nonBlankRows.length).toBe(0);
+      } else {
+        // Post-M4 stage: nullable password_hash is permitted ONLY with M4 non-blank CHECK and CR-09 trigger.
+        expect(col.is_nullable).toBe('YES');
+        expect(nonBlankRows.length).toBe(1);
+        const { rows: cr09Triggers } = await adminPool.query(
+          `SELECT tgname FROM pg_catalog.pg_trigger tg
+           JOIN pg_catalog.pg_class t ON t.oid = tg.tgrelid
+           JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+           WHERE n.nspname = 'public' AND t.relname = 'users'
+             AND NOT tg.tgisinternal AND tg.tgname = 'trg_cr09_users_auth_invariants'`,
+        );
+        expect(cr09Triggers.length).toBe(1);
+      }
     });
 
     it('enforces CR-06 shared/exclusive advisory lock blocking and rejects REPEATABLE READ', async () => {

@@ -45,6 +45,17 @@ function createDbStub() {
 }
 
 describe('Core runtime integration preparation (TASK 2)', () => {
+  it('rejects VNPAY Sandbox in production or without checkout', async () => {
+    for (const env of [
+      { NODE_ENV: 'production', ENABLE_TV4_BOOKINGS: 'true' },
+      { NODE_ENV: 'test' },
+    ]) {
+      await expect(
+        loadCoreRuntimeEntrypointOptions({ ...env, ENABLE_CORE_VNPAY_CHECKOUT: 'true' }),
+      ).rejects.toThrow(/VNPAY Sandbox/);
+    }
+  });
+
   it('blocks GOV-D06 PII redaction and sweeper without bookings, and fails closed on missing Auth email config', async () => {
     await expect(
       loadCoreRuntimeEntrypointOptions({ ENABLE_GOV_D06_PII_REDACTION: 'true' }),

@@ -1,17 +1,21 @@
 // HISTORICAL PHASE 3 TEST ONLY — DO NOT USE AS CURRENT CR-06 V2.1 7-DAY ACCEPTANCE EVIDENCE.
-// References the superseded Phase 3 24-hour SQL proposal (D:\CINEBOOK_EXT02_PHASE3_BACKUP\CR06_GOVERNANCE_SQL_PROPOSAL.sql).
-// Current Group 18 7-day CR-06 V2.1 acceptance lives in:
-//   services/core-service/tests/ext02-phase5-invariants-and-m4.db.test.js
-//   (EXT02_CR06_V2_SQL_PATH -> D:\CINEBOOK_EXT02_PHASE6B_PREP\CR06_GOVERNANCE_SQL_PROPOSAL_V2_1.sql).
+// Superseded coverage matrix:
+//   - 7-day retention boundary, secret wipe, REPEATABLE READ (0A000), batch limit 1..500, and
+//     actual-role ACLs: covered by `ext02-phase5-invariants-and-m4.db.test.js` (CR-06 V2).
+//   - Governed install/teardown, routine-only operator ACL, and zero ACL violations: covered by
+//     `infra/postgres/governance/ext02-lifecycle.js`, GOV.2 (`credential-separation.test.js`), and
+//     Phase 2 populated upgrade verification.
+// To execute this historical proposal test manually, supply BOTH EXT02_CR06_DISPOSABLE_ADMIN_URL
+// and EXT02_CR06_PROPOSAL_SQL_PATH pointing to the archived Phase 3 SQL file.
 import fs from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../src/modules/auth/oidc-security.js';
 
-const proposalSqlPath = 'D:\\CINEBOOK_EXT02_PHASE3_BACKUP\\CR06_GOVERNANCE_SQL_PROPOSAL.sql';
+const proposalSqlPath = process.env.EXT02_CR06_PROPOSAL_SQL_PATH || '';
 const adminDbUrl = process.env.EXT02_CR06_DISPOSABLE_ADMIN_URL || '';
-const runSuite = Boolean(adminDbUrl);
+const runSuite = Boolean(adminDbUrl && proposalSqlPath);
 
 describe.skipIf(!runSuite)(
   'EXT-02 CR-06 SQL Proposal Verification (disposable isolated PG17 DB ONLY)',

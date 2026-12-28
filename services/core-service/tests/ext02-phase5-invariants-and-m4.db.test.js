@@ -20,21 +20,24 @@ import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import knex from 'knex';
+import pg from 'pg';
 import { sha256Hex } from '../src/modules/auth/oidc-security.js';
 import {
   createAuthRepository,
   revokeAllUserSessionsInTrx,
 } from '../src/modules/auth/auth.repository.js';
+import { up as m3Cr09Up } from '../src/db/migrations/202612270003_tv1_ext02_cr09_deferred_auth_invariants.js';
+import {
+  up as m4Up,
+  down as m4Down,
+} from '../src/db/migrations/202612270004_tv1_ext02_m4_nullable_password_hash.js';
+import { provisionCoreOidcGovernanceRolesAndRoutines } from '../../../infra/postgres/governance/acl-policy.js';
 
 const ENABLED = process.env.RUN_EXT02_PHASE5_PG17 === '1';
 const ADMIN_URL = process.env.EXT02_PHASE5_PG_ADMIN_URL;
-const CR09_SQL_PATH =
-  process.env.EXT02_CR09_SQL_PATH ||
-  'D:\\CINEBOOK_EXT02_PHASE6B_PREP\\CR09_DEFERRED_INVARIANTS_PROPOSAL_V1_1.sql';
-const M4_SQL_PATH = 'D:\\CINEBOOK_EXT02_PHASE5_PROPOSALS\\M4_NULLABLE_PASSWORD_PROPOSAL.sql';
-const CR06_V2_SQL_PATH =
-  process.env.EXT02_CR06_V2_SQL_PATH ||
-  'D:\\CINEBOOK_EXT02_PHASE6B_PREP\\CR06_GOVERNANCE_SQL_PROPOSAL_V2_1.sql';
+const CR09_SQL_PATH = process.env.EXT02_CR09_SQL_PATH || '';
+const M4_SQL_PATH = process.env.EXT02_M4_SQL_PATH || '';
+const CR06_V2_SQL_PATH = process.env.EXT02_CR06_V2_SQL_PATH || '';
 
 function createDeferred() {
   let resolve;
@@ -57,13 +60,15 @@ describe.skipIf(!ENABLED || !ADMIN_URL)(
     it('CR-09: enforces final-state invariants, SET CONSTRAINTS IMMEDIATE, and rejects REPEATABLE READ (0A000)', async () => {
       const db = knex({ client: 'pg', connection: ADMIN_URL, pool: { min: 2, max: 6 } });
       try {
-        const cr09Sql = fs.readFileSync(CR09_SQL_PATH, 'utf8');
-        const m4Full = fs.readFileSync(M4_SQL_PATH, 'utf8');
-        const m4Forward = m4Full.slice(0, m4Full.indexOf('-- ROLLBACK (down — FAIL-CLOSED)'));
-
         await db.transaction(async (trx) => {
-          await trx.raw(cr09Sql);
-          await trx.raw(m4Forward);
+          if (CR09_SQL_PATH) await trx.raw(fs.readFileSync(CR09_SQL_PATH, 'utf8'));
+          else await m3Cr09Up(trx);
+          if (M4_SQL_PATH) {
+            const m4Full = fs.readFileSync(M4_SQL_PATH, 'utf8');
+            await trx.raw(m4Full.slice(0, m4Full.indexOf('-- ROLLBACK (down — FAIL-CLOSED)')));
+          } else {
+            await m4Up(trx);
+          }
         });
 
         const customerRole = await db('roles').where({ code: 'customer' }).first('id');
@@ -333,12 +338,22 @@ describe.skipIf(!ENABLED || !ADMIN_URL)(
     it('Group 26 / M4: refuses blank-hash forward and refuses SET NOT NULL rollback when NULL exists', async () => {
       const db = knex({ client: 'pg', connection: ADMIN_URL });
       try {
-        const m4Full = fs.readFileSync(M4_SQL_PATH, 'utf8');
-        const m4Forward = m4Full.slice(0, m4Full.indexOf('-- ROLLBACK (down — FAIL-CLOSED)'));
-        const m4Rollback = extractM4RollbackSql(m4Full);
+        const runM4Forward = async (trx) => {
+          if (M4_SQL_PATH) {
+            const m4Full = fs.readFileSync(M4_SQL_PATH, 'utf8');
+            return trx.raw(m4Full.slice(0, m4Full.indexOf('-- ROLLBACK (down — FAIL-CLOSED)')));
+          }
+          return m4Up(trx);
+        };
+        const runM4Rollback = async (trx) => {
+          if (M4_SQL_PATH) {
+            return trx.raw(extractM4RollbackSql(fs.readFileSync(M4_SQL_PATH, 'utf8')));
+          }
+          return m4Down(trx);
+        };
 
         // 1) Fail-closed rollback when any password_hash IS NULL row exists.
-        await expect(db.transaction(async (trx) => trx.raw(m4Rollback))).rejects.toMatchObject({
+        await expect(db.transaction((trx) => runM4Rollback(trx))).rejects.toMatchObject({
           code: '23514',
           message: expect.stringMatching(/M4_ROLLBACK_BLOCKED/),
         });
@@ -354,7 +369,7 @@ describe.skipIf(!ENABLED || !ADMIN_URL)(
               await trx('user_roles').whereIn('user_id', nullIds).del();
               await trx('users').whereIn('id', nullIds).del();
             }
-            await trx.raw(m4Rollback);
+            await runM4Rollback(trx);
             const blankId = randomUUID();
             await trx('users').insert({
               id: blankId,
@@ -364,7 +379,7 @@ describe.skipIf(!ENABLED || !ADMIN_URL)(
               status: 'ACTIVE',
               email_verified_at: new Date(),
             });
-            await trx.raw(m4Forward);
+            await runM4Forward(trx);
           }),
         ).rejects.toMatchObject({
           code: '23514',
@@ -378,7 +393,20 @@ describe.skipIf(!ENABLED || !ADMIN_URL)(
     it('CR-06 V2: 7-day boundary, secret wipe, REPEATABLE READ guard (0A000), batch limit, and actual-role ACLs', async () => {
       const db = knex({ client: 'pg', connection: ADMIN_URL });
       try {
-        await db.raw(fs.readFileSync(CR06_V2_SQL_PATH, 'utf8'));
+        if (CR06_V2_SQL_PATH) {
+          await db.raw(fs.readFileSync(CR06_V2_SQL_PATH, 'utf8'));
+        } else {
+          const parsed = new URL(ADMIN_URL);
+          const dba = new pg.Client({ connectionString: ADMIN_URL });
+          await dba.connect();
+          try {
+            await provisionCoreOidcGovernanceRolesAndRoutines(dba, {
+              expectedDatabase: parsed.pathname.slice(1),
+            });
+          } finally {
+            await dba.end().catch(() => {});
+          }
+        }
 
         const now = Date.now();
         const bOld = sha256Hex('epoch-old-unreferenced');

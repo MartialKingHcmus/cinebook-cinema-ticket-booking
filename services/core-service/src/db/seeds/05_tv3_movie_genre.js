@@ -41,7 +41,7 @@ const movies = catalog.map(([n, title, slug, duration_minutes, status, release_d
       : `Phim giả lập Cinebook – ${title}.`,
   director: 'Đạo diễn mẫu',
   cast_names: ['Diễn viên mẫu'],
-  poster_url: `https://example.com/cinebook/poster-${n === 1 ? 'demo' : slug}.jpg`,
+  poster_url: `/images/posters/poster-${n === 1 ? 'demo' : slug}.svg`,
   age_rating: 'T13',
 }));
 

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createPollingWorkerLoop } from '@cinebook/contracts/lifecycle';
 import { loadPaymentS2sConfig, loadPaymentWorkerConfig } from '../config/s2s-env.js';
+import { loadVnpayConfig } from '../config/vnpay-env.js';
 import { paymentRoutes } from '../modules/payments/payments.routes.js';
 import { assertDemoGrantAllowed } from '../modules/payments/demo-grant.js';
 import { createDemoRouter } from '../modules/payments/demo.routes.js';
@@ -42,6 +43,10 @@ function collectDisallowedDemoSecretMatches(env = {}, s2s = {}) {
 }
 
 export function assertPaymentEntrypointSecurity(env = process.env) {
+  // The injected configuration must never enable Sandbox in a production process.
+  if (isEnvFlagEnabled(env.ENABLE_PAYMENT_VNPAY) && process.env.NODE_ENV === 'production') {
+    throw new Error('Payment startup blocked: VNPAY Sandbox is forbidden in production');
+  }
   if (isEnvFlagEnabled(env.ENABLE_DEFERRED_PAYMENT_WEBHOOKS)) {
     throw new Error(
       'Payment startup blocked (M065-PAY-01): deferred payment webhook delivery cannot be enabled before TV5/An review',
@@ -65,6 +70,10 @@ export async function loadPaymentRuntimeEntrypointOptions(
 
   const enableInternalApi = isEnvFlagEnabled(env.ENABLE_PAYMENT_INTERNAL_API);
   const enableWebhookWorker = isEnvFlagEnabled(env.ENABLE_PAYMENT_WEBHOOK_WORKER);
+  const vnpayConfig = loadVnpayConfig(env);
+  if (vnpayConfig && (!enableInternalApi || !enableWebhookWorker)) {
+    throw new Error('VNPAY requires the Payment internal API and webhook worker');
+  }
   const enableDemoMode = isEnvFlagEnabled(env.ENABLE_PAYMENT_DEMO_MODE);
 
   let demoConfig;
@@ -122,10 +131,11 @@ export async function loadPaymentRuntimeEntrypointOptions(
   return Object.freeze({
     internalConfig,
     workerConfig,
+    ...(vnpayConfig && { vnpayConfig }),
   });
 }
 
-export function createPaymentInternalRouter({ database, settings, internalConfig }) {
+export function createPaymentInternalRouter({ database, settings, internalConfig, vnpayConfig }) {
   if (!database || !internalConfig) {
     throw new TypeError('createPaymentInternalRouter requires database and internalConfig');
   }
@@ -138,6 +148,7 @@ export function createPaymentInternalRouter({ database, settings, internalConfig
       previousApiKey: internalConfig.coreToPaymentApiKeyPrevious,
       publicKeys: internalConfig.ed25519PublicKeys,
       webOrigin: settings.webOrigin,
+      vnpay: vnpayConfig,
     }),
   );
   if (internalConfig.demo?.enabled === true) {

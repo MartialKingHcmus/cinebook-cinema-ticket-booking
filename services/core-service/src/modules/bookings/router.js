@@ -74,6 +74,7 @@ export function createBookingsRouter({
       }
 
       const result = await checkoutService.createBooking({
+        customerIp: req.ip,
         holdId: parsedBody.data.holdId,
         acceptedTotalVnd: parsedBody.data.acceptedTotalVnd,
         comboItems: parsedBody.data.comboItems,

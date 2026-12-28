@@ -96,7 +96,7 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
     ).toBe(false);
   });
 
-  it('registers all 6 T4-04 OpenAPI 3.1 operations cleanly', () => {
+  it('registers all 7 booking-tickets OpenAPI 3.1 operations cleanly (incl. BE-02 verify)', () => {
     const registry = new OpenAPIRegistry();
     registry.registerComponent('securitySchemes', 'bearerAuth', {
       type: 'http',
@@ -119,10 +119,14 @@ describe('booking-tickets crypto, masking, schemas, and OpenAPI', () => {
       '/api/v1/users/me/bookings',
       '/api/v1/tickets/{ticketCode}',
       '/api/v1/staff/showtimes/{showtimeId}/attendees',
+      '/api/v1/staff/check-ins/verify',
       '/api/v1/staff/check-ins',
     ]);
     expect(doc.paths['/api/v1/tickets/{ticketCode}'].get.responses['503']).toBeDefined();
     expect(doc.paths['/api/v1/tickets/{ticketCode}/access'].post.responses['503']).toBeDefined();
+    expect(doc.paths['/api/v1/staff/check-ins/verify'].post.responses['200']).toBeDefined();
+    expect(doc.paths['/api/v1/staff/check-ins/verify'].post.responses['403']).toBeDefined();
+    expect(doc.paths['/api/v1/staff/check-ins/verify'].post.responses['503']).toBeDefined();
     expect(doc.paths['/api/v1/staff/check-ins'].post.responses['503']).toBeDefined();
     expect(
       doc.paths['/api/v1/staff/check-ins'].post.responses['422'].content['application/json'].schema

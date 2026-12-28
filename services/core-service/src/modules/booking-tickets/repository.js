@@ -345,14 +345,24 @@ export function createPostgresBookingTicketsRepository(db) {
     async findTicketByQrHash(qrTokenHash) {
       const row = await db('tickets as t')
         .join('bookings as b', 'b.id', 't.booking_id')
+        .leftJoin('booking_seats as bs', 'bs.id', 't.booking_seat_id')
+        .leftJoin('users as u', 'u.id', 'b.user_id')
         .select(
           't.id as ticketId',
+          't.ticket_code as ticketCode',
           't.booking_id as bookingId',
+          'b.booking_code as bookingCode',
           't.showtime_id as showtimeId',
+          't.status as ticketStatus',
+          't.checked_in_at as checkedInAt',
           't.qr_key_version as qrKeyVersion',
           't.qr_token_hash as qrTokenHash',
+          'b.status as bookingStatus',
+          'b.refund_status as refundStatus',
           'b.showtime_start_at as showtimeStartAt',
           'b.showtime_end_at as showtimeEndAt',
+          db.raw('COALESCE(bs.seat_code_snapshot, \'UNKNOWN\') AS "seatCode"'),
+          db.raw('COALESCE(u.full_name, b.guest_name, \'Guest\') AS "customerName"'),
           db.raw('clock_timestamp() AS "serverNow"'),
         )
         .where('t.qr_token_hash', qrTokenHash)
@@ -361,6 +371,7 @@ export function createPostgresBookingTicketsRepository(db) {
       if (!row) return null;
       return {
         ...row,
+        checkedInAt: toIso(row.checkedInAt),
         showtimeStartAt: toIso(row.showtimeStartAt),
         showtimeEndAt: toIso(row.showtimeEndAt),
         serverNow: toIso(row.serverNow),

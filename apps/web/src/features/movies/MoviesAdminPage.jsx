@@ -46,6 +46,20 @@ const optionalHttpUrl = z
     }
   }, 'URL phải hợp lệ và dùng giao thức http hoặc https.');
 
+const optionalPosterUrl = z
+  .string()
+  .trim()
+  .refine((val) => {
+    if (!val) return true;
+    if (/^\/images\/posters\/[a-z0-9][a-z0-9_-]*\.(?:svg|png|jpe?g|webp)$/i.test(val)) return true;
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'URL poster phải là http/https hợp lệ hoặc đường dẫn nội bộ /images/posters/*.');
+
 const movieFormSchema = z.object({
   title: z.string().trim().min(1, 'Tên phim là bắt buộc.').max(200, 'Tên phim tối đa 200 ký tự.'),
   slug: z
@@ -68,7 +82,7 @@ const movieFormSchema = z.object({
     .default(''),
   director: z.string().trim().max(200, 'Tên đạo diễn tối đa 200 ký tự.').optional().default(''),
   castText: z.string().optional().default(''),
-  posterUrl: optionalHttpUrl.optional().default(''),
+  posterUrl: optionalPosterUrl.optional().default(''),
   trailerUrl: optionalHttpUrl.optional().default(''),
   synopsis: z.string().trim().max(10000, 'Mô tả tối đa 10000 ký tự.').optional().default(''),
 });
