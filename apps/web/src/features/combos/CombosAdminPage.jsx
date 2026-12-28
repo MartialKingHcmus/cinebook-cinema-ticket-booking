@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Badge, Card, Toast } from '../../components/ui/feedback.jsx';
@@ -279,26 +280,26 @@ export function CombosAdminPage({ accessToken } = {}) {
             </div>
           )
         ) : (
-          <Table label="Danh sách combo" className="min-w-[46rem]">
-            <TableCaption>Danh sách combo bắp nước có thể cuộn ngang theo vùng.</TableCaption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Combo</TableHead>
-                <TableHead>Thành phần</TableHead>
-                <TableHead>Giá (VND)</TableHead>
-                <TableHead>Trạng thái</TableHead>
-                <TableHead>Thao tác</TableHead>
+          <Table compact label="Danh sách combo" className="cine-catalog-rows">
+            <TableCaption className="sr-only">Danh sách combo bắp nước</TableCaption>
+            <TableHeader role="rowgroup">
+              <TableRow role="row">
+                <TableHead role="columnheader">Combo</TableHead>
+                <TableHead role="columnheader">Thành phần</TableHead>
+                <TableHead role="columnheader">Giá (VND)</TableHead>
+                <TableHead role="columnheader">Trạng thái</TableHead>
+                <TableHead role="columnheader">Thao tác</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody role="rowgroup">
               {combos.map((combo) => {
                 const nextStatus = combo.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
                 const statusLabel = COMBO_STATUS_LABELS[combo.status] ?? combo.status;
                 const isTogglingThis =
                   toggleStatusMutation.isPending && confirmTarget?.id === combo.id;
                 return (
-                  <TableRow key={combo.id}>
-                    <TableCell>
+                  <TableRow role="row" key={combo.id}>
+                    <TableCell role="cell">
                       <div className="flex items-center gap-3">
                         {isSafeComboImageUrl(combo.imageUrl) && (
                           <img
@@ -320,7 +321,7 @@ export function CombosAdminPage({ accessToken } = {}) {
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell role="cell" className="cine-compact-full">
                       <ul className="list-disc space-y-0.5 pl-4 text-small text-foreground">
                         {(combo.items ?? []).map((item) => (
                           <li key={item.id ?? item.itemName} className="tabular-nums">
@@ -329,14 +330,14 @@ export function CombosAdminPage({ accessToken } = {}) {
                         ))}
                       </ul>
                     </TableCell>
-                    <TableCell className="font-bold tabular-nums text-primary">
+                    <TableCell role="cell" className="font-bold tabular-nums text-primary">
                       {formatVnd(combo.priceVnd)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell role="cell">
                       <Badge className={statusBadgeClass(combo.status)}>{statusLabel}</Badge>
                     </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
+                    <TableCell role="cell">
+                      <RowActions label={combo.name}>
                         <Button
                           type="button"
                           variant="outline"
@@ -367,7 +368,7 @@ export function CombosAdminPage({ accessToken } = {}) {
                               ? 'Ngừng bán'
                               : 'Mở bán'}
                         </Button>
-                      </div>
+                      </RowActions>
                     </TableCell>
                   </TableRow>
                 );

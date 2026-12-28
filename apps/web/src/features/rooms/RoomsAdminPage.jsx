@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
@@ -625,30 +626,31 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
             </Card>
           ) : (
             <div className="overflow-hidden rounded-control border border-border bg-surface">
-              <Table label="Danh sách phòng chiếu" className="max-lg:block">
+              <Table compact label="Danh sách phòng chiếu" className="cine-catalog-rows">
                 <TableCaption className="sr-only">Danh sách phòng chiếu của rạp</TableCaption>
-                <TableHeader className="bg-background text-muted-foreground max-lg:sr-only">
-                  <TableRow>
-                    <TableHead>Phòng chiếu</TableHead>
-                    <TableHead>Màn hình &amp; định dạng</TableHead>
-                    <TableHead>Hàng × Cột</TableHead>
-                    <TableHead className="text-right">Thao tác</TableHead>
+                <TableHeader role="rowgroup" className="bg-background text-muted-foreground">
+                  <TableRow role="row">
+                    <TableHead role="columnheader">Phòng chiếu</TableHead>
+                    <TableHead role="columnheader">Màn hình &amp; định dạng</TableHead>
+                    <TableHead role="columnheader">Hàng × Cột</TableHead>
+                    <TableHead role="columnheader" className="text-right">
+                      Thao tác
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody className="max-lg:block">
+                <TableBody role="rowgroup">
                   {filtered.map((room) => (
                     <TableRow
+                      role="row"
                       key={room.id}
-                      className="transition-colors hover:bg-surface-hover max-lg:grid max-lg:grid-cols-2 max-lg:gap-3 max-lg:p-3"
+                      className="transition-colors hover:bg-surface-hover"
                     >
-                      <TableCell className="max-lg:col-span-2 max-lg:p-0 lg:w-[30%]">
+                      <TableCell role="cell" className="lg:w-[30%]">
                         <p className="font-semibold wrap-anywhere">{room.name}</p>
                         <RoomStatus status={room.status} />
                       </TableCell>
-                      <TableCell className="space-y-1 max-lg:p-0">
-                        <p className="text-small text-muted-foreground">
-                          Màn hình chính: {room.screenType}
-                        </p>
+                      <TableCell role="cell" className="space-y-1">
+                        <p className="text-small text-muted-foreground">Định dạng</p>
                         <div className="flex flex-wrap gap-1">
                           {(room.supportedFormats ?? [room.screenType]).map((format) => (
                             <FormatChip
@@ -659,8 +661,10 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
                           ))}
                         </div>
                       </TableCell>
-                      <TableCell className="tabular-nums max-lg:p-0">
-                        <p className="text-small text-muted-foreground lg:hidden">Hàng × Cột</p>
+                      <TableCell role="cell" className="tabular-nums">
+                        <p className="text-small text-muted-foreground cine-compact-only">
+                          Hàng × Cột
+                        </p>
                         <p className="font-semibold">
                           {room.totalRows ?? 0} × {room.totalCols ?? 0}
                         </p>
@@ -668,8 +672,17 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
                           Phiên bản v{room.layoutVersion ?? 1}
                         </p>
                       </TableCell>
-                      <TableCell className="max-lg:col-span-2 max-lg:p-0">
-                        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                      <TableCell role="cell">
+                        <RowActions label={room.name}>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="gap-2"
+                            aria-haspopup="dialog"
+                            onClick={() => handleOpenSeatLayout(room)}
+                          >
+                            <Armchair size={16} aria-hidden="true" /> Sơ đồ ghế
+                          </Button>
                           <Button
                             type="button"
                             variant="ghost"
@@ -679,16 +692,7 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
                             onClick={() => openEditor(room)}
                           >
                             <Pencil size={16} aria-hidden="true" />{' '}
-                            <span className="max-lg:inline lg:sr-only">Sửa thông tin</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            className="gap-2"
-                            aria-haspopup="dialog"
-                            onClick={() => handleOpenSeatLayout(room)}
-                          >
-                            <Armchair size={16} aria-hidden="true" /> Sơ đồ ghế
+                            <span className="cine-compact-only">Sửa thông tin</span>
                           </Button>
                           <Button
                             type="button"
@@ -704,7 +708,7 @@ export function RoomsAdminPage({ cinemaId: propCinemaId, accessToken, onSelectRo
                           >
                             {room.status === 'ACTIVE' ? 'Vô hiệu hóa' : 'Kích hoạt'}
                           </Button>
-                        </div>
+                        </RowActions>
                       </TableCell>
                     </TableRow>
                   ))}

@@ -1,4 +1,4 @@
-import { formatVietnamTime, formatVnd } from '../../lib/format.js';
+import { formatVietnamCompactTime, formatVnd } from '../../lib/format.js';
 
 export const SCOPE_LABELS = {
   GLOBAL: 'Toàn hệ thống',
@@ -64,9 +64,12 @@ export function pricingDatePayload(value, previous) {
 export function validityDescription(rule) {
   const { validFrom, validTo } = rule;
   if (validFrom && validTo) {
-    return formatVietnamTime(validFrom) + ' – ' + formatVietnamTime(validTo);
+    return (
+      'Từ ' + formatVietnamCompactTime(validFrom) + '\nĐến ' + formatVietnamCompactTime(validTo)
+    );
   }
-  if (validFrom) return 'Từ ' + formatVietnamTime(validFrom) + ' · Không giới hạn ngày kết thúc';
-  if (validTo) return 'Đến ' + formatVietnamTime(validTo);
+  if (validFrom)
+    return 'Từ ' + formatVietnamCompactTime(validFrom) + ' · Không giới hạn ngày kết thúc';
+  if (validTo) return 'Đến ' + formatVietnamCompactTime(validTo);
   return 'Không giới hạn';
 }
