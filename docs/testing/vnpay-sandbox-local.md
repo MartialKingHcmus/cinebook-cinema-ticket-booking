@@ -46,4 +46,11 @@ Job `db-governed-init` chạy migration theo role được phân và tạo dữ 
 3. Tạo booking thử từ Cinebook. Thanh toán bằng thẻ mẫu trong email VNPAY. Khi quay lại `/payment/result`, tải lại trang để kiểm tra Core báo `CONFIRMED` và có vé. Kiểm tra webhook worker đã gửi sự kiện thành công. Trạng thái trên Return URL chỉ phục vụ hiển thị.
 4. Nếu gặp lỗi 71, kiểm tra terminal đã kích hoạt và dùng đúng URL checkout trong email. Nếu VNPAY báo thành công nhưng đơn vẫn chờ, kiểm tra IPN đã ghi đúng cho terminal, tunnel đang chạy và Payment webhook worker đã bật.
 
+## Lưu ý ingress, proxy, log và rate limit (VN92-F03)
+
+- **Trusted proxy & IPN rate limit:** Payment Service mặc định **không bật `trust proxy`** và dùng bộ giới hạn chung `120 req / 60s` trên toàn app (`services/payment-service/src/app.js`). Khi đặt sau reverse proxy/tunnel, tất cả request IPN dùng chung bucket theo IP kết nối của proxy — phù hợp mức tải Sandbox; trước khi mở rộng tải cao cần cấu hình `trust proxy` theo đúng dải proxy tin cậy và cân nhắc limiter riêng cho `/api/v1/payments/vnpay/ipn`.
+- **Access log sanitization:** `createSafeHttpSerializers()` (`@cinebook/contracts/request-context`) chỉ ghi `{ id, method, route }` trong log Pino của Payment Service, **không** ghi query string (`vnp_SecureHash`, `vnp_TxnRef`...) hay header nhạy cảm; handler IPN luôn trả `Cache-Control: no-store`. Ở tầng reverse proxy/tunnel HTTPS, cấu hình tắt hoặc lược bỏ query string khỏi access log để tránh lưu `vnp_SecureHash`.
+- **Định dạng `vnp_IpAddr`:** Khi Core đứng sau proxy truyền IPv4-mapped IPv6 (`::ffff:...`), kiểm tra lại cổng VNPAY Sandbox chấp nhận `vnp_IpAddr` tương ứng trong lần chạy thẻ test Customer.
+- **Thứ tự tắt tính năng:** Tắt `ENABLE_CORE_VNPAY_CHECKOUT` tại Core trước; giữ `ENABLE_PAYMENT_VNPAY` và cấu hình merchant Sandbox hoạt động cho đến khi xử lý hết retry và IPN đang chờ.
+
 Dừng stack bằng `docker compose @composeArgs down` để giữ dữ liệu thử nghiệm. Các chế độ Sandbox và Mock tiếp tục dùng project và cấu hình phù hợp với mục đích thử nghiệm.

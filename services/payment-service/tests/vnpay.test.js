@@ -1,6 +1,9 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { Writable } from 'node:stream';
+import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { createSafeHttpSerializers } from '@cinebook/contracts/request-context';
 import { createApp } from '../src/app.js';
 import { loadVnpayConfig } from '../src/config/vnpay-env.js';
 import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway.service.js';
@@ -116,6 +119,41 @@ describe('VNPAY configuration and checkout', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('redacts signed IPN query parameters from access logs and sets no-store (VN92-F03)', async () => {
+    const lines = [];
+    const destination = new Writable({
+      write(chunk, _encoding, callback) {
+        lines.push(chunk.toString('utf8'));
+        callback();
+      },
+    });
+    const testLogger = pino(
+      { level: 'info', serializers: createSafeHttpSerializers() },
+      destination,
+    );
+    const app = createApp({
+      database: { raw: async () => ({ rows: [{ '?column?': 1 }] }) },
+      settings: { webOrigin },
+      logger: testLogger,
+      vnpayConfig: config,
+    });
+    const sentinelRef = 'deadbeef'.repeat(4);
+    const sentinelHash = 'cafebabe'.repeat(16);
+    const res = await request(app)
+      .get(`${ipn}?vnp_TxnRef=${sentinelRef}&vnp_SecureHash=${sentinelHash}&vnp_Amount=9500000`)
+      .expect(200);
+
+    expect(res.body.RspCode).toBe('97');
+    expect(res.headers['cache-control']).toBe('no-store');
+    const serializedLogs = lines.join('');
+    expect(serializedLogs.length).toBeGreaterThan(0);
+    expect(serializedLogs).not.toContain(sentinelRef);
+    expect(serializedLogs).not.toContain(sentinelHash);
+    expect(serializedLogs).not.toContain('vnp_SecureHash');
+    expect(serializedLogs).not.toContain('vnp_TxnRef');
+    expect(serializedLogs).toContain('/api/v1/payments/vnpay/ipn');
   });
 
   it('publishes the paired opt-in fields and case-insensitive hex constraints', () => {
