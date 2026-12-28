@@ -260,17 +260,17 @@ export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRo
         data-motion={motionEnabled ? 'on' : 'off'}
         data-backoffice={isBackofficeProp || undefined}
       >
-        <div className="cine-sky" aria-hidden="true" />
+        <div className="cine-sky print:hidden" aria-hidden="true" />
         {season && (
-          <div className="tet-global-effects">
+          <div className="tet-global-effects print:hidden">
             <FestivalScene key={location.pathname} ambient />
           </div>
         )}
-        <a href="#main-content" className="cine-skip">
+        <a href="#main-content" className="cine-skip print:hidden">
           Đến nội dung chính
         </a>
 
-        <header className="cine-header">
+        <header className="cine-header print:hidden">
           {season && <TetLanternGarland />}
           <nav aria-label="Điều hướng chính" className="cine-header-nav">
             <div className="cine-header-left">
@@ -348,12 +348,16 @@ export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRo
         </header>
 
         {mobileMenuOpen && (
-          <div className="cine-sidebar-backdrop" aria-hidden="true" onClick={closeMobileMenu} />
+          <div
+            className="cine-sidebar-backdrop print:hidden"
+            aria-hidden="true"
+            onClick={closeMobileMenu}
+          />
         )}
 
         <aside
           id="cine-sidebar"
-          className={`cine-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`}
+          className={`cine-sidebar print:hidden ${mobileMenuOpen ? 'is-mobile-open' : ''}`}
           aria-label="Thanh điều hướng bên trái"
         >
           <div className="cine-sidebar-mobile-head">
@@ -441,7 +445,11 @@ export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRo
         <main
           id="main-content"
           tabIndex={-1}
-          className={home ? 'cine-main' : 'cine-main content-container py-10 sm:py-14'}
+          className={
+            home
+              ? 'cine-main print:m-0 print:p-0'
+              : 'cine-main content-container py-10 sm:py-14 print:m-0 print:max-w-none print:p-0'
+          }
         >
           {auth?.status === 'expired' ? (
             <p
@@ -478,7 +486,7 @@ export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRo
         </main>
 
         {!workOnly && (
-          <footer className="cine-footer">
+          <footer className="cine-footer print:hidden">
             <div className="content-container cine-footer-grid">
               <div>
                 <Link className="cine-logo" to="/">

@@ -266,7 +266,12 @@ export function RegisterPage() {
   return (
     <LoginScene>
       <div className="cine-login-form">
-        <h1 className="font-display text-3xl font-bold text-foreground">Tạo tài khoản</h1>
+        <h1
+          className="font-sans text-3xl font-bold leading-tight tracking-tight text-foreground"
+          style={{ fontFamily: 'var(--font-sans)' }}
+        >
+          Tạo tài khoản
+        </h1>
         <p className="mb-5 mt-2 text-sm text-muted-foreground">
           Xác thực email để hoàn tất đăng ký.
         </p>

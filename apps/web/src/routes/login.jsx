@@ -47,18 +47,14 @@ export function LoginPage() {
   return (
     <LoginScene>
       <div className="cine-login-form">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-primary shadow-sm">
-            <LockKeyhole size={22} aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="font-display text-3xl font-bold leading-tight text-foreground">
-              Đăng nhập
-            </h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              Chào mừng bạn trở lại với Cinebook.
-            </p>
-          </div>
+        <div>
+          <h1
+            className="font-sans text-3xl font-bold leading-tight tracking-tight text-foreground"
+            style={{ fontFamily: 'var(--font-sans)' }}
+          >
+            Đăng nhập
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">Chào mừng bạn trở lại với Cinebook.</p>
         </div>
 
         <form onSubmit={submit} className="grid gap-4">

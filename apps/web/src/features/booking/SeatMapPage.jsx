@@ -37,6 +37,39 @@ import { useBooking } from './booking-context.js';
 import { isSeatAvailabilityWsEnabled, useSeatAvailabilitySocket } from './seat-availability-ws.js';
 import './seat-map-theme.css';
 
+function groupRowSeatUnits(rowSeats = []) {
+  const units = [];
+  let idx = 0;
+  while (idx < rowSeats.length) {
+    const seat = rowSeats[idx];
+    const next = rowSeats[idx + 1];
+    if (
+      seat.seatType === 'COUPLE' &&
+      seat.seatGroupId &&
+      next?.seatType === 'COUPLE' &&
+      next.seatGroupId === seat.seatGroupId
+    ) {
+      units.push({
+        kind: 'COUPLE',
+        key: `couple:${seat.seatGroupId}`,
+        groupId: seat.seatGroupId,
+        seats: [seat, next],
+        primarySeat: seat,
+      });
+      idx += 2;
+      continue;
+    }
+    units.push({
+      kind: 'SINGLE',
+      key: seat.seatId,
+      seats: [seat],
+      primarySeat: seat,
+    });
+    idx += 1;
+  }
+  return units;
+}
+
 function useShowtimeMovieArtwork(showtime) {
   const direct = showtime?.backdropUrl || showtime?.posterUrl || null;
   const normalizedTitle = showtime?.movieTitle?.trim().toLowerCase() || '';
@@ -793,104 +826,252 @@ export function SeatMapPage() {
                         {row.rowLabel}
                       </span>
                       <div className="flex items-center gap-0">
-                        {row.seats.map((seat, colIdx) => {
-                          const prevSeat = colIdx > 0 ? row.seats[colIdx - 1] : null;
-                          const isAisleBreak =
-                            row.seats.length >= 6 &&
-                            colIdx === Math.floor(row.seats.length / 2) &&
-                            !(
-                              seat.seatType === 'COUPLE' &&
-                              seat.seatGroupId &&
-                              prevSeat?.seatGroupId === seat.seatGroupId
-                            );
-                          const isCurrentHold = heldSeatIdSet.has(seat.seatId);
-                          const isSelected = selectedSeatIdSet.has(seat.seatId);
-                          const selectable = isSeatSelectable(seat, heldSeatIdSet);
-                          const isHovered =
-                            hoveredSeatId === seat.seatId ||
-                            (Boolean(hoveredSeatGroupId) &&
-                              seat.seatGroupId === hoveredSeatGroupId);
-                          const isPovActive = focusedSeat?.seatId === seat.seatId;
-                          const seatState = resolveSeatIndicatorState(seat, {
-                            isSelected,
-                            isCurrentHold,
-                          });
-                          const statusLabel =
-                            seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
-                              ? SEAT_STATUS_LABELS.BLOCKED
-                              : seat.status === 'BOOKED'
-                                ? SEAT_STATUS_LABELS.BOOKED
-                                : seat.status === 'HELD' && !isCurrentHold
-                                  ? SEAT_STATUS_LABELS.HELD
-                                  : isSelected
-                                    ? SEAT_STATUS_LABELS.SELECTED
-                                    : isCurrentHold || seat.status === 'CURRENT_HOLD'
-                                      ? SEAT_STATUS_LABELS.CURRENT_HOLD
-                                      : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
-                          const displayPrice =
-                            seat.seatType === 'COUPLE' && Number.isInteger(seat.groupPriceVnd)
-                              ? `${formatVnd(seat.groupPriceVnd)}/cặp`
-                              : formatVnd(seat.priceVnd ?? 0);
+                        {(() => {
+                          const rowUnits = groupRowSeatUnits(row.seats);
+                          let consumedCols = 0;
+                          return rowUnits.map((unit) => {
+                            const prevColCount = consumedCols;
+                            consumedCols += unit.seats.length;
+                            const isAisleBreak =
+                              row.seats.length >= 6 &&
+                              prevColCount === Math.floor(row.seats.length / 2);
 
-                          return (
-                            <span
-                              key={seat.seatId}
-                              onMouseEnter={() => {
-                                setHoveredSeatId(seat.seatId);
-                                setFocusedSeatId(seat.seatId);
-                                setAimedSeatId(seat.seatId);
-                              }}
-                              className={cn(
-                                'inline-flex p-[2px]',
-                                isAisleBreak
-                                  ? maxSeatsInRow <= 10
-                                    ? 'ml-3.5 sm:ml-4'
-                                    : 'ml-3'
-                                  : '',
-                              )}
-                            >
-                              <button
-                                ref={(node) => {
-                                  if (node) seatButtonRefs.current.set(seat.seatId, node);
-                                  else seatButtonRefs.current.delete(seat.seatId);
-                                }}
-                                type="button"
-                                data-seat-tier={seat.seatType}
-                                data-seat-state={seatState}
-                                disabled={!selectable}
-                                aria-disabled={!selectable}
-                                aria-pressed={isSelected}
-                                aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
-                                onFocus={() => {
+                            if (unit.kind === 'COUPLE') {
+                              const [firstSeat, secondSeat] = unit.seats;
+                              const isCurrentHold = unit.seats.some((s) =>
+                                heldSeatIdSet.has(s.seatId),
+                              );
+                              const isSelected = unit.seats.every((s) =>
+                                selectedSeatIdSet.has(s.seatId),
+                              );
+                              const selectable = unit.seats.every((s) =>
+                                isSeatSelectable(s, heldSeatIdSet),
+                              );
+                              const hasBlocked = unit.seats.some(
+                                (s) => s.physicalStatus !== 'ACTIVE' || s.status === 'BLOCKED',
+                              );
+                              const hasBooked = unit.seats.some((s) => s.status === 'BOOKED');
+                              const hasOtherHold = unit.seats.some(
+                                (s) => s.status === 'HELD' && !heldSeatIdSet.has(s.seatId),
+                              );
+                              const pairState = hasBlocked
+                                ? 'BLOCKED'
+                                : hasBooked
+                                  ? 'BOOKED'
+                                  : hasOtherHold
+                                    ? 'HELD'
+                                    : isSelected
+                                      ? 'SELECTED'
+                                      : isCurrentHold
+                                        ? 'CURRENT_HOLD'
+                                        : 'AVAILABLE';
+                              const statusLabel = SEAT_STATUS_LABELS[pairState] ?? pairState;
+                              const isHovered =
+                                hoveredSeatGroupId === unit.groupId ||
+                                unit.seats.some((s) => s.seatId === hoveredSeatId);
+                              const isPovActive = unit.seats.some(
+                                (s) => s.seatId === focusedSeat?.seatId,
+                              );
+                              const combinedPrice = Number.isInteger(firstSeat.groupPriceVnd)
+                                ? firstSeat.groupPriceVnd
+                                : (firstSeat.priceVnd ?? 0) + (secondSeat.priceVnd ?? 0);
+                              const pairCode = `${firstSeat.seatCode}–${secondSeat.seatCode}`;
+                              const pairDisplayPrice = `${formatVnd(combinedPrice)}/cặp`;
+                              const PairIcon =
+                                pairState === 'SELECTED'
+                                  ? null
+                                  : pairState === 'BLOCKED'
+                                    ? X
+                                    : pairState === 'HELD'
+                                      ? Lock
+                                      : Armchair;
+
+                              return (
+                                <span
+                                  key={unit.key}
+                                  onMouseEnter={() => {
+                                    setHoveredSeatId(firstSeat.seatId);
+                                    setFocusedSeatId(firstSeat.seatId);
+                                    setAimedSeatId(firstSeat.seatId);
+                                  }}
+                                  className={cn(
+                                    'inline-flex p-[2px]',
+                                    isAisleBreak
+                                      ? maxSeatsInRow <= 10
+                                        ? 'ml-3.5 sm:ml-4'
+                                        : 'ml-3'
+                                      : '',
+                                  )}
+                                >
+                                  <button
+                                    ref={(node) => {
+                                      for (const member of unit.seats) {
+                                        if (node) seatButtonRefs.current.set(member.seatId, node);
+                                        else seatButtonRefs.current.delete(member.seatId);
+                                      }
+                                    }}
+                                    type="button"
+                                    data-seat-tier="COUPLE"
+                                    data-seat-state={pairState}
+                                    data-couple-group={unit.groupId}
+                                    disabled={!selectable}
+                                    aria-disabled={!selectable}
+                                    aria-pressed={isSelected}
+                                    aria-label={`Ghế ${pairCode}, ${SEAT_TYPE_LABELS.COUPLE}, ${pairDisplayPrice}, ${statusLabel}`}
+                                    onFocus={() => {
+                                      setFocusedSeatId(firstSeat.seatId);
+                                      setAimedSeatId(firstSeat.seatId);
+                                    }}
+                                    onClick={() => handleSeatClick(firstSeat)}
+                                    className={cn(
+                                      'relative rounded-lg p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
+                                      selectable ? 'cursor-pointer' : 'opacity-75',
+                                      selectable && isHovered
+                                        ? 'z-10 scale-[1.04] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
+                                        : '',
+                                      !selectable && isHovered
+                                        ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
+                                        : '',
+                                      !isHovered && isPovActive && !isSelected
+                                        ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-surface'
+                                        : '',
+                                    )}
+                                  >
+                                    <span
+                                      className={cn(
+                                        'inline-flex flex-col items-center justify-center rounded-lg border bg-surface px-2 font-bold',
+                                        maxSeatsInRow <= 10
+                                          ? 'min-h-14 min-w-[7.25rem] gap-1 text-xs sm:min-h-16 sm:min-w-[8.25rem] sm:text-sm xl:min-h-[4.5rem] xl:min-w-[9.25rem]'
+                                          : 'min-h-13 min-w-[6.75rem] gap-0.5 text-xs sm:min-h-14 sm:min-w-[7.25rem] xl:min-h-16 xl:min-w-[8.25rem]',
+                                        pairState === 'AVAILABLE' && 'text-seat-available',
+                                        pairState === 'SELECTED' &&
+                                          'bg-seat-selected text-seat-selected-foreground',
+                                        pairState === 'CURRENT_HOLD' && 'text-seat-current-hold',
+                                        pairState === 'HELD' && 'text-seat-held',
+                                        pairState === 'BOOKED' && 'border-dashed text-seat-booked',
+                                        pairState === 'BLOCKED' && 'text-seat-blocked',
+                                      )}
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className="flex items-center justify-center gap-1"
+                                      >
+                                        {pairState === 'SELECTED' ? (
+                                          <span className="text-sm font-extrabold">✓</span>
+                                        ) : (
+                                          <>
+                                            <PairIcon
+                                              size={maxSeatsInRow <= 10 ? 22 : 18}
+                                              strokeWidth={2.4}
+                                              fill={
+                                                pairState === 'BOOKED' ? 'currentColor' : 'none'
+                                              }
+                                            />
+                                            <PairIcon
+                                              size={maxSeatsInRow <= 10 ? 22 : 18}
+                                              strokeWidth={2.4}
+                                              fill={
+                                                pairState === 'BOOKED' ? 'currentColor' : 'none'
+                                              }
+                                            />
+                                          </>
+                                        )}
+                                      </span>
+                                      <span className="tracking-tight">{pairCode}</span>
+                                      <span className="sr-only">{statusLabel}</span>
+                                    </span>
+                                  </button>
+                                </span>
+                              );
+                            }
+
+                            const seat = unit.primarySeat;
+                            const isCurrentHold = heldSeatIdSet.has(seat.seatId);
+                            const isSelected = selectedSeatIdSet.has(seat.seatId);
+                            const selectable = isSeatSelectable(seat, heldSeatIdSet);
+                            const isHovered = hoveredSeatId === seat.seatId;
+                            const isPovActive = focusedSeat?.seatId === seat.seatId;
+                            const seatState = resolveSeatIndicatorState(seat, {
+                              isSelected,
+                              isCurrentHold,
+                            });
+                            const statusLabel =
+                              seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED'
+                                ? SEAT_STATUS_LABELS.BLOCKED
+                                : seat.status === 'BOOKED'
+                                  ? SEAT_STATUS_LABELS.BOOKED
+                                  : seat.status === 'HELD' && !isCurrentHold
+                                    ? SEAT_STATUS_LABELS.HELD
+                                    : isSelected
+                                      ? SEAT_STATUS_LABELS.SELECTED
+                                      : isCurrentHold || seat.status === 'CURRENT_HOLD'
+                                        ? SEAT_STATUS_LABELS.CURRENT_HOLD
+                                        : (SEAT_STATUS_LABELS[seat.status] ?? seat.status);
+                            const displayPrice =
+                              seat.seatType === 'COUPLE' && Number.isInteger(seat.groupPriceVnd)
+                                ? `${formatVnd(seat.groupPriceVnd)}/cặp`
+                                : formatVnd(seat.priceVnd ?? 0);
+
+                            return (
+                              <span
+                                key={unit.key}
+                                onMouseEnter={() => {
+                                  setHoveredSeatId(seat.seatId);
                                   setFocusedSeatId(seat.seatId);
                                   setAimedSeatId(seat.seatId);
                                 }}
-                                onClick={() => handleSeatClick(seat)}
                                 className={cn(
-                                  'relative rounded-lg p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
-                                  maxSeatsInRow <= 10
-                                    ? '[&>span]:min-h-14 [&>span]:min-w-14 [&>span]:gap-1 [&>span]:rounded-lg [&>span]:px-1.5 [&>span]:text-sm sm:[&>span]:min-h-16 sm:[&>span]:min-w-16 xl:[&>span]:min-h-[4.5rem] xl:[&>span]:min-w-[4.5rem] [&>span_svg]:h-6 [&>span_svg]:w-6 xl:[&>span_svg]:h-7 xl:[&>span_svg]:w-7'
-                                    : '[&>span]:min-h-13 [&>span]:min-w-13 [&>span]:gap-0.5 [&>span]:rounded-lg [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 xl:[&>span]:min-h-16 xl:[&>span]:min-w-16 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
-                                  selectable ? 'cursor-pointer' : 'opacity-75',
-                                  seat.seatType === 'COUPLE'
-                                    ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
-                                    : '',
-                                  selectable && isHovered
-                                    ? 'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
-                                    : '',
-                                  !selectable && isHovered
-                                    ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
-                                    : '',
-                                  !isHovered && isPovActive && !isSelected
-                                    ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-surface'
+                                  'inline-flex p-[2px]',
+                                  isAisleBreak
+                                    ? maxSeatsInRow <= 10
+                                      ? 'ml-3.5 sm:ml-4'
+                                      : 'ml-3'
                                     : '',
                                 )}
                               >
-                                <SeatIndicator state={seatState} code={seat.seatCode} />
-                              </button>
-                            </span>
-                          );
-                        })}
+                                <button
+                                  ref={(node) => {
+                                    if (node) seatButtonRefs.current.set(seat.seatId, node);
+                                    else seatButtonRefs.current.delete(seat.seatId);
+                                  }}
+                                  type="button"
+                                  data-seat-tier={seat.seatType}
+                                  data-seat-state={seatState}
+                                  disabled={!selectable}
+                                  aria-disabled={!selectable}
+                                  aria-pressed={isSelected}
+                                  aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
+                                  onFocus={() => {
+                                    setFocusedSeatId(seat.seatId);
+                                    setAimedSeatId(seat.seatId);
+                                  }}
+                                  onClick={() => handleSeatClick(seat)}
+                                  className={cn(
+                                    'relative rounded-lg p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
+                                    maxSeatsInRow <= 10
+                                      ? '[&>span]:min-h-14 [&>span]:min-w-14 [&>span]:gap-1 [&>span]:rounded-lg [&>span]:px-1.5 [&>span]:text-sm sm:[&>span]:min-h-16 sm:[&>span]:min-w-16 xl:[&>span]:min-h-[4.5rem] xl:[&>span]:min-w-[4.5rem] [&>span_svg]:h-6 [&>span_svg]:w-6 xl:[&>span_svg]:h-7 xl:[&>span_svg]:w-7'
+                                      : '[&>span]:min-h-13 [&>span]:min-w-13 [&>span]:gap-0.5 [&>span]:rounded-lg [&>span]:px-1.5 sm:[&>span]:min-h-14 sm:[&>span]:min-w-14 xl:[&>span]:min-h-16 xl:[&>span]:min-w-16 [&>span_svg]:h-5 [&>span_svg]:w-5 xl:[&>span_svg]:h-6 xl:[&>span_svg]:w-6',
+                                    selectable ? 'cursor-pointer' : 'opacity-75',
+                                    seat.seatType === 'COUPLE'
+                                      ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
+                                      : '',
+                                    selectable && isHovered
+                                      ? 'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
+                                      : '',
+                                    !selectable && isHovered
+                                      ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
+                                      : '',
+                                    !isHovered && isPovActive && !isSelected
+                                      ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-surface'
+                                      : '',
+                                  )}
+                                >
+                                  <SeatIndicator state={seatState} code={seat.seatCode} />
+                                </button>
+                              </span>
+                            );
+                          });
+                        })()}
                       </div>
                       <span
                         aria-hidden="true"
