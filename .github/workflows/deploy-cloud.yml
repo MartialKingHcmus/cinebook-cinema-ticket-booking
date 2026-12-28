@@ -28,7 +28,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: deploy-cloud-${{ github.ref }}
+  group: deploy-cloud-demo
   cancel-in-progress: false
 
 jobs:
