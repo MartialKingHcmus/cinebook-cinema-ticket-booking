@@ -96,8 +96,94 @@ export function loadNotificationKeyrings(env = process.env) {
 
 const DEFAULT_EMAIL_BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000];
 
+function hasControlChars(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
 export function loadNotificationWorkerConfig(env = process.env) {
-  const parsed = z
+  const baseSchema = z.object({
+    EMAIL_TRANSPORT: z.enum(['smtp', 'brevo-https']).default('smtp'),
+    MAIL_FROM: z.email(),
+    NOTIFICATION_WORKER_POLL_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(3_600_000)
+      .default(5000),
+    NOTIFICATION_WORKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5000),
+    NOTIFICATION_WORKER_LEASE_MS: z.coerce.number().int().min(1000).max(2147483647).default(30_000),
+    NOTIFICATION_WORKER_MAX_AGE_MS: z.coerce
+      .number()
+      .int()
+      .min(60_000)
+      .max(24 * 60 * 60 * 1000)
+      .default(24 * 60 * 60 * 1000),
+  });
+  const baseParsed = baseSchema.safeParse(env);
+  if (!baseParsed.success) {
+    throw new Error(formatSafeEnvValidationError('Notification Worker', baseParsed.error));
+  }
+  const base = baseParsed.data;
+  if (base.NOTIFICATION_WORKER_LEASE_MS <= base.NOTIFICATION_WORKER_TIMEOUT_MS) {
+    throw new Error(
+      'Notification Worker config invalid: NOTIFICATION_WORKER_LEASE_MS must exceed timeoutMs',
+    );
+  }
+  const schedule = Object.freeze({
+    timeoutMs: base.NOTIFICATION_WORKER_TIMEOUT_MS,
+    leaseMs: base.NOTIFICATION_WORKER_LEASE_MS,
+    maxAgeMs: base.NOTIFICATION_WORKER_MAX_AGE_MS,
+    backoffMs: Object.freeze([...DEFAULT_EMAIL_BACKOFF_MS]),
+  });
+
+  if (base.EMAIL_TRANSPORT === 'brevo-https') {
+    const brevoParsed = z
+      .object({
+        BREVO_API_KEY: z
+          .string()
+          .min(16, 'BREVO_API_KEY must be at least 16 characters')
+          .refine((v) => v.trim() === v, 'BREVO_API_KEY must not contain outer whitespace')
+          .refine((v) => !hasControlChars(v), 'BREVO_API_KEY must not contain control characters'),
+        BREVO_SENDER_NAME: z
+          .string()
+          .trim()
+          .min(1)
+          .max(100)
+          .refine(
+            (v) => !hasControlChars(v),
+            'BREVO_SENDER_NAME must not contain control characters',
+          )
+          .optional(),
+      })
+      .safeParse({
+        BREVO_API_KEY: env.BREVO_API_KEY,
+        BREVO_SENDER_NAME:
+          typeof env.BREVO_SENDER_NAME === 'string' && env.BREVO_SENDER_NAME.trim() === ''
+            ? undefined
+            : env.BREVO_SENDER_NAME,
+      });
+    if (!brevoParsed.success) {
+      throw new Error(formatSafeEnvValidationError('Notification Brevo Worker', brevoParsed.error));
+    }
+    return Object.freeze({
+      transport: 'brevo-https',
+      brevo: Object.freeze({
+        apiKey: brevoParsed.data.BREVO_API_KEY,
+        ...(brevoParsed.data.BREVO_SENDER_NAME
+          ? { senderName: brevoParsed.data.BREVO_SENDER_NAME }
+          : {}),
+      }),
+      from: base.MAIL_FROM,
+      pollIntervalMs: base.NOTIFICATION_WORKER_POLL_INTERVAL_MS,
+      schedule,
+    });
+  }
+
+  const smtpParsed = z
     .object({
       SMTP_HOST: z.string().trim().min(1),
       SMTP_PORT: z.coerce.number().int().min(1).max(65535),
@@ -107,56 +193,27 @@ export function loadNotificationWorkerConfig(env = process.env) {
         .transform((v) => v === 'true' || v === '1'),
       SMTP_USER: z.string().trim().min(1).optional(),
       SMTP_PASS: z.string().trim().min(1).optional(),
-      MAIL_FROM: z.email(),
-      NOTIFICATION_WORKER_POLL_INTERVAL_MS: z.coerce
-        .number()
-        .int()
-        .min(100)
-        .max(3_600_000)
-        .default(5000),
-      NOTIFICATION_WORKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5000),
-      NOTIFICATION_WORKER_LEASE_MS: z.coerce
-        .number()
-        .int()
-        .min(1000)
-        .max(2147483647)
-        .default(30_000),
-      NOTIFICATION_WORKER_MAX_AGE_MS: z.coerce
-        .number()
-        .int()
-        .min(60_000)
-        .max(24 * 60 * 60 * 1000)
-        .default(24 * 60 * 60 * 1000),
     })
     .safeParse(env);
-  if (!parsed.success) {
-    throw new Error(formatSafeEnvValidationError('Notification Worker', parsed.error));
+  if (!smtpParsed.success) {
+    throw new Error(formatSafeEnvValidationError('Notification Worker', smtpParsed.error));
   }
-  const d = parsed.data;
-  if (d.NOTIFICATION_WORKER_LEASE_MS <= d.NOTIFICATION_WORKER_TIMEOUT_MS) {
-    throw new Error(
-      'Notification Worker config invalid: NOTIFICATION_WORKER_LEASE_MS must exceed timeoutMs',
-    );
-  }
+  const d = smtpParsed.data;
   if ((d.SMTP_USER && !d.SMTP_PASS) || (!d.SMTP_USER && d.SMTP_PASS)) {
     throw new Error(
       'Notification Worker config invalid: SMTP_USER and SMTP_PASS must both be set when authenticating',
     );
   }
   return Object.freeze({
+    transport: 'smtp',
     smtp: Object.freeze({
       host: d.SMTP_HOST,
       port: d.SMTP_PORT,
       secure: d.SMTP_SECURE,
       ...(d.SMTP_USER ? { auth: { user: d.SMTP_USER, pass: d.SMTP_PASS } } : {}),
     }),
-    from: d.MAIL_FROM,
-    pollIntervalMs: d.NOTIFICATION_WORKER_POLL_INTERVAL_MS,
-    schedule: Object.freeze({
-      timeoutMs: d.NOTIFICATION_WORKER_TIMEOUT_MS,
-      leaseMs: d.NOTIFICATION_WORKER_LEASE_MS,
-      maxAgeMs: d.NOTIFICATION_WORKER_MAX_AGE_MS,
-      backoffMs: Object.freeze([...DEFAULT_EMAIL_BACKOFF_MS]),
-    }),
+    from: base.MAIL_FROM,
+    pollIntervalMs: base.NOTIFICATION_WORKER_POLL_INTERVAL_MS,
+    schedule,
   });
 }
