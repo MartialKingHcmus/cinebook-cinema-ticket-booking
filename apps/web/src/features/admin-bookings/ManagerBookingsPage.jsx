@@ -11,7 +11,6 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Ticket,
-  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -139,7 +138,7 @@ function getEdgeColor(status, refundStatus) {
 
 const TICKET_BAR_PATTERN = [2, 1, 3, 1, 2, 2, 1, 3, 1, 2, 1, 1, 3, 2, 1, 2, 1, 3, 1, 2];
 
-function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdminCancel, onClose }) {
+function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdminCancel }) {
   const queryClient = useQueryClient();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
@@ -220,40 +219,40 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
           onRetry={() => detailQuery.refetch()}
         />
       ) : selectedDetail ? (
-        <div className="relative grid rounded-2xl border border-[var(--primary)]/45 bg-[var(--surface)] shadow-xl md:grid-cols-[1fr_16.5rem]">
+        <div className="relative grid min-w-0 rounded-2xl border border-[var(--primary)]/45 bg-[var(--surface)] shadow-xl md:grid-cols-[minmax(0,1fr)_16.5rem]">
           {/* Left Main Cinema Ticket Body */}
-          <div className="flex flex-col gap-4 p-5">
+          <div className="flex min-w-0 flex-col gap-4 p-4 sm:p-5">
             {/* Ticket Top Strip */}
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dashed border-[var(--border)] pb-3.5">
-              <div className="flex items-start gap-2.5">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)]/15 text-[var(--primary)]">
-                  <Ticket className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--primary)]">
-                    Vé điện tử đối soát · Cinebook
-                  </p>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                    <h2 className="font-mono text-xl font-extrabold tracking-wider text-[var(--foreground)]">
-                      {selectedDetail.bookingCode}
-                    </h2>
-                    {statusMeta && (
-                      <Badge className="border bg-transparent font-bold" style={statusMeta.style}>
-                        {statusMeta.label}
-                      </Badge>
-                    )}
-                    {refundMeta && (
-                      <Badge className="border bg-transparent" style={refundMeta.style}>
-                        {refundMeta.label}
-                      </Badge>
-                    )}
-                  </div>
+            <div className="flex min-w-0 items-start gap-2.5 border-b border-dashed border-[var(--border)] pb-3.5">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)]/15 text-[var(--primary)]">
+                <Ticket className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 wrap-anywhere">
+                <p className="text-[11px] font-bold uppercase tracking-widest text-[var(--primary)]">
+                  Vé điện tử đối soát · Cinebook
+                </p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <h2 className="font-mono text-xl font-extrabold tracking-wider text-[var(--foreground)]">
+                    {selectedDetail.bookingCode}
+                  </h2>
+                  {statusMeta && (
+                    <Badge
+                      className="max-w-full wrap-anywhere border bg-transparent whitespace-normal font-bold"
+                      style={statusMeta.style}
+                    >
+                      {statusMeta.label}
+                    </Badge>
+                  )}
+                  {refundMeta && (
+                    <Badge
+                      className="max-w-full wrap-anywhere border bg-transparent whitespace-normal"
+                      style={refundMeta.style}
+                    >
+                      {refundMeta.label}
+                    </Badge>
+                  )}
                 </div>
               </div>
-
-              <Button type="button" variant="ghost" aria-label="Đóng chi tiết" onClick={onClose}>
-                <X className="h-4 w-4" aria-hidden="true" />
-              </Button>
             </div>
 
             {/* Ticket Details Grid: Time + Seats | Combos */}
@@ -914,12 +913,14 @@ export function ManagerBookingsPage() {
 
                 <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
                       <CalendarClock
-                        className="h-3.5 w-3.5 text-[var(--primary)]"
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]"
                         aria-hidden="true"
                       />
-                      Khoảng thời gian tạo đơn (giờ Việt Nam UTC+7)
+                      <span className="min-w-0 wrap-anywhere">
+                        Khoảng thời gian tạo đơn (giờ Việt Nam UTC+7)
+                      </span>
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[
@@ -1127,7 +1128,6 @@ export function ManagerBookingsPage() {
                               sessionId={sessionId}
                               accessToken={accessToken}
                               canAttemptAdminCancel={canAttemptAdminCancel}
-                              onClose={() => setSelectedBookingId(null)}
                             />
                           )}
                         </li>
