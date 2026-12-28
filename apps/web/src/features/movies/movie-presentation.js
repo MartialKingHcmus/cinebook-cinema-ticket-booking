@@ -11,11 +11,5 @@ export function displayMovieDuration(movie) {
 }
 
 export function movieBackdrop(movie) {
-  return (
-    movie?.backdropUrl ||
-    referenceCatalogue.find((item) => item.id === movie?.id)?.backdropUrl ||
-    (movie?.posterUrl &&
-      referenceCatalogue.find((item) => item.posterUrl === movie.posterUrl)?.backdropUrl) ||
-    null
-  );
+  return movie?.backdropUrl || null;
 }

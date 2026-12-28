@@ -12,6 +12,46 @@ const LANTERN_SPEC = [
   { id: 'l11', shape: 'teardrop', cord: 10, scale: 0.94, dur: 3.8, deg: 4.3, delay: -1.5, glow: 3.4 },
 ];
 
+const BURST_RAYS = Array.from({ length: 16 }, (_, index) => index * 22.5);
+
+function Cloud({ mirrored = false }) {
+  return (
+    <svg
+      className={mirrored ? 'tet-header-cloud is-mirrored' : 'tet-header-cloud'}
+      viewBox="0 0 180 48"
+      fill="none"
+    >
+      <path d="M4 37h62c10 0 13-13 5-16-6-3-12 2-9 7 1 2 4 3 6 2M60 31H37c-11 0-12-13-2-14h12C53 3 75 2 85 17c10-9 27-2 27 11h43M79 37h50M75 44h23M130 20h38M143 28h32" />
+    </svg>
+  );
+}
+
+function Firework({ small = false }) {
+  return (
+    <svg
+      className={small ? 'tet-header-burst is-small' : 'tet-header-burst'}
+      viewBox="0 0 48 48"
+      fill="none"
+    >
+      {BURST_RAYS.map((angle, index) => (
+        <g key={angle} transform={'rotate(' + angle + ' 24 24)'}>
+          <path d={index % 2 === 0 ? 'M24 8v11' : 'M24 11v8'} />
+          <circle cx="24" cy="3.5" r={index % 2 === 0 ? 0.95 : 0.65} />
+        </g>
+      ))}
+      <circle cx="24" cy="24" r="1.1" />
+    </svg>
+  );
+}
+
+export function TetHeaderAccent({ kind }) {
+  return (
+    <span className="tet-header-accent" data-kind={kind} aria-hidden="true">
+      {kind === 'cloud' ? <Cloud /> : <Firework />}
+    </span>
+  );
+}
+
 function LanternSvg({ shape, id }) {
   const gradId = `lg-${id}`;
   const coreId = `lc-${id}`;
@@ -229,6 +269,22 @@ export function TetLanternGarland() {
           <LanternSvg shape={item.shape} id={item.id} />
         </span>
       ))}
+      <div className="tet-header-ornaments">
+        <span className="tet-header-cloud-slot" data-side="left">
+          <Cloud />
+        </span>
+        <span className="tet-header-cloud-slot" data-side="right">
+          <Cloud mirrored />
+        </span>
+        <span className="tet-header-fireworks" data-side="left">
+          <Firework small />
+          <Firework />
+        </span>
+        <span className="tet-header-fireworks" data-side="right">
+          <Firework />
+          <Firework small />
+        </span>
+      </div>
     </div>
   );
 }

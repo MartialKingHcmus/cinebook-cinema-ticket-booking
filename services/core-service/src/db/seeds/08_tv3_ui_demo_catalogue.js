@@ -62,6 +62,7 @@ export async function seed(knex, env = process.env) {
       director: movie.directors.join(', ') || null,
       cast_names: movie.castNames,
       poster_url: movie.posterUrl,
+      backdrop_url: movie.backdropUrl ?? null,
       trailer_url: movie.trailerUrl,
       status: movie.status,
     }));

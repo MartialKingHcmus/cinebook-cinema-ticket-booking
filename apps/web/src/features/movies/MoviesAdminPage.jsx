@@ -95,6 +95,19 @@ const movieFormSchema = z.object({
   director: z.string().trim().max(200, 'Tên đạo diễn tối đa 200 ký tự.').optional().default(''),
   castText: z.string().optional().default(''),
   posterUrl: optionalHttpUrl.optional().default(''),
+  backdropUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine(
+      (value) =>
+        !value ||
+        validPreviewUrl(value) ||
+        /^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:avif|gif|jpe?g|png|webp)$/i.test(value),
+      'Dùng URL HTTP(S) hoặc đường dẫn ảnh nội bộ hợp lệ.',
+    )
+    .optional()
+    .default(''),
   trailerUrl: optionalHttpUrl.optional().default(''),
   synopsis: z.string().trim().max(10000, 'Mô tả tối đa 10000 ký tự.').optional().default(''),
 });
@@ -109,6 +122,7 @@ const EMPTY_FORM = {
   director: '',
   castText: '',
   posterUrl: '',
+  backdropUrl: '',
   trailerUrl: '',
   synopsis: '',
 };
@@ -144,6 +158,7 @@ function buildMoviePayload(values, selectedGenreIds) {
     director: values.director || null,
     castNames,
     posterUrl: values.posterUrl || null,
+    backdropUrl: values.backdropUrl || null,
     trailerUrl: values.trailerUrl || null,
     synopsis: values.synopsis || null,
     genreIds: selectedGenreIds,
@@ -515,6 +530,7 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
       director: movie.director || '',
       castText: Array.isArray(movie.castNames) ? movie.castNames.join(', ') : '',
       posterUrl: movie.posterUrl || '',
+      backdropUrl: movie.backdropUrl || '',
       trailerUrl: movie.trailerUrl || '',
       synopsis: movie.synopsis || '',
     });
@@ -780,6 +796,12 @@ function MoviesAdminPageContent({ accessToken, cacheScope, hasAuthContext }) {
                         placeholder="https://example.com/poster.jpg"
                         error={errors.posterUrl?.message}
                         {...register('posterUrl')}
+                      />
+                      <Input
+                        label="Ảnh nền ngang (backdrop)"
+                        placeholder="https://?"
+                        error={errors.backdropUrl?.message}
+                        {...register('backdropUrl')}
                       />
                       <Input
                         label="Trailer URL"

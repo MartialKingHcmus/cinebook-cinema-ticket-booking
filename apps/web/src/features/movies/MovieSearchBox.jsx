@@ -10,6 +10,7 @@ export function MovieSearchBox({
   onSelectSuggestion,
   limit = DEFAULT_SUGGESTIONS_LIMIT,
   debounceMs = 250,
+  suggestionOnly = false,
 }) {
   const inputId = useId();
   const listboxId = useId();
@@ -58,6 +59,10 @@ export function MovieSearchBox({
 
   function handleFormSubmit(event) {
     event.preventDefault();
+    if (suggestionOnly && inputValue.trim()) {
+      if (debouncedQuery === inputValue.trim() && suggestions[0]) handleSelect(suggestions[0]);
+      return;
+    }
     setIsOpen(false);
     setActiveIndex(-1);
     onSubmitSearch?.(inputValue.trim());

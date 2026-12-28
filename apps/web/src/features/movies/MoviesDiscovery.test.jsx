@@ -282,7 +282,12 @@ describe('Customer Movie Discovery & Search UI', () => {
       'https://example.com/trailer',
     );
     expect(await screen.findByRole('heading', { name: 'Cinebook Nguyễn Trãi' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: /IMAX/ })).toBeTruthy();
+    const slot = screen.getByRole('button', { name: /IMAX/ });
+    expect(slot.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(slot);
+    expect(screen.getByRole('link', { name: 'Chọn ghế' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn suất' }));
+    expect(screen.queryByRole('link', { name: 'Chọn ghế' })).toBeNull();
 
     // Ensure OP-06 /movies/:movieId/showtimes never sends redundant movieId query param.
     const showtimeReq = requestedUrls.find((u) => u.includes(`/movies/${MOVIE_ID_1}/showtimes`));

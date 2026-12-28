@@ -158,6 +158,7 @@ export const publishShowtimeBodySchema = z.object({}).strict();
 export const showtimePublicDtoSchema = z.object({
   id: z.string().uuid(),
   movieId: z.string().uuid(),
+  movieTitle: z.string(),
   cinemaId: z.string().uuid(),
   roomId: z.string().uuid(),
   format: z.enum(SHOWTIME_FORMATS),

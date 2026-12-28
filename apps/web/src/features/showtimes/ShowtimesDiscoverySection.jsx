@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { Calendar, MapPin } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
-import { Input, Select } from '../../components/ui/fields.jsx';
+import { Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
 import { formatVietnamTime } from '../../lib/format.js';
 import {
@@ -20,6 +20,8 @@ import {
   showtimeQueryKeys,
   validateTimeWindow,
 } from './showtimes.api.js';
+import { MovieSearchBox } from '../movies/index.js';
+import { SHOWTIME_HOURS, ShowtimeFilterPicker } from './ShowtimeFilterPicker.jsx';
 import { ShowtimeChip } from './ShowtimeChip.jsx';
 
 const DAY_PARTS = [
@@ -30,43 +32,98 @@ const DAY_PARTS = [
 
 function ShowtimeDateStrip({ options, date, onSelect }) {
   const scroller = useRef(null);
-  const dates = date && !options.some(option => option.value === date)
-    ? [...options, { value: date, label: date }].sort((a, b) => a.value.localeCompare(b.value)) : options;
+  const dates =
+    date && !options.some((option) => option.value === date)
+      ? [...options, { value: date, label: date }].sort((a, b) => a.value.localeCompare(b.value))
+      : options;
   const days = [{ value: '', label: 'Tất cả ngày' }, ...dates];
-  const selected = days.findIndex(day => day.value === date);
+  const selected = days.findIndex((day) => day.value === date);
   useEffect(() => {
     const strip = scroller.current;
     const button = strip?.querySelector('[aria-pressed="true"]');
     if (strip && button && typeof button.scrollIntoView === 'function') {
-      const a = strip.getBoundingClientRect(), b = button.getBoundingClientRect();
+      const a = strip.getBoundingClientRect(),
+        b = button.getBoundingClientRect();
       if (b.left < a.left || b.right > a.right) strip.scrollLeft += b.left - a.left;
     }
   }, [date]);
-  return <div ref={scroller} className="cine-showtime-date-scroll">
-    <div role="group" aria-label="Chọn nhanh ngày chiếu" className="cine-showtime-date-strip" style={{ '--day-count': days.length }}>
-      {days.map((day) => {
-        const rawDate = day.value ? new Date(`${day.value}T12:00:00+07:00`) : null;
-        const dt = rawDate && Number.isFinite(rawDate.getTime()) ? rawDate : null;
-        const weekday = day.label.startsWith('Hôm nay') ? 'Hôm nay' : dt ? new Intl.DateTimeFormat('vi-VN',{weekday:'short',timeZone:'Asia/Ho_Chi_Minh'}).format(dt) : 'Lịch chiếu';
-        const short = dt ? day.value.split('-').slice(1).reverse().join('/') : day.value || 'Tất cả';
-        return <button type="button" key={day.value} data-showtime-day={day.value} aria-label={day.label} aria-pressed={date === day.value} onClick={() => onSelect(day.value)}><span>{weekday}</span><strong>{short}</strong></button>;
-      })}
-      {selected >= 0 && <span aria-hidden="true" className="cine-showtime-date-line" style={{ transform:`translateX(${selected * 100}%)` }}/>}
+  return (
+    <div ref={scroller} className="cine-showtime-date-scroll">
+      <div
+        role="group"
+        aria-label="Chọn nhanh ngày chiếu"
+        className="cine-showtime-date-strip"
+        style={{ '--day-count': days.length }}
+      >
+        {days.map((day) => {
+          const rawDate = day.value ? new Date(`${day.value}T12:00:00+07:00`) : null;
+          const dt = rawDate && Number.isFinite(rawDate.getTime()) ? rawDate : null;
+          const weekday = day.label.startsWith('Hôm nay')
+            ? 'Hôm nay'
+            : dt
+              ? new Intl.DateTimeFormat('vi-VN', {
+                  weekday: 'short',
+                  timeZone: 'Asia/Ho_Chi_Minh',
+                }).format(dt)
+              : 'Lịch chiếu';
+          const short = dt
+            ? day.value.split('-').slice(1).reverse().join('/')
+            : day.value || 'Tất cả';
+          return (
+            <button
+              type="button"
+              key={day.value}
+              data-showtime-day={day.value}
+              aria-label={day.label}
+              aria-pressed={date === day.value}
+              onClick={() => onSelect(day.value)}
+            >
+              <span>{weekday}</span>
+              <strong>{short}</strong>
+            </button>
+          );
+        })}
+        {selected >= 0 && (
+          <span
+            aria-hidden="true"
+            className="cine-showtime-date-line"
+            style={{ transform: `translateX(${selected * 100}%)` }}
+          />
+        )}
+      </div>
     </div>
-  </div>;
+  );
 }
 
-const vietnamHour = value => Number(new Intl.DateTimeFormat('en-GB', { timeZone:'Asia/Ho_Chi_Minh', hour:'2-digit', hourCycle:'h23' }).format(new Date(value)));
+const vietnamHour = (value) =>
+  Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(value)),
+  );
 function parseShowtimeFilters(searchParams) {
   const date = (searchParams.get('date') || '').trim();
   const rawFormat = searchParams.get('format') || '';
   const format = SHOWTIME_FORMATS.includes(rawFormat) ? rawFormat : '';
+  const filteredMovieId = searchParams.get('movieId') || '';
   const cinemaId = (searchParams.get('cinemaId') || '').trim();
   const timeFrom = (searchParams.get('timeFrom') || '').trim();
   const timeTo = (searchParams.get('timeTo') || '').trim();
   const rawPage = Number(searchParams.get('page') || '1');
   const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
-  return { cinemaId, date, format, timeFrom, timeTo, page };
+  return { cinemaId, filteredMovieId, date, format, timeFrom, timeTo, page };
+}
+
+function groupShowtimesByMovie(items, movieId) {
+  if (movieId) return [[movieId, items]];
+  const movies = new Map();
+  for (const item of items) {
+    if (!movies.has(item.movieId)) movies.set(item.movieId, []);
+    movies.get(item.movieId).push(item);
+  }
+  return [...movies];
 }
 
 export function ShowtimesDiscoverySection({
@@ -79,9 +136,12 @@ export function ShowtimesDiscoverySection({
 } = {}) {
   const timeErrorId = useId();
 
+  const [selectedShowtimeId, setSelectedShowtimeId] = useState(null);
+  const [movieSearchLabel, setMovieSearchLabel] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
   const [localFilters, setLocalFilters] = useState({
     cinemaId: fixedCinemaId || '',
+    filteredMovieId: '',
     date: '',
     format: '',
     timeFrom: '',
@@ -95,10 +155,18 @@ export function ShowtimesDiscoverySection({
   const dateOptions = useMemo(() => getVietnamDateOptions(7), []);
 
   function updateFilters(patch) {
+    setSelectedShowtimeId(null);
     const next = { ...filters, ...patch };
+    if (patch.date === '') {
+      next.timeFrom = '';
+      next.timeTo = '';
+    }
     if (patch.page === undefined) next.page = 1;
     if (syncUrl) {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams(searchParams);
+      for (const key of ['cinemaId', 'movieId', 'date', 'format', 'timeFrom', 'timeTo', 'page'])
+        params.delete(key);
+      if (!movieId && next.filteredMovieId) params.set('movieId', next.filteredMovieId);
       if (!fixedCinemaId && next.cinemaId) params.set('cinemaId', next.cinemaId);
       if (next.date) params.set('date', next.date);
       if (next.format) params.set('format', next.format);
@@ -118,6 +186,7 @@ export function ShowtimesDiscoverySection({
   });
 
   const queryParams = {
+    ...(!movieId && filters.filteredMovieId ? { movieId: filters.filteredMovieId } : {}),
     cinemaId: movieId && effectiveCinemaId ? effectiveCinemaId : undefined,
     date: filters.date || undefined,
     format: filters.format || undefined,
@@ -154,6 +223,17 @@ export function ShowtimesDiscoverySection({
   // Server-side filtering applies before count/pagination for all three endpoints (OP-05, OP-06, OP-07).
   const showtimes = useMemo(() => showtimesQuery.data?.data ?? [], [showtimesQuery.data]);
 
+  const selectedShowtime = showtimes.find(
+    (item) => item.id === selectedShowtimeId && item.isBookable,
+  );
+  const activeMovieLabel = showtimes.find(
+    (item) => item.movieId === filters.filteredMovieId,
+  )?.movieTitle;
+
+  useEffect(() => {
+    if (selectedShowtimeId && !selectedShowtime) setSelectedShowtimeId(null);
+  }, [selectedShowtimeId, selectedShowtime]);
+
   // Group by both cinemaId AND Vietnam calendar date (Asia/Ho_Chi_Minh) so multi-day results never mix dates.
   const groupedByCinema = useMemo(() => {
     const groups = new Map();
@@ -186,6 +266,7 @@ export function ShowtimesDiscoverySection({
   };
   const hasFilters = Boolean(
     (!fixedCinemaId && filters.cinemaId) ||
+    (!movieId && filters.filteredMovieId) ||
     filters.date ||
     filters.format ||
     filters.timeFrom ||
@@ -195,14 +276,42 @@ export function ShowtimesDiscoverySection({
   return (
     <section aria-label={heading} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="display-wide heading-rule text-2xl font-bold text-foreground sm:text-3xl">{heading}</h2>
+        <h2 className="display-wide heading-rule text-2xl font-bold text-foreground sm:text-3xl">
+          {heading}
+        </h2>
         <p className="text-metadata text-muted-foreground">
           Múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7)
         </p>
       </div>
 
       <div className="cine-showtime-filters space-y-4">
-        <ShowtimeDateStrip options={dateOptions} date={filters.date} onSelect={date => updateFilters(date ? {date} : {date:'', timeFrom:'', timeTo:''})}/>
+        {!movieId && (
+          <MovieSearchBox
+            value={filters.filteredMovieId ? activeMovieLabel || movieSearchLabel : ''}
+            onSelectSuggestion={(movie) => {
+              setMovieSearchLabel(movie.title);
+              updateFilters({ filteredMovieId: movie.id });
+            }}
+            onSubmitSearch={(value) => {
+              if (!value) updateFilters({ filteredMovieId: '' });
+            }}
+            suggestionOnly
+          />
+        )}
+        {filters.filteredMovieId && !movieId && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => updateFilters({ filteredMovieId: '' })}
+          >
+            Bỏ lọc phim
+          </Button>
+        )}
+        <ShowtimeDateStrip
+          options={dateOptions}
+          date={filters.date}
+          onSelect={(date) => updateFilters({ date: date === filters.date ? '' : date })}
+        />
         <div className="cine-showtime-control-grid grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {!fixedCinemaId && (
             <Select
@@ -219,11 +328,13 @@ export function ShowtimesDiscoverySection({
             </Select>
           )}
 
-          <Input
+          <ShowtimeFilterPicker
             label="Ngày chiếu"
             type="date"
+            emptyLabel="Tất cả ngày"
+            options={dateOptions}
             value={filters.date}
-            onChange={(event) => updateFilters({ date: event.target.value })}
+            onValueChange={(date) => updateFilters({ date })}
           />
 
           <Select
@@ -239,22 +350,26 @@ export function ShowtimesDiscoverySection({
             ))}
           </Select>
 
-          <Input
+          <ShowtimeFilterPicker
             label="Từ giờ"
             type="time"
+            emptyLabel="Không giới hạn"
+            options={SHOWTIME_HOURS}
             value={filters.timeFrom}
             aria-invalid={Boolean(timeWindowError)}
             aria-describedby={timeWindowError ? timeErrorId : undefined}
-            onChange={(event) => updateFilters({ timeFrom: event.target.value })}
+            onValueChange={(timeFrom) => updateFilters({ timeFrom })}
           />
 
-          <Input
+          <ShowtimeFilterPicker
             label="Đến giờ"
             type="time"
+            emptyLabel="Không giới hạn"
+            options={SHOWTIME_HOURS}
             value={filters.timeTo}
             aria-invalid={Boolean(timeWindowError)}
             aria-describedby={timeWindowError ? timeErrorId : undefined}
-            onChange={(event) => updateFilters({ timeTo: event.target.value })}
+            onValueChange={(timeTo) => updateFilters({ timeTo })}
           />
         </div>
 
@@ -274,6 +389,7 @@ export function ShowtimesDiscoverySection({
                   cinemaId: fixedCinemaId || '',
                   date: '',
                   format: '',
+                  filteredMovieId: '',
                   timeFrom: '',
                   timeTo: '',
                   page: 1,
@@ -329,17 +445,71 @@ export function ShowtimesDiscoverySection({
                   </span>
                 </header>
 
-                {DAY_PARTS.map(part => {
-                  const items = group.items.filter(item => {
-                    const hour = vietnamHour(item.startAt);
-                    return hour >= part.from && hour < part.to;
-                  }).sort((a,b) => new Date(a.startAt) - new Date(b.startAt));
-                  if (!items.length) return null;
-                  return <div className="cine-showtime-part" key={part.name}>
-                    <h4>{part.name}<span>{part.hours}</span></h4>
-                    <ul className="cine-showtime-slots">{items.map(showtime => <li key={showtime.id}><ShowtimeChip showtime={showtime} onSelectShowtime={onSelectShowtime}/></li>)}</ul>
-                  </div>;
-                })}
+                {groupShowtimesByMovie(group.items, movieId).map(([key, items]) => (
+                  <div key={key} className="space-y-3">
+                    {!movieId && (
+                      <h4 className="text-lg font-bold">
+                        {items[0].movieTitle || 'Phim chưa rõ tên'}
+                      </h4>
+                    )}
+                    {DAY_PARTS.map((part) => {
+                      const slots = items
+                        .filter((item) => {
+                          const hour = vietnamHour(item.startAt);
+                          return hour >= part.from && hour < part.to;
+                        })
+                        .sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+                      if (!slots.length) return null;
+                      return (
+                        <div className="cine-showtime-part" key={part.name}>
+                          <h5>
+                            {part.name}
+                            <span>{part.hours}</span>
+                          </h5>
+                          <ul className="cine-showtime-slots">
+                            {slots.map((showtime) => (
+                              <li key={showtime.id}>
+                                <ShowtimeChip
+                                  showtime={showtime}
+                                  selected={
+                                    movieId ? selectedShowtimeId === showtime.id : undefined
+                                  }
+                                  onSelectShowtime={
+                                    movieId
+                                      ? () =>
+                                          setSelectedShowtimeId((current) =>
+                                            current === showtime.id ? null : showtime.id,
+                                          )
+                                      : onSelectShowtime
+                                  }
+                                />
+                                {movieId && selectedShowtime?.id === showtime.id && (
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    {onSelectShowtime ? (
+                                      <Button onClick={() => onSelectShowtime(showtime)}>
+                                        Chọn ghế
+                                      </Button>
+                                    ) : (
+                                      <Button asChild>
+                                        <Link to={`/showtimes/${showtime.id}/seats`}>Chọn ghế</Link>
+                                      </Button>
+                                    )}
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => setSelectedShowtimeId(null)}
+                                    >
+                                      Bỏ chọn suất
+                                    </Button>
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             ))}
 

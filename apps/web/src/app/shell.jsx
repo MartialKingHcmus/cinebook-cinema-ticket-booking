@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Armchair,
   BadgeDollarSign,
@@ -31,7 +31,7 @@ import { useTheme } from './theme-provider.jsx';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 import { isCinemaSeason } from './cinema-season.js';
 import { FestivalScene } from '../routes/festival-scene.jsx';
-import { TetLanternGarland } from '../routes/TetLanternGarland.jsx';
+import { TetHeaderAccent, TetLanternGarland } from '../routes/TetLanternGarland.jsx';
 import { TetMotionContext } from './tet-motion-context.js';
 import { canOpen, navigationFor } from './navigation.js';
 
@@ -146,8 +146,17 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
   const user = auth?.user ?? null;
   const isAuthenticated = Boolean(auth?.isAuthenticated);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileTrigger = useRef(null);
+  const mobileClose = useRef(null);
+  function closeMobileMenu() {
+    setMobileMenuOpen(false);
+    mobileTrigger.current?.focus();
+  }
   const [q, setQ] = useState('');
-  const home = location.pathname === '/' || location.pathname === '/login';
+  const home =
+    location.pathname === '/' ||
+    location.pathname === '/login' ||
+    location.pathname === '/register';
   const navigation = navigationFor(user);
   const { home: destination, links, operations, workOnly, history, profile } = navigation;
   const season = isCinemaSeason();
@@ -155,7 +164,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
   const [systemReduced, setSystemReduced] = useState(
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
-  const motionEnabled = motionOverride ?? !systemReduced;
+  const motionEnabled = !systemReduced && (motionOverride ?? true);
   const isDark = theme?.isDark ?? true;
 
   useEffect(() => {
@@ -171,8 +180,9 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
+    mobileClose.current?.focus();
     function onKeyDown(event) {
-      if (event.key === 'Escape') setMobileMenuOpen(false);
+      if (event.key === 'Escape') closeMobileMenu();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -227,8 +237,10 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             <div className="cine-header-left">
               <button
                 type="button"
+                ref={mobileTrigger}
+                aria-controls="cine-sidebar"
                 className="cine-menu-trigger cine-mobile-menu-btn"
-                aria-label="Mở menu điều hướng"
+                aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
                 aria-expanded={mobileMenuOpen}
                 onClick={() => setMobileMenuOpen((prev) => !prev)}
               >
@@ -257,6 +269,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
                   </button>
                 </form>
               )}
+              {season && !workOnly && <TetHeaderAccent kind="cloud" />}
             </div>
 
             <Link to={destination} className="cine-logo">
@@ -264,6 +277,7 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             </Link>
 
             <div className="cine-header-right">
+              {season && !workOnly && <TetHeaderAccent kind="burst" />}
               {!workOnly && (
                 <Link to="/#bap-nuoc" className="cine-snacks">
                   <Popcorn size={19} aria-hidden="true" /> Bắp nước
@@ -295,15 +309,11 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
         </header>
 
         {mobileMenuOpen && (
-          <div
-            className="cine-sidebar-backdrop"
-            aria-hidden="true"
-            onClick={() => setMobileMenuOpen(false)}
-          />
+          <div className="cine-sidebar-backdrop" aria-hidden="true" onClick={closeMobileMenu} />
         )}
 
-        {/* Unified Floating Hover Sidebar (Customer, Staff, Manager & Admin) */}
         <aside
+          id="cine-sidebar"
           className={`cine-sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`}
           aria-label="Thanh điều hướng bên trái"
         >
@@ -313,9 +323,10 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             </span>
             <button
               type="button"
+              ref={mobileClose}
               className="cine-sidebar-close"
               aria-label="Đóng menu"
-              onClick={() => setMobileMenuOpen(false)}
+              onClick={closeMobileMenu}
             >
               <X size={20} aria-hidden="true" />
             </button>
@@ -341,7 +352,9 @@ export function Shell({ backoffice: isBackofficeProp = false } = {}) {
             operations={operations}
             profile={profile}
             authenticated={isAuthenticated}
-            close={() => setMobileMenuOpen(false)}
+            close={() => {
+              if (mobileMenuOpen) closeMobileMenu();
+            }}
             onLogout={signOut}
           />
 

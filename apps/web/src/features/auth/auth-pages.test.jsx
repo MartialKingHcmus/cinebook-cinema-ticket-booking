@@ -109,6 +109,16 @@ it('explains the recovery path when registration did not queue verification emai
   fireEvent.change(screen.getByLabelText('Mật khẩu'), {
     target: { value: 'A long password 123!' },
   });
+  fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
+    target: { value: 'Mật khẩu không khớp' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
+  expect(await screen.findByText('Mật khẩu xác nhận không khớp.')).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
+    target: { value: 'A long password 123!' },
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
 
   expect((await screen.findByRole('status')).textContent).toContain(

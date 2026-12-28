@@ -36,6 +36,18 @@ const trimmedText = (min, max) =>
 
 const nullableTrimmedText = (max) => z.union([z.null(), trimmedText(1, max)]);
 
+const backdropUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine(
+    (url) =>
+      isValidHttpUrl(url) ||
+      /^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:avif|gif|jpe?g|png|webp)$/i.test(url),
+    'Dùng URL HTTP(S) hoặc đường dẫn ảnh nội bộ hợp lệ.',
+  )
+  .nullable();
+
 const nullableHttpUrl = z.union([
   z.null(),
   z
@@ -143,6 +155,7 @@ export const createMovieBodySchema = z
     director: nullableTrimmedText(200).optional().default(null),
     castNames: castNamesSchema.optional().default([]),
     posterUrl: nullableHttpUrl.optional().default(null),
+    backdropUrl: backdropUrlSchema.optional().default(null),
     trailerUrl: nullableHttpUrl.optional().default(null),
     ageRating: nullableTrimmedText(20).optional().default(null),
     releaseDate: nullableCalendarDate.optional().default(null),
@@ -160,6 +173,7 @@ export const patchMovieBodySchema = z
     director: nullableTrimmedText(200).optional(),
     castNames: castNamesSchema.optional(),
     posterUrl: nullableHttpUrl.optional(),
+    backdropUrl: backdropUrlSchema.optional(),
     trailerUrl: nullableHttpUrl.optional(),
     ageRating: nullableTrimmedText(20).optional(),
     releaseDate: nullableCalendarDate.optional(),
@@ -177,6 +191,7 @@ export const movieSummaryDtoSchema = z.object({
   slug: z.string().min(1).max(200),
   durationMinutes: z.number().int().min(1),
   posterUrl: z.string().url().nullable(),
+  backdropUrl: backdropUrlSchema,
   ageRating: z.string().min(1).max(20).nullable(),
   releaseDate: z.string().nullable(),
   status: z.enum(PUBLIC_MOVIE_STATUSES),
@@ -201,6 +216,7 @@ export const movieSuggestionDtoSchema = z.object({
   title: z.string().min(1).max(200),
   slug: z.string().min(1).max(200),
   posterUrl: z.string().url().nullable(),
+  backdropUrl: backdropUrlSchema,
 });
 
 export const moviePageSchema = z.object({

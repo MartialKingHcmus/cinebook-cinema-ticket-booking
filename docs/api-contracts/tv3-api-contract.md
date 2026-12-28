@@ -63,18 +63,18 @@ Schema đầy đủ gồm type, required, nullable, maxLength, enum và addition
 | Schema            | Field / ý nghĩa                                                                                                                           |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `Genre`           | id, name, slug; dùng public lẫn admin. Không có PII/audit.                                                                                |
-| `MovieSummary`    | id, title, slug, durationMinutes, posterUrl nullable, ageRating nullable, releaseDate nullable, status public, genres: Genre[].           |
+| `MovieSummary`    | id, title, slug, durationMinutes, posterUrl nullable, backdropUrl nullable, ageRating nullable, releaseDate nullable, status public, genres: Genre[].           |
 | `MovieDetail`     | MovieSummary + synopsis nullable, director nullable, castNames: string[], trailerUrl nullable.                                            |
 | `MovieAdmin`      | MovieDetail với status gồm hidden + createdAt, updatedAt. Phải đọc qua route admin.                                                       |
-| `MovieSuggestion` | id, title, slug, posterUrl nullable. Không trả nội dung quản trị.                                                                         |
-| `ShowtimePublic`  | id, movieId, cinemaId, roomId, format, startAt, endAt, status public, isBookable, unavailableReason nullable. Không audit/buffer/giá/ghế. |
+| `MovieSuggestion` | id, title, slug, posterUrl và backdropUrl nullable. Không trả nội dung quản trị.                                                                         |
+| `ShowtimePublic`  | id, movieId, movieTitle, cinemaId, roomId, format, startAt, endAt, status public, isBookable, unavailableReason nullable. Không audit/buffer/giá/ghế. |
 | `ShowtimeAdmin`   | ShowtimePublic với status gồm draft + bufferMinutes, occupiedUntilAt, createdBy, createdAt, updatedAt.                                    |
 
 ### 3.1. Field writable của phim/thể loại
 
 | Request       | Required khi tạo                                                                         | Optional/default hoặc PATCH                                                                                                                                                                                                                                                          |
 | ------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MovieCreate` | title (trim, 1–200), slug (1–200), durationMinutes (integer >0 trong miền int32), status | synopsis nullable ≤10000; director nullable ≤200; castNames ≤100 tên duy nhất, mỗi tên 1–200; posterUrl/trailerUrl nullable URL http/https ≤2048; ageRating nullable 1–20; releaseDate nullable date hợp lệ; genreIds ≤20 UUID duy nhất. Optional vắng mặt → null hoặc [] tương ứng. |
+| `MovieCreate` | title (trim, 1–200), slug (1–200), durationMinutes (integer >0 trong miền int32), status | synopsis nullable ≤10000; director nullable ≤200; castNames ≤100 tên duy nhất, mỗi tên 1–200; posterUrl/trailerUrl nullable URL http/https ≤2048; backdropUrl nullable URL http/https hoặc đường dẫn ảnh cùng origin ≤2048; ageRating nullable 1–20; releaseDate nullable date hợp lệ; genreIds ≤20 UUID duy nhất. Optional vắng mặt → null hoặc [] tương ứng. |
 | `MoviePatch`  | Ít nhất một field writable                                                               | Các field như MovieCreate, không bắt buộc field vắng mặt. genreIds thay toàn bộ trong transaction; trạng thái/slug/duration có guard mục 6.                                                                                                                                          |
 | `GenreCreate` | name (trim, 1–100), slug (1–100)                                                         | Không field khác.                                                                                                                                                                                                                                                                    |
 | `GenrePatch`  | Ít nhất name hoặc slug                                                                   | Không nhận null/field lạ.                                                                                                                                                                                                                                                            |
@@ -268,6 +268,8 @@ Ví dụ là các scenario độc lập, không phải chạy theo thứ tự s�
   }
 }
 ```
+
+Khi sửa phim, bỏ qua backdropUrl để giữ giá trị hiện tại hoặc gửi null để xóa ảnh nền.
 
 ### OP-02 – GET /movies/suggestions
 

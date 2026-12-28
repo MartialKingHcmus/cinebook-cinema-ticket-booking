@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { LoginScene } from '../../routes/tet.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { LoadingState } from '../../components/async-state.jsx';
 import { useAuthRuntime } from './auth-runtime-context.jsx';
@@ -14,7 +15,7 @@ import {
   emailOnlySchema,
   loginSchema,
   profileSchema,
-  registerSchema,
+  registerFormSchema,
   resetPasswordSchema,
 } from './auth.schemas.js';
 
@@ -36,11 +37,13 @@ function Field({ id, label, error, ...inputProps }) {
         {label}
       </label>
       <input
+        {...inputProps}
         id={id}
         aria-invalid={Boolean(error)}
-        aria-describedby={error ? errorId : undefined}
-        className="min-h-11 rounded-control border border-border bg-background px-3 text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-        {...inputProps}
+        aria-describedby={
+          [inputProps['aria-describedby'], error && errorId].filter(Boolean).join(' ') || undefined
+        }
+        className="cine-form-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       />
       {error ? (
         <p id={errorId} className="text-sm text-destructive-foreground" role="alert">
@@ -170,17 +173,55 @@ export function LoginPage() {
   );
 }
 
+function PasswordStrength({ password = '' }) {
+  const meetsLength = password.length >= 12 && new TextEncoder().encode(password).length <= 72;
+  const variety = [/[a-z]/, /[A-Z]/, /\d/, /[^\p{L}\d\s]/u].filter((pattern) =>
+    pattern.test(password),
+  ).length;
+  const hasVariety = new Set(password.toLowerCase()).size >= 8;
+  const value = password
+    ? meetsLength
+      ? hasVariety && (password.length >= 16 || variety >= 3)
+        ? 3
+        : 2
+      : 1
+    : 0;
+  const labels = ['Chưa nhập', 'Yếu', 'Trung bình', 'Mạnh'];
+  return (
+    <div id="register-password-strength" className="grid gap-1 text-xs text-muted-foreground">
+      <meter
+        className="cine-password-strength w-full"
+        min={0}
+        max={3}
+        value={value}
+        low={1.5}
+        high={2.5}
+        optimum={3}
+        aria-label="Độ mạnh mật khẩu"
+        aria-valuetext={labels[value]}
+      />
+      <span>Độ mạnh: {labels[value]} · Tối thiểu 12 ký tự</span>
+    </div>
+  );
+}
+
 export function RegisterPage() {
   const [formMessage, setFormMessage] = useState(null);
   const [verificationEmailQueued, setVerificationEmailQueued] = useState(null);
   const form = useForm({
-    resolver: zodResolver(registerSchema),
-    defaultValues: { email: '', password: '', fullName: '', phone: '' },
+    resolver: zodResolver(registerFormSchema),
+    defaultValues: { email: '', password: '', confirmPassword: '', fullName: '', phone: '' },
   });
-  const onSubmit = form.handleSubmit(async ({ phone, ...values }) => {
+  const password = useWatch({ control: form.control, name: 'password' });
+  const onSubmit = form.handleSubmit(async ({ phone, email, password, fullName }) => {
     setFormMessage(null);
     try {
-      const result = await authApi.register({ ...values, ...(phone ? { phone } : {}) });
+      const result = await authApi.register({
+        email,
+        password,
+        fullName,
+        ...(phone ? { phone } : {}),
+      });
       setVerificationEmailQueued(result.verificationEmailQueued);
     } catch (error) {
       setServerErrors(error, form.setError, setFormMessage);
@@ -204,48 +245,67 @@ export function RegisterPage() {
     );
   }
   return (
-    <AuthCard
-      title="Tạo tài khoản"
-      intro="Tài khoản mới chỉ có quyền khách hàng sau khi email được xác thực."
-    >
-      <form className="grid gap-4" onSubmit={onSubmit} noValidate>
-        <Field
-          id="register-name"
-          label="Họ và tên"
-          autoComplete="name"
-          {...form.register('fullName')}
-          error={form.formState.errors.fullName?.message}
-        />
-        <Field
-          id="register-email"
-          label="Email"
-          type="email"
-          autoComplete="email"
-          {...form.register('email')}
-          error={form.formState.errors.email?.message}
-        />
-        <Field
-          id="register-phone"
-          label="Số điện thoại (không bắt buộc)"
-          type="tel"
-          autoComplete="tel"
-          {...form.register('phone')}
-          error={form.formState.errors.phone?.message}
-        />
-        <Field
-          id="register-password"
-          label="Mật khẩu"
-          type="password"
-          autoComplete="new-password"
-          {...form.register('password')}
-          error={form.formState.errors.password?.message}
-        />
-        <FormError error={formMessage} />
-        <Button type="submit" disabled={form.formState.isSubmitting}>
-          {form.formState.isSubmitting ? 'Đang gửi…' : 'Đăng ký'}
-        </Button>
-      </form>
-    </AuthCard>
+    <LoginScene>
+      <div className="cine-login-form">
+        <h1 className="font-display text-3xl font-bold text-foreground">Tạo tài khoản</h1>
+        <p className="mb-5 mt-2 text-sm text-muted-foreground">
+          Xác thực email để hoàn tất đăng ký.
+        </p>
+        <form className="grid gap-4" onSubmit={onSubmit} noValidate>
+          <Field
+            id="register-name"
+            label="Họ và tên"
+            autoComplete="name"
+            {...form.register('fullName')}
+            error={form.formState.errors.fullName?.message}
+          />
+          <Field
+            id="register-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            {...form.register('email')}
+            error={form.formState.errors.email?.message}
+          />
+          <Field
+            id="register-phone"
+            label="Số điện thoại (không bắt buộc)"
+            type="tel"
+            autoComplete="tel"
+            {...form.register('phone')}
+            error={form.formState.errors.phone?.message}
+          />
+          <Field
+            id="register-password"
+            label="Mật khẩu"
+            type="password"
+            autoComplete="new-password"
+            aria-describedby="register-password-strength"
+            {...form.register('password')}
+            error={form.formState.errors.password?.message}
+          />
+          <PasswordStrength password={password} />
+          <Field
+            id="register-confirm-password"
+            label="Nhập lại mật khẩu"
+            type="password"
+            autoComplete="new-password"
+            {...form.register('confirmPassword')}
+            error={form.formState.errors.confirmPassword?.message}
+          />
+          <FormError error={formMessage} />
+          <Button type="submit" disabled={form.formState.isSubmitting}>
+            {form.formState.isSubmitting ? 'Đang gửi…' : 'Đăng ký'}
+          </Button>
+        </form>
+        <p className="mt-4 text-sm text-muted-foreground">
+          Đã có tài khoản?{' '}
+          <Link to="/login" className="font-semibold text-primary hover:underline">
+            Đăng nhập
+          </Link>
+        </p>
+      </div>
+    </LoginScene>
   );
 }
 
