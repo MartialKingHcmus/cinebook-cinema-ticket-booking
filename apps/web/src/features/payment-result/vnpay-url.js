@@ -1,11 +1,14 @@
-const sandbox = 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
+const sandboxes = [
+  'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+  'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html',
+];
 
 // Navigation only. Only the server verifies the IPN signature and confirms payment.
 export function sandboxPaymentUrl(value, bookingCode) {
   if (
     !bookingCode ||
     typeof value !== 'string' ||
-    !value.startsWith(sandbox + '?') ||
+    !sandboxes.some((sandbox) => value.startsWith(sandbox + '?')) ||
     value.includes('#')
   )
     return null;

@@ -55,7 +55,8 @@ export function buildVnpayCheckoutUrl(config, payment, { webOrigin, customerIp }
     vnp_TxnRef: payment.id.replaceAll('-', ''),
     vnp_Version: '2.1.0',
   });
-  return SANDBOX_URL + '?' + query + '&' + signatureKey + '=' + signature(query, config.hashSecret);
+  const sandboxUrl = config.sandboxUrl ?? SANDBOX_URL;
+  return sandboxUrl + '?' + query + '&' + signatureKey + '=' + signature(query, config.hashSecret);
 }
 
 export const vnpayIpnQuery = z.object({
