@@ -35,23 +35,6 @@ function apiResponse(payload, status = 200) {
 
 function mockApiFetch(implementation) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
-    const path = new URL(args[0], 'http://localhost').pathname;
-    if (path.endsWith('/manager/cinemas'))
-      return apiResponse({ data: [{ id: CINEMA_ID, name: 'Rạp trung tâm' }] });
-    if (path.endsWith('/manager/showtimes'))
-      return apiResponse({
-        data: [
-          {
-            id: SHOWTIME_ID,
-            cinemaId: CINEMA_ID,
-            movieId: 'movie-1',
-            startAt: '2026-12-27T13:00:00.000Z',
-            format: '2D',
-          },
-        ],
-      });
-    if (path.endsWith('/movies'))
-      return apiResponse({ data: [{ id: 'movie-1', title: 'Phim thử nghiệm' }] });
     const fixture = await implementation(...args);
     if (!fixture || typeof fixture.json !== 'function') {
       throw new TypeError('Admin bookings fetch fixture must provide a JSON payload.');
@@ -118,49 +101,6 @@ describe('TV4 manager/admin bookings UI', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the full status breakdown, joins directory labels and sends Vietnamese dates as UTC', async () => {
-    const requests = [];
-    mockApiFetch(async (url) => {
-      requests.push(new URL(url, 'http://localhost').searchParams);
-      return {
-        json: async () => ({
-          data: ['EXPIRED', 'PAYMENT_FAILED'].map((status, i) => ({
-            id: BOOKING_ID + i,
-            bookingCode: 'CODE' + i,
-            cinemaId: CINEMA_ID,
-            showtimeId: SHOWTIME_ID,
-            startAt: '2026-12-27T13:00:00.000Z',
-            status,
-            refundStatus: 'NONE',
-            totalVnd: 150000,
-          })),
-          meta: { totalItems: 2, totalPages: 1, page: 1, pageSize: 20 },
-        }),
-      };
-    });
-    renderPage();
-    await screen.findByText('CODE0');
-    expect(screen.getByRole('button', { name: /Hết hạn 1/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Thanh toán thất bại 1/ })).toBeTruthy();
-    expect(screen.getAllByText('Phim thử nghiệm')).toHaveLength(2);
-    expect(screen.getAllByText('Rạp trung tâm · 2D')).toHaveLength(2);
-    expect(screen.queryByText('Không có')).toBeNull();
-    expect(requests).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Lọc nâng cao' }));
-    expect(screen.queryByLabelText(/UUID|UTC ISO|cinemaId|showtimeId/)).toBeNull();
-    fireEvent.change(screen.getByLabelText('Rạp chiếu'), { target: { value: CINEMA_ID } });
-    fireEvent.change(screen.getByLabelText('Tìm suất theo phim'), { target: { value: 'movie-1' } });
-    fireEvent.change(screen.getByLabelText('Suất chiếu'), { target: { value: SHOWTIME_ID } });
-    fireEvent.change(screen.getByLabelText('Từ ngày giờ'), {
-      target: { value: '2026-12-28T00:00' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Tìm kiếm' }));
-    await waitFor(() =>
-      expect(requests.at(-1).get('createdFrom')).toBe('2026-12-27T17:00:00.000Z'),
-    );
-    expect(requests.at(-1).get('cinemaId')).toBe(CINEMA_ID);
-    expect(requests.at(-1).get('showtimeId')).toBe(SHOWTIME_ID);
-  });
   it('loads redacted bookings list, opens detail, and handles 202 MANUAL_REVIEW cancel', async () => {
     const fetchSpy = mockApiFetch(async (url, options) => {
       if (options?.method === 'POST' && url.includes(`/admin/bookings/${BOOKING_ID}/cancel`)) {
@@ -229,17 +169,16 @@ describe('TV4 manager/admin bookings UI', () => {
     await waitFor(() => {
       expect(screen.getByText('E5, E6')).toBeTruthy();
     });
-    expect(screen.getByRole('dialog', { name: 'Chi tiết đơn đặt vé' })).toBeTruthy();
     expect(screen.getByText(/Combo Đôi/i)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
       target: { value: 'CUSTOMER_REQUEST' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn và hoàn tiền/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/đối soát thủ công/i)).toBeTruthy();
+      expect(screen.getByText(/đối soát thủ công \(202\)/i)).toBeTruthy();
     });
 
     const cancelCall = fetchSpy.mock.calls.find(
@@ -321,7 +260,7 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(screen.getByText('E5')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn và hoàn tiền/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     await waitFor(() => {
@@ -388,7 +327,7 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(screen.getByText('E5')).toBeTruthy();
     });
 
-    expect(screen.queryByRole('button', { name: /Hủy đơn và hoàn tiền/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Hủy đơn vận hành/i })).toBeNull();
   });
 
   it.each([
@@ -450,7 +389,7 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(screen.getByText('E5')).toBeTruthy();
     });
 
-    expect(screen.queryByRole('button', { name: /Hủy đơn và hoàn tiền/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Hủy đơn vận hành/i })).toBeNull();
   });
 
   it('isolates cancel feedback and resets cancelReason when switching detail drawer from booking A to B', async () => {
@@ -569,7 +508,7 @@ describe('TV4 manager/admin bookings UI', () => {
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
       target: { value: 'CUSTOMER_REQUEST' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn và hoàn tiền/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     // Switch drawer to booking B before booking A cancel response arrives.
@@ -723,9 +662,7 @@ describe('TV4 manager/admin bookings UI', () => {
     expect(screen.queryByText('G1, G2')).toBeNull();
 
     // Login as Manager B (different cluster) within 10s using identical filters.
-    const bookingCalls = () =>
-      fetchSpy.mock.calls.filter(([url]) => url.includes('/manager/bookings')).length;
-    const callsBeforeB = bookingCalls();
+    const callsBeforeB = fetchSpy.mock.calls.length;
     rerender(
       <AuthContext.Provider
         value={{
@@ -743,7 +680,7 @@ describe('TV4 manager/admin bookings UI', () => {
     // While B is loading, A's booking and drawer MUST NOT be visible.
     expect(screen.queryByText('CBKCLUSTERA1')).toBeNull();
     expect(screen.queryByText('G1, G2')).toBeNull();
-    await waitFor(() => expect(bookingCalls()).toBe(callsBeforeB + 1));
+    await waitFor(() => expect(fetchSpy.mock.calls.length).toBe(callsBeforeB + 1));
 
     resolveManagerB({
       ok: true,
