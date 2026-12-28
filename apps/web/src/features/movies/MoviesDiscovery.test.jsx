@@ -285,9 +285,16 @@ describe('Customer Movie Discovery & Search UI', () => {
     const slot = screen.getByRole('button', { name: /IMAX/ });
     expect(slot.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(slot);
+    expect(slot.getAttribute('aria-pressed')).toBe('true');
+    const actionBar = screen.getByRole('region', { name: 'Suất chiếu đã chọn' });
+    expect(actionBar.textContent).toContain('Đã chọn:');
+    expect(actionBar.textContent).toContain('IMAX');
+    expect(slot.closest('li').contains(actionBar)).toBe(false);
     expect(screen.getByRole('link', { name: 'Chọn ghế' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn suất' }));
+    expect(screen.queryByRole('region', { name: 'Suất chiếu đã chọn' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Chọn ghế' })).toBeNull();
+    expect(slot.getAttribute('aria-pressed')).toBe('false');
 
     // Ensure OP-06 /movies/:movieId/showtimes never sends redundant movieId query param.
     const showtimeReq = requestedUrls.find((u) => u.includes(`/movies/${MOVIE_ID_1}/showtimes`));

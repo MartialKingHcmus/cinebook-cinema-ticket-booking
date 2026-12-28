@@ -103,6 +103,11 @@ const vietnamHour = (value) =>
       hourCycle: 'h23',
     }).format(new Date(value)),
   );
+const formatShowtimeTime = (isoValue) =>
+  formatVietnamTime(isoValue, {
+    dateStyle: undefined,
+    timeStyle: 'short',
+  });
 function parseShowtimeFilters(searchParams) {
   const date = (searchParams.get('date') || '').trim();
   const rawFormat = searchParams.get('format') || '';
@@ -460,51 +465,82 @@ export function ShowtimesDiscoverySection({
                         })
                         .sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
                       if (!slots.length) return null;
+                      const partSelectedShowtime = movieId
+                        ? slots.find((item) => item.id === selectedShowtime?.id)
+                        : null;
                       return (
                         <div className="cine-showtime-part" key={part.name}>
                           <h5>
                             {part.name}
                             <span>{part.hours}</span>
                           </h5>
-                          <ul className="cine-showtime-slots">
-                            {slots.map((showtime) => (
-                              <li key={showtime.id}>
-                                <ShowtimeChip
-                                  showtime={showtime}
-                                  selected={
-                                    movieId ? selectedShowtimeId === showtime.id : undefined
-                                  }
-                                  onSelectShowtime={
-                                    movieId
-                                      ? () =>
-                                          setSelectedShowtimeId((current) =>
-                                            current === showtime.id ? null : showtime.id,
-                                          )
-                                      : onSelectShowtime
-                                  }
-                                />
-                                {movieId && selectedShowtime?.id === showtime.id && (
-                                  <div className="mt-2 flex flex-wrap gap-2">
-                                    {onSelectShowtime ? (
-                                      <Button onClick={() => onSelectShowtime(showtime)}>
-                                        Chọn ghế
-                                      </Button>
-                                    ) : (
-                                      <Button asChild>
-                                        <Link to={`/showtimes/${showtime.id}/seats`}>Chọn ghế</Link>
-                                      </Button>
-                                    )}
+                          <div className="min-w-0 space-y-3">
+                            <ul className="cine-showtime-slots">
+                              {slots.map((showtime) => (
+                                <li key={showtime.id}>
+                                  <ShowtimeChip
+                                    showtime={showtime}
+                                    selected={
+                                      movieId ? selectedShowtimeId === showtime.id : undefined
+                                    }
+                                    onSelectShowtime={
+                                      movieId
+                                        ? () =>
+                                            setSelectedShowtimeId((current) =>
+                                              current === showtime.id ? null : showtime.id,
+                                            )
+                                        : onSelectShowtime
+                                    }
+                                  />
+                                </li>
+                              ))}
+                            </ul>
+                            {partSelectedShowtime && (
+                              <div
+                                role="region"
+                                aria-label="Suất chiếu đã chọn"
+                                className="cine-showtime-action-bar flex flex-wrap items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0 text-sm">
+                                  <span className="text-muted-foreground">Đã chọn: </span>
+                                  <strong className="font-semibold text-foreground tabular-nums">
+                                    {formatShowtimeTime(partSelectedShowtime.startAt)} –{' '}
+                                    {formatShowtimeTime(partSelectedShowtime.endAt)}
+                                  </strong>
+                                  <span className="text-muted-foreground">
+                                    {' '}
+                                    · {partSelectedShowtime.format}
+                                    {partSelectedShowtime.roomName
+                                      ? ` · ${partSelectedShowtime.roomName}`
+                                      : ''}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {onSelectShowtime ? (
                                     <Button
-                                      variant="outline"
-                                      onClick={() => setSelectedShowtimeId(null)}
+                                      className="min-h-11"
+                                      onClick={() => onSelectShowtime(partSelectedShowtime)}
                                     >
-                                      Bỏ chọn suất
+                                      Chọn ghế
                                     </Button>
-                                  </div>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
+                                  ) : (
+                                    <Button asChild className="min-h-11">
+                                      <Link to={`/showtimes/${partSelectedShowtime.id}/seats`}>
+                                        Chọn ghế
+                                      </Link>
+                                    </Button>
+                                  )}
+                                  <Button
+                                    variant="outline"
+                                    className="min-h-11"
+                                    onClick={() => setSelectedShowtimeId(null)}
+                                  >
+                                    Bỏ chọn suất
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
