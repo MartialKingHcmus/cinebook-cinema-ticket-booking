@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Ticket } from 'lucide-react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { navigationFor } from '../app/navigation.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
+import { GoogleSignInButton } from '../features/auth/google-oidc-pages.jsx';
 import { Button } from '../components/ui/button.jsx';
 import { LoginScene } from './tet.jsx';
 
 export function LoginPage() {
   const { login } = useAuthRuntime();
+  const location = useLocation();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -22,9 +24,21 @@ export function LoginPage() {
     setBusy(true);
     try {
       const user = await login({ email: email.trim(), password });
-      navigate(navigationFor(user).home, { replace: true });
+      if (!user) return;
+      const from = location.state?.from;
+      const target =
+        typeof from === 'string' && from.startsWith('/') && !from.startsWith('//')
+          ? from
+          : navigationFor(user).home;
+      navigate(target, { replace: true });
     } catch (reason) {
-      setError(reason?.message || 'Không thể đăng nhập.');
+      if (reason?.status === 409 && reason?.code === 'OIDC_RESTART_REQUIRED') {
+        setError(
+          'Trình duyệt này đang gắn với phiên đăng nhập của tài khoản khác. Vui lòng đăng xuất tài khoản hiện tại trước khi đăng nhập tài khoản mới.',
+        );
+      } else {
+        setError(reason?.message || 'Không thể đăng nhập.');
+      }
     } finally {
       setBusy(false);
     }
@@ -48,7 +62,10 @@ export function LoginPage() {
         </div>
 
         <form onSubmit={submit} className="grid gap-4">
-          <label className="grid gap-1.5 text-sm font-semibold text-foreground">
+          <label
+            htmlFor="login-email"
+            className="grid gap-1.5 text-sm font-semibold text-foreground"
+          >
             Email
             <div className="relative">
               <Mail
@@ -57,9 +74,10 @@ export function LoginPage() {
                 aria-hidden="true"
               />
               <input
+                id="login-email"
                 required
                 type="email"
-                autoComplete="email"
+                autoComplete="username"
                 placeholder="ban@example.com"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
@@ -71,10 +89,7 @@ export function LoginPage() {
 
           <div className="grid gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="cine-login-password"
-                className="text-sm font-semibold text-foreground"
-              >
+              <label htmlFor="login-password" className="text-sm font-semibold text-foreground">
                 Mật khẩu
               </label>
               <Link
@@ -91,7 +106,7 @@ export function LoginPage() {
                 aria-hidden="true"
               />
               <input
-                id="cine-login-password"
+                id="login-password"
                 required
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
@@ -131,6 +146,8 @@ export function LoginPage() {
             {!busy && <ArrowRight size={17} className="ml-1.5" aria-hidden="true" />}
           </Button>
         </form>
+
+        <GoogleSignInButton returnKey="HOME" />
 
         <div className="space-y-3 border-t border-border/70 pt-4 text-sm">
           <p className="text-muted-foreground">

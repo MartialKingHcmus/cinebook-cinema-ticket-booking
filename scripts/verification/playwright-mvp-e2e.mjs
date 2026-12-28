@@ -613,7 +613,12 @@ async function navigateAdminSidebar(page, linkLabel, expectedPathname) {
     await sidebar.hover().catch(() => {});
   }
   const nav = page.getByRole('navigation', { name: /Điều hướng điều hành|Menu chính/ });
-  await nav.getByRole('link', { name: linkLabel, exact: true }).click();
+  const byHref = nav.locator(`a[href="${expectedPathname}"]`).first();
+  if ((await byHref.count()) > 0) {
+    await byHref.click();
+  } else {
+    await nav.getByRole('link', { name: linkLabel, exact: true }).click();
+  }
   await page.waitForURL((u) => u.pathname === expectedPathname);
   await page.waitForLoadState('networkidle');
 }
@@ -866,15 +871,17 @@ async function run() {
 
       // Step 1 & 2: Enter Backoffice /admin/cinemas, create Cluster and Cinema + reload link verification
       await page.goto(`${BASE_URL}/admin/cinemas`, { waitUntil: 'networkidle' });
-      await page.getByText('Quản lý Cụm rạp & Rạp chiếu').first().waitFor();
-      await page.fill('#cluster-code', b43Ids.clusterCode);
-      await page.fill('#cluster-name', b43Ids.clusterName);
-      await page.fill('#cluster-address', '1 B43 Test Street, Ho Chi Minh City');
+      await page.getByRole('tab', { name: 'Cụm rạp' }).click();
+      await page.getByRole('button', { name: 'Thêm cụm rạp', exact: true }).click();
+      const clusterDialog = page.getByRole('dialog');
+      await clusterDialog.getByLabel('Mã cụm').fill(b43Ids.clusterCode);
+      await clusterDialog.getByLabel('Tên cụm rạp').fill(b43Ids.clusterName);
+      await clusterDialog.getByLabel('Địa chỉ cụm').fill('1 B43 Test Street, Ho Chi Minh City');
       const [clusterRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/cinema-clusters'),
         ),
-        page.getByRole('button', { name: 'Thêm cụm rạp', exact: true }).click(),
+        clusterDialog.getByRole('button', { name: 'Tạo cụm rạp', exact: true }).click(),
       ]);
       assert.equal(clusterRes.status(), 201, 'Create cluster must return HTTP 201');
       const clusterPayload = await clusterRes.json();
@@ -896,15 +903,22 @@ async function run() {
       );
       recordTraceReq('readClusters', clustersRead.status, clustersRead.payload);
 
-      await page.locator('#cinema-cluster').selectOption(b43Trace.clusterId);
-      await page.fill('#cinema-name', b43Ids.cinemaName);
-      await page.fill('#cinema-address', '2 B43 Cinema Ave, Ho Chi Minh City');
-      await page.fill('#cinema-phone', '02812345678');
+      await page.getByRole('tab', { name: 'Rạp chiếu' }).click();
+      await page.getByRole('button', { name: 'Thêm rạp chiếu', exact: true }).click();
+      const cinemaDialog = page.getByRole('dialog');
+      const dialogClusterSelect = cinemaDialog.getByLabel('Cụm rạp', { exact: true });
+      await dialogClusterSelect
+        .locator(`option[value="${b43Trace.clusterId}"]`)
+        .waitFor({ state: 'attached' });
+      await dialogClusterSelect.selectOption(b43Trace.clusterId);
+      await cinemaDialog.getByLabel('Tên rạp').fill(b43Ids.cinemaName);
+      await cinemaDialog.getByLabel('Địa chỉ rạp').fill('2 B43 Cinema Ave, Ho Chi Minh City');
+      await cinemaDialog.getByLabel('Số điện thoại').fill('02812345678');
       const [cinemaRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().endsWith('/admin/cinemas'),
         ),
-        page.getByRole('button', { name: 'Thêm rạp chiếu', exact: true }).click(),
+        cinemaDialog.getByRole('button', { name: 'Tạo rạp chiếu', exact: true }).click(),
       ]);
       assert.equal(cinemaRes.status(), 201, 'Create cinema must return HTTP 201');
       const cinemaPayload = await cinemaRes.json();
@@ -928,6 +942,7 @@ async function run() {
       // Preserved existing combo lifecycle assertions
       currentStage = 'b43-combo-lifecycle';
       await navigateAdminSidebar(page, 'Combo', '/admin/combos');
+      await page.getByRole('button', { name: '+ Tạo combo', exact: true }).first().click();
       await page.fill('#combo-name', b43Ids.comboName);
       await page.fill('#combo-price', '65000');
       await page.fill('#combo-desc', 'Automated E2E verification combo');
@@ -936,8 +951,8 @@ async function run() {
       await comboRow.waitFor({ state: 'visible' });
       await comboRow.getByRole('button', { name: 'Ngừng bán', exact: true }).click();
       await clickDialogButton(page, 'Ngừng bán');
-      await page.locator('tr', { hasText: b43Ids.comboName }).getByText('INACTIVE').waitFor();
       await page.getByLabel('Lọc combo theo trạng thái').selectOption('INACTIVE');
+      await page.locator('tr', { hasText: b43Ids.comboName }).waitFor({ state: 'visible' });
       await page
         .locator('tr', { hasText: b43Ids.comboName })
         .getByRole('button', { name: 'Mở bán' })
@@ -1033,18 +1048,24 @@ async function run() {
       currentStage = 'b43-pricing-rules';
       await navigateAdminSidebar(page, 'Giá vé', '/admin/pricing');
       const createCinemaPricingRule = async ({ name, seatTypeCode, priceVnd, traceKey }) => {
-        await page.fill('#rule-name', name);
-        await page.locator('#rule-scope').selectOption('CINEMA');
-        await page.fill('#rule-scope-id', b43Trace.cinemaId);
-        await page.locator('#rule-seat-type').selectOption(seatTypeCode);
-        await page.locator('#rule-format').selectOption('2D');
-        await page.fill('#rule-price', String(priceVnd));
-        await page.fill('#rule-priority', '100');
+        await page.getByRole('button', { name: 'Thêm quy tắc', exact: true }).click();
+        const priceDialog = page.getByRole('dialog', { name: 'Thêm quy tắc giá' });
+        await priceDialog.getByLabel('Tên quy tắc').fill(name);
+        await priceDialog.getByLabel('Phạm vi').selectOption('CINEMA');
+        const cinemaTarget = priceDialog.getByLabel('Rạp áp dụng');
+        await cinemaTarget
+          .locator(`option[value="${b43Trace.cinemaId}"]`)
+          .waitFor({ state: 'attached' });
+        await cinemaTarget.selectOption(b43Trace.cinemaId);
+        await priceDialog.getByLabel('Loại ghế').selectOption(seatTypeCode);
+        await priceDialog.getByLabel('Định dạng', { exact: true }).selectOption('2D');
+        await priceDialog.getByLabel('Giá mỗi ghế (VND)').fill(String(priceVnd));
+        await priceDialog.getByLabel('Độ ưu tiên').fill('100');
         const [priceRes] = await Promise.all([
           page.waitForResponse(
             (r) => r.request().method() === 'POST' && r.url().includes('/admin/pricing-rules'),
           ),
-          page.getByRole('button', { name: 'Tạo quy tắc giá', exact: true }).click(),
+          priceDialog.getByRole('button', { name: 'Thêm quy tắc', exact: true }).click(),
         ]);
         assert.equal(priceRes.status(), 201, `Create ${seatTypeCode} pricing rule failed`);
         const pricePayload = await priceRes.json();
