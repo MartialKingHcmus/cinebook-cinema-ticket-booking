@@ -929,11 +929,11 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16, Payment P01-P04, and Notification N01-N05', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C16 + EXT-02 M1-M4, Payment P01-P04, and Notification N01-N05', async (t) => {
     if (!requireCluster(t)) return;
 
     const specs = [
-      ['core', coreDb, 30, 9, 16],
+      ['core', coreDb, 34, 9, 20],
       ['payment', paymentDb, 4, 0, 4],
       ['notification', notificationDb, 3, 0, 5],
     ];
@@ -980,6 +980,18 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       assert.equal(up2.result.applied.length, expectedMigrations);
       assert.equal(up2.ownership.businessTables, expectedTables);
       assert.equal(up2.ownership.businessEnums, expectedEnums);
+
+      if (service === 'core') {
+        const appliedNames = up2.result.applied;
+        for (const extMig of [
+          '202612270001_tv1_ext02_m1_auth_provenance_and_security_version.js',
+          '202612270002_tv1_ext02_m2_oidc_foundation_tables.js',
+          '202612270003_tv1_ext02_cr09_deferred_auth_invariants.js',
+          '202612270004_tv1_ext02_m4_nullable_password_hash.js',
+        ]) {
+          assert.ok(appliedNames.includes(extMig), `Missing EXT-02 migration ${extMig}`);
+        }
+      }
     }
 
     // Core btree_gist remains owned by DBA superuser after full rollback/reapply.
