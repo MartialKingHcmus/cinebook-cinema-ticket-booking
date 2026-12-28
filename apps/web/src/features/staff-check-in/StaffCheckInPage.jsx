@@ -76,12 +76,14 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const mountedRef = useRef(true);
   const attemptIdRef = useRef(0);
+  const activeCheckInRef = useRef(null);
   const focusTimerRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeCheckInRef.current = null;
       attemptIdRef.current += 1;
       if (focusTimerRef.current !== null) {
         window.clearTimeout(focusTimerRef.current);
@@ -244,10 +246,16 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
       setCheckInError(error);
       if (soundEnabled) playGateTone('error');
     },
+    onSettled: (_data, _error, variables) => {
+      if (activeCheckInRef.current?.attemptId === variables.attemptId) {
+        activeCheckInRef.current = null;
+      }
+    },
   });
 
   const { mutate: verifyTicket, reset: resetVerification } = verifyMutation;
   const invalidateAttempt = useCallback(() => {
+    if (activeCheckInRef.current) return;
     attemptIdRef.current += 1;
     resetVerification();
     setVerifiedTicket(null);
@@ -255,10 +263,26 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     setLastResult(null);
   }, [resetVerification]);
 
+  const handleFieldChange = useCallback(
+    (field) => () => {
+      if (activeCheckInRef.current) {
+        setValue(field, activeCheckInRef.current[field], { shouldValidate: false });
+        return;
+      }
+      invalidateAttempt();
+    },
+    [invalidateAttempt, setValue],
+  );
+
   const triggerVerify = useCallback(
     (input) => {
       const parsed = staffCheckInSchema.safeParse(input);
-      if (!parsed.success || !matchesCurrentInputs(parsed.data) || checkInMutation.isPending)
+      if (
+        !parsed.success ||
+        !matchesCurrentInputs(parsed.data) ||
+        checkInMutation.isPending ||
+        activeCheckInRef.current
+      )
         return false;
       invalidateAttempt();
       verifyTicket({ ...parsed.data, attemptId: attemptIdRef.current });
@@ -269,6 +293,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
 
   const handleSelectShowtime = useCallback(
     (item) => {
+      if (activeCheckInRef.current) return;
       if (getValues('showtimeId') !== item.id) invalidateAttempt();
       setSelectedShowtime(item);
       setValue('showtimeId', item.id, { shouldValidate: true, shouldDirty: true });
@@ -279,6 +304,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
 
   const handleRedirectToTargetShowtime = useCallback(
     (targetShowtimeId) => {
+      if (activeCheckInRef.current) return;
       invalidateAttempt();
       navigate(`/staff/check-ins?showtimeId=${encodeURIComponent(targetShowtimeId)}`, {
         replace: true,
@@ -289,6 +315,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
 
   const handleQrDetected = useCallback(
     (rawToken) => {
+      if (activeCheckInRef.current) return;
       setCameraOpen(false);
       setValue('qrToken', rawToken, { shouldValidate: true, shouldDirty: true });
       if (!triggerVerify(getValues())) invalidateAttempt();
@@ -297,17 +324,32 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
   );
 
   function confirmCheckIn() {
-    if (!verifiedTicket || checkInMutation.isPending || !isCurrentAttempt(verifiedTicket)) return;
-    attemptIdRef.current += 1;
+    if (
+      !verifiedTicket ||
+      checkInMutation.isPending ||
+      activeCheckInRef.current ||
+      !isCurrentAttempt(verifiedTicket)
+    )
+      return;
+    const nextAttemptId = attemptIdRef.current + 1;
+    attemptIdRef.current = nextAttemptId;
+    activeCheckInRef.current = {
+      showtimeId: verifiedTicket.showtimeId,
+      qrToken: verifiedTicket.qrToken,
+      attemptId: nextAttemptId,
+    };
+    setCameraOpen(false);
+    setPickerOpen(false);
     checkInMutation.mutate({
       showtimeId: verifiedTicket.showtimeId,
       qrToken: verifiedTicket.qrToken,
-      attemptId: attemptIdRef.current,
+      attemptId: nextAttemptId,
     });
   }
 
   const errorInfo = checkInError ? getStaffCheckInErrorInfo(checkInError) : null;
-  const isBusy = verifyMutation.isPending || checkInMutation.isPending;
+  const isCheckInPending = checkInMutation.isPending;
+  const isBusy = verifyMutation.isPending || isCheckInPending;
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8">
@@ -337,7 +379,14 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                 )}
                 {soundEnabled ? 'Âm báo: Bật' : 'Âm báo: Tắt'}
               </Button>
-              <Button type="button" variant="outline" onClick={() => setPickerOpen(true)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isCheckInPending}
+                onClick={() => {
+                  if (!activeCheckInRef.current) setPickerOpen(true);
+                }}
+              >
                 <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
                 {parsedShowtimeId.success ? 'Đổi suất chiếu' : 'Chọn suất chiếu'}
               </Button>
@@ -441,7 +490,10 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                 type="button"
                 variant={activeSelectedMeta ? 'outline' : 'primary'}
                 className="shrink-0"
-                onClick={() => setPickerOpen(true)}
+                disabled={isCheckInPending}
+                onClick={() => {
+                  if (!activeCheckInRef.current) setPickerOpen(true);
+                }}
               >
                 <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
                 {activeSelectedMeta || parsedShowtimeId.success
@@ -474,8 +526,9 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   placeholder="Chọn ở trên hoặc dán UUID suất chiếu"
                   autoComplete="off"
                   className="font-mono text-sm"
+                  disabled={isCheckInPending}
                   error={errors.showtimeId?.message}
-                  {...register('showtimeId', { onChange: invalidateAttempt })}
+                  {...register('showtimeId', { onChange: handleFieldChange('showtimeId') })}
                 />
 
                 {hasInvalidManualShowtime && !errors.showtimeId && (
@@ -497,12 +550,13 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   placeholder="Quét bằng camera, máy quét USB hoặc dán mã QR"
                   autoComplete="off"
                   className="font-mono text-sm"
+                  disabled={isCheckInPending}
                   error={errors.qrToken?.message}
-                  {...register('qrToken', { onChange: invalidateAttempt })}
+                  {...register('qrToken', { onChange: handleFieldChange('qrToken') })}
                 />
 
                 <QrCameraScanner
-                  active={cameraOpen}
+                  active={cameraOpen && !isCheckInPending}
                   onDetect={handleQrDetected}
                   onClose={() => setCameraOpen(false)}
                 />
@@ -515,7 +569,10 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setCameraOpen((prev) => !prev)}
+                    disabled={isCheckInPending}
+                    onClick={() => {
+                      if (!activeCheckInRef.current) setCameraOpen((prev) => !prev);
+                    }}
                   >
                     <Camera className="mr-1.5 h-4 w-4" aria-hidden="true" />
                     {cameraOpen ? 'Ẩn camera QR' : 'Quét QR bằng camera'}
@@ -695,7 +752,10 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                             <Button
                               type="button"
                               variant="outline"
-                              onClick={() => setPickerOpen(true)}
+                              disabled={isCheckInPending}
+                              onClick={() => {
+                                if (!activeCheckInRef.current) setPickerOpen(true);
+                              }}
                             >
                               <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
                               Chọn lại suất chiếu
@@ -749,7 +809,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
           </div>
 
           <ShowtimePickerDialog
-            open={pickerOpen}
+            open={pickerOpen && !isCheckInPending}
             selectedShowtimeId={parsedShowtimeId.success ? parsedShowtimeId.data : ''}
             onSelect={handleSelectShowtime}
             onClose={() => setPickerOpen(false)}

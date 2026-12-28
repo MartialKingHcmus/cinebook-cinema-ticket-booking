@@ -316,6 +316,109 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(screen.queryByText('Khách A Cũ')).toBeNull();
   });
 
+  it('locks QR, showtime, camera, and picker while POST /staff/check-ins is pending and renders CHECKED_IN for the confirmed ticket', async () => {
+    const OTHER_SHOWTIME = '99999999-9999-4999-8999-999999999999';
+    const pendingCheckIn = Promise.withResolvers();
+    const checkInRequests = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/staff/check-ins/verify')) {
+        return Promise.resolve(
+          apiResponse(
+            {
+              data: {
+                eligible: true,
+                status: 'PENDING_CONFIRMATION',
+                ticketCode: 'TKLOCK1111',
+                bookingCode: 'CBKLOCK111',
+                seatCode: 'C7',
+                customerName: 'Khách Đang Vào Rạp',
+                showtimeId: SHOWTIME_ID,
+                showtimeStartAt: '2026-12-26T12:30:00.000Z',
+                showtimeEndAt: '2026-12-26T14:30:00.000Z',
+              },
+            },
+            200,
+          ),
+        );
+      }
+      if (path.endsWith('/staff/check-ins')) {
+        checkInRequests.push(JSON.parse(options.body));
+        return pendingCheckIn.promise;
+      }
+      return Promise.resolve(apiResponse({ data: [] }));
+    });
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    const showtimeInput = screen.getByLabelText(/ID suất chiếu/i);
+    const qrInput = screen.getByLabelText(/Mã QR vé/i);
+
+    fireEvent.change(qrInput, { target: { value: 'qr_confirmed_ticket' } });
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    const confirmButton = await screen.findByRole('button', { name: /Xác nhận vào rạp/i });
+
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(checkInRequests).toHaveLength(1));
+
+    // All mutation-affecting inputs and launchers must be disabled while pending.
+    expect(showtimeInput.disabled).toBe(true);
+    expect(qrInput.disabled).toBe(true);
+    for (const pickerButton of screen.getAllByRole('button', { name: /Đổi suất chiếu/i })) {
+      expect(pickerButton.disabled).toBe(true);
+      fireEvent.click(pickerButton);
+    }
+    const cameraButton = screen.getByRole('button', { name: /Quét QR bằng camera/i });
+    expect(cameraButton.disabled).toBe(true);
+    fireEvent.click(cameraButton);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByLabelText(/Chọn ảnh chứa mã QR vé/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /Đang xác nhận/i }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: /Kiểm tra vé/i }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: /Hủy/i }).disabled).toBe(true);
+
+    // Attempt programmatic edits while POST /staff/check-ins is in flight.
+    fireEvent.change(qrInput, { target: { value: 'qr_other_ticket' } });
+    fireEvent.change(showtimeInput, { target: { value: OTHER_SHOWTIME } });
+    expect(qrInput.value).toBe('qr_confirmed_ticket');
+    expect(showtimeInput.value).toBe(SHOWTIME_ID);
+    expect(screen.queryByText(/Check-in thành công/i)).toBeNull();
+    expect(screen.getByText(/Hợp lệ, chờ xác nhận/i)).toBeTruthy();
+
+    await act(async () => {
+      pendingCheckIn.resolve(
+        apiResponse(
+          {
+            data: {
+              ticketCode: 'TKLOCK1111',
+              bookingCode: 'CBKLOCK111',
+              seatCode: 'C7',
+              customerName: 'Khách Đang Vào Rạp',
+              status: 'CHECKED_IN',
+              checkedInAt: '2026-12-26T12:15:00.000Z',
+            },
+          },
+          200,
+        ),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Check-in thành công/i)).toBeTruthy();
+    });
+    expect(screen.getAllByText('Khách Đang Vào Rạp').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('C7').length).toBeGreaterThan(0);
+    expect(qrInput.value).toBe('');
+    expect(showtimeInput.value).toBe(SHOWTIME_ID);
+    expect(showtimeInput.disabled).toBe(false);
+    expect(qrInput.disabled).toBe(false);
+    expect(cameraButton.disabled).toBe(false);
+    expect(checkInRequests).toEqual([{ showtimeId: SHOWTIME_ID, qrToken: 'qr_confirmed_ticket' }]);
+  });
+
   it.each(['picker', 'showtime round trip', 'QR round trip', 'camera upload'])(
     'discards an in-flight verification after a %s and only admits the next verified ticket',
     async (inputChange) => {
