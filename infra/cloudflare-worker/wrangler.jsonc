@@ -1,0 +1,36 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4.177.0/config-schema.json",
+  "name": "cinebook-web",
+  "main": "./worker.js",
+  "compatibility_date": "2026-12-28",
+  "workers_dev": true,
+  "assets": {
+    "directory": "../../apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/ws/*",
+      "/health",
+      "/ready",
+      "/docs",
+      "/docs/*",
+      "/openapi.json",
+    ],
+  },
+  "vars": {
+    "CORE_SERVICE_ORIGIN": "https://cinebook-core.onrender.com",
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1,
+    },
+  },
+}

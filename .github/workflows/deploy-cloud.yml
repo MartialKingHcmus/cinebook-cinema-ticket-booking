@@ -1,0 +1,259 @@
+name: Deploy Cloud
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which cloud layer to deploy or verify
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - frontend
+          - backend
+          - smoke-only
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight & Secret Check
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      target: ${{ steps.plan.outputs.target }}
+      head_sha: ${{ steps.plan.outputs.head_sha }}
+      run_frontend: ${{ steps.plan.outputs.run_frontend }}
+      run_backend: ${{ steps.plan.outputs.run_backend }}
+    steps:
+      - id: plan
+        name: Resolve deploy plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="${INPUT_TARGET:-all}"
+            HEAD_SHA="$CURRENT_SHA"
+          else
+            TARGET="all"
+            HEAD_SHA="${WORKFLOW_RUN_SHA:-$CURRENT_SHA}"
+          fi
+
+          RUN_FRONTEND="false"
+          RUN_BACKEND="false"
+          case "$TARGET" in
+            all)
+              RUN_FRONTEND="true"
+              RUN_BACKEND="true"
+              ;;
+            frontend)
+              RUN_FRONTEND="true"
+              ;;
+            backend)
+              RUN_BACKEND="true"
+              ;;
+            smoke-only)
+              ;;
+            *)
+              echo "::error::Unsupported deploy target: $TARGET"
+              exit 1
+              ;;
+          esac
+
+          {
+            echo "target=$TARGET"
+            echo "head_sha=$HEAD_SHA"
+            echo "run_frontend=$RUN_FRONTEND"
+            echo "run_backend=$RUN_BACKEND"
+          } >> "$GITHUB_OUTPUT"
+          echo "Deploy plan: target=$TARGET, head_sha=$HEAD_SHA, frontend=$RUN_FRONTEND, backend=$RUN_BACKEND"
+
+      - name: Validate required secrets for selected target
+        env:
+          RUN_FRONTEND: ${{ steps.plan.outputs.run_frontend }}
+          RUN_BACKEND: ${{ steps.plan.outputs.run_backend }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RENDER_DEPLOY_HOOK_CORE: ${{ secrets.RENDER_DEPLOY_HOOK_CORE }}
+          RENDER_DEPLOY_HOOK_PAYMENT: ${{ secrets.RENDER_DEPLOY_HOOK_PAYMENT }}
+          RENDER_DEPLOY_HOOK_NOTIFICATION: ${{ secrets.RENDER_DEPLOY_HOOK_NOTIFICATION }}
+        run: |
+          MISSING=()
+          if [ "$RUN_FRONTEND" = "true" ]; then
+            [ -n "$CLOUDFLARE_API_TOKEN" ] || MISSING+=("CLOUDFLARE_API_TOKEN")
+            [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || MISSING+=("CLOUDFLARE_ACCOUNT_ID")
+          fi
+          if [ "$RUN_BACKEND" = "true" ]; then
+            [ -n "$RENDER_DEPLOY_HOOK_CORE" ] || MISSING+=("RENDER_DEPLOY_HOOK_CORE")
+            [ -n "$RENDER_DEPLOY_HOOK_PAYMENT" ] || MISSING+=("RENDER_DEPLOY_HOOK_PAYMENT")
+            [ -n "$RENDER_DEPLOY_HOOK_NOTIFICATION" ] || MISSING+=("RENDER_DEPLOY_HOOK_NOTIFICATION")
+          fi
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secrets: ${MISSING[*]}"
+            echo "See docs/deploy/cloud-cd-runbook.md for setup instructions."
+            exit 1
+          fi
+          echo "All required secrets are configured."
+
+  deploy-backend:
+    name: Deploy Backend (Render)
+    needs: preflight
+    if: needs.preflight.outputs.run_backend == 'true'
+    environment: cloud-demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Trigger Render Deploy Hooks
+        env:
+          HOOK_CORE: ${{ secrets.RENDER_DEPLOY_HOOK_CORE }}
+          HOOK_PAYMENT: ${{ secrets.RENDER_DEPLOY_HOOK_PAYMENT }}
+          HOOK_NOTIFICATION: ${{ secrets.RENDER_DEPLOY_HOOK_NOTIFICATION }}
+        run: |
+          trigger_hook() {
+            local name="$1"
+            local hook_url="$2"
+            local status
+            status="$(curl --fail-with-body --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' -X POST "$hook_url")"
+            echo "Triggered Render deploy hook for ${name} (HTTP ${status})"
+          }
+
+          trigger_hook "cinebook-core" "$HOOK_CORE"
+          trigger_hook "cinebook-payment" "$HOOK_PAYMENT"
+          trigger_hook "cinebook-notification" "$HOOK_NOTIFICATION"
+
+      - name: Wait for Render services to become ready
+        env:
+          CORE_ORIGIN: ${{ vars.CLOUD_CORE_ORIGIN || 'https://cinebook-core.onrender.com' }}
+          PAYMENT_ORIGIN: ${{ vars.CLOUD_PAYMENT_ORIGIN || 'https://cinebook-payment.onrender.com' }}
+          NOTIFICATION_ORIGIN: ${{ vars.CLOUD_NOTIFICATION_ORIGIN || 'https://cinebook-notification.onrender.com' }}
+        run: |
+          echo "Waiting 25s for Render rollout to begin..."
+          sleep 25
+
+          check_ready() {
+            local url="$1"
+            local body
+            body="$(curl --silent --max-time 20 -w '\n%{http_code}' "$url" || true)"
+            local code
+            code="$(printf '%s' "$body" | tail -n1)"
+            if [ "$code" = "200" ] && printf '%s' "$body" | grep -q '"status":"ready"'; then
+              return 0
+            fi
+            return 1
+          }
+
+          for attempt in $(seq 1 32); do
+            CORE_OK=0
+            PAYMENT_OK=0
+            NOTIF_OK=0
+            check_ready "${CORE_ORIGIN%/}/ready" && CORE_OK=1
+            check_ready "${PAYMENT_ORIGIN%/}/ready" && PAYMENT_OK=1
+            check_ready "${NOTIFICATION_ORIGIN%/}/ready" && NOTIF_OK=1
+            echo "Readiness poll ${attempt}/32: core=${CORE_OK} payment=${PAYMENT_OK} notification=${NOTIF_OK}"
+            if [ "$CORE_OK" -eq 1 ] && [ "$PAYMENT_OK" -eq 1 ] && [ "$NOTIF_OK" -eq 1 ]; then
+              echo "All Render backend services report ready."
+              exit 0
+            fi
+            sleep 15
+          done
+
+          echo "::error::Timed out waiting for Render services to become ready."
+          exit 1
+
+  deploy-frontend:
+    name: Deploy Frontend (Cloudflare Worker)
+    needs: preflight
+    if: needs.preflight.outputs.run_frontend == 'true'
+    environment: cloud-demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.head_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Test Cloudflare Worker proxy
+        run: node --test infra/cloudflare-worker/worker.test.js
+
+      - name: Build web SPA
+        run: npm run build -w @cinebook/web
+
+      - name: Verify built bundle and scan for leaked secrets
+        run: |
+          test -s apps/web/dist/index.html
+          if grep -rnE '-----BEGIN [A-Z ]*PRIVATE KEY-----|xsmtpsib-[A-Za-z0-9-]+' apps/web/dist; then
+            echo "::error::Potential secret detected in apps/web/dist"
+            exit 1
+          fi
+          echo "Web bundle verified clean."
+
+      - name: Deploy Cloudflare Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUD_CORE_ORIGIN: ${{ vars.CLOUD_CORE_ORIGIN }}
+        run: |
+          EXTRA_ARGS=()
+          if [ -n "$CLOUD_CORE_ORIGIN" ]; then
+            EXTRA_ARGS+=(--var "CORE_SERVICE_ORIGIN:${CLOUD_CORE_ORIGIN%/}")
+          fi
+          npx --yes wrangler@4.177.0 deploy \
+            --config infra/cloudflare-worker/wrangler.jsonc \
+            "${EXTRA_ARGS[@]}"
+
+  smoke-test:
+    name: Post-Deploy Smoke Check
+    needs: [preflight, deploy-backend, deploy-frontend]
+    if: >-
+      always() &&
+      needs.preflight.result == 'success' &&
+      needs.deploy-backend.result != 'failure' &&
+      needs.deploy-backend.result != 'cancelled' &&
+      needs.deploy-frontend.result != 'failure' &&
+      needs.deploy-frontend.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.head_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run cloud smoke checks
+        env:
+          CLOUD_WEB_ORIGIN: ${{ vars.CLOUD_WEB_ORIGIN || 'https://cinebook-web.cinebook-hoang.workers.dev' }}
+          CLOUD_CORE_ORIGIN: ${{ vars.CLOUD_CORE_ORIGIN || 'https://cinebook-core.onrender.com' }}
+          CLOUD_PAYMENT_ORIGIN: ${{ vars.CLOUD_PAYMENT_ORIGIN || 'https://cinebook-payment.onrender.com' }}
+          CLOUD_NOTIFICATION_ORIGIN: ${{ vars.CLOUD_NOTIFICATION_ORIGIN || 'https://cinebook-notification.onrender.com' }}
+          SMOKE_MAX_WAIT_SECONDS: '120'
+          SMOKE_CHECK_OPENAPI: 'true'
+        run: node scripts/cloud-smoke-check.mjs
