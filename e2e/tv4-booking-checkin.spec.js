@@ -324,6 +324,49 @@ async function waitForSeatAvailable(request, showtimeId, seatId, timeoutMs = 10_
   return false;
 }
 
+async function verifyCancelCleanup(request, response, code, showtimeId, seatId) {
+  if (![200, 202, 409].includes(response.status())) {
+    throw new Error('Cancel cleanup HTTP ' + response.status());
+  }
+  // A conflict may mean the cutoff passed or a ticket was checked in.
+  // A pending refund is not proof of cancellation either.
+  await expect
+    .poll(
+      async () => {
+        const read = await request.get(apiUrl('/bookings/' + encodeURIComponent(code)));
+        if (read.status() !== 200) throw new Error('Cleanup lookup HTTP ' + read.status());
+        const { data } = await read.json();
+        return (
+          data?.bookingCode === code &&
+          data.status === 'CANCELLED' &&
+          data.refundStatus === 'SUCCEEDED'
+        );
+      },
+      {
+        timeout: 10000,
+        intervals: [500, 1000, 2000],
+        message: 'Booking cancellation/refund not verified',
+      },
+    )
+    .toBe(true);
+  if (!(await waitForSeatAvailable(request, showtimeId, seatId))) {
+    throw new Error('Seat not AVAILABLE after cancellation');
+  }
+}
+
+async function submitGuestBooking(page) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.request().method() === 'POST' && res.url() === apiUrl('/bookings'),
+    ),
+    page.getByRole('button', { name: 'Tạo đơn & Thanh toán', exact: true }).click(),
+  ]);
+  expect([200, 201]).toContain(response.status());
+  const { data } = await response.json();
+  expect(data?.bookingCode).toBeTruthy();
+  return data.bookingCode;
+}
+
 function createWsObserver(page) {
   const openedUrls = [];
   const connectedFrames = [];
@@ -460,7 +503,7 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       ).toBeVisible();
 
       // 3. Seat POV Preview card & keyboard Escape close must NOT mutate seat selection
-      const povCard = page.getByLabel('Mô phỏng góc nhìn từ ghế');
+      const povCard = page.getByLabel('Mô phỏng góc nhìn từ ghế', { exact: true });
       await expect(povCard).toBeVisible();
       await expect(povCard.getByTestId('pov-seat-badge')).toBeVisible();
 
@@ -496,9 +539,14 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       expect(holdId).toBeTruthy();
 
       await expect(page.getByText(/Giữ ghế:/)).toBeVisible();
-      await expect(
-        seatButtonLocator(page, coupleA.seatCode, SEAT_STATUS_LABEL.CURRENT_HOLD),
-      ).toBeVisible();
+      // Per SeatMapPage.jsx & BookingFlow.test.jsx:973, selected seats keep aria-pressed="true" and
+      // label SELECTED ('Đang chọn') while held; verify persisted hold ownership via authoritative API readback.
+      const heldBtnA = seatButtonLocator(page, coupleA.seatCode, SEAT_STATUS_LABEL.SELECTED);
+      await expect(heldBtnA).toBeVisible();
+      await expect(heldBtnA).toHaveAttribute('aria-pressed', 'true');
+      const seatsAfterHold = await fetchShowtimeSeats(request, showtimeId);
+      expect(seatsAfterHold.find((s) => s.seatId === coupleA.seatId)?.status).toBe('HELD');
+      expect(seatsAfterHold.find((s) => s.seatId === coupleB.seatId)?.status).toBe('HELD');
 
       // 5. Release hold via UI and verify both COUPLE seats return to AVAILABLE
       const [releaseRes] = await Promise.all([
@@ -509,7 +557,7 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
         ),
         page.getByRole('button', { name: 'Hủy giữ ghế', exact: true }).click(),
       ]);
-      expect(releaseRes.status()).toBe(200);
+      expect(releaseRes.status()).toBe(204);
       holdId = null;
       holdToken = null;
 
@@ -580,9 +628,11 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       holdToken = bodyA?.data?.holdToken ?? null;
       expect(holdId).toBeTruthy();
 
-      await expect(
-        seatButtonLocator(pageA, targetSeat.seatCode, SEAT_STATUS_LABEL.CURRENT_HOLD),
-      ).toBeVisible();
+      const heldBtnA2 = seatButtonLocator(pageA, targetSeat.seatCode, SEAT_STATUS_LABEL.SELECTED);
+      await expect(heldBtnA2).toBeVisible();
+      await expect(heldBtnA2).toHaveAttribute('aria-pressed', 'true');
+      const seatsAfterHoldA = await fetchShowtimeSeats(request, showtimeId);
+      expect(seatsAfterHoldA.find((s) => s.seatId === targetSeat.seatId)?.status).toBe('HELD');
 
       // Browser B attempts competing hold (either via UI before poll/WS update, or direct API if already disabled)
       const btnB = seatButtonLocator(pageB, targetSeat.seatCode);
@@ -733,7 +783,14 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       ).toBeDisabled({ timeout: 2500 });
 
       // Browser A releases seat -> Browser B MUST receive seat_availability.changed (HOLD_RELEASED)
-      await pageA.getByRole('button', { name: 'Hủy giữ ghế', exact: true }).click();
+      const [release] = await Promise.all([
+        pageA.waitForResponse(
+          (res) =>
+            res.request().method() === 'DELETE' && res.url() === apiUrl('/seat-holds/' + holdId),
+        ),
+        pageA.getByRole('button', { name: 'Hủy giữ ghế', exact: true }).click(),
+      ]);
+      expect(release.status()).toBe(204);
       holdId = null;
       holdToken = null;
 
@@ -774,6 +831,9 @@ test.describe('TV4 SeatMap, Seat POV, Concurrency & WebSocket', () => {
       if (holdId) {
         try {
           await releaseHoldViaApi(request, holdId, holdToken);
+          if (!(await waitForSeatAvailable(request, primary.showtimeId, targetSeat.seatId))) {
+            cleanupErrs.push(new Error('WS cleanup did not restore seat availability'));
+          }
         } catch (err) {
           cleanupErrs.push(err);
         }
@@ -844,7 +904,7 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
       await page.fill('#guestName', 'QA TV4 Guest');
       await page.fill('#guestEmail', guestEmail);
       await page.fill('#guestPhone', '0901234568');
-      await page.getByRole('button', { name: 'Tạo đơn & Thanh toán', exact: true }).click();
+      bookingCode = await submitGuestBooking(page);
       holdId = null;
       holdToken = null;
 
@@ -857,7 +917,7 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
         timeout: 20_000,
       });
 
-      bookingCode = new URL(page.url()).searchParams.get('bookingCode');
+      expect(new URL(page.url()).searchParams.get('bookingCode')).toBe(bookingCode);
       expect(bookingCode).toBeTruthy();
       expect(guestAuthViolations).toEqual([]);
 
@@ -938,11 +998,7 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
           const res = await request.post(apiUrl(`/bookings/${bookingCode}/cancel`), {
             data: { email: guestEmail },
           });
-          if (![200, 409].includes(res.status())) {
-            cleanupErrs.push(
-              new Error(`Cancel cleanup for ${bookingCode} returned HTTP ${res.status()}`),
-            );
-          }
+          await verifyCancelCleanup(request, res, bookingCode, showtimeId, targetSeat.seatId);
         } catch (err) {
           cleanupErrs.push(err);
         }
@@ -966,6 +1022,7 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
     const page = await context.newPage();
     let holdId = null;
     let holdToken = null;
+    let failedBookingCode = null;
     let scenarioErr = null;
     const cleanupErrs = [];
 
@@ -992,7 +1049,7 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
       await page.fill('#guestName', 'QA TV4 Failed Guest');
       await page.fill('#guestEmail', guestEmail);
       await page.fill('#guestPhone', '0901234567');
-      await page.getByRole('button', { name: 'Tạo đơn & Thanh toán', exact: true }).click();
+      failedBookingCode = await submitGuestBooking(page);
       holdId = null;
       holdToken = null;
 
@@ -1003,8 +1060,7 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
         page.getByText('Thanh toán chưa thành công', { exact: true }).first(),
       ).toBeVisible({ timeout: 20_000 });
 
-      const failedBookingCode = new URL(page.url()).searchParams.get('bookingCode');
-      expect(failedBookingCode).toBeTruthy();
+      expect(new URL(page.url()).searchParams.get('bookingCode')).toBe(failedBookingCode);
 
       const released = await waitForSeatAvailable(request, showtimeId, targetSeat.seatId);
       expect(released).toBe(true);
@@ -1015,6 +1071,10 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
       await expect(page).toHaveURL(new RegExp(`/bookings/${failedBookingCode}$`));
       await expect(page.getByText(failedBookingCode).first()).toBeVisible();
       await expect(page.locator('a[href^="/tickets/"]')).toHaveCount(0);
+      const booking = await request.get(apiUrl(`/bookings/${failedBookingCode}`));
+      expect(booking.status()).toBe(200);
+      const { data: failedBooking } = await booking.json();
+      expect(failedBooking.status).toBe('PAYMENT_FAILED');
     } catch (err) {
       scenarioErr = err;
     } finally {
@@ -1097,11 +1157,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
             headers: { Authorization: `Bearer ${customerToken}` },
             data: {},
           });
-          if (![200, 409].includes(res.status())) {
-            cleanupErrs.push(
-              new Error(`Customer cancel cleanup for ${bookingCode} returned HTTP ${res.status()}`),
-            );
-          }
+          await verifyCancelCleanup(request, res, bookingCode, showtimeId, targetSeat.seatId);
         } catch (err) {
           cleanupErrs.push(err);
         }
@@ -1190,6 +1246,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
     const staffCtx = await browser.newContext();
     const custPage = await custCtx.newPage();
     const staffPage = await staffCtx.newPage();
+    let checkInSeatId;
     let checkInBookingCode = null;
     let ticketCheckedIn = false;
     let scenarioErr = null;
@@ -1199,6 +1256,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       await loginViaUi(custPage, CUSTOMER_EMAIL, CUSTOMER_PASSWORD);
       const seats = await fetchShowtimeSeats(request, checkInShowtimeId);
       const seat = chooseSafeNonOrphanSeat(seats);
+      checkInSeatId = seat.seatId;
 
       await custPage.goto(`${BASE_URL}/showtimes/${checkInShowtimeId}/seats`);
       await seatButtonLocator(custPage, seat.seatCode, SEAT_STATUS_LABEL.AVAILABLE).click();
@@ -1273,13 +1331,13 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
             headers: { Authorization: `Bearer ${customerToken}` },
             data: {},
           });
-          if (![200, 409].includes(res.status())) {
-            cleanupErrs.push(
-              new Error(
-                `Pre-check-in cancel cleanup for ${checkInBookingCode} returned HTTP ${res.status()}`,
-              ),
-            );
-          }
+          await verifyCancelCleanup(
+            request,
+            res,
+            checkInBookingCode,
+            checkInShowtimeId,
+            checkInSeatId,
+          );
         } catch (err) {
           cleanupErrs.push(err);
         }
