@@ -1408,4 +1408,40 @@ describe('EXT-04 WebSocket Seat Availability integration & security', () => {
     expect(rt.wsServer.getStats().connectedClients).toBe(0);
     expect(rt.wsServer.getStats().closed).toBe(true);
   });
+
+  it('SIGTERM: invokes bound original httpServer.close() without TypeError when closing while WS is open', async () => {
+    const bus = createSeatAvailabilityBus();
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    const wsServer = createSeatAvailabilityWsServer({
+      bus,
+      checkShowtimeAccess: async (showtimeId) => ({
+        id: showtimeId,
+        status: 'on_sale',
+        serverTime: new Date().toISOString(),
+      }),
+      allowedOrigins: [WEB_ORIGIN],
+    });
+    wsServer.attachToServer(server);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const client = await connectWs(`ws://127.0.0.1:${port}/ws/v1/showtimes/${SHOWTIME_A}/seats`);
+    await waitForMessage(client.messages, (m) => m.type === 'seat_availability.connected');
+    expect(bus.getStats().subscriberCount).toBe(1);
+    const closeCodePromise = new Promise((resolve) => {
+      client.ws.once('close', (code) => resolve(code));
+    });
+    const httpClosed = new Promise((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    const shutdown = wsServer.close();
+    expect(wsServer.close()).toBe(shutdown);
+    await Promise.all([httpClosed, shutdown]);
+    expect(await closeCodePromise).toBe(1001);
+    expect(wsServer.getStats().closed).toBe(true);
+    expect(wsServer.getStats().connectedClients).toBe(0);
+    expect(bus.getStats().subscriberCount).toBe(0);
+  });
 });
