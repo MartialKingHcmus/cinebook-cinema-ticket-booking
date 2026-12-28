@@ -217,14 +217,14 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     renderWithQuery(<ShowtimesManagerPage accessToken="mgr-default-jwt" cacheScope="mgr-nt-1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Thêm suất chiếu' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Phim:/ }));
+    fireEvent.click(screen.getByRole('combobox', { name: /^Phim:/ }));
     fireEvent.click(await screen.findByRole('option', { name: /Dune 2/ }));
-    const cinemaTrigger = screen.getByRole('button', { name: /^Rạp chiếu:/ });
+    const cinemaTrigger = screen.getByRole('combobox', { name: /^Rạp chiếu:/ });
     await waitFor(() => expect(cinemaTrigger.disabled).toBe(false));
     fireEvent.click(cinemaTrigger);
     fireEvent.click(await screen.findByRole('option', { name: 'Cinebook Nguyễn Trãi' }));
 
-    const roomTrigger = screen.getByRole('button', { name: /^Phòng chiếu:/ });
+    const roomTrigger = screen.getByRole('combobox', { name: /^Phòng chiếu:/ });
     await waitFor(() => expect(roomTrigger.disabled).toBe(false));
     fireEvent.click(roomTrigger);
     fireEvent.click(await screen.findByRole('option', { name: /Phòng IMAX 01/ }));

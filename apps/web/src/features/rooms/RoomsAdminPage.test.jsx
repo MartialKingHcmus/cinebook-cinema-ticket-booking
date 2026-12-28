@@ -111,7 +111,7 @@ describe('RoomsAdminPage', () => {
 
     expect(await screen.findByText('Chưa chọn rạp chiếu')).toBeTruthy();
 
-    const cinemaTrigger = screen.getByRole('button', { name: /^Chọn rạp chiếu:/ });
+    const cinemaTrigger = screen.getByRole('combobox', { name: /^Chọn rạp chiếu:/ });
     await waitFor(() => expect(cinemaTrigger.disabled).toBe(false));
     fireEvent.click(cinemaTrigger);
     const cinemaOption = await screen.findByRole('option', { name: 'Cinebook Nguyễn Trãi' });

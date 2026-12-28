@@ -308,7 +308,7 @@ export function Select({
         </Label>
       )}
 
-      {/* The visible button represents the field; the native select owns the form value. */}
+      {/* The visible combobox represents the field; the native select owns the form value. */}
       <select
         {...props}
         ref={setSelectRef}
@@ -338,6 +338,7 @@ export function Select({
       <button
         ref={triggerRef}
         type="button"
+        role="combobox"
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open && !disabled}

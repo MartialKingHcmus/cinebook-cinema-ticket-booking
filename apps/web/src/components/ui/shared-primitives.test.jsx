@@ -36,10 +36,13 @@ it('keeps Select and Checkbox controlled, labeled, and associated with helper/er
   expect(document.getElementById(select.getAttribute('aria-describedby')).textContent).toBe(
     'Lỗi: Chọn trạng thái hợp lệ.',
   );
-  const trigger = screen.getByRole('button', { name: 'Trạng thái: Đang hoạt động' });
+  const trigger = screen.getByRole('combobox', { name: 'Trạng thái: Đang hoạt động' });
+  expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(trigger.getAttribute('aria-controls')).toBeNull();
   expect(trigger.getAttribute('aria-invalid')).toBe('true');
   expect(trigger.getAttribute('aria-describedby')).toBe(select.getAttribute('aria-describedby'));
-  expect(screen.queryByRole('combobox', { name: 'Trạng thái' })).toBeNull();
+  expect(screen.getAllByRole('combobox')).toEqual([trigger]);
   fireEvent.change(select, { target: { value: 'locked' } });
   expect(selected).toHaveBeenCalledOnce();
   const checkbox = screen.getByRole('checkbox', { name: 'Cho phép sử dụng' });
@@ -85,7 +88,9 @@ it('moves Select focus and handles Escape inside a Dialog without closing the Di
     );
     const dialog = screen.getByRole('dialog', { name: 'Chỉnh lịch chiếu' });
     const modal = within(dialog);
-    const trigger = modal.getByRole('button', { name: 'Phòng chiếu: Phòng 1' });
+    const trigger = modal.getByRole('combobox', { name: 'Phòng chiếu: Phòng 1' });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
     expect(document.getElementById(trigger.getAttribute('aria-describedby')).textContent).toBe(
       'Chọn theo định dạng',
     );
@@ -93,6 +98,7 @@ it('moves Select focus and handles Escape inside a Dialog without closing the Di
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     const listbox = modal.getByRole('listbox', { name: 'Phòng chiếu' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(trigger.getAttribute('aria-controls')).toBe(listbox.id);
     const room1 = within(listbox).getByRole('option', { name: 'Phòng 1' });
     const room3 = within(listbox).getByRole('option', { name: 'Phòng 3' });
@@ -113,8 +119,10 @@ it('moves Select focus and handles Escape inside a Dialog without closing the Di
     fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
     fireEvent.keyDown(document.activeElement, { key: ' ' });
     expect(modal.queryByRole('listbox')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.getAttribute('aria-controls')).toBeNull();
     expect(document.activeElement).toBe(trigger);
-    expect(modal.getByRole('button', { name: 'Phòng chiếu: Phòng 3' })).toBe(trigger);
+    expect(modal.getByRole('combobox', { name: 'Phòng chiếu: Phòng 3' })).toBe(trigger);
     expect(onChange).toHaveBeenCalledOnce();
     expect(new FormData(modal.getByRole('form')).get('room')).toBe('room3');
 
@@ -127,6 +135,58 @@ it('moves Select focus and handles Escape inside a Dialog without closing the Di
     act(() => modal.getByRole('button', { name: 'Lưu' }).focus());
     expect(modal.queryByRole('listbox')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
+    else delete HTMLDialogElement.prototype.showModal;
+    if (originalClose) HTMLDialogElement.prototype.close = originalClose;
+    else delete HTMLDialogElement.prototype.close;
+  }
+});
+
+it('preserves aria-labelledby and submits selected value from a form inside Dialog', () => {
+  const originalShowModal = HTMLDialogElement.prototype.showModal;
+  const originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+  let submittedValue = null;
+  try {
+    render(
+      <Dialog open title="Cập nhật định dạng" onClose={vi.fn()}>
+        <form
+          aria-label="Biểu mẫu định dạng"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submittedValue = new FormData(event.currentTarget).get('format');
+          }}
+        >
+          <Select label={<span>Định dạng</span>} name="format" defaultValue="2D">
+            <option value="2D">2D</option>
+            <option value="IMAX">IMAX</option>
+          </Select>
+          <button type="submit">Xác nhận</button>
+        </form>
+      </Dialog>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Cập nhật định dạng' });
+    const modal = within(dialog);
+    const trigger = modal.getByRole('combobox', { name: /Định dạng/ });
+    expect(trigger.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(trigger.getAttribute('aria-label')).toBeNull();
+    expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const listbox = modal.getByRole('listbox');
+    expect(trigger.getAttribute('aria-controls')).toBe(listbox.id);
+    fireEvent.click(within(listbox).getByRole('option', { name: 'IMAX' }));
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(modal.getByRole('button', { name: 'Xác nhận' }));
+    expect(submittedValue).toBe('IMAX');
   } finally {
     cleanup();
     if (originalShowModal) HTMLDialogElement.prototype.showModal = originalShowModal;
