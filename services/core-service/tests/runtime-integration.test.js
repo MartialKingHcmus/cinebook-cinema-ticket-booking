@@ -1078,8 +1078,8 @@ describe('Core runtime integration preparation (TASK 2)', () => {
       expect(paymentBlock).not.toContain('BREVO_API_KEY');
       expect(notifBlock).not.toContain('CINEBOOK_DEPLOYMENT_PROFILE');
       expect(notifBlock).toContain('EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-smtp}');
-      expect(notifBlock).toContain('SMTP_HOST: ${SMTP_HOST:-mailpit}');
-      expect(notifBlock).toContain('SMTP_PORT: ${SMTP_PORT:-1025}');
+      expect(notifBlock).toContain('SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}');
+      expect(notifBlock).toContain('SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}');
       expect(notifBlock).toContain('BREVO_API_KEY: ${BREVO_API_KEY:-}');
       expect(notifBlock).toContain('BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-}');
       expect(notifBlock).toContain(
