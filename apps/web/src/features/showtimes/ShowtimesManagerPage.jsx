@@ -494,7 +494,7 @@ function ShowtimesManagerPageContent({
             </div>
           )}
 
-          {feedback && (
+          {feedback && !(formOpen && feedback.type === 'error') && (
             <div
               role={feedback.type === 'error' ? 'alert' : 'status'}
               className={`rounded-control border p-3 text-sm font-medium ${
@@ -840,6 +840,7 @@ function ShowtimesManagerPageContent({
             hasScopedProviders={hasScopedProviders}
             hasScopedCinemasProvider={hasScopedCinemasProvider}
             hasScopedRoomsProvider={hasScopedRoomsProvider}
+            errorMessage={feedback?.type === 'error' ? feedback.message : null}
             isPending={saveMutation.isPending}
           />
 

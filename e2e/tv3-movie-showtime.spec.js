@@ -85,17 +85,27 @@ async function findEmptyFutureVnDate(page, { scenarioOffsetDays = 0, maxAttempts
 }
 
 async function loginAsManager(page) {
-  await page.goto(`${BASE_URL}/login`);
-  await page.getByLabel(/Email/i).fill(MANAGER_EMAIL);
-  await page.getByLabel(/Mật khẩu/i).fill(MANAGER_PASSWORD);
-  await page.getByRole('button', { name: /Đăng nhập/i }).click();
+  await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
+  await page.fill('#login-email', MANAGER_EMAIL);
+  await page.fill('#login-password', MANAGER_PASSWORD);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page).not.toHaveURL(/\/login$/);
 }
 
+async function openCreateShowtimeDialog(page) {
+  const existingDialog = page.locator('dialog[open]').first();
+  if ((await existingDialog.count()) === 0) {
+    await page.getByRole('button', { name: 'Thêm suất chiếu', exact: true }).click();
+    await expect(existingDialog).toBeVisible();
+  }
+  return existingDialog;
+}
+
 async function fillShowtimeForm(page, { vnDate, startTime, format = '2D', roomValue = null }) {
-  const movieSelect = page.getByLabel('Phim');
-  const cinemaSelect = page.getByLabel('Rạp chiếu');
-  const roomSelect = page.getByLabel('Phòng chiếu');
+  const dialog = await openCreateShowtimeDialog(page);
+  const movieSelect = dialog.getByLabel('Phim', { exact: true });
+  const cinemaSelect = dialog.getByLabel('Rạp chiếu', { exact: true });
+  const roomSelect = dialog.getByLabel('Phòng chiếu', { exact: true });
 
   await expect(cinemaSelect).toBeEnabled();
   await expect(movieSelect.locator(`option[value="${DEMO_MOVIE_ID}"]`)).toHaveCount(1);
@@ -108,43 +118,50 @@ async function fillShowtimeForm(page, { vnDate, startTime, format = '2D', roomVa
   expect(resolvedRoomValue).toBeTruthy();
   await roomSelect.selectOption(resolvedRoomValue);
 
-  await page.getByLabel('Định dạng').selectOption(format);
-  await page.getByLabel('Giờ bắt đầu (UTC+7)').fill(`${vnDate}T${startTime}`);
+  await dialog.getByLabel('Định dạng', { exact: true }).selectOption(format);
+  await dialog.getByLabel('Giờ bắt đầu (UTC+7)').fill(`${vnDate}T${startTime}`);
 
   return { roomValue: resolvedRoomValue };
 }
 
 async function submitCreateShowtimeAndCaptureResponse(page) {
+  const dialog = page.locator('dialog[open]').first();
   const [response] = await Promise.all([
     page.waitForResponse((res) => {
       if (res.request().method() !== 'POST') return false;
       return new URL(res.url()).pathname.endsWith('/api/v1/manager/showtimes');
     }),
-    page.getByRole('button', { name: 'Tạo suất nháp' }).click(),
+    dialog.getByRole('button', { name: 'Tạo suất nháp', exact: true }).click(),
   ]);
   const body = await response.json().catch(() => null);
   return { status: response.status(), body };
+}
+
+async function switchToListView(page) {
+  const listBtn = page.getByRole('button', { name: 'Danh sách', exact: true });
+  await listBtn.click();
+  await expect(listBtn).toHaveAttribute('aria-pressed', 'true');
 }
 
 test.describe('TV3 Public — Movie Discovery, Autocomplete & Showtime Filtering', () => {
   test('filters movies by status and genre with URL synchronization preserved across reload', async ({
     page,
   }) => {
-    await page.goto(`${BASE_URL}/movies`);
+    await page.goto(`${BASE_URL}/movies`, { waitUntil: 'networkidle' });
 
-    await expect(page.getByRole('heading', { level: 1, name: 'Khám phá phim' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Chọn phim cho bạn.' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 3, name: DEMO_MOVIE_TITLE })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Sắp chiếu' }).click();
+    await page.getByRole('button', { name: 'Sắp chiếu', exact: true }).click();
     await expect(page).toHaveURL(/status=coming_soon/);
     await expect(page.getByRole('heading', { level: 3, name: 'Lá thư không tên' })).toBeVisible();
 
-    const genreSelect = page.getByLabel('Thể loại');
-    await genreSelect.selectOption({ label: 'Tâm lý' });
+    await page.locator('summary[aria-label="Thể loại"]').click();
+    await page.getByRole('button', { name: 'Tâm lý', exact: true }).click();
     await expect(page).toHaveURL(/genreId=/);
 
-    await page.reload();
-    await expect(page.getByRole('button', { name: 'Sắp chiếu' })).toHaveAttribute(
+    await page.reload({ waitUntil: 'networkidle' });
+    await expect(page.getByRole('button', { name: 'Sắp chiếu', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -178,7 +195,7 @@ test.describe('TV3 Public — Movie Discovery, Autocomplete & Showtime Filtering
     await page.goto(`${BASE_URL}/showtimes?date=2027-06-15`);
 
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await page.getByLabel('Định dạng').selectOption('IMAX');
+    await page.getByLabel('Định dạng', { exact: true }).selectOption('IMAX');
     await expect(page).toHaveURL(/format=IMAX/);
 
     const bookableChip = page.locator('a[href*="/showtimes/"][href$="/seats"]').first();
@@ -222,7 +239,8 @@ test.describe('TV3 Manager — Fresh Draft Create, Overlap Rejection & Targeted 
 
     await expect(page.getByText('Đã tạo suất chiếu nháp.')).toBeVisible();
 
-    // Because `emptyDate` had 0 prior showtimes, this table must contain exactly our 1 newly created draft row
+    // Switch to List view; because `emptyDate` had 0 prior showtimes, this table must contain strictly 1 row
+    await switchToListView(page);
     const rows = page.locator('tbody tr');
     await expect(rows).toHaveCount(1);
     await expect(rows.nth(0)).toContainText(DEMO_MOVIE_TITLE);
@@ -240,14 +258,17 @@ test.describe('TV3 Manager — Fresh Draft Create, Overlap Rejection & Targeted 
     expect(overlapResult.body?.error?.code).toBe('SHOWTIME_OVERLAP');
     expect(overlapResult.body?.error?.requestId).toBeTruthy();
 
+    const openDialog = page.locator('dialog[open]').first();
     await expect(
-      page.getByText('Phòng chiếu đã có lịch trùng (gồm 15 phút buffer dọn phòng).'),
+      openDialog.getByText('Phòng chiếu đã có lịch trùng (gồm 15 phút buffer dọn phòng).'),
     ).toBeVisible();
+    await openDialog.getByRole('button', { name: 'Hủy', exact: true }).click();
     await expect(rows).toHaveCount(1);
   });
 
   test('creates a fresh draft showtime, publishes that exact showtimeId (draft -> on_sale), and verifies its exact public SeatMap link', async ({
     page,
+    browser,
   }) => {
     await loginAsManager(page);
     await page.goto(`${BASE_URL}/manager/showtimes`);
@@ -270,7 +291,8 @@ test.describe('TV3 Manager — Fresh Draft Create, Overlap Rejection & Targeted 
 
     await expect(page.getByText('Đã tạo suất chiếu nháp.')).toBeVisible();
 
-    // 3. Table filtered on `emptyDate` must contain strictly 1 row (our created draft)
+    // 3. Switch to List view; table filtered on `emptyDate` must contain strictly 1 row (our created draft)
+    await switchToListView(page);
     const rows = page.locator('tbody tr');
     await expect(rows).toHaveCount(1);
     await expect(rows.nth(0)).toContainText(DEMO_MOVIE_TITLE);
@@ -300,11 +322,18 @@ test.describe('TV3 Manager — Fresh Draft Create, Overlap Rejection & Targeted 
     await expect(rows.nth(0)).toContainText('Đang mở bán');
 
     // 5. Verify exact public discovery chip pointing to `/showtimes/${createdShowtimeId}/seats`
-    await page.goto(`${BASE_URL}/showtimes?date=${emptyDate}`);
-    const exactSeatMapChip = page.locator(`a[href="/showtimes/${createdShowtimeId}/seats"]`);
-    await expect(exactSeatMapChip).toBeVisible();
+    // Use an anonymous guest context because Manager role is routed to /manager/reports on customer routes
+    const guestContext = await browser.newContext();
+    try {
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(`${BASE_URL}/showtimes?date=${emptyDate}`);
+      const exactSeatMapChip = guestPage.locator(`a[href="/showtimes/${createdShowtimeId}/seats"]`);
+      await expect(exactSeatMapChip).toBeVisible();
 
-    await exactSeatMapChip.click();
-    await expect(page).toHaveURL(new RegExp(`/showtimes/${createdShowtimeId}/seats$`));
+      await exactSeatMapChip.click();
+      await expect(guestPage).toHaveURL(new RegExp(`/showtimes/${createdShowtimeId}/seats$`));
+    } finally {
+      await guestContext.close();
+    }
   });
 });
