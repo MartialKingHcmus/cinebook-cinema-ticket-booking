@@ -66,8 +66,14 @@ export function GoogleSignInButton({ returnKey = 'HOME', onRedirect = defaultRed
       >
         {busy ? 'Đang chuyển tới Google…' : 'Tiếp tục với Google'}
       </Button>
+      <p className="text-center text-xs text-muted-foreground">
+        Áp dụng cho tài khoản khách hàng đã liên kết Google trong Hồ sơ.
+      </p>
       {message ? (
-        <p className="text-sm text-destructive-foreground" role="alert">
+        <p
+          className="rounded-control border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          role="alert"
+        >
           {message}
         </p>
       ) : null}
@@ -153,7 +159,10 @@ export function GoogleAccountLinkSection({ onRedirect = defaultRedirect }) {
           className="min-h-11 rounded-control border border-border bg-background px-3 text-foreground"
         />
         {message ? (
-          <p className="text-sm text-destructive-foreground" role="alert">
+          <p
+            className="rounded-control border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
             {message}
           </p>
         ) : null}
@@ -313,7 +322,10 @@ export function GoogleCompletePage() {
         ) : null}
         {phase === 'lost-ack' && lostAck ? (
           <div className="grid gap-3">
-            <p className="text-sm text-destructive-foreground" role="alert">
+            <p
+              className="rounded-control border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              role="alert"
+            >
               {message}
             </p>
             <Button type="button" variant="secondary" onClick={handleReconcile}>
@@ -324,7 +336,11 @@ export function GoogleCompletePage() {
         {phase === 'cancelled' || phase === 'error' ? (
           <div className="grid gap-3">
             <p
-              className={phase === 'error' ? 'text-sm text-destructive-foreground' : 'text-sm'}
+              className={
+                phase === 'error'
+                  ? 'rounded-control border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive'
+                  : 'text-sm text-foreground'
+              }
               role={phase === 'error' ? 'alert' : 'status'}
             >
               {message}
