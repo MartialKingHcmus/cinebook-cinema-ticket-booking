@@ -13,6 +13,13 @@ const MAX_INITIAL_JS_GZIP_BYTES = 250 * 1024;
 const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
 const ELIGIBLE_BOOKING_MOVIE_STATUS = 'now_showing';
 const HCM_CENTRAL_CINEMA_ID_FOR_FLOW5 = '30000000-0000-4000-8000-000000000001';
+export const FLOW5_CHECKIN_LEAD_MINUTES = 60;
+export const FLOW5_DEFAULT_BUFFER_MINUTES = 15;
+export const FLOW5_MIN_BOOKING_BUFFER_MINUTES = 15;
+export const FLOW5_MAX_START_LEAD_MINUTES = 55;
+export const FLOW5_SLOT_STEP_MINUTES = 5;
+export const FLOW5_DEFAULT_TARGET_LEAD_MINUTES = 35;
+const MINUTE_MS = 60_000;
 
 /**
  * Generates deterministic-format unique identifiers for a single B43 catalog run.
@@ -378,6 +385,558 @@ export function selectEligibleBookingMovie({ movies, showtimes = [] } = {}) {
   return eligible.find((movie) => bookableShowtimeMovieIds.has(movie.id)) ?? eligible[0];
 }
 
+/**
+ * Strict check matching Core SHOWTIME_OVERLAP error contract.
+ * Never swallows other HTTP 409 conflicts (e.g. SEAT_CODE_CONFLICT, SHOWTIME_NOT_SELLABLE).
+ */
+export function isShowtimeOverlapError(status, payload) {
+  return status === 409 && payload?.error?.code === 'SHOWTIME_OVERLAP';
+}
+
+/**
+ * Selects an eligible `now_showing` movie for Flow 5 deterministically.
+ * Prefers shortest valid positive durationMinutes (minimizing room occupancy window),
+ * then movies with a bookable `on_sale` showtime, then ascending ID tie-break.
+ */
+export function selectFlow5Movie({ movies, showtimes = [] } = {}) {
+  assert.ok(Array.isArray(movies), 'Core /movies response data must be an array');
+  const bookableShowtimeMovieIds = new Set(
+    (Array.isArray(showtimes) ? showtimes : [])
+      .filter(
+        (showtime) =>
+          showtime &&
+          typeof showtime.movieId === 'string' &&
+          showtime.status === 'on_sale' &&
+          showtime.isBookable === true,
+      )
+      .map((showtime) => showtime.movieId),
+  );
+
+  const eligible = movies.filter(
+    (movie) =>
+      movie &&
+      typeof movie.id === 'string' &&
+      movie.id.length > 0 &&
+      movie.status === ELIGIBLE_BOOKING_MOVIE_STATUS,
+  );
+  if (eligible.length === 0) {
+    throw new Error(
+      `No eligible movie with exact status "${ELIGIBLE_BOOKING_MOVIE_STATUS}" available for Flow 5`,
+    );
+  }
+
+  eligible.sort((a, b) => {
+    const durA =
+      Number.isInteger(a.durationMinutes) && a.durationMinutes > 0
+        ? a.durationMinutes
+        : Number.MAX_SAFE_INTEGER;
+    const durB =
+      Number.isInteger(b.durationMinutes) && b.durationMinutes > 0
+        ? b.durationMinutes
+        : Number.MAX_SAFE_INTEGER;
+    if (durA !== durB) return durA - durB;
+    const hasBookableA = bookableShowtimeMovieIds.has(a.id) ? 0 : 1;
+    const hasBookableB = bookableShowtimeMovieIds.has(b.id) ? 0 : 1;
+    if (hasBookableA !== hasBookableB) return hasBookableA - hasBookableB;
+    return a.id.localeCompare(b.id, 'en');
+  });
+
+  return eligible[0];
+}
+
+/**
+ * Builds an isolated 2D room and 4-seat single-row non-orphan layout specification
+ * for Flow 5 check-in verification under HCM-CENTRAL (zero seeded showtimes).
+ */
+export function buildFlow5RoomSpec({ now = new Date(), uuid = randomUUID() } = {}) {
+  const dt = now instanceof Date ? now : new Date(now);
+  assert.ok(!Number.isNaN(dt.getTime()), 'Invalid timestamp for Flow 5 room spec');
+  const stamp = dt
+    .toISOString()
+    .replace(/[-:.TZ]/g, '')
+    .slice(0, 14);
+  const shortUuid = String(uuid).replace(/-/g, '').slice(0, 8).toUpperCase();
+  const roomName = `E2E_F5_Room_${stamp}_${shortUuid}`;
+  const seats = [1, 2, 3, 4].map((seatNumber, idx) => ({
+    seatCode: `A0${seatNumber}`,
+    rowLabel: 'A',
+    seatNumber,
+    displayOrder: idx,
+    positionX: idx,
+    positionY: 0,
+    seatTypeCode: 'NORMAL',
+    seatGroupId: null,
+    status: 'ACTIVE',
+  }));
+  return {
+    room: {
+      name: roomName,
+      screenType: '2D',
+      supportedFormats: ['2D'],
+      totalRows: 1,
+      totalCols: 4,
+      status: 'ACTIVE',
+    },
+    seatLayout: {
+      totalRows: 1,
+      totalCols: 4,
+      seats,
+    },
+  };
+}
+
+function roundUpToStepMs(timestampMs, stepMinutes = FLOW5_SLOT_STEP_MINUTES) {
+  const stepMs = stepMinutes * MINUTE_MS;
+  return Math.ceil(timestampMs / stepMs) * stepMs;
+}
+
+/**
+ * Computes a UTC ISO startAt strictly inside the check-in lead window
+ * [startAt - 60m, endAt] while retaining enough booking lead time for checkout.
+ * Uses pure UTC epoch arithmetic so UTC and UTC+7 day rollovers behave identically.
+ */
+export function computeFlow5StartAt({
+  now = new Date(),
+  leadMinutes = FLOW5_DEFAULT_TARGET_LEAD_MINUTES,
+  minLeadMinutes = FLOW5_MIN_BOOKING_BUFFER_MINUTES,
+  maxLeadMinutes = FLOW5_MAX_START_LEAD_MINUTES,
+  stepMinutes = FLOW5_SLOT_STEP_MINUTES,
+} = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  assert.ok(Number.isFinite(nowMs), 'Invalid timestamp for computeFlow5StartAt');
+  assert.ok(
+    minLeadMinutes >= 1 && maxLeadMinutes >= minLeadMinutes,
+    'Invalid Flow 5 lead minute bounds',
+  );
+  const clampedLead = Math.min(Math.max(leadMinutes, minLeadMinutes), maxLeadMinutes);
+  let candidateMs = roundUpToStepMs(nowMs + clampedLead * MINUTE_MS, stepMinutes);
+  const maxAllowedMs = nowMs + maxLeadMinutes * MINUTE_MS;
+  if (candidateMs > maxAllowedMs) {
+    candidateMs = Math.floor(maxAllowedMs / (stepMinutes * MINUTE_MS)) * (stepMinutes * MINUTE_MS);
+  }
+  const minAllowedMs = nowMs + minLeadMinutes * MINUTE_MS;
+  assert.ok(
+    candidateMs >= minAllowedMs && candidateMs <= maxAllowedMs,
+    'Unable to compute Flow 5 startAt within safe check-in and booking bounds',
+  );
+  return new Date(candidateMs).toISOString();
+}
+
+function resolveOccupiedWindowMs(showtime, fallbackDurationMinutes = 120, bufferMinutes = 15) {
+  const startMs = Date.parse(showtime?.startAt);
+  if (!Number.isFinite(startMs)) return null;
+  const occMs = showtime?.occupiedUntilAt ? Date.parse(showtime.occupiedUntilAt) : NaN;
+  if (Number.isFinite(occMs) && occMs > startMs) {
+    return { startMs, occupiedUntilMs: occMs };
+  }
+  const endMs = showtime?.endAt ? Date.parse(showtime.endAt) : NaN;
+  if (Number.isFinite(endMs) && endMs > startMs) {
+    return { startMs, occupiedUntilMs: endMs + bufferMinutes * MINUTE_MS };
+  }
+  return {
+    startMs,
+    occupiedUntilMs: startMs + (fallbackDurationMinutes + bufferMinutes) * MINUTE_MS,
+  };
+}
+
+/**
+ * Pure deterministic slot planner for Flow 5 fallback scheduling.
+ * Filters out inactive/non-2D/reserved rooms, computes conflict-free slots against
+ * live room occupancy (including bufferMinutes), and orders candidates closest to
+ * targetLeadMinutes within [minLeadMinutes, maxLeadMinutes].
+ */
+export function computeCandidateFlow5Slots({
+  now = new Date(),
+  rooms = [],
+  existingShowtimes = [],
+  durationMinutes = 120,
+  bufferMinutes = FLOW5_DEFAULT_BUFFER_MINUTES,
+  minLeadMinutes = FLOW5_MIN_BOOKING_BUFFER_MINUTES,
+  maxLeadMinutes = FLOW5_MAX_START_LEAD_MINUTES,
+  targetLeadMinutes = FLOW5_DEFAULT_TARGET_LEAD_MINUTES,
+  stepMinutes = FLOW5_SLOT_STEP_MINUTES,
+  reservedRoomIds = [],
+} = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  assert.ok(Number.isFinite(nowMs), 'Invalid timestamp for computeCandidateFlow5Slots');
+  assert.ok(
+    Number.isInteger(durationMinutes) && durationMinutes > 0,
+    'durationMinutes must be a positive integer',
+  );
+  const reservedSet = new Set(reservedRoomIds);
+  const activeRooms = (Array.isArray(rooms) ? rooms : []).filter(
+    (room) =>
+      room &&
+      typeof room.id === 'string' &&
+      room.id.length > 0 &&
+      !reservedSet.has(room.id) &&
+      room.status === 'ACTIVE' &&
+      Array.isArray(room.supportedFormats) &&
+      room.supportedFormats.includes('2D'),
+  );
+
+  const occupancyByRoom = new Map();
+  for (const st of Array.isArray(existingShowtimes) ? existingShowtimes : []) {
+    if (!st || typeof st.roomId !== 'string') continue;
+    const win = resolveOccupiedWindowMs(st, durationMinutes, bufferMinutes);
+    if (!win) continue;
+    const list = occupancyByRoom.get(st.roomId) ?? [];
+    list.push(win);
+    occupancyByRoom.set(st.roomId, list);
+  }
+
+  const firstStartMs = roundUpToStepMs(nowMs + minLeadMinutes * MINUTE_MS, stepMinutes);
+  const maxStartMs = nowMs + maxLeadMinutes * MINUTE_MS;
+  const candidateStarts = [];
+  for (let ms = firstStartMs; ms <= maxStartMs; ms += stepMinutes * MINUTE_MS) {
+    candidateStarts.push(ms);
+  }
+
+  const targetMs = nowMs + targetLeadMinutes * MINUTE_MS;
+  const candidates = [];
+  for (const room of activeRooms) {
+    const roomWindows = occupancyByRoom.get(room.id) ?? [];
+    for (const startMs of candidateStarts) {
+      const occupiedUntilMs = startMs + (durationMinutes + bufferMinutes) * MINUTE_MS;
+      const overlaps = roomWindows.some(
+        (existing) => startMs < existing.occupiedUntilMs && occupiedUntilMs > existing.startMs,
+      );
+      if (overlaps) continue;
+      candidates.push({
+        roomId: room.id,
+        roomName: room.name ?? null,
+        startAt: new Date(startMs).toISOString(),
+        occupiedUntilAt: new Date(occupiedUntilMs).toISOString(),
+        leadMinutes: Number(((startMs - nowMs) / MINUTE_MS).toFixed(2)),
+        roomScheduleCount: roomWindows.length,
+        distanceFromTargetMs: Math.abs(startMs - targetMs),
+      });
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.roomScheduleCount !== b.roomScheduleCount) {
+      return a.roomScheduleCount - b.roomScheduleCount;
+    }
+    if (a.distanceFromTargetMs !== b.distanceFromTargetMs) {
+      return a.distanceFromTargetMs - b.distanceFromTargetMs;
+    }
+    const timeCmp = a.startAt.localeCompare(b.startAt, 'en');
+    if (timeCmp !== 0) return timeCmp;
+    return a.roomId.localeCompare(b.roomId, 'en');
+  });
+
+  return candidates;
+}
+
+/**
+ * Fetches all pages deterministically for a paginated Core API list endpoint.
+ */
+export async function fetchAllPaginatedPages(fetchPage, { pageSize = 100, maxPages = 20 } = {}) {
+  const items = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const res = await fetchPage({ page, pageSize });
+    assert.equal(res.status, 200, `Paginated fetch failed on page ${page}: HTTP ${res.status}`);
+    const pageItems = Array.isArray(res.payload?.data) ? res.payload.data : [];
+    items.push(...pageItems);
+    const totalPages = res.payload?.meta?.totalPages;
+    const totalItems = res.payload?.meta?.totalItems;
+    if (typeof totalPages === 'number' && page >= totalPages) break;
+    if (typeof totalItems === 'number' && items.length >= totalItems) break;
+    if (pageItems.length < pageSize) break;
+  }
+  return items;
+}
+
+/**
+ * Selects a strictly safe reusable on_sale showtime inside the Flow 5 check-in window
+ * that has at least one valid non-orphan single AVAILABLE seat.
+ */
+export function findReusableFlow5Showtime({
+  showtimes = [],
+  seatsByShowtimeId = new Map(),
+  now = new Date(),
+  minLeadMinutes = FLOW5_MIN_BOOKING_BUFFER_MINUTES,
+  maxLeadMinutes = FLOW5_MAX_START_LEAD_MINUTES,
+  targetLeadMinutes = FLOW5_DEFAULT_TARGET_LEAD_MINUTES,
+  reservedShowtimeIds = [],
+} = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  assert.ok(Number.isFinite(nowMs), 'Invalid timestamp for findReusableFlow5Showtime');
+  const reservedSet = new Set(reservedShowtimeIds);
+  const minLeadMs = minLeadMinutes * MINUTE_MS;
+  const maxLeadMs = maxLeadMinutes * MINUTE_MS;
+  const targetLeadMs = targetLeadMinutes * MINUTE_MS;
+
+  const eligible = [];
+  for (const st of Array.isArray(showtimes) ? showtimes : []) {
+    if (!st || typeof st.id !== 'string' || reservedSet.has(st.id)) continue;
+    if (st.status !== 'on_sale' || st.isBookable === false) continue;
+    const startMs = Date.parse(st.startAt);
+    if (!Number.isFinite(startMs)) continue;
+    const leadMs = startMs - nowMs;
+    if (leadMs < minLeadMs || leadMs > maxLeadMs) continue;
+    const seats =
+      seatsByShowtimeId instanceof Map ? seatsByShowtimeId.get(st.id) : seatsByShowtimeId?.[st.id];
+    if (!Array.isArray(seats) || seats.length === 0) continue;
+    if (!hasStrictSafeSingleSeat(seats, { nowMs })) continue;
+    eligible.push({
+      showtime: st,
+      distanceFromTargetMs: Math.abs(leadMs - targetLeadMs),
+    });
+  }
+
+  eligible.sort((a, b) => {
+    if (a.distanceFromTargetMs !== b.distanceFromTargetMs) {
+      return a.distanceFromTargetMs - b.distanceFromTargetMs;
+    }
+    return a.showtime.id.localeCompare(b.showtime.id, 'en');
+  });
+
+  return eligible.length > 0 ? eligible[0].showtime : null;
+}
+
+/**
+ * Orchestrates deterministic Flow 5 check-in showtime provisioning:
+ * 1. Primary (Priority A): Creates a dedicated ephemeral 2D room under HCM-CENTRAL with
+ *    4 contiguous ACTIVE NORMAL seats (zero seeded showtimes, zero time-of-day overlap),
+ *    then creates and publishes a fresh showtime via Manager API.
+ * 2. Fallback (Priority B/C, when dedicatedRoomEnabled=false): Scans live paginated room
+ *    schedules, computes conflict-free candidate slots, retries strictly on
+ *    HTTP 409 SHOWTIME_OVERLAP, then falls back to safe reusable open-window showtimes.
+ */
+export async function createOrSelectFlow5CheckInShowtime({
+  apiJsonFn,
+  adminToken = null,
+  managerToken,
+  cinemaId = HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
+  movie,
+  now = () => new Date(),
+  uuid = randomUUID,
+  dedicatedRoomEnabled = true,
+  reservedRoomIds = [],
+  reservedShowtimeIds = [],
+  bufferMinutes = FLOW5_DEFAULT_BUFFER_MINUTES,
+  minLeadMinutes = FLOW5_MIN_BOOKING_BUFFER_MINUTES,
+  maxLeadMinutes = FLOW5_MAX_START_LEAD_MINUTES,
+} = {}) {
+  assert.equal(typeof apiJsonFn, 'function', 'apiJsonFn is required');
+  assert.ok(managerToken, 'managerToken is required for Flow 5 fixture setup');
+  assert.ok(movie?.id, 'Eligible movie is required for Flow 5 fixture setup');
+
+  const durationMinutes =
+    Number.isInteger(movie.durationMinutes) && movie.durationMinutes > 0
+      ? movie.durationMinutes
+      : 120;
+  let overlapRetries = 0;
+
+  if (dedicatedRoomEnabled) {
+    assert.ok(adminToken, 'adminToken is required to provision dedicated Flow 5 room');
+    const spec = buildFlow5RoomSpec({ now: now(), uuid: uuid() });
+    const createdRoom = await apiJsonFn(`/admin/cinemas/${encodeURIComponent(cinemaId)}/rooms`, {
+      method: 'POST',
+      token: adminToken,
+      body: spec.room,
+    });
+    assert.equal(
+      createdRoom.status,
+      201,
+      `Create dedicated Flow 5 room failed: HTTP ${createdRoom.status} ${sanitizeDiagnosticText(JSON.stringify(createdRoom.payload?.error ?? {}), 200)}`,
+    );
+    const roomId = createdRoom.payload?.data?.id;
+    assert.ok(roomId, 'Missing roomId from dedicated Flow 5 room creation');
+
+    const replacedSeats = await apiJsonFn(`/admin/rooms/${encodeURIComponent(roomId)}/seats`, {
+      method: 'PUT',
+      token: adminToken,
+      body: spec.seatLayout,
+    });
+    assert.equal(
+      replacedSeats.status,
+      200,
+      `Save dedicated Flow 5 room seats failed: HTTP ${replacedSeats.status} ${sanitizeDiagnosticText(JSON.stringify(replacedSeats.payload?.error ?? {}), 200)}`,
+    );
+
+    const startAt = computeFlow5StartAt({
+      now: now(),
+      leadMinutes: FLOW5_DEFAULT_TARGET_LEAD_MINUTES,
+      minLeadMinutes,
+      maxLeadMinutes,
+    });
+    const createdShowtime = await apiJsonFn('/manager/showtimes', {
+      method: 'POST',
+      token: managerToken,
+      body: {
+        movieId: movie.id,
+        cinemaId,
+        roomId,
+        format: '2D',
+        startAt,
+      },
+    });
+    assert.equal(
+      createdShowtime.status,
+      201,
+      `Create Flow 5 check-in showtime in dedicated room failed: HTTP ${createdShowtime.status} ${sanitizeDiagnosticText(JSON.stringify(createdShowtime.payload?.error ?? {}), 200)}`,
+    );
+    const showtimeId = createdShowtime.payload?.data?.id;
+    assert.ok(showtimeId, 'Missing showtimeId from POST /manager/showtimes');
+
+    const published = await apiJsonFn(
+      `/manager/showtimes/${encodeURIComponent(showtimeId)}/publish`,
+      {
+        method: 'POST',
+        token: managerToken,
+        body: {},
+      },
+    );
+    assert.equal(
+      published.status,
+      200,
+      `Publish Flow 5 check-in showtime failed: HTTP ${published.status} ${sanitizeDiagnosticText(JSON.stringify(published.payload?.error ?? {}), 200)}`,
+    );
+
+    const seatsRes = await apiJsonFn(`/showtimes/${encodeURIComponent(showtimeId)}/seats`);
+    assert.equal(seatsRes.status, 200, `Read Flow 5 seats failed: HTTP ${seatsRes.status}`);
+    const seats = seatsRes.payload?.data?.seatMap?.seats || [];
+    assert.ok(
+      hasStrictSafeSingleSeat(seats, { nowMs: now().getTime() }),
+      'Dedicated Flow 5 showtime has no strict non-orphan single AVAILABLE seat',
+    );
+
+    return {
+      showtime: published.payload?.data ?? createdShowtime.payload.data,
+      fixtureSource: 'dedicated_room',
+      roomId,
+      roomName: spec.room.name,
+      movieId: movie.id,
+      durationMinutes,
+      overlapRetries: 0,
+    };
+  }
+
+  // Fallback path: Priority B deterministic slot planning + Priority C safe reuse.
+  const rooms = await fetchAllPaginatedPages(({ page, pageSize }) =>
+    apiJsonFn(
+      `/manager/cinemas/${encodeURIComponent(cinemaId)}/rooms?page=${page}&pageSize=${pageSize}`,
+      { token: managerToken },
+    ),
+  );
+  const existingShowtimes = await fetchAllPaginatedPages(({ page, pageSize }) =>
+    apiJsonFn(
+      `/manager/showtimes?cinemaId=${encodeURIComponent(cinemaId)}&page=${page}&pageSize=${pageSize}`,
+      { token: managerToken },
+    ),
+  );
+
+  const slots = computeCandidateFlow5Slots({
+    now: now(),
+    rooms,
+    existingShowtimes,
+    durationMinutes,
+    bufferMinutes,
+    minLeadMinutes,
+    maxLeadMinutes,
+    reservedRoomIds,
+  });
+
+  let lastOverlapError = null;
+  for (const slot of slots) {
+    const created = await apiJsonFn('/manager/showtimes', {
+      method: 'POST',
+      token: managerToken,
+      body: {
+        movieId: movie.id,
+        cinemaId,
+        roomId: slot.roomId,
+        format: '2D',
+        startAt: slot.startAt,
+      },
+    });
+    if (isShowtimeOverlapError(created.status, created.payload)) {
+      overlapRetries += 1;
+      lastOverlapError = created.payload?.error?.code ?? 'SHOWTIME_OVERLAP';
+      continue;
+    }
+    assert.equal(
+      created.status,
+      201,
+      `Create Flow 5 check-in showtime failed: HTTP ${created.status} ${sanitizeDiagnosticText(JSON.stringify(created.payload?.error ?? {}), 200)}`,
+    );
+    const showtimeId = created.payload?.data?.id;
+    assert.ok(showtimeId, 'Missing showtimeId from POST /manager/showtimes');
+    const published = await apiJsonFn(
+      `/manager/showtimes/${encodeURIComponent(showtimeId)}/publish`,
+      {
+        method: 'POST',
+        token: managerToken,
+        body: {},
+      },
+    );
+    assert.equal(
+      published.status,
+      200,
+      `Publish Flow 5 check-in showtime failed: HTTP ${published.status} ${sanitizeDiagnosticText(JSON.stringify(published.payload?.error ?? {}), 200)}`,
+    );
+    const seatsRes = await apiJsonFn(`/showtimes/${encodeURIComponent(showtimeId)}/seats`);
+    assert.equal(seatsRes.status, 200, `Read Flow 5 seats failed: HTTP ${seatsRes.status}`);
+    const seats = seatsRes.payload?.data?.seatMap?.seats || [];
+    assert.ok(
+      hasStrictSafeSingleSeat(seats, { nowMs: now().getTime() }),
+      'Scheduled Flow 5 showtime has no strict non-orphan single AVAILABLE seat',
+    );
+    return {
+      showtime: published.payload?.data ?? created.payload.data,
+      fixtureSource: 'scheduled_slot',
+      roomId: slot.roomId,
+      roomName: slot.roomName,
+      movieId: movie.id,
+      durationMinutes,
+      overlapRetries,
+    };
+  }
+
+  // Priority C: reuse an existing open-window on_sale showtime with strict non-orphan seat.
+  const openShowtimes = existingShowtimes.filter(
+    (st) => st?.status === 'on_sale' && st?.isBookable !== false,
+  );
+  const seatsByShowtimeId = new Map();
+  const nowMs = now().getTime();
+  for (const st of openShowtimes) {
+    const startMs = Date.parse(st?.startAt);
+    if (!Number.isFinite(startMs)) continue;
+    const leadMs = startMs - nowMs;
+    if (leadMs < minLeadMinutes * MINUTE_MS || leadMs > maxLeadMinutes * MINUTE_MS) continue;
+    const seatsRes = await apiJsonFn(`/showtimes/${encodeURIComponent(st.id)}/seats`);
+    if (seatsRes.status === 200) {
+      seatsByShowtimeId.set(st.id, seatsRes.payload?.data?.seatMap?.seats || []);
+    }
+  }
+  const reusable = findReusableFlow5Showtime({
+    showtimes: openShowtimes,
+    seatsByShowtimeId,
+    now: now(),
+    minLeadMinutes,
+    maxLeadMinutes,
+    reservedShowtimeIds,
+  });
+  if (reusable) {
+    return {
+      showtime: reusable,
+      fixtureSource: 'existing_open_window',
+      roomId: reusable.roomId ?? null,
+      roomName: null,
+      movieId: reusable.movieId ?? movie.id,
+      durationMinutes,
+      overlapRetries,
+    };
+  }
+
+  assert.fail(
+    `No conflict-free Flow 5 slot or reusable open-window showtime available (rooms=${rooms.length}, candidateSlots=${slots.length}, overlapRetries=${overlapRetries}, lastOverlap=${lastOverlapError ?? 'none'})`,
+  );
+}
+
 async function loadPlaywright() {
   const overridePath = process.env.PLAYWRIGHT_PACKAGE_PATH;
   if (overridePath) {
@@ -459,50 +1018,139 @@ async function pollMailpitForMessage(recipientEmail, matcher, timeoutMs = 20_000
   throw new Error(`Timed out waiting for Mailpit email to ${recipientEmail}`);
 }
 
-function chooseSafeNonOrphanSeat(seats) {
+function resolveOrphanRowKey(seat) {
+  if (typeof seat?.rowLabel === 'string' && seat.rowLabel.trim().length > 0) {
+    return seat.rowLabel.trim();
+  }
+  if (Number.isInteger(seat?.positionY)) {
+    return `y:${seat.positionY}`;
+  }
+  return null;
+}
+
+function resolveOrphanColCoord(seat) {
+  if (Number.isInteger(seat?.positionX)) return seat.positionX;
+  if (Number.isInteger(seat?.seatNumber)) return seat.seatNumber;
+  return null;
+}
+
+function isUnexpiredHoldSeat(seat, nowMs) {
+  if (seat?.status !== 'HELD') return false;
+  if (seat.holdExpiresAt === null || seat.holdExpiresAt === undefined) return true;
+  const expMs = Date.parse(seat.holdExpiresAt);
+  return !Number.isFinite(expMs) || expMs > nowMs;
+}
+
+function wouldCreateOrphanSeat(seats, candidateSeatId, nowMs = Date.now()) {
   const byRow = new Map();
   for (const s of seats) {
-    const key = s.rowLabel || `y:${s.positionY}`;
+    const key = resolveOrphanRowKey(s);
+    if (!key) continue;
     const list = byRow.get(key) ?? [];
     list.push(s);
     byRow.set(key, list);
   }
-  const isOccupied = (s) => s.status === 'BOOKED' || s.status === 'HELD';
+  for (const row of byRow.values()) {
+    const sorted = [...row].sort((a, b) => {
+      const colA = resolveOrphanColCoord(a) ?? 0;
+      const colB = resolveOrphanColCoord(b) ?? 0;
+      if (colA !== colB) return colA - colB;
+      return (a.seatNumber ?? 0) - (b.seatNumber ?? 0);
+    });
+    const blocks = [];
+    let current = [];
+    let prevCol = null;
+    for (const seat of sorted) {
+      if (!seat || seat.physicalStatus !== 'ACTIVE' || seat.status === 'BLOCKED') {
+        if (current.length > 0) blocks.push(current);
+        current = [];
+        prevCol = null;
+        continue;
+      }
+      const col = resolveOrphanColCoord(seat);
+      if (current.length > 0 && prevCol !== null && col !== null && col - prevCol > 1) {
+        blocks.push(current);
+        current = [];
+      }
+      current.push(seat);
+      prevCol = col;
+    }
+    if (current.length > 0) blocks.push(current);
+
+    for (const block of blocks) {
+      if (block.length < 3 || !block.some((s) => s.seatId === candidateSeatId)) continue;
+      const occupied = block.map(
+        (s) =>
+          s.seatId === candidateSeatId || s.status === 'BOOKED' || isUnexpiredHoldSeat(s, nowMs),
+      );
+      for (let i = 1; i < block.length - 1; i += 1) {
+        if (occupied[i]) continue;
+        if (!occupied[i - 1] || !occupied[i + 1]) continue;
+        if (block[i - 1].seatId === candidateSeatId || block[i + 1].seatId === candidateSeatId) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function chooseSafeNonOrphanSeat(seats, { nowMs = Date.now() } = {}) {
+  assert.ok(Array.isArray(seats), 'seats must be an array');
+  const byRow = new Map();
+  for (const s of seats) {
+    const key = resolveOrphanRowKey(s);
+    if (!key) continue;
+    const list = byRow.get(key) ?? [];
+    list.push(s);
+    byRow.set(key, list);
+  }
   const candidates = [];
   for (const row of byRow.values()) {
-    const sorted = [...row].sort(
-      (a, b) => (a.positionX ?? a.seatNumber) - (b.positionX ?? b.seatNumber),
-    );
+    const sorted = [...row].sort((a, b) => {
+      const colA = resolveOrphanColCoord(a) ?? 0;
+      const colB = resolveOrphanColCoord(b) ?? 0;
+      if (colA !== colB) return colA - colB;
+      return (a.seatNumber ?? 0) - (b.seatNumber ?? 0);
+    });
     for (let i = 0; i < sorted.length; i += 1) {
       const seat = sorted[i];
       if (
+        !seat ||
         seat.status !== 'AVAILABLE' ||
         seat.seatType === 'COUPLE' ||
         seat.physicalStatus !== 'ACTIVE'
       ) {
         continue;
       }
-      const prev = i > 0 ? sorted[i - 1] : null;
-      const prev2 = i > 1 ? sorted[i - 2] : null;
-      const next = i + 1 < sorted.length ? sorted[i + 1] : null;
-      const next2 = i + 2 < sorted.length ? sorted[i + 2] : null;
-      const createsLeftOrphan =
-        prev &&
-        prev.status === 'AVAILABLE' &&
-        (!prev2 || isOccupied(prev2) || prev2.status === 'BLOCKED');
-      const createsRightOrphan =
-        next &&
-        next.status === 'AVAILABLE' &&
-        (!next2 || isOccupied(next2) || next2.status === 'BLOCKED');
-      const score =
-        (createsLeftOrphan || createsRightOrphan ? 10 : 0) +
-        (i === 0 || i === sorted.length - 1 ? 0 : 1);
-      candidates.push({ seat, score });
+      if (wouldCreateOrphanSeat(seats, seat.seatId, nowMs)) {
+        continue;
+      }
+      const isEdge = i === 0 || i === sorted.length - 1;
+      candidates.push({
+        seat,
+        score: isEdge ? 0 : 1,
+      });
     }
   }
-  candidates.sort((a, b) => a.score - b.score);
-  assert.ok(candidates.length > 0, 'No safe single AVAILABLE seat found on showtime');
+  candidates.sort((a, b) => {
+    if (a.score !== b.score) return a.score - b.score;
+    return String(a.seat.seatCode ?? a.seat.seatId ?? '').localeCompare(
+      String(b.seat.seatCode ?? b.seat.seatId ?? ''),
+      'en',
+    );
+  });
+  assert.ok(candidates.length > 0, 'No safe non-orphan single AVAILABLE seat found on showtime');
   return candidates[0].seat;
+}
+
+export function hasStrictSafeSingleSeat(seats, options = {}) {
+  try {
+    chooseSafeNonOrphanSeat(seats, options);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function openFreshContext(browser, onApiEvent = null) {
@@ -1301,119 +1949,6 @@ async function run() {
     }
 
     // -------------------------------------------------------------------------
-    // Separate seeded HCM-CENTRAL fixture strictly for Flow 5 (Manager/Staff check-in scope).
-    // NOT used by B43 (Flow 2), Flow 3, or Flow 4.
-    // -------------------------------------------------------------------------
-    currentFlow = 'flow5ManagerReportsAndStaffCheckIn';
-    currentStage = 'fixture-setup';
-    const managerToken = await loginApi('manager@example.test', DEMO_PASSWORD);
-    const moviesRes = await apiJson('/movies?status=now_showing&pageSize=100');
-    assert.equal(moviesRes.status, 200, `GET /movies failed: HTTP ${moviesRes.status}`);
-    const showtimesRes = await apiJson('/showtimes?pageSize=100');
-    assert.equal(showtimesRes.status, 200, `GET /showtimes failed: HTTP ${showtimesRes.status}`);
-    const selectedMovieForFlow5 = selectEligibleBookingMovie({
-      movies: moviesRes.payload.data,
-      showtimes: showtimesRes.payload.data,
-    });
-    const flow5RoomsRes = await apiJson(
-      `/manager/cinemas/${HCM_CENTRAL_CINEMA_ID_FOR_FLOW5}/rooms?pageSize=50`,
-      { token: managerToken },
-    );
-    assert.equal(
-      flow5RoomsRes.status,
-      200,
-      `GET manager rooms failed: HTTP ${flow5RoomsRes.status}`,
-    );
-    const flow5Rooms = (flow5RoomsRes.payload.data || []).filter(
-      (r) =>
-        r.status === 'ACTIVE' &&
-        Array.isArray(r.supportedFormats) &&
-        r.supportedFormats.includes('2D'),
-    );
-    assert.ok(
-      flow5Rooms.length > 0,
-      'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture',
-    );
-    const createFlow5Showtime = async () => {
-      // Reuse any seeded bookable showtime in HCM-CENTRAL already inside the 60-minute check-in window
-      // so Flow 5 does not fail with 409 SHOWTIME_OVERLAP when seed 08 fills the current slot (e.g., 10:00 UTC+7).
-      const existingRes = await apiJson(
-        `/showtimes?cinemaId=${encodeURIComponent(HCM_CENTRAL_CINEMA_ID_FOR_FLOW5)}&status=on_sale&page=1&pageSize=100`,
-      );
-      if (existingRes.status === 200 && Array.isArray(existingRes.payload?.data)) {
-        const nowMs = Date.now();
-        for (const st of existingRes.payload.data) {
-          const startMs = Date.parse(st.startAt);
-          if (
-            st.isBookable !== false &&
-            Number.isFinite(startMs) &&
-            startMs - nowMs >= 5 * 60_000 &&
-            startMs - nowMs <= 55 * 60_000
-          ) {
-            const seatsRes = await apiJson(`/showtimes/${st.id}/seats`);
-            const seats = seatsRes.payload?.data?.seatMap?.seats || [];
-            if (
-              seatsRes.status === 200 &&
-              seats.some(
-                (s) =>
-                  s.physicalStatus === 'ACTIVE' &&
-                  s.status === 'AVAILABLE' &&
-                  s.seatType !== 'COUPLE',
-              )
-            ) {
-              return st;
-            }
-          }
-        }
-      }
-
-      const offsetsMin = [35, 45, 25, 50, 20, 15];
-      let lastError = null;
-      for (const candidateRoom of flow5Rooms) {
-        for (const offsetMin of offsetsMin) {
-          const startAt = new Date(
-            Math.ceil((Date.now() + offsetMin * 60_000) / 300_000) * 300_000,
-          ).toISOString();
-          const created = await apiJson('/manager/showtimes', {
-            method: 'POST',
-            token: managerToken,
-            body: {
-              movieId: selectedMovieForFlow5.id,
-              cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
-              roomId: candidateRoom.id,
-              format: '2D',
-              startAt,
-            },
-          });
-          if (created.status === 409) {
-            lastError = created.payload;
-            continue;
-          }
-          assert.equal(
-            created.status,
-            201,
-            `Create Flow 5 check-in showtime failed: ${JSON.stringify(created.payload)}`,
-          );
-          const pub = await apiJson(`/manager/showtimes/${created.payload.data.id}/publish`, {
-            method: 'POST',
-            token: managerToken,
-            body: {},
-          });
-          assert.equal(
-            pub.status,
-            200,
-            `Publish Flow 5 check-in showtime failed: ${JSON.stringify(pub.payload)}`,
-          );
-          return created.payload.data;
-        }
-      }
-      assert.fail(
-        `Create Flow 5 check-in showtime overlapped across all active 2D rooms: ${JSON.stringify(lastError)}`,
-      );
-    };
-    const showtimeCheckIn = await createFlow5Showtime();
-
-    // -------------------------------------------------------------------------
     // FLOW 3: Customer Hold -> Checkout -> Mock Payment SUCCEEDED -> Ticket QR -> Mailpit -> Cancel & Refund
     // -------------------------------------------------------------------------
     currentFlow = 'flow3CustomerBookingPaymentQrMailpitCancelRefund';
@@ -1725,8 +2260,34 @@ async function run() {
 
     // -------------------------------------------------------------------------
     // FLOW 5: Manager Showtimes & Reports Scope + Staff Check-in (200 + Duplicate 409)
+    // Provision an isolated ephemeral 2D room under HCM-CENTRAL right before Flow 5 runs
+    // so Flow 3/4 are never blocked by Flow 5 setup and seeded schedules cannot cause overlap.
     // -------------------------------------------------------------------------
     currentFlow = 'flow5ManagerReportsAndStaffCheckIn';
+    currentStage = 'fixture-setup';
+    const flow5AdminToken = await loginApi('admin@example.test', DEMO_PASSWORD);
+    const flow5ManagerToken = await loginApi('manager@example.test', DEMO_PASSWORD);
+    const flow5Movies = await fetchAllPaginatedPages(({ page, pageSize }) =>
+      apiJson(`/movies?status=now_showing&page=${page}&pageSize=${pageSize}`),
+    );
+    const flow5PublicShowtimes = await fetchAllPaginatedPages(({ page, pageSize }) =>
+      apiJson(`/showtimes?page=${page}&pageSize=${pageSize}`),
+    );
+    const selectedMovieForFlow5 = selectFlow5Movie({
+      movies: flow5Movies,
+      showtimes: flow5PublicShowtimes,
+    });
+    const flow5Fixture = await createOrSelectFlow5CheckInShowtime({
+      apiJsonFn: apiJson,
+      adminToken: flow5AdminToken,
+      managerToken: flow5ManagerToken,
+      cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
+      movie: selectedMovieForFlow5,
+      reservedRoomIds: b43Trace.roomId ? [b43Trace.roomId] : [],
+      reservedShowtimeIds: b43Trace.showtimeId ? [b43Trace.showtimeId] : [],
+    });
+    const showtimeCheckIn = flow5Fixture.showtime;
+
     currentStage = 'manager-reports-and-staff-checkin';
     {
       // Create confirmed customer ticket on within-60-minute showtimeCheckIn via real browser flow
@@ -1804,6 +2365,8 @@ async function run() {
 
       summary.flows.flow5ManagerReportsAndStaffCheckIn = {
         status: 'PASS',
+        fixtureSource: flow5Fixture.fixtureSource,
+        overlapRetries: flow5Fixture.overlapRetries,
         managerCinemasEndpoint200: true,
         managerReportsOverview200: true,
         staffCheckIn200: true,
