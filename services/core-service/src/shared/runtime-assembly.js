@@ -58,6 +58,7 @@ import {
 import {
   assertCloudDemoConfig,
   isMockPaymentAllowed,
+  isVnpaySandboxAllowed,
   resolveDeploymentProfile,
 } from '../../../../infra/postgres/governance/deployment-profile.js';
 import { createEd25519ServiceTokenSigner } from './service-auth.js';
@@ -166,12 +167,11 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableVnpay = isEnvFlagEnabled(env.ENABLE_CORE_VNPAY_CHECKOUT);
   if (
     enableVnpay &&
-    (!enableBookings ||
-      !['development', 'test'].includes(env.NODE_ENV) ||
-      process.env.NODE_ENV === 'production' ||
-      deploymentProfile === 'cloud-demo')
+    (!enableBookings || !isVnpaySandboxAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile }))
   ) {
-    throw new Error('VNPAY Sandbox requires bookings in development or test');
+    throw new Error(
+      'VNPAY Sandbox requires bookings in development/test or explicit cloud-demo profile',
+    );
   }
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
@@ -318,8 +318,13 @@ export async function loadCoreRuntimeEntrypointOptions(
     const holdSecret =
       featureConfig.seatReservations?.holdSecret ??
       resolveHoldSecretFromEnv(env, 'ENABLE_TV4_BOOKINGS');
+    const enableMockPayment =
+      deploymentProfile === 'cloud-demo'
+        ? enableMockPaymentProxy
+        : enableMockPaymentProxy || !enableVnpay;
     featureConfig.bookings = {
       enableVnpay,
+      enableMockPayment,
       holdSecret,
       webhookSecret: s2s.paymentWebhookSecret,
       qrSecrets,
@@ -851,6 +856,7 @@ export function mountCoreProtectedFeatureRouters({
       pricingProvider: bConfig.pricingProvider,
       paymentClient: bConfig.paymentClient,
       enableVnpay: bConfig.enableVnpay === true,
+      enableMockPayment: bConfig.enableMockPayment,
       notificationClient: bConfig.notificationClient,
       optionalAuthenticate,
       rateLimitMiddleware: bConfig.rateLimitMiddleware,

@@ -47,6 +47,14 @@ export function createBookingsRouter({
   const cancelLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-cancel');
   const mockPaymentLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-mock-payment');
 
+  router.get('/bookings/payment-options', (req, res) => {
+    const options =
+      typeof checkoutService.getPaymentOptions === 'function'
+        ? checkoutService.getPaymentOptions()
+        : { providers: ['MOCK'], defaultProvider: 'MOCK' };
+    return sendSuccess(res, req, options, { status: 200, noStore: true });
+  });
+
   router.post('/bookings', optionalAuthenticate, async (req, res, next) => {
     try {
       const parsedKey = idempotencyKeyHeaderSchema.safeParse(req.get('Idempotency-Key'));
@@ -79,6 +87,7 @@ export function createBookingsRouter({
         acceptedTotalVnd: parsedBody.data.acceptedTotalVnd,
         comboItems: parsedBody.data.comboItems,
         contact: parsedBody.data.contact,
+        paymentProvider: parsedBody.data.paymentProvider,
         idempotencyKey: parsedKey.data,
         userId: req.user?.id ?? null,
         holdToken: req.get('X-Hold-Token') ?? null,

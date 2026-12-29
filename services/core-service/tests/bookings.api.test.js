@@ -566,7 +566,15 @@ function buildWebhookHeaders(body, nowSeconds) {
   };
 }
 
-function createHarness(store, { paymentClient, notificationClient, enableVnpay } = {}) {
+function createHarness(
+  store,
+  {
+    paymentClient,
+    notificationClient,
+    enableVnpay = false,
+    enableMockPayment = !enableVnpay,
+  } = {},
+) {
   const pricingProvider = {
     async resolveCheckoutPricing() {
       return {
@@ -594,6 +602,7 @@ function createHarness(store, { paymentClient, notificationClient, enableVnpay }
   const refundService = createRefundService({ store, paymentClient });
   const checkoutService = createCheckoutService({
     enableVnpay,
+    enableMockPayment,
     store,
     pricingProvider,
     paymentClient,
@@ -654,8 +663,92 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
       .expect(201);
     expect(createPayment.mock.calls[0][0]).toMatchObject({
       provider: 'VNPAY',
-      customerIp: expect.stringMatching(/^(::ffff:)?127[.]0[.]0[.]1$|^::1$/),
+      customerIp: expect.stringMatching(/^127[.]0[.]0[.]1$|^::1$/),
     });
+  });
+
+  it('supports dual-provider MOCK (default) and VNPAY checkout and rejects provider swap on same Idempotency-Key', async () => {
+    const store = createBookingMemoryStore();
+    const createPayment = vi.fn(async (body) => ({
+      paymentId: randomUUID(),
+      paymentUrl:
+        body.provider === 'VNPAY'
+          ? 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html'
+          : '/payment/mock?paymentId=test',
+    }));
+    const { app } = createHarness(store, {
+      paymentClient: { createPayment },
+      enableVnpay: true,
+      enableMockPayment: true,
+    });
+
+    const optionsRes = await request(app).get('/api/v1/bookings/payment-options').expect(200);
+    expect(optionsRes.body.data).toEqual({
+      providers: ['MOCK', 'VNPAY'],
+      defaultProvider: 'MOCK',
+    });
+
+    const sharedKey = randomUUID();
+    const baseBody = {
+      holdId: HOLD_ID,
+      acceptedTotalVnd: 230000,
+      comboItems: [],
+      contact: {
+        guestName: 'Nguyen Van A',
+        guestEmail: 'khachhang@example.com',
+        guestPhone: '0901234567',
+      },
+    };
+    await request(app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', sharedKey)
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'MOCK' })
+      .expect(201);
+    expect(createPayment.mock.calls[0][0]).not.toHaveProperty('provider');
+
+    const conflictRes = await request(app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', sharedKey)
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(409);
+    expect(conflictRes.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+
+    const vnpayStore = createBookingMemoryStore();
+    const vnpayCreatePayment = vi.fn(async () => ({
+      paymentId: randomUUID(),
+      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+    }));
+    const { app: vnpayApp } = createHarness(vnpayStore, {
+      paymentClient: { createPayment: vnpayCreatePayment },
+      enableVnpay: true,
+      enableMockPayment: true,
+    });
+    await request(vnpayApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(201);
+    expect(vnpayCreatePayment.mock.calls[0][0]).toMatchObject({
+      provider: 'VNPAY',
+      customerIp: expect.stringMatching(/^127[.]0[.]0[.]1$|^::1$/),
+    });
+
+    const mockOnlyStore = createBookingMemoryStore();
+    const { app: mockOnlyApp } = createHarness(mockOnlyStore, {
+      paymentClient: { createPayment: vi.fn() },
+      enableVnpay: false,
+      enableMockPayment: true,
+    });
+    const unavailableRes = await request(mockOnlyApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(422);
+    expect(unavailableRes.body.error.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
   });
 
   it('stops automatic retries for late captures requiring provider reconciliation', async () => {

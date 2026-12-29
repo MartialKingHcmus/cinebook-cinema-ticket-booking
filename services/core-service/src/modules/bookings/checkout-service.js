@@ -72,15 +72,53 @@ function isIdempotencyUniqueViolation(error) {
   );
 }
 
+function normalizeCustomerIp(rawIp) {
+  const trimmed = typeof rawIp === 'string' ? rawIp.trim() : '';
+  if (!trimmed) return '';
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
 export function createCheckoutService({
   store,
   pricingProvider,
   enableVnpay = false,
+  enableMockPayment = !enableVnpay,
   paymentClient,
   holdSecret,
   availabilityBus = null,
   onInternalError = () => {},
 }) {
+  const availableProviders = [
+    ...(enableMockPayment ? ['MOCK'] : []),
+    ...(enableVnpay ? ['VNPAY'] : []),
+  ];
+  const defaultProvider = enableMockPayment ? 'MOCK' : enableVnpay ? 'VNPAY' : 'MOCK';
+
+  function getPaymentOptions() {
+    return {
+      providers: availableProviders.length > 0 ? [...availableProviders] : ['MOCK'],
+      defaultProvider,
+    };
+  }
+
+  function resolvePaymentProvider(requestedProvider) {
+    const provider = requestedProvider ?? defaultProvider;
+    if (provider === 'VNPAY' && !enableVnpay) {
+      throw new DomainError(
+        422,
+        'PAYMENT_PROVIDER_UNAVAILABLE',
+        'VNPay Sandbox checkout is not enabled',
+      );
+    }
+    if (provider === 'MOCK' && !enableMockPayment) {
+      throw new DomainError(
+        422,
+        'PAYMENT_PROVIDER_UNAVAILABLE',
+        'Mock payment checkout is not enabled',
+      );
+    }
+    return provider;
+  }
   async function initiatePaymentForBooking(booking) {
     let paymentResponse;
     try {
@@ -153,15 +191,19 @@ export function createCheckoutService({
     acceptedTotalVnd,
     comboItems = [],
     contact,
+    paymentProvider,
     idempotencyKey,
     userId,
     holdToken,
   }) {
+    const selectedProvider = resolvePaymentProvider(paymentProvider);
+    const normalizedCustomerIp = normalizeCustomerIp(customerIp);
     const requestHash = hashCreateBookingRequest({
       holdId,
       acceptedTotalVnd,
       comboItems,
       contact: userId ? null : contact,
+      paymentProvider,
     });
     const actorKey = userId ? `customer:${userId}` : `guest:hold:${holdId}`;
 
@@ -342,7 +384,7 @@ export function createCheckoutService({
           throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
         }
 
-        if (enableVnpay && !isIP(customerIp ?? '')) {
+        if (selectedProvider === 'VNPAY' && !isIP(normalizedCustomerIp)) {
           throw new DomainError(
             503,
             'PAYMENT_INITIATION_UNAVAILABLE',
@@ -366,7 +408,7 @@ export function createCheckoutService({
           expiresAt: lockedHold.expiresAt,
           subtotalVnd: evaluated.subtotalVnd,
           totalVnd: evaluated.totalVnd,
-          vnpayCheckoutIp: enableVnpay ? customerIp : null,
+          vnpayCheckoutIp: selectedProvider === 'VNPAY' ? normalizedCustomerIp : null,
           seatLines: evaluated.seatLines,
           comboLines: evaluated.comboLines,
           actorKey,
@@ -455,5 +497,5 @@ export function createCheckoutService({
     }
   }
 
-  return { createBooking };
+  return { createBooking, getPaymentOptions };
 }

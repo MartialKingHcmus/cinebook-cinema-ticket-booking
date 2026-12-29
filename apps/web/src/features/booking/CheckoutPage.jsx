@@ -17,6 +17,7 @@ import {
   createBooking,
   createIdempotencyKey,
   fetchActiveCombos,
+  fetchPaymentOptions,
 } from './booking.api.js';
 import {
   MAX_COMBO_QUANTITY,
@@ -70,6 +71,26 @@ export function CheckoutPage() {
     queryFn: ({ signal }) => fetchActiveCombos({ signal }),
   });
 
+  const paymentOptionsQuery = useQuery({
+    queryKey: bookingQueryKeys.paymentOptions(),
+    enabled: Boolean(activeHold),
+    retry: 0,
+    staleTime: 60_000,
+    queryFn: ({ signal }) => fetchPaymentOptions({ signal }),
+  });
+
+  const availableProviders = useMemo(() => {
+    const raw = paymentOptionsQuery.data?.data?.providers;
+    if (Array.isArray(raw) && raw.length > 0) return raw;
+    return ['MOCK'];
+  }, [paymentOptionsQuery.data?.data?.providers]);
+  const defaultProvider =
+    paymentOptionsQuery.data?.data?.defaultProvider &&
+    availableProviders.includes(paymentOptionsQuery.data.data.defaultProvider)
+      ? paymentOptionsQuery.data.data.defaultProvider
+      : availableProviders[0];
+  const [selectedProviderChoice, setSelectedProviderChoice] = useState(null);
+
   const combos = useMemo(() => combosQuery.data?.data ?? [], [combosQuery.data?.data]);
   const comboSubtotalVnd = useMemo(
     () => computeComboSubtotal(state.comboQuantities, combos),
@@ -77,6 +98,18 @@ export function CheckoutPage() {
   );
   const seatTotalVnd = activeHold?.seatTotalVnd ?? 0;
   const totalVnd = seatTotalVnd + comboSubtotalVnd;
+  const vnpayEligible = totalVnd >= 5000;
+  const showPaymentSelector = availableProviders.length > 1;
+  const activePaymentProvider = (() => {
+    const preferred =
+      selectedProviderChoice && availableProviders.includes(selectedProviderChoice)
+        ? selectedProviderChoice
+        : defaultProvider;
+    if (preferred === 'VNPAY' && !vnpayEligible && availableProviders.includes('MOCK')) {
+      return 'MOCK';
+    }
+    return preferred;
+  })();
 
   const form = useForm({
     resolver: zodResolver(guestContactFormSchema),
@@ -105,11 +138,13 @@ export function CheckoutPage() {
             guestEmail: contactValues.guestEmail.trim().toLowerCase(),
             guestPhone: contactValues.guestPhone.trim(),
           };
+      const explicitProvider = showPaymentSelector ? activePaymentProvider : undefined;
       const fingerprint = JSON.stringify({
         holdId: targetHoldId,
         acceptedTotalVnd: totalVnd,
         comboItems,
         contact: normalizedContact ?? null,
+        ...(explicitProvider ? { paymentProvider: explicitProvider } : {}),
       });
 
       let key;
@@ -129,6 +164,7 @@ export function CheckoutPage() {
           acceptedTotalVnd: totalVnd,
           comboItems,
           contact: normalizedContact,
+          paymentProvider: explicitProvider,
         },
         {
           accessToken,
@@ -407,12 +443,80 @@ export function CheckoutPage() {
             </div>
           </dl>
 
+          {showPaymentSelector && (
+            <div className="border-t border-border pt-3">
+              <fieldset className="space-y-2.5">
+                <legend className="mb-2 text-sm font-bold text-foreground">
+                  Phương thức thanh toán
+                </legend>
+                {availableProviders.includes('MOCK') && (
+                  <label
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition-colors ${
+                      activePaymentProvider === 'MOCK'
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border bg-background/60 hover:border-border-interactive'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="paymentProvider"
+                      value="MOCK"
+                      checked={activePaymentProvider === 'MOCK'}
+                      disabled={bookingMutation.isPending}
+                      onChange={() => setSelectedProviderChoice('MOCK')}
+                      className="mt-1 accent-[var(--primary)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-foreground">
+                        Thanh toán giả lập (Mock)
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        Xác nhận nhanh, hỗ trợ hủy và hoàn tiền tự động.
+                      </span>
+                    </span>
+                  </label>
+                )}
+                {availableProviders.includes('VNPAY') && (
+                  <label
+                    className={`flex items-start gap-2.5 rounded-lg border p-3 text-sm transition-colors ${
+                      activePaymentProvider === 'VNPAY'
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border bg-background/60 hover:border-border-interactive'
+                    } ${vnpayEligible ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                  >
+                    <input
+                      type="radio"
+                      name="paymentProvider"
+                      value="VNPAY"
+                      checked={activePaymentProvider === 'VNPAY'}
+                      disabled={bookingMutation.isPending || !vnpayEligible}
+                      onChange={() => setSelectedProviderChoice('VNPAY')}
+                      className="mt-1 accent-[var(--primary)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-foreground">VNPay Sandbox</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {vnpayEligible
+                          ? 'Cổng thử nghiệm VNPay. Đơn hủy chuyển sang đối soát thủ công.'
+                          : 'Chỉ áp dụng cho đơn từ 5.000đ trở lên.'}
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </fieldset>
+            </div>
+          )}
+
           <Button
             type="submit"
             className="min-h-11 w-full"
             disabled={countdown.expired || bookingMutation.isPending}
           >
-            {bookingMutation.isPending ? 'Đang tạo đơn…' : 'Tạo đơn & Thanh toán'}
+            {bookingMutation.isPending
+              ? 'Đang tạo đơn…'
+              : activePaymentProvider === 'VNPAY'
+                ? 'Thanh toán qua VNPay Sandbox'
+                : 'Tạo đơn & Thanh toán'}
           </Button>
           <Button asChild variant="outline" className="min-h-11 w-full">
             <Link to={`/showtimes/${activeHold.showtimeId}/seats`}>Quay lại chọn ghế</Link>

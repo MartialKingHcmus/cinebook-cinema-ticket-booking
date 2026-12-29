@@ -37,6 +37,11 @@ function payDate(raw) {
   return Number.isFinite(utc) && vnpayDate(date) === raw ? date : null;
 }
 
+function normalizeVnpayIp(rawIp) {
+  const trimmed = typeof rawIp === 'string' ? rawIp.trim() : '';
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+}
+
 export function buildVnpayCheckoutUrl(config, payment, { webOrigin, customerIp }) {
   const returnUrl = new URL('/payment/result', webOrigin);
   returnUrl.searchParams.set('bookingCode', payment.booking_reference);
@@ -46,7 +51,7 @@ export function buildVnpayCheckoutUrl(config, payment, { webOrigin, customerIp }
     vnp_CreateDate: vnpayDate(payment.created_at),
     vnp_CurrCode: 'VND',
     vnp_ExpireDate: vnpayDate(payment.expires_at),
-    vnp_IpAddr: customerIp,
+    vnp_IpAddr: normalizeVnpayIp(customerIp),
     vnp_Locale: 'vn',
     vnp_OrderInfo: 'Thanh toan don ' + payment.id.replaceAll('-', ''),
     vnp_OrderType: 'other',

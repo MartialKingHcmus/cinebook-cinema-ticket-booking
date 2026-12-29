@@ -1173,8 +1173,6 @@ describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
       [{ DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1' }, /plaintext database fixture/i],
       [{ DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1' }, /plaintext database fixture/i],
       [{ PGSSLMODE: 'require' }, /PGSSLMODE/],
-      [{ ENABLE_CORE_VNPAY_CHECKOUT: 'true' }, /VNPay/i],
-      [{ ENABLE_PAYMENT_VNPAY: 'true' }, /VNPay/i],
       [{ CORE_ALLOW_E2E_RATE_LIMIT_BUDGET: 'true' }, /CORE_ALLOW_E2E_RATE_LIMIT_BUDGET/],
       [{ CORE_GLOBAL_RATE_LIMIT_MAX: '400' }, /CORE_GLOBAL_RATE_LIMIT_MAX/],
       [{ SEAT_GUEST_SESSION_SECRET: 'h'.repeat(32) }, /SEAT_GUEST_SESSION_SECRET/],
@@ -1187,12 +1185,22 @@ describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
       await expect(loadCoreRuntimeEntrypointOptions(env)).rejects.toThrow(pattern);
     }
 
-    // Even when mock proxy flag is false, invalid cloud-demo config must fail closed
-    const badDisabled = await buildValidCloudDemoCoreEnv({
+    // Valid cloud-demo allows opt-in VNPay Sandbox alongside Mock proxy (default MOCK)
+    const dualCloudDemo = await buildValidCloudDemoCoreEnv({
+      ENABLE_CORE_MOCK_PAYMENT_PROXY: 'true',
+      ENABLE_CORE_VNPAY_CHECKOUT: 'true',
+    });
+    const dualOptions = await loadCoreRuntimeEntrypointOptions(dualCloudDemo);
+    expect(dualOptions.featureConfig.bookings.enableVnpay).toBe(true);
+    expect(dualOptions.featureConfig.bookings.enableMockPayment).toBe(true);
+
+    // Pure production profile still forbids VNPay Sandbox even when bookings are enabled
+    const pureProd = await buildValidCloudDemoCoreEnv({
+      CINEBOOK_DEPLOYMENT_PROFILE: 'production',
       ENABLE_CORE_MOCK_PAYMENT_PROXY: 'false',
       ENABLE_CORE_VNPAY_CHECKOUT: 'true',
     });
-    await expect(loadCoreRuntimeEntrypointOptions(badDisabled)).rejects.toThrow(/VNPay/i);
+    await expect(loadCoreRuntimeEntrypointOptions(pureProd)).rejects.toThrow(/VNPAY Sandbox/i);
   });
 
   it('enforces ownership, duplicate replay/conflict, and ignores client-supplied profile headers/body', async () => {

@@ -489,6 +489,88 @@ describe('TV4 Booking UI flow', () => {
     expect(checkoutKeys[3]).not.toBe(checkoutKeys[2]);
   });
 
+  it('shows dual-provider radio selector, sends selected paymentProvider, and rotates Idempotency-Key when toggled', async () => {
+    const capturedCalls = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(JSON.stringify(seatMapPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              data: {
+                holdId: HOLD_ID,
+                holdToken: 'hld_v1.dual',
+                showtimeId: SHOWTIME_ID,
+                seatIds: [SEAT_A1],
+                seatCodes: ['A01'],
+                subtotalVnd: 95000,
+                totalVnd: 95000,
+                expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+              },
+              meta: { requestId: 'req-hold-dual' },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('/combos?')) {
+          return new Response(JSON.stringify({ data: [], meta: { totalItems: 0 } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK', 'VNPAY'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/bookings') && init.method === 'POST') {
+          capturedCalls.push({
+            key: new Headers(init.headers).get('Idempotency-Key'),
+            body: JSON.parse(init.body),
+          });
+          throw new TypeError('Network response lost');
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục thanh toán/i }));
+
+    expect(await screen.findByText('Phương thức thanh toán')).toBeTruthy();
+    const mockRadio = screen.getByRole('radio', { name: /Thanh toán giả lập/i });
+    const vnpayRadio = screen.getByRole('radio', { name: /VNPay Sandbox/i });
+    expect(mockRadio.checked).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Nguyễn Văn A' } });
+    fireEvent.change(screen.getByLabelText('Email nhận vé QR'), {
+      target: { value: 'guest@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }));
+    await waitFor(() => expect(capturedCalls).toHaveLength(1));
+    expect(capturedCalls[0].body.paymentProvider).toBe('MOCK');
+
+    fireEvent.click(vnpayRadio);
+    fireEvent.click(screen.getByRole('button', { name: /Thanh toán qua VNPay Sandbox/i }));
+    await waitFor(() => expect(capturedCalls).toHaveLength(2));
+    expect(capturedCalls[1].body.paymentProvider).toBe('VNPAY');
+    expect(capturedCalls[1].key).not.toBe(capturedCalls[0].key);
+  });
+
   it('ignores stale hold response from showtime A after navigating to showtime B', async () => {
     const SHOWTIME_B = '01937650-1111-7000-8000-000000000002';
     let resolveHoldA;
