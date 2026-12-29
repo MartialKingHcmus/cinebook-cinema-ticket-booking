@@ -1317,4 +1317,53 @@ describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
       process.env.NODE_ENV = prevNodeEnv;
     }
   });
+
+  it('mounts GET /api/v1/bookings/payment-options before GET /api/v1/bookings/:bookingCode', async () => {
+    const authKp = await generateKeyPair('EdDSA', { extractable: true });
+    const app = createApp({
+      database: createDbStub(),
+      settings: { webOrigin: 'http://localhost:5173' },
+      authConfig: {
+        privateKey: authKp.privateKey,
+        publicKey: authKp.publicKey,
+        keyId: 'auth-k1',
+        webOrigin: 'http://localhost:5173',
+        rateLimitMiddleware: false,
+      },
+      featureConfig: {
+        enableTv2Admin: false,
+        enableTv3Protected: false,
+        bookingTickets: {
+          qrSecrets: { 1: 'q'.repeat(32) },
+          rateLimitMiddleware: false,
+        },
+        bookings: {
+          holdSecret: 'h'.repeat(32),
+          webhookSecret: 'w'.repeat(32),
+          qrSecrets: { 1: 'q'.repeat(32) },
+          enableVnpay: true,
+          enableMockPayment: true,
+          paymentClient: { createPayment: async () => null },
+          notificationClient: {
+            sendBookingTicketsEmail: async () => ({
+              notificationId: randomUUID(),
+              status: 'QUEUED',
+            }),
+          },
+          notifyPolicy: 'gov-d09',
+          rateLimitMiddleware: false,
+        },
+      },
+    });
+
+    const mounted = app.locals.coreFeatureAssembly.mounted;
+    expect(mounted.indexOf('tv4-bookings')).toBeLessThan(mounted.indexOf('tv4-booking-tickets'));
+
+    const res = await request(app).get('/api/v1/bookings/payment-options');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      providers: ['MOCK', 'VNPAY'],
+      defaultProvider: 'MOCK',
+    });
+  });
 });

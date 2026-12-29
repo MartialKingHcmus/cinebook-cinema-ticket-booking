@@ -112,6 +112,9 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
   const paymentUrl = `${window.location.origin}/payment/mock?paymentId=${PAYMENT_ID}`;
 
   apiRequest.mockImplementation(async (path, options = {}) => {
+    if (path === '/bookings/payment-options') {
+      return { data: { providers: ['MOCK'], defaultProvider: 'MOCK' } };
+    }
     if (path.startsWith('/combos')) {
       return { data: [] };
     }
@@ -186,7 +189,7 @@ it('completes CheckoutPage (#61) -> PaymentMock -> PaymentResult handoff cleanly
   fireEvent.change(screen.getByLabelText('Số điện thoại'), {
     target: { value: '0901234567' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Tạo đơn & Thanh toán' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Tạo đơn & Thanh toán' }));
 
   const handoffPath = resolveSafePaymentPath(paymentUrl, BOOKING_CODE);
   expect(handoffPath).toBe(`/payment/mock?paymentId=${PAYMENT_ID}`);
