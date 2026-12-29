@@ -181,6 +181,10 @@ export function createBrevoHttpsTransport({
       const to = typeof mailOptions?.to === 'string' ? mailOptions.to.trim() : '';
       const subject = typeof mailOptions?.subject === 'string' ? mailOptions.subject : '';
       const textContent = typeof mailOptions?.text === 'string' ? mailOptions.text : '';
+      const htmlContent =
+        typeof mailOptions?.html === 'string' && mailOptions.html.trim().length > 0
+          ? mailOptions.html
+          : null;
       if (!from || !to || !subject || !textContent) {
         throw createTransportError({ code: 'BREVO_INVALID_MESSAGE', responseCode: 550 });
       }
@@ -194,6 +198,7 @@ export function createBrevoHttpsTransport({
         to: [{ email: to }],
         subject,
         textContent,
+        ...(htmlContent ? { htmlContent } : {}),
         ...(mappedAttachments ? { attachment: mappedAttachments } : {}),
       };
 

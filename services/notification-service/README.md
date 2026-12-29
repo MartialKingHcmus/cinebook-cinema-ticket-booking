@@ -23,4 +23,8 @@ Core gửi `X-Request-Id` và token dịch vụ có audience `notification-servi
 
 ## Kiểm thử
 
-Đặt `NOTIFICATION_TEST_DATABASE_URL` trỏ DB riêng `cinebook_notification_test` theo [quy trình test](../../docs/database/test-infrastructure.md). Chạy `npm test -w @cinebook/notification-service -- --maxWorkers=3`. Để kiểm tra qua SMTP thật trên máy local, chạy Mailpit cô lập, đặt `TV5_ISOLATED_MAILPIT=1` cùng `MAILPIT_SMTP_PORT` và `MAILPIT_HTTP_PORT` tương ứng. Kiểm tra ba template, ACK khi gửi lại và các ca SMTP lỗi.
+Đặt `NOTIFICATION_TEST_DATABASE_URL` trỏ DB riêng `cinebook_notification_test` theo [quy trình test](../../docs/database/test-infrastructure.md). Chạy `npm test -w @cinebook/notification-service -- --maxWorkers=3`. Để kiểm tra qua SMTP thật trên máy local, chạy Mailpit cô lập, đặt `TV5_ISOLATED_MAILPIT=1` cùng `MAILPIT_SMTP_PORT` và `MAILPIT_HTTP_PORT` tương ứng. Kiểm tra năm template, ACK khi gửi lại và các ca SMTP lỗi.
+
+## Triển khai thư hoàn tiền
+
+Chạy migration Notification rồi chạy lại seed tham chiếu `01_tv5_notification_templates.js` để có đủ năm mẫu. Cập nhật Notification và worker trước khi bật Core mới. Chạy migration Core và áp dụng ACL cho `refund_email_outbox`. Cần ít nhất một Core bật `ENABLE_TV4_BOOKINGS` và `ENABLE_CORE_BOOKING_SWEEPER` để phục hồi thư chưa có ACK, kể cả yêu cầu do tiến trình chỉ bật admin ghi nhận. Theo dõi số dòng FAILED và PENDING quá hạn, không ghi nội dung thư vào log. Dừng tạo việc mới và xử lý hết hàng chờ trước khi rollback. Giữ migration Notification nếu đã có lịch sử gửi tham chiếu mẫu mới.

@@ -43,6 +43,11 @@ export const showtimeIdParamSchema = z.object({
   showtimeId: z.uuid('Invalid showtimeId UUID'),
 });
 
+export const emailQrParamsSchema = z.object({
+  ticketId: z.uuid('Invalid ticketId UUID'),
+  signature: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/, 'Invalid signature format'),
+});
+
 export const customerBookingsQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).default(1),
@@ -231,6 +236,36 @@ export function registerPublicBookingTicketsOpenApi(registry) {
       },
       404: {
         description: 'Booking not found',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/tickets/email-qr/{ticketId}/{signature}',
+    operationId: 'getEmailTicketQrImage',
+    tags: ['Tickets'],
+    security: [],
+    summary: 'Serve signed QR code PNG for an eligible ticket embedded in transactional email',
+    description:
+      'Read-only unauthenticated endpoint authenticated via HMAC-SHA256 signature bound to ticket UUID, showtime end time, and QR key version. Returns 404 when invalid, expired, cancelled, checked in, or undergoing refund.',
+    request: { params: emailQrParamsSchema },
+    responses: {
+      200: {
+        description: 'QR code PNG image',
+        content: {
+          'image/png': {
+            schema: { type: 'string', format: 'binary' },
+          },
+        },
+      },
+      404: {
+        description: 'Ticket not found, invalid signature, or ticket ineligible for QR display',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       429: {

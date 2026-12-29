@@ -15,7 +15,13 @@ const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
 
 const allDiscoveredMigrations = new Map(
   Object.entries(
-    import.meta.glob('../src/db/migrations/2026121400[0-9][0-9]_*.js', { eager: true }),
+    import.meta.glob(
+      [
+        '../src/db/migrations/2026121400[0-9][0-9]_*.js',
+        '../src/db/migrations/*_refund_email_outbox.js',
+      ],
+      { eager: true },
+    ),
   )
     .map(([path, mod]) => [path.split('/').at(-1), mod])
     .sort(([a], [b]) => a.localeCompare(b)),

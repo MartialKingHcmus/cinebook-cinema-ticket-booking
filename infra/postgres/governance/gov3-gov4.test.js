@@ -391,14 +391,22 @@ describe('GOV.3 & GOV.4 disposable PostgreSQL 17 integration & security matrix',
       env: { NODE_ENV: 'development', DB_GOVERNANCE_MODE: 'governed' },
     });
 
-    // GOV-D04: apply ACLs on all 3 databases & check live catalog counts (30 Core, 4 Payment, 3 Notification)
+    // GOV-D04: apply ACLs on all 3 databases & check live catalog counts (35 Core, 4 Payment, 3 Notification)
     await cluster.withAdmin(coreDbName, async (dba) => {
       const aclRes = await applyGovernedObjectAcls(dba, {
         service: 'core',
         expectedDatabase: coreDbName,
         syntheticDevPairs: coreDevPairs,
       });
-      assert.equal(aclRes.classifiedTables, 30);
+      assert.equal(aclRes.classifiedTables, 35);
+      const {
+        rows: [rights],
+      } = await dba.query(`
+        SELECT has_column_privilege('cb_core_app', 'public.refund_email_outbox', 'message', 'UPDATE') AS can_clear,
+               has_column_privilege('cb_core_app', 'public.refund_email_outbox', 'refund_id', 'UPDATE') AS can_rekey,
+               has_table_privilege('cb_core_app', 'public.refund_email_outbox', 'DELETE') AS can_delete
+      `);
+      assert.deepEqual(rights, { can_clear: true, can_rekey: false, can_delete: false });
       await inspectLiveGovernanceState(dba, {
         service: 'core',
         expectedDatabase: coreDbName,
@@ -622,7 +630,7 @@ describe('GOV.3 & GOV.4 disposable PostgreSQL 17 integration & security matrix',
       { migrator: migPw, app: appPw },
       { targetDatabase: coreComposeDb, devPairs: coreDevPairs },
     );
-    assert.equal(secondCoreInspect.classifiedRelationCount, 34);
+    assert.equal(secondCoreInspect.classifiedRelationCount, 35);
 
     await bootstrapDatabaseGovernance(
       cluster.urlFor(notifComposeDb),
@@ -702,6 +710,7 @@ describe('GOV.3 & GOV.4 disposable PostgreSQL 17 integration & security matrix',
       'booking_combos',
       'tickets',
       'booking_events',
+      'refund_email_outbox',
       'payment_webhook_events',
     ]) {
       assert.equal(

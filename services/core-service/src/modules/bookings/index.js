@@ -3,6 +3,8 @@ import { createPricingService } from '../pricing/pricing.service.js';
 import { createCheckoutService } from './checkout-service.js';
 import { createDatabasePricingProvider } from './pricing-provider.js';
 import { createMockPaymentService } from './mock-payment-service.js';
+import { createRefundEmailRepository } from './refund-email.repository.js';
+import { createRefundEmailDispatcher } from './refund-email.js';
 import { createRefundService } from './refund-service.js';
 import { createPostgresBookingStore } from './repository.js';
 import { createBookingsRouter, createPaymentWebhookRouter } from './router.js';
@@ -59,7 +61,15 @@ export function createBookingsModule({
       pricingService:
         pricingService ?? createPricingService({ repository: createPricingRepository(database) }),
     });
-  const refundService = createRefundService({ store, paymentClient, availabilityBus });
+  const dispatchRefundEmail = notificationClient?.sendEmail
+    ? createRefundEmailDispatcher(createRefundEmailRepository(database), notificationClient)
+    : undefined;
+  const refundService = createRefundService({
+    store,
+    paymentClient,
+    availabilityBus,
+    dispatchRefundEmail,
+  });
   const mockPaymentService =
     enableMockPaymentProxy === true
       ? createMockPaymentService({
@@ -94,6 +104,7 @@ export function createBookingsModule({
       }),
   });
   const sweeper = createBookingSweeper({
+    dispatchRefundEmail,
     store,
     refundService,
     notificationClient,

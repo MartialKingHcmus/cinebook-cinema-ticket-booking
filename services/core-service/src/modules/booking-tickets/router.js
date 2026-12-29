@@ -10,6 +10,7 @@ import {
 import {
   bookingCodeParamSchema,
   customerBookingsQuerySchema,
+  emailQrParamsSchema,
   guestTicketAccessBodySchema,
   showtimeIdParamSchema,
   staffAttendeesQuerySchema,
@@ -97,6 +98,32 @@ export function createPublicBookingTicketsRouter({ service, rateLimitMiddleware 
     createBookingCodeRateLimiter(),
   ]);
   const guestAccessLimiters = resolvePublicLimiters(rateLimitMiddleware, 'guest-ticket-access');
+  const emailQrLimiters = resolvePublicLimiters(rateLimitMiddleware, 'email-qr-image');
+
+  router.get(
+    '/tickets/email-qr/:ticketId/:signature',
+    ...emailQrLimiters,
+    async (req, res, next) => {
+      try {
+        const parsed = emailQrParamsSchema.safeParse(req.params);
+        if (!parsed.success) {
+          throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+        }
+        const pngBuffer = await service.getEmailQrPngBuffer(
+          parsed.data.ticketId,
+          parsed.data.signature,
+        );
+        res.set('Content-Type', 'image/png');
+        res.set('Cache-Control', 'private, no-store');
+        res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.set('X-Content-Type-Options', 'nosniff');
+        return res.status(200).send(pngBuffer);
+      } catch (error) {
+        res.set('Cache-Control', 'private, no-store');
+        return handleRouterError(error, res, req, next);
+      }
+    },
+  );
 
   router.get('/bookings/:bookingCode', ...lookupLimiters, async (req, res, next) => {
     try {

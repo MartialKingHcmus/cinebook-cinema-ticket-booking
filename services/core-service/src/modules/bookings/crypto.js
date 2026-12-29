@@ -55,6 +55,32 @@ export function deriveQrToken(ticketId, keyVersion, secret) {
   return `CBK.${digest}`;
 }
 
+function normalizeIsoTimestamp(value) {
+  const parsed = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  if (!Number.isFinite(parsed)) {
+    throw new Error('Invalid showtimeEndIso timestamp');
+  }
+  return new Date(parsed).toISOString();
+}
+
+function deriveEmailQrKey(secret) {
+  return createHmac('sha256', secret).update('cinebook-email-qr-key-v1').digest();
+}
+
+export function deriveEmailQrSignature(ticketId, showtimeEndIso, keyVersion, secret) {
+  assertSecret(secret, 'QR secret');
+  const normalizedEnd = normalizeIsoTimestamp(showtimeEndIso);
+  const key = deriveEmailQrKey(secret);
+  return createHmac('sha256', key)
+    .update(`email-qr:${ticketId}:${normalizedEnd}:v${keyVersion}`)
+    .digest('base64url');
+}
+
+export function buildEmailQrImagePath(ticketId, showtimeEndIso, keyVersion, secret) {
+  const signature = deriveEmailQrSignature(ticketId, showtimeEndIso, keyVersion, secret);
+  return `/api/v1/tickets/email-qr/${ticketId}/${signature}`;
+}
+
 export function hashQrToken(qrToken) {
   return createHash('sha256').update(qrToken, 'utf8').digest('hex');
 }

@@ -1,5 +1,5 @@
 import { DomainError } from './errors.js';
-import { deriveQrToken, hashQrToken } from './crypto.js';
+import { buildEmailQrImagePath, deriveQrToken, hashQrToken } from './crypto.js';
 
 const BASE_NOTIFY_BACKOFF_MS = 60_000;
 const MAX_NOTIFY_BACKOFF_MS = 30 * 60_000;
@@ -206,15 +206,29 @@ export function buildBookingTicketsEmailRequest({
     );
   }
 
+  const showtimeEndIso =
+    typeof snapshot.showtimeEndIso === 'string' && snapshot.showtimeEndIso.trim()
+      ? snapshot.showtimeEndIso.trim()
+      : null;
+  const posterUrl =
+    typeof snapshot.posterUrl === 'string' && snapshot.posterUrl.trim()
+      ? snapshot.posterUrl.trim()
+      : null;
+  const backdropUrl =
+    typeof snapshot.backdropUrl === 'string' && snapshot.backdropUrl.trim()
+      ? snapshot.backdropUrl.trim()
+      : null;
+
   const tickets = snapshot.tickets.map((ticket) => {
     const version = Number(ticket.qrKeyVersion ?? qrKeyVersion ?? 1);
+    const ticketId = ticket.id ?? ticket.ticketId;
     const secret = resolveQrSecret({
       qrSecrets,
       qrSecret,
       keyVersion: version,
       defaultKeyVersion: qrKeyVersion,
     });
-    const qrToken = ticket.qrToken ?? deriveQrToken(ticket.id ?? ticket.ticketId, version, secret);
+    const qrToken = ticket.qrToken ?? deriveQrToken(ticketId, version, secret);
     if (!ticket.qrTokenHash || hashQrToken(qrToken) !== ticket.qrTokenHash) {
       throw new DomainError(
         503,
@@ -222,10 +236,15 @@ export function buildBookingTicketsEmailRequest({
         'QR signing key mismatch or unavailable for ticket verification',
       );
     }
+    const qrImagePath =
+      ticketId && showtimeEndIso
+        ? buildEmailQrImagePath(ticketId, showtimeEndIso, version, secret)
+        : undefined;
     return {
       ticketCode: ticket.ticketCode,
       seatCode: ticket.seatCode,
       qrToken,
+      ...(qrImagePath ? { qrImagePath } : {}),
     };
   });
 
@@ -236,9 +255,12 @@ export function buildBookingTicketsEmailRequest({
     payload: {
       bookingCode: snapshot.bookingCode,
       movieTitle: snapshot.movieTitle,
+      ...(posterUrl ? { posterUrl } : {}),
+      ...(backdropUrl ? { backdropUrl } : {}),
       cinemaName: snapshot.cinemaName,
       roomName: snapshot.roomName,
       showtimeStartIso: snapshot.showtimeStartIso,
+      ...(showtimeEndIso ? { showtimeEndIso } : {}),
       seats: [...snapshot.seats],
       combos: (snapshot.combos ?? []).map((combo) => ({
         name: combo.name,

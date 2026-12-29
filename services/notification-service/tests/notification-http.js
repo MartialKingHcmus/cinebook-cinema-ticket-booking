@@ -1,3 +1,4 @@
+import refundSamples from '../../../docs/api-contracts/examples/refund-emails.json';
 import {
   okEnvelope,
   notificationEnqueueDataSchema,
@@ -60,6 +61,26 @@ export function httpCases(getDb) {
       .set('Idempotency-Key', key)
       .set('X-Request-Id', requestId);
 
+  it.each(Object.values(refundSamples))(
+    'accepts a refund only with its own key and immutable payload',
+    async (sample) => {
+      await seed(getDb());
+      const token = await sign(send);
+      const key = sample.request.headers['Idempotency-Key'];
+      const message = sample.request.body;
+      await post(token).send(message).expect(400);
+      await post(token, key)
+        .send({ ...message, payload: { ...message.payload, tickets: [] } })
+        .expect(422);
+      const first = await post(token, key).send(message).expect(202);
+      const replay = await post(token, key).send(message).expect(202);
+      expect(replay.body.data).toEqual(first.body.data);
+      const conflict = await post(token, key)
+        .send({ ...message, payload: { ...message.payload, refundedAmountVnd: 1 } })
+        .expect(409);
+      expect(conflict.body.error.code).toBe(sample.conflict.body.error.code);
+    },
+  );
   it('requires send scope and valid audience/lifetime before processing a message', async () => {
     for (const token of [
       await sign(read),
