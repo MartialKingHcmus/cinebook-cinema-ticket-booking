@@ -568,12 +568,7 @@ function buildWebhookHeaders(body, nowSeconds) {
 
 function createHarness(
   store,
-  {
-    paymentClient,
-    notificationClient,
-    enableVnpay = false,
-    enableMockPayment = !enableVnpay,
-  } = {},
+  { paymentClient, notificationClient, enableVnpay = false, enableMockPayment = !enableVnpay } = {},
 ) {
   const pricingProvider = {
     async resolveCheckoutPricing() {
@@ -749,6 +744,182 @@ describe('bookings checkout M03, webhook, STEP03B refund and sweeper', () => {
       .send({ ...baseBody, paymentProvider: 'VNPAY' })
       .expect(422);
     expect(unavailableRes.body.error.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
+
+    // Replay succeeds for already-created VNPAY booking even after Core disables VNPAY flag
+    const replayStore = createBookingMemoryStore();
+    const replayCreatePayment = vi.fn(async () => ({
+      paymentId: randomUUID(),
+      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+    }));
+    const { app: vnpayOnApp } = createHarness(replayStore, {
+      paymentClient: { createPayment: replayCreatePayment },
+      enableVnpay: true,
+      enableMockPayment: true,
+    });
+    const replayKey = randomUUID();
+    const createdRes = await request(vnpayOnApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', replayKey)
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(201);
+    const { app: vnpayOffApp } = createHarness(replayStore, {
+      paymentClient: { createPayment: replayCreatePayment },
+      enableVnpay: false,
+      enableMockPayment: true,
+    });
+    const replayedRes = await request(vnpayOffApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', replayKey)
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(200);
+    expect(replayedRes.body.data.bookingId).toBe(createdRes.body.data.bookingId);
+    expect(replayCreatePayment).toHaveBeenCalledTimes(1);
+
+    // Pending init replay (paymentId still null) also succeeds after Core disables VNPAY flag
+    const pendingStore = createBookingMemoryStore();
+    const pendingCreatePayment = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('network blip'))
+      .mockResolvedValueOnce({
+        paymentId: randomUUID(),
+        paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+      });
+    const { app: pendingOnApp } = createHarness(pendingStore, {
+      paymentClient: { createPayment: pendingCreatePayment },
+      enableVnpay: true,
+      enableMockPayment: true,
+    });
+    const pendingKey = randomUUID();
+    await request(pendingOnApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', pendingKey)
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(503);
+    const { app: pendingOffApp } = createHarness(pendingStore, {
+      paymentClient: { createPayment: pendingCreatePayment },
+      enableVnpay: false,
+      enableMockPayment: true,
+    });
+    const pendingRetryRes = await request(pendingOffApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', pendingKey)
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({ ...baseBody, paymentProvider: 'VNPAY' })
+      .expect(200);
+    expect(pendingRetryRes.body.data.payment.paymentUrl).toContain('sandbox.vnpayment.vn');
+    expect(pendingCreatePayment).toHaveBeenCalledTimes(2);
+    expect(pendingCreatePayment.mock.calls[1][0]).toMatchObject({ provider: 'VNPAY' });
+
+    // No enabled providers -> payment-options fails closed empty and POST returns 503
+    const noneStore = createBookingMemoryStore();
+    const { app: noneApp } = createHarness(noneStore, {
+      paymentClient: { createPayment: vi.fn() },
+      enableVnpay: false,
+      enableMockPayment: false,
+    });
+    const noneOpts = await request(noneApp).get('/api/v1/bookings/payment-options').expect(200);
+    expect(noneOpts.body.data).toEqual({ providers: [], defaultProvider: null });
+    const nonePost = await request(noneApp)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send(baseBody)
+      .expect(503);
+    expect(nonePost.body.error.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
+  });
+
+  it('enforces VNPay minimum 5000 VND before creating booking or consuming hold', async () => {
+    const makeMinApp = (totalPrice) => {
+      const store = createBookingMemoryStore();
+      const createPayment = vi.fn(async () => ({
+        paymentId: randomUUID(),
+        paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+      }));
+      const checkoutService = createCheckoutService({
+        enableVnpay: true,
+        enableMockPayment: true,
+        store,
+        pricingProvider: {
+          async resolveCheckoutPricing() {
+            return {
+              seatQuotes: [
+                {
+                  seatId: SEAT_F05,
+                  seatCode: 'F05',
+                  seatType: 'NORMAL',
+                  ruleId: RULE_ID,
+                  priceVnd: totalPrice,
+                },
+                {
+                  seatId: SEAT_F06,
+                  seatCode: 'F06',
+                  seatType: 'NORMAL',
+                  ruleId: RULE_ID,
+                  priceVnd: 0,
+                },
+              ],
+              comboQuotes: [],
+            };
+          },
+        },
+        paymentClient: { createPayment },
+        holdSecret: HOLD_SECRET,
+      });
+      const app = express();
+      app.use((req, _res, next) => {
+        req.id = 'req_min_vnpay';
+        next();
+      });
+      app.use(express.json());
+      app.use('/api/v1', createBookingsRouter({ checkoutService, refundService: {} }));
+      return { app, store, createPayment };
+    };
+
+    const contact = {
+      guestName: 'Nguyen Van A',
+      guestEmail: 'khachhang@example.com',
+      guestPhone: '0901234567',
+    };
+
+    const below = makeMinApp(4999);
+    const belowRes = await request(below.app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({
+        holdId: HOLD_ID,
+        acceptedTotalVnd: 4999,
+        comboItems: [],
+        contact,
+        paymentProvider: 'VNPAY',
+      })
+      .expect(422);
+    expect(belowRes.body.error.code).toBe('VALIDATION_ERROR');
+    expect(below.store.state.bookings.size).toBe(0);
+    expect(below.store.state.seatHolds.get(HOLD_ID).status).toBe('ACTIVE');
+    expect(below.createPayment).not.toHaveBeenCalled();
+
+    const exact = makeMinApp(5000);
+    await request(exact.app)
+      .post('/api/v1/bookings')
+      .set('Idempotency-Key', randomUUID())
+      .set('X-Hold-Token', deriveHoldToken(HOLD_ID, 1, HOLD_SECRET))
+      .send({
+        holdId: HOLD_ID,
+        acceptedTotalVnd: 5000,
+        comboItems: [],
+        contact,
+        paymentProvider: 'VNPAY',
+      })
+      .expect(201);
+    expect(exact.createPayment).toHaveBeenCalledTimes(1);
+    expect(exact.createPayment.mock.calls[0][0]).toMatchObject({
+      provider: 'VNPAY',
+      amountVnd: 5000,
+    });
   });
 
   it('stops automatic retries for late captures requiring provider reconciliation', async () => {

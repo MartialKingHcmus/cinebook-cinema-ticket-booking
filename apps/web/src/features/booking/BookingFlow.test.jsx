@@ -241,6 +241,15 @@ describe('TV4 Booking UI flow', () => {
           { status: 201, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      if (url.endsWith('/bookings/payment-options')) {
+        return new Response(
+          JSON.stringify({
+            meta: seatMapPayload.meta,
+            data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url.includes('/combos?status=ACTIVE')) {
         return new Response(
           JSON.stringify({
@@ -432,6 +441,15 @@ describe('TV4 Booking UI flow', () => {
             { status: 201, headers: { 'Content-Type': 'application/json' } },
           );
         }
+        if (url.endsWith('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              meta: seatMapPayload.meta,
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos?status=ACTIVE')) {
           return new Response(
             JSON.stringify({
@@ -573,6 +591,96 @@ describe('TV4 Booking UI flow', () => {
     await waitFor(() => expect(capturedCalls).toHaveLength(2));
     expect(capturedCalls[1].body.paymentProvider).toBe('VNPAY');
     expect(capturedCalls[1].key).not.toBe(capturedCalls[0].key);
+  });
+
+  it('fails closed on payment-options error (with retry) and empty providers list', async () => {
+    let optionsMode = 'error';
+    const submitted = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init = {}) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(JSON.stringify(seatMapPayload), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seat-holds`) && init.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              data: {
+                holdId: HOLD_ID,
+                holdToken: 'hld_v1.failclosed',
+                showtimeId: SHOWTIME_ID,
+                seatIds: [SEAT_A1],
+                seatCodes: ['A01'],
+                subtotalVnd: 95000,
+                totalVnd: 95000,
+                expiresAt: new Date(Date.now() + 7 * 60_000).toISOString(),
+              },
+              meta: { requestId: 'req-hold-fc' },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('/combos?')) {
+          return new Response(JSON.stringify({ data: [], meta: { totalItems: 0 } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/bookings/payment-options')) {
+          if (optionsMode === 'error') {
+            return new Response(
+              JSON.stringify({
+                error: { code: 'INTERNAL_ERROR', message: 'boom', requestId: 'r-opt-err' },
+              }),
+              { status: 500, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          if (optionsMode === 'empty') {
+            return new Response(
+              JSON.stringify({
+                data: { providers: [], defaultProvider: null },
+                meta: { requestId: 'r-opt-empty' },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['VNPAY'], defaultProvider: 'VNPAY' },
+              meta: { requestId: 'r-opt-vnpay' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/bookings') && init.method === 'POST') {
+          submitted.push(JSON.parse(init.body));
+          return new Response(null, { status: 503 });
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    fireEvent.click(await screen.findByRole('button', { name: /Ghế A01/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Giữ ghế \(7 phút\)/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục thanh toán/i }));
+
+    expect(await screen.findByText('Không tải được phương thức thanh toán khả dụng.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }).disabled).toBe(true);
+    expect(screen.queryByRole('radio')).toBeNull();
+
+    optionsMode = 'empty';
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại phương thức thanh toán' }));
+    expect(
+      await screen.findByText(
+        'Hiện chưa có phương thức thanh toán khả dụng. Vui lòng thử lại sau.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Tạo đơn & Thanh toán/i }).disabled).toBe(true);
+    expect(submitted).toHaveLength(0);
   });
 
   it('ignores stale hold response from showtime A after navigating to showtime B', async () => {

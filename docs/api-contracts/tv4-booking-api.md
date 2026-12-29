@@ -24,12 +24,18 @@
   - Mã đặt chỗ `bookingCode` sinh ngẫu nhiên tối thiểu `CBK` + 10 ký tự Base32 (≈ 50 bit entropy, vẫn gọn trong `varchar(16)`).
   - Các mã `409 Conflict` tách rạch ròi theo hành động FE: `SEAT_CONFLICT` (refetch sơ đồ ghế), `IDEMPOTENCY_CONFLICT` (sinh `Idempotency-Key` mới), `HOLD_EXPIRED` (chọn ghế lại), `HOLD_ALREADY_CONVERTED` (chuyển sang booking hiện có), `CANCELLATION_CUTOFF_PASSED` / `TICKET_ALREADY_CHECKED_IN` / `REFUND_IN_PROGRESS` / `REFUND_REJECTED`, và `REFUND_STATE_CONFLICT` (refresh trạng thái booking mới nhất từ server, không tự replay hủy hoặc tạo attempt mới).
 
+- **Dual-provider Checkout (`GET /api/v1/bookings/payment-options` & `paymentProvider` tùy chọn trên `POST /api/v1/bookings`):**
+  - `GET /api/v1/bookings/payment-options` (public, `Cache-Control: no-store`) trả `{ providers: ('MOCK' | 'VNPAY')[], defaultProvider: 'MOCK' | 'VNPAY' | null }`. Khi không có provider nào được bật, trả `providers: []` và `defaultProvider: null` (fail-closed, không tự fallback sang `MOCK`). Khi bật đồng thời cả hai trên `cloud-demo` (hoặc `dev`/`test`), `defaultProvider` là `'MOCK'`.
+  - `POST /api/v1/bookings` chấp nhận trường tùy chọn `paymentProvider: 'MOCK' | 'VNPAY'`. Replay theo `Idempotency-Key` luôn được kiểm tra **trước** kiểm tra cờ provider hiện tại (để retry an toàn sau khi tắt cờ Core cho đơn mới); đổi `paymentProvider` trên cùng `Idempotency-Key` trả `409 IDEMPOTENCY_CONFLICT`.
+  - Chỉ với booking mới: provider chưa bật trả `422 PAYMENT_PROVIDER_UNAVAILABLE` (hoặc `503 PAYMENT_PROVIDER_UNAVAILABLE` nếu cả hai đều tắt); đơn `VNPAY` có `totalVnd` tính phía server `< 5.000đ` bị từ chối `422 VALIDATION_ERROR` **trước khi tạo booking/tiêu thụ hold** (hold vẫn `ACTIVE`, không tạo payment).
+
 |   # | Method   | Path                                            | Quyền                                                                | UC liên quan |
 | --: | -------- | ----------------------------------------------- | -------------------------------------------------------------------- | ------------ |
 |   1 | `GET`    | `/api/v1/showtimes/:showtimeId/seats`           | Public                                                               | `UC-TV4-01A` |
 |   2 | `POST`   | `/api/v1/showtimes/:showtimeId/seat-holds`      | Guest / Customer                                                     | `UC-TV4-01B` |
 |   3 | `DELETE` | `/api/v1/seat-holds/:holdId`                    | Chủ hold                                                             | `UC-TV4-01C` |
 |   4 | `POST`   | `/api/v1/bookings`                              | Guest / Customer                                                     | `UC-TV4-02A` |
+|  4a | `GET`    | `/api/v1/bookings/payment-options`              | Public (`no-store`)                                                  | `UC-TV4-02A` |
 |   5 | `GET`    | `/api/v1/bookings/:bookingCode`                 | Public (theo mã + che PII)                                           | `UC-TV4-03A` |
 |   6 | `GET`    | `/api/v1/users/me/bookings`                     | Customer (`JWT`)                                                     | `UC-TV4-03A` |
 |   7 | `POST`   | `/api/v1/bookings/:bookingCode/cancel`          | Chủ booking / Guest (`email`)                                        | `UC-TV4-03C` |

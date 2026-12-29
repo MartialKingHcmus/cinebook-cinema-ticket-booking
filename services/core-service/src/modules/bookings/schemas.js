@@ -41,8 +41,8 @@ const guestContactSchema = z
 export const paymentProviderSchema = z.enum(['MOCK', 'VNPAY']);
 
 export const paymentOptionsDtoSchema = z.object({
-  providers: z.array(paymentProviderSchema).min(1),
-  defaultProvider: paymentProviderSchema,
+  providers: z.array(paymentProviderSchema),
+  defaultProvider: paymentProviderSchema.nullable(),
 });
 
 export const createBookingBodySchema = z

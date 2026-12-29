@@ -82,15 +82,15 @@ export function CheckoutPage() {
   });
 
   const availableProviders = useMemo(() => {
+    if (!paymentOptionsQuery.isSuccess) return [];
     const raw = paymentOptionsQuery.data?.data?.providers;
-    if (Array.isArray(raw) && raw.length > 0) return raw;
-    return ['MOCK'];
-  }, [paymentOptionsQuery.data?.data?.providers]);
+    return Array.isArray(raw) ? raw.filter((p) => p === 'MOCK' || p === 'VNPAY') : [];
+  }, [paymentOptionsQuery.data?.data?.providers, paymentOptionsQuery.isSuccess]);
   const defaultProvider =
     paymentOptionsQuery.data?.data?.defaultProvider &&
     availableProviders.includes(paymentOptionsQuery.data.data.defaultProvider)
       ? paymentOptionsQuery.data.data.defaultProvider
-      : availableProviders[0];
+      : (availableProviders[0] ?? null);
   const [selectedProviderChoice, setSelectedProviderChoice] = useState(null);
 
   const isAuthenticatedCustomer = Boolean(accessToken);
@@ -109,8 +109,13 @@ export function CheckoutPage() {
   const seatTotalVnd = activeHold?.seatTotalVnd ?? 0;
   const totalVnd = seatTotalVnd + comboSubtotalVnd;
   const vnpayEligible = totalVnd >= 5000;
+  const paymentOptionsLoading = Boolean(activeHold) && paymentOptionsQuery.isPending;
+  const paymentOptionsError = Boolean(activeHold) && paymentOptionsQuery.isError;
+  const paymentOptionsEmpty =
+    Boolean(activeHold) && paymentOptionsQuery.isSuccess && availableProviders.length === 0;
   const showPaymentSelector = availableProviders.length > 1;
   const activePaymentProvider = (() => {
+    if (availableProviders.length === 0) return null;
     const preferred =
       selectedProviderChoice && availableProviders.includes(selectedProviderChoice)
         ? selectedProviderChoice
@@ -120,6 +125,10 @@ export function CheckoutPage() {
     }
     return preferred;
   })();
+  const singleVnpayBelowMin =
+    availableProviders.length === 1 && activePaymentProvider === 'VNPAY' && !vnpayEligible;
+  const checkoutBlockedByPayment =
+    paymentOptionsLoading || paymentOptionsError || paymentOptionsEmpty || singleVnpayBelowMin;
 
   const form = useForm({
     resolver: zodResolver(guestContactFormSchema),
@@ -148,13 +157,28 @@ export function CheckoutPage() {
             guestEmail: contactValues.guestEmail.trim().toLowerCase(),
             guestPhone: contactValues.guestPhone.trim(),
           };
-      const explicitProvider = showPaymentSelector ? activePaymentProvider : undefined;
-      const fingerprint = JSON.stringify({
+      if (checkoutBlockedByPayment || !activePaymentProvider) {
+        throw new Error('Phương thức thanh toán hiện chưa sẵn sàng.');
+      }
+      const baseFields = {
         holdId: targetHoldId,
         acceptedTotalVnd: totalVnd,
         comboItems,
         contact: normalizedContact ?? null,
-        ...(explicitProvider ? { paymentProvider: explicitProvider } : {}),
+      };
+      const baseSignature = JSON.stringify(baseFields);
+      const lockedAttempt =
+        checkoutKeyRef.current?.baseSignature === baseSignature &&
+        !selectedProviderChoice &&
+        checkoutKeyRef.current?.paymentProvider
+          ? checkoutKeyRef.current
+          : null;
+      const explicitProvider = lockedAttempt
+        ? lockedAttempt.paymentProvider
+        : activePaymentProvider;
+      const fingerprint = JSON.stringify({
+        ...baseFields,
+        paymentProvider: explicitProvider,
       });
 
       let key;
@@ -165,7 +189,12 @@ export function CheckoutPage() {
       } else {
         key = createIdempotencyKey();
       }
-      checkoutKeyRef.current = { fingerprint, key };
+      checkoutKeyRef.current = {
+        fingerprint,
+        baseSignature,
+        paymentProvider: explicitProvider,
+        key,
+      };
       dispatch({ type: 'ENSURE_CHECKOUT_KEY', key, fingerprint });
 
       return createBooking(
@@ -248,7 +277,7 @@ export function CheckoutPage() {
   const handleSubmit = accessToken
     ? (event) => {
         event.preventDefault();
-        if (countdown.expired || bookingMutation.isPending) return;
+        if (countdown.expired || bookingMutation.isPending || checkoutBlockedByPayment) return;
         setSubmitError(null);
         bookingMutation.mutate({
           targetHoldId: activeHold.holdId,
@@ -257,7 +286,7 @@ export function CheckoutPage() {
         });
       }
     : form.handleSubmit((values) => {
-        if (countdown.expired || bookingMutation.isPending) return;
+        if (countdown.expired || bookingMutation.isPending || checkoutBlockedByPayment) return;
         setSubmitError(null);
         bookingMutation.mutate({
           targetHoldId: activeHold.holdId,
@@ -519,6 +548,57 @@ export function CheckoutPage() {
             </div>
           </dl>
 
+          {paymentOptionsLoading && (
+            <p className="border-t border-border pt-3 text-sm text-muted-foreground">
+              Đang tải phương thức thanh toán…
+            </p>
+          )}
+
+          {paymentOptionsError && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-lg border border-destructive bg-surface p-3 text-sm text-foreground"
+            >
+              <p>Không tải được phương thức thanh toán khả dụng.</p>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-10"
+                onClick={() => paymentOptionsQuery.refetch()}
+              >
+                Thử lại phương thức thanh toán
+              </Button>
+            </div>
+          )}
+
+          {paymentOptionsEmpty && (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive bg-surface p-3 text-sm text-foreground"
+            >
+              Hiện chưa có phương thức thanh toán khả dụng. Vui lòng thử lại sau.
+            </div>
+          )}
+
+          {!paymentOptionsLoading &&
+            !paymentOptionsError &&
+            availableProviders.length === 1 &&
+            activePaymentProvider && (
+              <div className="space-y-1 border-t border-border pt-3 text-sm">
+                <p className="font-bold text-foreground">Phương thức thanh toán</p>
+                <p className="text-muted-foreground">
+                  {activePaymentProvider === 'VNPAY'
+                    ? 'VNPay Sandbox (Cổng thử nghiệm)'
+                    : 'Thanh toán giả lập (Mock)'}
+                </p>
+                {singleVnpayBelowMin && (
+                  <p role="alert" className="text-xs text-destructive">
+                    VNPay Sandbox chỉ áp dụng cho đơn từ 5.000đ trở lên.
+                  </p>
+                )}
+              </div>
+            )}
+
           {showPaymentSelector && (
             <div className="border-t border-border pt-3">
               <fieldset className="space-y-2.5">
@@ -586,13 +666,15 @@ export function CheckoutPage() {
           <Button
             type="submit"
             className="min-h-11 w-full"
-            disabled={countdown.expired || bookingMutation.isPending}
+            disabled={countdown.expired || bookingMutation.isPending || checkoutBlockedByPayment}
           >
             {bookingMutation.isPending
               ? 'Đang tạo đơn…'
-              : activePaymentProvider === 'VNPAY'
-                ? 'Thanh toán qua VNPay Sandbox'
-                : 'Tạo đơn & Thanh toán'}
+              : paymentOptionsLoading
+                ? 'Đang tải phương thức thanh toán…'
+                : activePaymentProvider === 'VNPAY'
+                  ? 'Thanh toán qua VNPay Sandbox'
+                  : 'Tạo đơn & Thanh toán'}
           </Button>
           <Button asChild variant="outline" className="min-h-11 w-full">
             <Link to={`/showtimes/${activeHold.showtimeId}/seats`}>Quay lại chọn ghế</Link>

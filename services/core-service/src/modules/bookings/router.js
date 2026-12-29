@@ -51,7 +51,7 @@ export function createBookingsRouter({
     const options =
       typeof checkoutService.getPaymentOptions === 'function'
         ? checkoutService.getPaymentOptions()
-        : { providers: ['MOCK'], defaultProvider: 'MOCK' };
+        : { providers: [], defaultProvider: null };
     return sendSuccess(res, req, options, { status: 200, noStore: true });
   });
 

@@ -4,6 +4,7 @@ import { DomainError } from './errors.js';
 import { generateBookingCode, hashCreateBookingRequest, verifyHoldToken } from './crypto.js';
 import { evaluateCheckoutPricing } from './pricing.js';
 
+export const VNPAY_MIN_VND = 5_000;
 const MAX_LOCK_SET_RETRIES = 2;
 
 class RetryLockSetChangedError extends Error {}
@@ -92,16 +93,23 @@ export function createCheckoutService({
     ...(enableMockPayment ? ['MOCK'] : []),
     ...(enableVnpay ? ['VNPAY'] : []),
   ];
-  const defaultProvider = enableMockPayment ? 'MOCK' : enableVnpay ? 'VNPAY' : 'MOCK';
+  const defaultProvider = enableMockPayment ? 'MOCK' : enableVnpay ? 'VNPAY' : null;
 
   function getPaymentOptions() {
     return {
-      providers: availableProviders.length > 0 ? [...availableProviders] : ['MOCK'],
+      providers: [...availableProviders],
       defaultProvider,
     };
   }
 
   function resolvePaymentProvider(requestedProvider) {
+    if (availableProviders.length === 0) {
+      throw new DomainError(
+        503,
+        'PAYMENT_PROVIDER_UNAVAILABLE',
+        'No payment providers are currently enabled',
+      );
+    }
     const provider = requestedProvider ?? defaultProvider;
     if (provider === 'VNPAY' && !enableVnpay) {
       throw new DomainError(
@@ -196,7 +204,6 @@ export function createCheckoutService({
     userId,
     holdToken,
   }) {
-    const selectedProvider = resolvePaymentProvider(paymentProvider);
     const normalizedCustomerIp = normalizeCustomerIp(customerIp);
     const requestHash = hashCreateBookingRequest({
       holdId,
@@ -384,6 +391,15 @@ export function createCheckoutService({
           throw new DomainError(409, 'SHOWTIME_NOT_SELLABLE', 'Showtime is not open for booking');
         }
 
+        const selectedProvider = resolvePaymentProvider(paymentProvider);
+        if (selectedProvider === 'VNPAY' && evaluated.totalVnd < VNPAY_MIN_VND) {
+          throw new DomainError(
+            422,
+            'VALIDATION_ERROR',
+            `VNPay Sandbox requires a minimum total of ${VNPAY_MIN_VND} VND`,
+            { minAmountVnd: VNPAY_MIN_VND, totalVnd: evaluated.totalVnd },
+          );
+        }
         if (selectedProvider === 'VNPAY' && !isIP(normalizedCustomerIp)) {
           throw new DomainError(
             503,

@@ -67,6 +67,15 @@ describe('CheckoutPage authenticated customer information', () => {
       'fetch',
       vi.fn(async (input) => {
         const url = String(input);
+        if (url.includes('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos')) {
           return new Response(JSON.stringify({ data: [], meta: { requestId: 'req-combos' } }), {
             status: 200,
@@ -114,6 +123,15 @@ describe('CheckoutPage authenticated customer information', () => {
       'fetch',
       vi.fn(async (input) => {
         const url = String(input);
+        if (url.includes('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos')) {
           return new Response(JSON.stringify({ data: [], meta: { requestId: 'req-combos' } }), {
             status: 200,
@@ -158,6 +176,15 @@ describe('CheckoutPage authenticated customer information', () => {
       'fetch',
       vi.fn(async (input, init) => {
         const url = String(input);
+        if (url.includes('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos')) {
           return new Response(
             JSON.stringify({
@@ -245,6 +272,15 @@ describe('CheckoutPage authenticated customer information', () => {
       'fetch',
       vi.fn(async (input, init) => {
         const url = String(input);
+        if (url.includes('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos')) {
           return new Response(
             JSON.stringify({
@@ -304,6 +340,15 @@ describe('CheckoutPage authenticated customer information', () => {
   it('keeps the guest contact form and avoids /users/me when unauthenticated', async () => {
     const fetchMock = vi.fn(async (input) => {
       const url = String(input);
+      if (url.includes('/bookings/payment-options')) {
+        return new Response(
+          JSON.stringify({
+            data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+            meta: { requestId: 'req-opts' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url.includes('/combos')) {
         return new Response(JSON.stringify({ data: [], meta: { requestId: 'req-combos' } }), {
           status: 200,
@@ -328,6 +373,15 @@ describe('CheckoutPage authenticated customer information', () => {
       'fetch',
       vi.fn(async (input, init) => {
         const url = String(input);
+        if (url.includes('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos')) {
           return new Response(JSON.stringify({ data: [], meta: { requestId: 'req-combos' } }), {
             status: 200,
@@ -384,6 +438,15 @@ describe('CheckoutPage authenticated customer information', () => {
       'fetch',
       vi.fn(async (input) => {
         const url = String(input);
+        if (url.includes('/bookings/payment-options')) {
+          return new Response(
+            JSON.stringify({
+              data: { providers: ['MOCK'], defaultProvider: 'MOCK' },
+              meta: { requestId: 'req-opts' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url.includes('/combos')) {
           return new Response(JSON.stringify({ data: [], meta: { requestId: 'req-combos' } }), {
             status: 200,
