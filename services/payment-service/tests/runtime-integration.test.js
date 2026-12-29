@@ -276,7 +276,6 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
         [{ DB_GOVERNANCE_MODE: 'legacy' }, /DB_GOVERNANCE_MODE=governed/],
         [{ DB_SSL_MODE: 'disable' }, /DB_SSL_MODE=verify-full/],
         [{ DB_SSL_ROOT_CERT: '' }, /DB_SSL_ROOT_CERT/],
-        [{ ENABLE_PAYMENT_VNPAY: 'true' }, /VNPay/i],
         [{ PAYMENT_DEMO_GRANT_SECRET: primaryKey }, /distinct/i],
         [{ PAYMENT_DEMO_GRANT_SECRET: webhookSecret }, /distinct/i],
         [{ PAYMENT_DEMO_GRANT_SECRET: 'short' }, /at least 32/i],
@@ -286,6 +285,30 @@ describe('Payment runtime integration preparation & M065-PAY-01 (TASK 2)', () =>
           loadPaymentRuntimeEntrypointOptions(buildCloudDemoEnv(override)),
         ).rejects.toThrow(pattern);
       }
+
+      // cloud-demo explicitly allows VNPay Sandbox alongside Mock when credentials & worker are configured
+      const dualPaymentEnv = buildCloudDemoEnv({
+        CORE_SERVICE_URL: 'https://cinebook-core.example.test',
+        ENABLE_PAYMENT_VNPAY: 'true',
+        ENABLE_PAYMENT_WEBHOOK_WORKER: 'true',
+        PAYMENT_VNPAY_TMN_CODE: 'TESTTMN1',
+        PAYMENT_VNPAY_HASH_SECRET: 's'.repeat(32),
+      });
+      const dualPaymentOpts = await loadPaymentRuntimeEntrypointOptions(dualPaymentEnv);
+      expect(dualPaymentOpts.vnpayConfig?.tmnCode).toBe('TESTTMN1');
+
+      // Pure production profile still blocks VNPay Sandbox
+      await expect(
+        loadPaymentRuntimeEntrypointOptions(
+          buildCloudDemoEnv({
+            CINEBOOK_DEPLOYMENT_PROFILE: 'production',
+            ENABLE_PAYMENT_DEMO_MODE: 'false',
+            ENABLE_PAYMENT_VNPAY: 'true',
+            PAYMENT_VNPAY_TMN_CODE: 'TESTTMN1',
+            PAYMENT_VNPAY_HASH_SECRET: 's'.repeat(32),
+          }),
+        ),
+      ).rejects.toThrow(/VNPAY Sandbox/i);
 
       // Spoofing nodeEnv='development' under real NODE_ENV=production with profile='production' stays blocked
       expect(() =>

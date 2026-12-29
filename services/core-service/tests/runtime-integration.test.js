@@ -1173,8 +1173,6 @@ describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
       [{ DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1' }, /plaintext database fixture/i],
       [{ DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1' }, /plaintext database fixture/i],
       [{ PGSSLMODE: 'require' }, /PGSSLMODE/],
-      [{ ENABLE_CORE_VNPAY_CHECKOUT: 'true' }, /VNPay/i],
-      [{ ENABLE_PAYMENT_VNPAY: 'true' }, /VNPay/i],
       [{ CORE_ALLOW_E2E_RATE_LIMIT_BUDGET: 'true' }, /CORE_ALLOW_E2E_RATE_LIMIT_BUDGET/],
       [{ CORE_GLOBAL_RATE_LIMIT_MAX: '400' }, /CORE_GLOBAL_RATE_LIMIT_MAX/],
       [{ SEAT_GUEST_SESSION_SECRET: 'h'.repeat(32) }, /SEAT_GUEST_SESSION_SECRET/],
@@ -1187,12 +1185,22 @@ describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
       await expect(loadCoreRuntimeEntrypointOptions(env)).rejects.toThrow(pattern);
     }
 
-    // Even when mock proxy flag is false, invalid cloud-demo config must fail closed
-    const badDisabled = await buildValidCloudDemoCoreEnv({
+    // Valid cloud-demo allows opt-in VNPay Sandbox alongside Mock proxy (default MOCK)
+    const dualCloudDemo = await buildValidCloudDemoCoreEnv({
+      ENABLE_CORE_MOCK_PAYMENT_PROXY: 'true',
+      ENABLE_CORE_VNPAY_CHECKOUT: 'true',
+    });
+    const dualOptions = await loadCoreRuntimeEntrypointOptions(dualCloudDemo);
+    expect(dualOptions.featureConfig.bookings.enableVnpay).toBe(true);
+    expect(dualOptions.featureConfig.bookings.enableMockPayment).toBe(true);
+
+    // Pure production profile still forbids VNPay Sandbox even when bookings are enabled
+    const pureProd = await buildValidCloudDemoCoreEnv({
+      CINEBOOK_DEPLOYMENT_PROFILE: 'production',
       ENABLE_CORE_MOCK_PAYMENT_PROXY: 'false',
       ENABLE_CORE_VNPAY_CHECKOUT: 'true',
     });
-    await expect(loadCoreRuntimeEntrypointOptions(badDisabled)).rejects.toThrow(/VNPay/i);
+    await expect(loadCoreRuntimeEntrypointOptions(pureProd)).rejects.toThrow(/VNPAY Sandbox/i);
   });
 
   it('enforces ownership, duplicate replay/conflict, and ignores client-supplied profile headers/body', async () => {
@@ -1308,5 +1316,54 @@ describe('Secure cloud-demo deployment profile (Core security matrix)', () => {
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
     }
+  });
+
+  it('mounts GET /api/v1/bookings/payment-options before GET /api/v1/bookings/:bookingCode', async () => {
+    const authKp = await generateKeyPair('EdDSA', { extractable: true });
+    const app = createApp({
+      database: createDbStub(),
+      settings: { webOrigin: 'http://localhost:5173' },
+      authConfig: {
+        privateKey: authKp.privateKey,
+        publicKey: authKp.publicKey,
+        keyId: 'auth-k1',
+        webOrigin: 'http://localhost:5173',
+        rateLimitMiddleware: false,
+      },
+      featureConfig: {
+        enableTv2Admin: false,
+        enableTv3Protected: false,
+        bookingTickets: {
+          qrSecrets: { 1: 'q'.repeat(32) },
+          rateLimitMiddleware: false,
+        },
+        bookings: {
+          holdSecret: 'h'.repeat(32),
+          webhookSecret: 'w'.repeat(32),
+          qrSecrets: { 1: 'q'.repeat(32) },
+          enableVnpay: true,
+          enableMockPayment: true,
+          paymentClient: { createPayment: async () => null },
+          notificationClient: {
+            sendBookingTicketsEmail: async () => ({
+              notificationId: randomUUID(),
+              status: 'QUEUED',
+            }),
+          },
+          notifyPolicy: 'gov-d09',
+          rateLimitMiddleware: false,
+        },
+      },
+    });
+
+    const mounted = app.locals.coreFeatureAssembly.mounted;
+    expect(mounted.indexOf('tv4-bookings')).toBeLessThan(mounted.indexOf('tv4-booking-tickets'));
+
+    const res = await request(app).get('/api/v1/bookings/payment-options');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      providers: ['MOCK', 'VNPAY'],
+      defaultProvider: 'MOCK',
+    });
   });
 });

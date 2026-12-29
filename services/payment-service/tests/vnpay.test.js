@@ -100,7 +100,7 @@ describe('VNPAY configuration and checkout', () => {
     expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_HASH_SECRET: 'invalid' })).toThrow();
   });
 
-  it('validates the supplied environment and independently blocks production startup', async () => {
+  it('validates the supplied environment and independently blocks pure production startup', async () => {
     const env = {
       ENABLE_PAYMENT_VNPAY: '1',
       NODE_ENV: 'development',
@@ -108,13 +108,46 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
     for (const nodeEnv of [undefined, 'staging', 'production']) {
-      expect(() => loadVnpayConfig({ ...env, NODE_ENV: nodeEnv })).toThrow(/development or test/);
+      expect(() => loadVnpayConfig({ ...env, NODE_ENV: nodeEnv })).toThrow(/development\/test/);
     }
+    expect(
+      loadVnpayConfig({
+        ...env,
+        NODE_ENV: 'production',
+        CINEBOOK_DEPLOYMENT_PROFILE: 'cloud-demo',
+      }),
+    ).toEqual(config);
+    expect(() =>
+      loadVnpayConfig({
+        ...env,
+        NODE_ENV: 'production',
+        CINEBOOK_DEPLOYMENT_PROFILE: 'production',
+      }),
+    ).toThrow(/development\/test/);
+
+    const mappedUrl = new URL(
+      buildVnpayCheckoutUrl(
+        config,
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          booking_reference: 'CBKIPV4MAP',
+          amount_vnd: 95000,
+          created_at: new Date('2026-12-29T00:00:00.000Z'),
+          expires_at: new Date('2026-12-29T00:07:00.000Z'),
+        },
+        {
+          webOrigin: 'https://cinebook-web.cinebook-hoang.workers.dev',
+          customerIp: '::ffff:203.0.113.10',
+        },
+      ),
+    );
+    expect(mappedUrl.searchParams.get('vnp_IpAddr')).toBe('203.0.113.10');
+
     vi.stubEnv('NODE_ENV', 'production');
     try {
-      expect(loadVnpayConfig(env)).toEqual(config);
+      expect(() => loadVnpayConfig(env)).toThrow(/development\/test/);
       await expect(loadPaymentRuntimeEntrypointOptions(env)).rejects.toThrow(
-        /forbidden in production/,
+        /forbidden outside development\/test/,
       );
     } finally {
       vi.unstubAllEnvs();

@@ -9,6 +9,7 @@ import { createWebhookWorker } from '../modules/webhooks/runtime.js';
 import {
   assertCloudDemoConfig,
   isMockPaymentAllowed,
+  isVnpaySandboxAllowed,
   resolveDeploymentProfile,
 } from '../../../../infra/postgres/governance/deployment-profile.js';
 import { createHttpWebhookDispatcher } from './webhook-dispatcher.js';
@@ -52,14 +53,14 @@ export function assertPaymentEntrypointSecurity(env = process.env) {
   if (deploymentProfile === 'cloud-demo') {
     assertCloudDemoConfig(env, { service: 'Payment' });
   }
-  // The injected configuration must never enable Sandbox in a production or cloud-demo process.
+  // Sandbox is permitted only in development/test or explicit cloud-demo; pure production stays blocked.
   if (
     isEnvFlagEnabled(env.ENABLE_PAYMENT_VNPAY) &&
-    (process.env.NODE_ENV === 'production' ||
-      env.NODE_ENV === 'production' ||
-      deploymentProfile === 'cloud-demo')
+    !isVnpaySandboxAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile })
   ) {
-    throw new Error('Payment startup blocked: VNPAY Sandbox is forbidden in production');
+    throw new Error(
+      'Payment startup blocked: VNPAY Sandbox is forbidden outside development/test or explicit cloud-demo profile',
+    );
   }
   if (isEnvFlagEnabled(env.ENABLE_DEFERRED_PAYMENT_WEBHOOKS)) {
     throw new Error(

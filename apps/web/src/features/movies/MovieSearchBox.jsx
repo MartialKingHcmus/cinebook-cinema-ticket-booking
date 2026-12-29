@@ -150,7 +150,7 @@ export function MovieSearchBox({
                 }
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Nhập tên phim (tối thiểu 2 ký tự để gợi ý)…"
+              placeholder="Nhập tên phim"
               className="min-h-11 w-full rounded-control border border-border-interactive bg-surface py-2 pl-9 pr-12 text-sm text-foreground placeholder:text-muted-foreground"
             />
             {inputValue && (

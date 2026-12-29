@@ -58,6 +58,7 @@ import {
 import {
   assertCloudDemoConfig,
   isMockPaymentAllowed,
+  isVnpaySandboxAllowed,
   resolveDeploymentProfile,
 } from '../../../../infra/postgres/governance/deployment-profile.js';
 import { createEd25519ServiceTokenSigner } from './service-auth.js';
@@ -166,12 +167,11 @@ export async function loadCoreRuntimeEntrypointOptions(
   const enableVnpay = isEnvFlagEnabled(env.ENABLE_CORE_VNPAY_CHECKOUT);
   if (
     enableVnpay &&
-    (!enableBookings ||
-      !['development', 'test'].includes(env.NODE_ENV) ||
-      process.env.NODE_ENV === 'production' ||
-      deploymentProfile === 'cloud-demo')
+    (!enableBookings || !isVnpaySandboxAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile }))
   ) {
-    throw new Error('VNPAY Sandbox requires bookings in development or test');
+    throw new Error(
+      'VNPAY Sandbox requires bookings in development/test or explicit cloud-demo profile',
+    );
   }
   const enableAuthEmail = isEnvFlagEnabled(env.ENABLE_CORE_AUTH_EMAIL);
   const enableReportsClient = isEnvFlagEnabled(env.ENABLE_TV5_REPORTS_CLIENT);
@@ -318,8 +318,13 @@ export async function loadCoreRuntimeEntrypointOptions(
     const holdSecret =
       featureConfig.seatReservations?.holdSecret ??
       resolveHoldSecretFromEnv(env, 'ENABLE_TV4_BOOKINGS');
+    const enableMockPayment =
+      deploymentProfile === 'cloud-demo'
+        ? enableMockPaymentProxy
+        : enableMockPaymentProxy || !enableVnpay;
     featureConfig.bookings = {
       enableVnpay,
+      enableMockPayment,
       holdSecret,
       webhookSecret: s2s.paymentWebhookSecret,
       qrSecrets,
@@ -802,28 +807,6 @@ export function mountCoreProtectedFeatureRouters({
     mounted.push('tv4-seat-reservations');
   }
 
-  if (featureConfig.bookingTickets && featureConfig.bookingTickets.enabled !== false) {
-    const btConfig = featureConfig.bookingTickets;
-    if (!btConfig.qrSecrets || typeof btConfig.qrSecrets !== 'object') {
-      throw new TypeError('bookingTickets configuration requires qrSecrets');
-    }
-    for (const versionKey of Object.keys(btConfig.qrSecrets)) {
-      resolveQrSecret(btConfig.qrSecrets, versionKey);
-    }
-    const btModule = createBookingTicketsModule({
-      database,
-      qrSecrets: btConfig.qrSecrets,
-      authenticate,
-      authorize,
-      rateLimitMiddleware: btConfig.rateLimitMiddleware,
-      checkInLeadMinutes: btConfig.checkInLeadMinutes,
-    });
-    app.use('/api/v1', ...withRouteBase('/api/v1', btModule.publicRouter));
-    app.use('/api/v1', ...withRouteBase('/api/v1', btModule.customerRouter));
-    app.use('/api/v1', ...withRouteBase('/api/v1', btModule.staffRouter));
-    mounted.push('tv4-booking-tickets');
-  }
-
   if (featureConfig.bookings && featureConfig.bookings.enabled !== false) {
     const bConfig = featureConfig.bookings;
     if (typeof bConfig.holdSecret !== 'string' || bConfig.holdSecret.trim().length < 32) {
@@ -851,6 +834,7 @@ export function mountCoreProtectedFeatureRouters({
       pricingProvider: bConfig.pricingProvider,
       paymentClient: bConfig.paymentClient,
       enableVnpay: bConfig.enableVnpay === true,
+      enableMockPayment: bConfig.enableMockPayment,
       notificationClient: bConfig.notificationClient,
       optionalAuthenticate,
       rateLimitMiddleware: bConfig.rateLimitMiddleware,
@@ -865,9 +849,32 @@ export function mountCoreProtectedFeatureRouters({
       deploymentProfile: bConfig.deploymentProfile,
       availabilityBus,
     });
+    // Mount before bookingTickets so static GET /bookings/payment-options is not shadowed by GET /bookings/:bookingCode.
     app.use('/api/v1', ...withRouteBase('/api/v1', bookingsModule.router));
     app.use('/internal', ...withRouteBase('/internal', bookingsModule.webhookRouter));
     mounted.push('tv4-bookings');
+  }
+
+  if (featureConfig.bookingTickets && featureConfig.bookingTickets.enabled !== false) {
+    const btConfig = featureConfig.bookingTickets;
+    if (!btConfig.qrSecrets || typeof btConfig.qrSecrets !== 'object') {
+      throw new TypeError('bookingTickets configuration requires qrSecrets');
+    }
+    for (const versionKey of Object.keys(btConfig.qrSecrets)) {
+      resolveQrSecret(btConfig.qrSecrets, versionKey);
+    }
+    const btModule = createBookingTicketsModule({
+      database,
+      qrSecrets: btConfig.qrSecrets,
+      authenticate,
+      authorize,
+      rateLimitMiddleware: btConfig.rateLimitMiddleware,
+      checkInLeadMinutes: btConfig.checkInLeadMinutes,
+    });
+    app.use('/api/v1', ...withRouteBase('/api/v1', btModule.publicRouter));
+    app.use('/api/v1', ...withRouteBase('/api/v1', btModule.customerRouter));
+    app.use('/api/v1', ...withRouteBase('/api/v1', btModule.staffRouter));
+    mounted.push('tv4-booking-tickets');
   }
 
   if (featureConfig.adminBookings && featureConfig.adminBookings.enabled !== false) {

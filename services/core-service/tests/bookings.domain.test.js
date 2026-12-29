@@ -233,6 +233,7 @@ describe('bookings schemas, crypto and M03 pricing rules', () => {
     });
 
     expect(Object.keys(doc.paths)).toEqual([
+      '/api/v1/bookings/payment-options',
       '/api/v1/bookings',
       '/api/v1/bookings/{bookingCode}/cancel',
       '/internal/payment-events',

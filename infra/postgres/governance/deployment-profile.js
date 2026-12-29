@@ -9,12 +9,6 @@ const ALLOWED_EXPLICIT_PROFILES = new Set([
 ]);
 const HTTPS_EXACT_ORIGIN_REGEX = /^https:\/\/[^\s\p{Cc}\\/@?#*]+\/?$/iu;
 
-function isTruthyFlag(value) {
-  if (typeof value !== 'string') return false;
-  const normalized = value.trim().toLowerCase();
-  return normalized === 'true' || normalized === '1';
-}
-
 export function resolveDeploymentProfile(env = process.env) {
   const raw = env?.[DEPLOYMENT_PROFILE_ENV_VAR];
   if (raw === undefined || raw === null) {
@@ -67,11 +61,9 @@ export function assertCloudDemoConfig(env = process.env, { service = 'service' }
     );
   }
 
-  if (isTruthyFlag(env?.ENABLE_CORE_VNPAY_CHECKOUT) || isTruthyFlag(env?.ENABLE_PAYMENT_VNPAY)) {
-    throw new Error(
-      `${service} startup blocked: VNPay is strictly forbidden in cloud-demo deployment profile`,
-    );
-  }
+  // VNPay Sandbox is permitted under explicit cloud-demo (alongside Mock) or dev/test;
+  // pure production still strictly forbids both flags. Service runtime-assembly enforces
+  // worker and secret isolation boundaries.
 
   const rawE2eBudget =
     typeof env?.CORE_ALLOW_E2E_RATE_LIMIT_BUDGET === 'string'
@@ -127,6 +119,30 @@ export function assertCloudDemoConfig(env = process.env, { service = 'service' }
 }
 
 export function isMockPaymentAllowed({
+  nodeEnv,
+  deploymentProfile = DEPLOYMENT_PROFILE_DEFAULT,
+  processNodeEnv = process.env.NODE_ENV,
+} = {}) {
+  const profile = resolveDeploymentProfile({
+    [DEPLOYMENT_PROFILE_ENV_VAR]:
+      deploymentProfile === DEPLOYMENT_PROFILE_DEFAULT ? undefined : deploymentProfile,
+  });
+
+  if (profile === DEPLOYMENT_PROFILE_PRODUCTION) {
+    return false;
+  }
+
+  if (profile === DEPLOYMENT_PROFILE_CLOUD_DEMO) {
+    if (processNodeEnv === 'production' && nodeEnv !== 'production') {
+      return false;
+    }
+    return nodeEnv === 'production';
+  }
+
+  return processNodeEnv !== 'production' && ['development', 'test'].includes(nodeEnv);
+}
+
+export function isVnpaySandboxAllowed({
   nodeEnv,
   deploymentProfile = DEPLOYMENT_PROFILE_DEFAULT,
   processNodeEnv = process.env.NODE_ENV,
