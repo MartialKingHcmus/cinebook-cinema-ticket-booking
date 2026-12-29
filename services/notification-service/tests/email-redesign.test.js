@@ -83,6 +83,20 @@ describe('Email artwork allowlist & URL safety', () => {
     expect(resolveEmailQrImageUrl(undefined, EMAIL_QR_ORIGIN)).toBeNull();
   });
 
+  it('loads real local backdrop assets from default repo public root without network access', async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error('network must not be called'));
+    const artwork = await loadBookingArtworkBuffers({
+      posterUrl: null,
+      backdropUrl: '/reference-medi-cine/backdrops/avengers.webp',
+      webOrigin: WEB_ORIGIN,
+      fetchImpl,
+    });
+    expect(artwork.backdropBuffer).not.toBeNull();
+    expect(artwork.backdropBuffer.byteLength).toBeGreaterThan(1000);
+    expect(artwork.usedBlurredPosterFallback).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('returns null gracefully when remote artwork fetch fails or redirects', async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new TypeError('redirect blocked'));
     const artwork = await loadBookingArtworkBuffers({
@@ -118,6 +132,8 @@ describe('HTML email redesign (all 5 templates)', () => {
     expect(html).toContain('table-layout:fixed');
     expect(html).toContain('Vé 01/02');
     expect(html).toContain('Vé 02/02');
+    expect(html).toContain(`href="${WEB_ORIGIN}/bookings/CBKPEER6QEXHG"`);
+    expect(html).not.toContain('/booking-lookup');
     expect(html).toContain(`${EMAIL_QR_ORIGIN}${SAMPLE_QR_PATH}`);
     expect(html).not.toContain('CBK.fixture-token-1');
   });

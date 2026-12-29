@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_PUBLIC_ROOT = path.resolve(__dirname, '../../../../../../apps/web/public');
+const DEFAULT_PUBLIC_ROOT = path.resolve(__dirname, '../../../../../apps/web/public');
 
 export const ALLOWED_ARTWORK_HOSTS = Object.freeze(new Set(['cdn.moveek.com', 'image.tmdb.org']));
 export const MAX_ARTWORK_BYTES = 5 * 1024 * 1024;

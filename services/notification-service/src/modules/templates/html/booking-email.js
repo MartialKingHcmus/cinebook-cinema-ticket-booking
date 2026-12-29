@@ -30,7 +30,7 @@ export function renderBookingEmailHtml({
 }) {
   const safeWebOrigin = normalizeSafeOrigin(webOrigin);
   const lookupUrl = safeWebOrigin
-    ? `${safeWebOrigin}/booking-lookup?code=${encodeURIComponent(payload.bookingCode)}`
+    ? `${safeWebOrigin}/bookings/${encodeURIComponent(payload.bookingCode)}`
     : null;
   const posterUrl = normalizeEmailArtworkUrl(payload.posterUrl, { webOrigin: safeWebOrigin });
   const backdropUrl = normalizeEmailArtworkUrl(payload.backdropUrl, { webOrigin: safeWebOrigin });
