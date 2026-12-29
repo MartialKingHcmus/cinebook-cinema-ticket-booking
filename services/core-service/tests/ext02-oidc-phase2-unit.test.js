@@ -16,6 +16,7 @@ import {
   createGoogleOidcProvider,
 } from '../src/modules/auth/oidc-provider.js';
 import { generateOidcStartSecrets, sha256Hex } from '../src/modules/auth/oidc-security.js';
+import { parseOidcCallbackQuery } from '../src/modules/auth/oidc.schemas.js';
 import { UNIFIED_AUTH_LOCK_ORDER } from '../src/modules/auth/auth.repository.js';
 import { createAuthService } from '../src/modules/auth/auth.service.js';
 import { createAuthRouter } from '../src/modules/auth/auth.router.js';
@@ -196,6 +197,7 @@ describe('EXT-02 Phase 2D openid-client@6.9.1 provider adapter (CR-01)', () => {
     const idToken = await fixture.signToken(buildValidClaims(fixture.issuerBaseUrl, secrets.nonce));
     fixture.setTokenHandler((params, res) => {
       expect(params.get('code_verifier')).toBe(secrets.pkce.codeVerifier);
+      expect(params.get('redirect_uri')).toBe(REDIRECT_URI);
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -228,6 +230,45 @@ describe('EXT-02 Phase 2D openid-client@6.9.1 provider adapter (CR-01)', () => {
     expect('access_token' in identity).toBe(false);
     expect('refresh_token' in identity).toBe(false);
     expect('id_token' in identity).toBe(false);
+  });
+
+  it('sends configured redirect_uri when callbackUrl comes from parseOidcCallbackQuery placeholder origin', async () => {
+    const secrets = generateOidcStartSecrets();
+    const idToken = await fixture.signToken(buildValidClaims(fixture.issuerBaseUrl, secrets.nonce));
+    let observedRedirectUri = null;
+    fixture.setTokenHandler((params, res) => {
+      observedRedirectUri = params.get('redirect_uri');
+      if (observedRedirectUri !== REDIRECT_URI) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'redirect_uri_mismatch' }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          access_token: 'DROP_ME',
+          token_type: 'Bearer',
+          expires_in: 3600,
+          id_token: idToken,
+        }),
+      );
+    });
+
+    const parsed = parseOidcCallbackQuery(
+      `/api/v1/auth/google/callback?code=REAL_CODE&state=${encodeURIComponent(secrets.state)}`,
+      fixture.issuerBaseUrl,
+    );
+    expect(parsed.callbackUrl.origin).toBe('http://localhost');
+
+    const identity = await provider.exchangeAuthorizationCode({
+      currentUrl: parsed.callbackUrl,
+      expectedState: secrets.state,
+      expectedNonce: secrets.nonce,
+      pkceCodeVerifier: secrets.pkce.codeVerifier,
+    });
+
+    expect(observedRedirectUri).toBe(REDIRECT_URI);
+    expect(identity.subject).toBe('10876543210CaseSub');
   });
 
   it('classifies Workspace hd as authoritative and third-party mailbox without hd as non-authoritative', () => {

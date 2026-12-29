@@ -37,8 +37,16 @@ describe('EXT-02 runtime config validation & wiring (default disabled)', () => {
     });
   });
 
-  it('rejects GOOGLE_OIDC_SIGNUP_ENABLED=true, invalid boolean flags, and dev HTTP flag in production', () => {
-    expect(() => loadGoogleOidcConfig({ GOOGLE_OIDC_SIGNUP_ENABLED: 'true' })).toThrow(
+  it('validates GOOGLE_OIDC_SIGNUP_ENABLED, rejects invalid boolean flags, and rejects dev HTTP flag in production', () => {
+    expect(
+      loadGoogleOidcConfig({ GOOGLE_OIDC_ENABLED: 'false', GOOGLE_OIDC_SIGNUP_ENABLED: 'true' }),
+    ).toEqual({
+      enabled: false,
+      linkingEnabled: false,
+      signupEnabled: false,
+      allowLocalhostHttpCallbackForDevOnly: false,
+    });
+    expect(() => loadGoogleOidcConfig({ GOOGLE_OIDC_SIGNUP_ENABLED: 'yes' })).toThrow(
       /GOOGLE_OIDC_SIGNUP_ENABLED/,
     );
     expect(() => loadGoogleOidcConfig({ GOOGLE_OIDC_ENABLED: 'yes' })).toThrow(
@@ -225,6 +233,14 @@ describe('EXT-02 runtime config validation & wiring (default disabled)', () => {
     expect(ok.signupEnabled).toBe(false);
     expect(ok.linkingEnabled).toBe(false);
     expect(ok.txKeyVersion).toBe('k1');
+
+    const withSignup = loadGoogleOidcConfig(
+      { ...base, GOOGLE_OIDC_SIGNUP_ENABLED: 'true' },
+      { requireAuthEnabled: true },
+    );
+    expect(withSignup.enabled).toBe(true);
+    expect(withSignup.signupEnabled).toBe(true);
+    expect(withSignup.linkingEnabled).toBe(false);
   });
 
   it('keeps oidcRouter null when disabled and mounts /api/v1/auth/google when enabled', async () => {
@@ -294,6 +310,58 @@ describe('EXT-02 runtime config validation & wiring (default disabled)', () => {
       enabled: false,
       signupEnabled: false,
       linkingEnabled: false,
+    });
+
+    const signupMockDb = {
+      raw: async () => ({
+        rows: [
+          {
+            id: 'google_oidc',
+            config_version: '2',
+            enabled: true,
+            signup_enabled: true,
+            linking_enabled: true,
+          },
+        ],
+      }),
+      transaction: async (fn) => fn(signupMockDb),
+    };
+    const signupMod = createAuthModule({
+      database: signupMockDb,
+      privateKey: kp.privateKey,
+      publicKey: kp.publicKey,
+      keyId: 'k1',
+      webOrigin: 'https://cinebook.example.com',
+      rateLimitMiddleware: false,
+      oidcConfig: {
+        enabled: true,
+        linkingEnabled: true,
+        signupEnabled: true,
+        clientId: 'synth-client-id.apps.googleusercontent.com',
+        clientSecret: 'synth-client-secret',
+        redirectUri: 'https://cinebook.example.com/api/v1/auth/google/callback',
+        txKeyBase64: validTxKey,
+        txKeyVersion: 'k1',
+        issuerUrl: 'https://accounts.google.com',
+      },
+      oidcProviderFactory: () => ({
+        buildAuthorizationUrl: async () => 'https://accounts.google.com/o/oauth2/v2/auth',
+        exchangeAndVerifyCallback: async () => {
+          throw new Error('not used in capabilities check');
+        },
+      }),
+    });
+    const signupApp = createApp({
+      database: signupMockDb,
+      settings: { webOrigin: 'https://cinebook.example.com' },
+      authModule: signupMod,
+      featureConfig: false,
+    });
+    const signupRes = await request(signupApp).get('/api/v1/auth/google/capabilities').expect(200);
+    expect(signupRes.body.data).toEqual({
+      enabled: true,
+      signupEnabled: true,
+      linkingEnabled: true,
     });
   });
 

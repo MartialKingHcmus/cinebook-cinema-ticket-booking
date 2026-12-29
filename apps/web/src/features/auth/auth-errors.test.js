@@ -21,6 +21,14 @@ describe('Auth error copy', () => {
     expect(authErrorMessage({ code: 'LAST_ADMIN_REQUIRED' })).toContain(
       'quản trị viên đang hoạt động cuối cùng',
     );
+    expect(authErrorMessage({ code: 'OIDC_RESTART_REQUIRED' })).toContain('hết hạn');
+    expect(authErrorMessage({ code: 'OIDC_DISABLED' })).toContain('đang tắt');
+  });
+
+  it('explains OIDC_NOT_ALLOWED neutrally with linking instructions', () => {
+    expect(authErrorMessage({ code: 'OIDC_NOT_ALLOWED' })).toBe(
+      'Không thể đăng nhập bằng Google với tài khoản này. Nếu chưa liên kết, vui lòng đăng nhập bằng email & mật khẩu rồi vào mục Hồ sơ để liên kết tài khoản Google.',
+    );
   });
 
   it('explains OIDC_NOT_ALLOWED neutrally with linking instructions', () => {

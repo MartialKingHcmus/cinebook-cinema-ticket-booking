@@ -32,6 +32,34 @@ function toMs(val) {
   return val instanceof Date ? val.getTime() : new Date(val).getTime();
 }
 
+function deriveCustomerFullNameFromEmail(email) {
+  const localPart = typeof email === 'string' ? email.split('@')[0] : '';
+  const plusIndex = localPart.indexOf('+');
+  const basePart = plusIndex > 0 ? localPart.slice(0, plusIndex) : localPart;
+  const normalized = basePart
+    .replace(/[._-]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      const [first, ...rest] = [...word];
+      return first ? first.toUpperCase() + rest.join('').toLowerCase() : '';
+    })
+    .join(' ');
+  const truncated = [...normalized].slice(0, 120).join('').trim();
+  if (truncated.length >= 2) {
+    return truncated;
+  }
+  return 'Cinebook Member';
+}
+
+async function markCompleteTerminal(trx, txId, { phase, reason, status, code, message }) {
+  await trx('oidc_transactions').where({ id: txId }).update({ phase, terminal_reason: reason });
+  return { outcome: 'TERMINAL_ERROR', status, code, message };
+}
+
 export function createOidcRepository(database) {
   if (!database) {
     throw new TypeError('createOidcRepository requires a database handle');
@@ -47,8 +75,7 @@ export function createOidcRepository(database) {
         const evaluated = evaluatePolicySnapshot(policyRow, envFlags);
         return Object.freeze({
           enabled: evaluated.enabled,
-          // Google-only signup remains strictly disabled in Phase 3.
-          signupEnabled: false,
+          signupEnabled: evaluated.signupEnabled,
           linkingEnabled: evaluated.linkingEnabled,
         });
       });
@@ -566,6 +593,12 @@ export function createOidcRepository(database) {
             .where({ provider: 'google', subject: identity.subject })
             .first('user_id');
           candidateUserId = identityLookup?.user_id ?? null;
+          if (!candidateUserId && policy.signupEnabled) {
+            const emailUserLookup = await trx('users')
+              .whereRaw('lower(btrim(email)) = ?', [identity.email])
+              .first('id');
+            candidateUserId = emailUserLookup?.id ?? null;
+          }
         }
 
         let userRow = null;
@@ -663,32 +696,76 @@ export function createOidcRepository(database) {
             .where({ provider: 'google', subject: identity.subject })
             .forUpdate()
             .first('id', 'user_id');
-          if (!mapped || !userRow || String(mapped.user_id) !== String(userRow.id)) {
-            // No auto-link by email and no Google-only signup in Phase 3.
-            return failTerminal(
-              'FAILED',
-              'IDENTITY_NOT_LINKED',
-              403,
-              OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-            );
+          if (!mapped) {
+            if (!policy.signupEnabled) {
+              return failTerminal(
+                'FAILED',
+                'IDENTITY_NOT_LINKED',
+                403,
+                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+              );
+            }
+            if (!identity.emailVerified || !identity.emailAuthoritative) {
+              return failTerminal(
+                'FAILED',
+                'EMAIL_NOT_AUTHORITATIVE',
+                403,
+                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+              );
+            }
+            // No auto-link by email: existing password/registered account must sign in locally and link.
+            // Plain read if !userRow avoids acquiring a late `users` row lock after epochs/tx.
+            const existingEmailUser =
+              userRow ??
+              (await trx('users')
+                .whereRaw('lower(btrim(email)) = ?', [identity.email])
+                .first('id'));
+            if (existingEmailUser) {
+              return failTerminal(
+                'FAILED',
+                'EMAIL_ALREADY_REGISTERED_UNLINKED',
+                403,
+                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+              );
+            }
+            step = 'CREATE';
+            claimsPayload = {
+              v: 1,
+              sub: identity.subject,
+              email: identity.email,
+              createCustomer: true,
+            };
+          } else {
+            if (!userRow || String(mapped.user_id) !== String(userRow.id)) {
+              return failTerminal(
+                'CANCELLED',
+                'IDENTITY_CHANGED_DURING_EXCHANGE',
+                409,
+                OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              );
+            }
+            const roles = await readUserRoles(trx, userRow.id);
+            if (
+              userRow.status !== 'ACTIVE' ||
+              !userRow.email_verified_at ||
+              !isPureCustomer(roles)
+            ) {
+              return failTerminal(
+                'FAILED',
+                'ACCOUNT_NOT_ELIGIBLE',
+                403,
+                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+              );
+            }
+            step = 'SIGN_IN';
+            claimsPayload = {
+              v: 1,
+              sub: identity.subject,
+              email: identity.email,
+              mappedUserId: userRow.id,
+              sv: Number(userRow.security_version),
+            };
           }
-          const roles = await readUserRoles(trx, userRow.id);
-          if (userRow.status !== 'ACTIVE' || !userRow.email_verified_at || !isPureCustomer(roles)) {
-            return failTerminal(
-              'FAILED',
-              'ACCOUNT_NOT_ELIGIBLE',
-              403,
-              OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-            );
-          }
-          step = 'SIGN_IN';
-          claimsPayload = {
-            v: 1,
-            sub: identity.subject,
-            email: identity.email,
-            mappedUserId: userRow.id,
-            sv: Number(userRow.security_version),
-          };
         } else {
           // LINK: authoritative verified Google email must match verified local email; pure Customer with password.
           if (!identity.emailVerified || !identity.emailAuthoritative) {
@@ -866,6 +943,13 @@ export function createOidcRepository(database) {
             'Authentication policy changed',
           );
         }
+        if (tx.step === 'CREATE' && !policy.signupEnabled) {
+          throw new AppError(
+            409,
+            OIDC_SAFE_DIAGNOSTIC_CODES.CONFIG_CHANGED,
+            'Google signup policy changed; restart sign-in',
+          );
+        }
 
         if (tx.intent === 'LINK') {
           if (!policy.linkingEnabled) {
@@ -928,284 +1012,451 @@ export function createOidcRepository(database) {
       authRepository,
       now = new Date(),
     }) {
-      return database.transaction(async (trx) => {
-        const policyRow = await readPolicyWithSharedLock(trx);
-        const policy = evaluatePolicySnapshot(policyRow, envFlags);
-        if (!policy.enabled) {
-          throw new AppError(
-            404,
-            OIDC_SAFE_DIAGNOSTIC_CODES.DISABLED,
-            'Google sign-in is disabled',
-          );
-        }
-
-        // Unlocked lookup to resolve userId before locking in canonical order.
-        const lookup = await trx('oidc_transactions').where({ finish_hash: finishHash }).first('*');
-        if (!lookup) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Invalid completion ticket',
-          );
-        }
-        if (
-          !timingSafeHexEqual(lookup.binding_hash, bindingHash) ||
-          !timingSafeHexEqual(lookup.tx_cookie_hash, txCookieHash)
-        ) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Browser binding mismatch',
-          );
-        }
-        if (lookup.phase !== 'READY') {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Transaction cannot be completed or was already used',
-          );
-        }
-
-        const claims = unsealClaims(
-          { keyVersion: lookup.aead_key_version, ciphertext: lookup.claims_ciphertext },
-          {
-            txId: lookup.id,
-            intent: lookup.intent,
-            bindingHash: lookup.binding_hash,
-            expectedEpoch: Number(lookup.expected_epoch),
-            configVersion: Number(lookup.config_version),
-          },
-        );
-        if (
-          !claims?.mappedUserId ||
-          (lookup.link_user_id && String(claims.mappedUserId) !== String(lookup.link_user_id))
-        ) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Invalid proof claims',
-          );
-        }
-
-        // Canonical lock order: users -> oidc_browser_epochs -> oidc_transactions -> identities -> families -> tokens.
-        const userRow = await trx('users')
-          .where({ id: claims.mappedUserId })
-          .forUpdate()
-          .first(
-            'id',
-            'email',
-            'full_name',
-            'status',
-            'email_verified_at',
-            'password_hash',
-            'security_version',
-          );
-        const epochRow = await trx('oidc_browser_epochs')
-          .where({ binding_hash: lookup.binding_hash })
-          .forUpdate()
-          .first('binding_hash', 'epoch', 'current_family_id');
-        const tx = await trx('oidc_transactions').where({ id: lookup.id }).forUpdate().first('*');
-
-        if (!userRow || !epochRow || !tx || tx.phase !== 'READY') {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Transaction cannot be completed',
-          );
-        }
-        if (
-          !timingSafeHexEqual(tx.binding_hash, bindingHash) ||
-          !timingSafeHexEqual(tx.tx_cookie_hash, txCookieHash)
-        ) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Browser binding mismatch',
-          );
-        }
-        if (String(tx.confirmation_id) !== String(confirmationId)) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Confirmation ID mismatch',
-          );
-        }
-        if (
-          !tx.finish_expires_at ||
-          now.getTime() >= toMs(tx.finish_expires_at) ||
-          now.getTime() >= toMs(tx.expires_at)
-        ) {
-          await trx('oidc_transactions')
-            .where({ id: tx.id })
-            .update({ phase: 'EXPIRED', terminal_reason: 'EXPIRED_AT_COMPLETE' });
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Transaction expired',
-          );
-        }
-        if (
-          Number(epochRow.epoch) !== Number(tx.expected_epoch) ||
-          policy.configVersion !== Number(tx.config_version)
-        ) {
-          await trx('oidc_transactions')
-            .where({ id: tx.id })
-            .update({ phase: 'CANCELLED', terminal_reason: 'STATE_CHANGED_AT_COMPLETE' });
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Session or policy changed',
-          );
-        }
-
-        const roles = await readUserRoles(trx, userRow.id);
-        if (
-          userRow.status !== 'ACTIVE' ||
-          !userRow.email_verified_at ||
-          !isPureCustomer(roles) ||
-          Number(userRow.security_version) !== Number(claims.sv)
-        ) {
-          await trx('oidc_transactions')
-            .where({ id: tx.id })
-            .update({ phase: 'CANCELLED', terminal_reason: 'SECURITY_STATE_CHANGED' });
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Account state changed',
-          );
-        }
-
-        if (tx.intent === 'LOGIN') {
-          const identityRow = await trx('user_external_identities')
-            .where({ provider: 'google', subject: claims.sub, user_id: userRow.id })
-            .forUpdate()
-            .first('id');
-          if (!identityRow) {
-            await trx('oidc_transactions')
-              .where({ id: tx.id })
-              .update({ phase: 'FAILED', terminal_reason: 'IDENTITY_MISSING_AT_COMPLETE' });
+      let createTxIdForRace = null;
+      try {
+        const txResult = await database.transaction(async (trx) => {
+          const policyRow = await readPolicyWithSharedLock(trx);
+          const policy = evaluatePolicySnapshot(policyRow, envFlags);
+          if (!policy.enabled) {
             throw new AppError(
-              403,
-              OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-              'Google account not linked',
+              404,
+              OIDC_SAFE_DIAGNOSTIC_CODES.DISABLED,
+              'Google sign-in is disabled',
             );
           }
 
-          // Mark CONSUMED BEFORE createRefreshSession so cancelPendingOidcTransactionsInTrx skips this tx.
-          await trx('user_external_identities')
-            .where({ id: identityRow.id })
-            .update({ last_login_at: now });
+          // Unlocked lookup to resolve userId before locking in canonical order.
+          const lookup = await trx('oidc_transactions')
+            .where({ finish_hash: finishHash })
+            .first('*');
+          if (!lookup) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Invalid completion ticket',
+            );
+          }
+          if (
+            !timingSafeHexEqual(lookup.binding_hash, bindingHash) ||
+            !timingSafeHexEqual(lookup.tx_cookie_hash, txCookieHash)
+          ) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Browser binding mismatch',
+            );
+          }
+          if (lookup.phase !== 'READY') {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Transaction cannot be completed or was already used',
+            );
+          }
+
+          const claims = unsealClaims(
+            { keyVersion: lookup.aead_key_version, ciphertext: lookup.claims_ciphertext },
+            {
+              txId: lookup.id,
+              intent: lookup.intent,
+              bindingHash: lookup.binding_hash,
+              expectedEpoch: Number(lookup.expected_epoch),
+              configVersion: Number(lookup.config_version),
+            },
+          );
+          const isCreateCustomer = lookup.intent === 'LOGIN' && lookup.step === 'CREATE';
+          if (isCreateCustomer) {
+            createTxIdForRace = lookup.id;
+            if (
+              claims?.createCustomer !== true ||
+              lookup.link_user_id ||
+              typeof claims.sub !== 'string' ||
+              claims.sub.length === 0 ||
+              typeof claims.email !== 'string' ||
+              claims.email.length === 0
+            ) {
+              throw new AppError(
+                409,
+                OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+                'Invalid proof claims',
+              );
+            }
+          } else if (
+            !claims?.mappedUserId ||
+            (lookup.link_user_id && String(claims.mappedUserId) !== String(lookup.link_user_id))
+          ) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Invalid proof claims',
+            );
+          }
+
+          // Canonical lock order: users -> oidc_browser_epochs -> oidc_transactions -> identities -> families -> tokens.
+          let userIdToLock = isCreateCustomer ? null : claims.mappedUserId;
+          if (isCreateCustomer) {
+            const existingEmailLookup = await trx('users')
+              .whereRaw('lower(btrim(email)) = ?', [claims.email])
+              .first('id');
+            userIdToLock = existingEmailLookup?.id ?? null;
+          }
+          const userRow = userIdToLock
+            ? await trx('users')
+                .where({ id: userIdToLock })
+                .forUpdate()
+                .first(
+                  'id',
+                  'email',
+                  'full_name',
+                  'status',
+                  'email_verified_at',
+                  'password_hash',
+                  'security_version',
+                )
+            : null;
+          const epochRow = await trx('oidc_browser_epochs')
+            .where({ binding_hash: lookup.binding_hash })
+            .forUpdate()
+            .first('binding_hash', 'epoch', 'current_family_id');
+          const tx = await trx('oidc_transactions').where({ id: lookup.id }).forUpdate().first('*');
+
+          if (!epochRow || !tx || tx.phase !== 'READY' || (!isCreateCustomer && !userRow)) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Transaction cannot be completed',
+            );
+          }
+          if (
+            !timingSafeHexEqual(tx.binding_hash, bindingHash) ||
+            !timingSafeHexEqual(tx.tx_cookie_hash, txCookieHash)
+          ) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Browser binding mismatch',
+            );
+          }
+          if (String(tx.confirmation_id) !== String(confirmationId)) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Confirmation ID mismatch',
+            );
+          }
+          if (
+            !tx.finish_expires_at ||
+            now.getTime() >= toMs(tx.finish_expires_at) ||
+            now.getTime() >= toMs(tx.expires_at)
+          ) {
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'EXPIRED',
+              reason: 'EXPIRED_AT_COMPLETE',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Transaction expired',
+            });
+          }
+          if (
+            Number(epochRow.epoch) !== Number(tx.expected_epoch) ||
+            policy.configVersion !== Number(tx.config_version)
+          ) {
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'CANCELLED',
+              reason: 'STATE_CHANGED_AT_COMPLETE',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Session or policy changed',
+            });
+          }
+
+          if (tx.step === 'CREATE') {
+            if (!policy.signupEnabled) {
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'CANCELLED',
+                reason: 'POLICY_DISABLED_AT_COMPLETE',
+                status: 409,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.CONFIG_CHANGED,
+                message: 'Google signup is disabled; restart sign-in',
+              });
+            }
+
+            // Plain read if !userRow avoids taking a `users` lock after epochs/tx; concurrent inserts hit uq_users_email_normalized (23505).
+            const conflictingEmailUser =
+              userRow ??
+              (await trx('users').whereRaw('lower(btrim(email)) = ?', [claims.email]).first('id'));
+            if (conflictingEmailUser) {
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'FAILED',
+                reason: 'EMAIL_ALREADY_REGISTERED_UNLINKED',
+                status: 403,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+                message:
+                  'Email is already registered; sign in with email and password to link Google',
+              });
+            }
+
+            const existingIdentity = await trx('user_external_identities')
+              .where({ provider: 'google', subject: claims.sub })
+              .forUpdate()
+              .first('id');
+            if (existingIdentity) {
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'CANCELLED',
+                reason: 'IDENTITY_ALREADY_EXISTS_AT_COMPLETE',
+                status: 409,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+                message: 'Google account state changed; retry sign-in',
+              });
+            }
+
+            const customerRole = await trx('roles').where({ code: 'customer' }).first('id');
+            if (!customerRole) {
+              throw new AppError(500, 'INTERNAL_ERROR', 'Customer role seed is missing');
+            }
+
+            const createdUserId = randomUUID();
+            const fullName = deriveCustomerFullNameFromEmail(claims.email);
+            const [createdUser] = await trx('users')
+              .insert({
+                id: createdUserId,
+                email: claims.email,
+                password_hash: null,
+                full_name: fullName,
+                phone: null,
+                status: 'ACTIVE',
+                email_verified_at: now,
+                security_version: 0,
+                created_at: now,
+                updated_at: now,
+              })
+              .returning(['id', 'email', 'full_name', 'status', 'security_version']);
+
+            await trx('user_roles').insert({
+              user_id: createdUser.id,
+              role_id: customerRole.id,
+            });
+
+            await trx('user_external_identities').insert({
+              id: randomUUID(),
+              user_id: createdUser.id,
+              provider: 'google',
+              subject: claims.sub,
+              linked_at: now,
+              last_login_at: now,
+            });
+
+            // Mark CONSUMED BEFORE createRefreshSession so cancelPendingOidcTransactionsInTrx skips this tx.
+            await trx('oidc_transactions')
+              .where({ id: tx.id })
+              .update({ phase: 'CONSUMED', consumed_at: now });
+
+            const session = await authRepository.createRefreshSession({
+              userId: createdUser.id,
+              tokenHash: nextRefreshTokenHash,
+              expiresAt: refreshExpiresAt,
+              now,
+              authMethod: 'GOOGLE_OIDC',
+              browserBindingHash: bindingHash,
+              trx,
+            });
+
+            return {
+              intent: 'LOGIN',
+              familyId: session.familyId,
+              user: {
+                id: createdUser.id,
+                email: createdUser.email,
+                fullName: createdUser.full_name,
+                status: createdUser.status,
+                roles: ['customer'],
+              },
+            };
+          }
+
+          const roles = await readUserRoles(trx, userRow.id);
+          if (
+            userRow.status !== 'ACTIVE' ||
+            !userRow.email_verified_at ||
+            !isPureCustomer(roles) ||
+            Number(userRow.security_version) !== Number(claims.sv)
+          ) {
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'CANCELLED',
+              reason: 'SECURITY_STATE_CHANGED',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Account state changed',
+            });
+          }
+
+          if (tx.intent === 'LOGIN') {
+            const identityRow = await trx('user_external_identities')
+              .where({ provider: 'google', subject: claims.sub, user_id: userRow.id })
+              .forUpdate()
+              .first('id');
+            if (!identityRow) {
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'FAILED',
+                reason: 'IDENTITY_MISSING_AT_COMPLETE',
+                status: 403,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+                message: 'Google account not linked',
+              });
+            }
+
+            // Mark CONSUMED BEFORE createRefreshSession so cancelPendingOidcTransactionsInTrx skips this tx.
+            await trx('user_external_identities')
+              .where({ id: identityRow.id })
+              .update({ last_login_at: now });
+            await trx('oidc_transactions')
+              .where({ id: tx.id })
+              .update({ phase: 'CONSUMED', consumed_at: now });
+
+            const session = await authRepository.createRefreshSession({
+              userId: userRow.id,
+              tokenHash: nextRefreshTokenHash,
+              expiresAt: refreshExpiresAt,
+              now,
+              authMethod: 'GOOGLE_OIDC',
+              browserBindingHash: bindingHash,
+              trx,
+            });
+
+            return {
+              intent: 'LOGIN',
+              familyId: session.familyId,
+              user: {
+                id: userRow.id,
+                email: userRow.email,
+                fullName: userRow.full_name,
+                status: userRow.status,
+                roles,
+              },
+            };
+          }
+
+          // LINK completion
+          if (!policy.linkingEnabled) {
+            throw new AppError(
+              403,
+              OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+              'Google linking is disabled',
+            );
+          }
+          if (!sessionUserId || !sessionId) {
+            throw new AppError(401, 'AUTH_REQUIRED', 'Authentication required');
+          }
+          if (
+            String(sessionUserId) !== String(tx.link_user_id) ||
+            String(sessionId) !== String(tx.expected_sid) ||
+            Number(userRow.security_version) !== Number(tx.expected_security_version) ||
+            userRow.password_hash === null
+          ) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Linking session changed',
+            );
+          }
+          if (now.getTime() - toMs(tx.reauthenticated_at) > LINK_REAUTH_MAX_AGE_MS) {
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'EXPIRED',
+              reason: 'REAUTH_WINDOW_EXPIRED',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Reauthentication expired',
+            });
+          }
+
+          const activeFamily = await trx('refresh_token_families')
+            .where({ id: sessionId, user_id: userRow.id })
+            .forUpdate()
+            .first('id', 'revoked_at', 'reuse_detected_at', 'browser_binding_hash', 'issued_epoch');
+          if (
+            !activeFamily ||
+            activeFamily.revoked_at !== null ||
+            activeFamily.reuse_detected_at !== null ||
+            !activeFamily.browser_binding_hash ||
+            !timingSafeHexEqual(activeFamily.browser_binding_hash, bindingHash) ||
+            Number(activeFamily.issued_epoch) !== Number(epochRow.epoch)
+          ) {
+            throw new AppError(
+              409,
+              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              'Linking session expired',
+            );
+          }
+
+          try {
+            await trx('user_external_identities').insert({
+              id: randomUUID(),
+              user_id: userRow.id,
+              provider: 'google',
+              subject: claims.sub,
+              linked_at: now,
+            });
+          } catch (err) {
+            if (err?.code === '23505') {
+              throw new AppError(
+                403,
+                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+                'Google identity is already linked',
+              );
+            }
+            throw err;
+          }
+
           await trx('oidc_transactions')
             .where({ id: tx.id })
             .update({ phase: 'CONSUMED', consumed_at: now });
 
-          const session = await authRepository.createRefreshSession({
-            userId: userRow.id,
-            tokenHash: nextRefreshTokenHash,
-            expiresAt: refreshExpiresAt,
-            now,
-            authMethod: 'GOOGLE_OIDC',
-            browserBindingHash: bindingHash,
-            trx,
+          // Approved contract: successful LINK revokes all sessions, bumps security_version & epochs, requires reauthentication.
+          await revokeAllUserSessionsInTrx(trx, userRow.id, now, {
+            bumpSecurityVersion: true,
+            invalidateBrowserBindings: true,
           });
 
-          return {
-            intent: 'LOGIN',
-            familyId: session.familyId,
-            user: {
-              id: userRow.id,
-              email: userRow.email,
-              fullName: userRow.full_name,
-              status: userRow.status,
-              roles,
-            },
-          };
-        }
+          return { intent: 'LINK', linked: true, reauthenticate: true };
+        });
 
-        // LINK completion
-        if (!policy.linkingEnabled) {
-          throw new AppError(
-            403,
-            OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-            'Google linking is disabled',
-          );
+        if (txResult?.outcome === 'TERMINAL_ERROR') {
+          throw new AppError(txResult.status, txResult.code, txResult.message);
         }
-        if (!sessionUserId || !sessionId) {
-          throw new AppError(401, 'AUTH_REQUIRED', 'Authentication required');
-        }
-        if (
-          String(sessionUserId) !== String(tx.link_user_id) ||
-          String(sessionId) !== String(tx.expected_sid) ||
-          Number(userRow.security_version) !== Number(tx.expected_security_version) ||
-          userRow.password_hash === null
-        ) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Linking session changed',
-          );
-        }
-        if (now.getTime() - toMs(tx.reauthenticated_at) > LINK_REAUTH_MAX_AGE_MS) {
-          await trx('oidc_transactions')
-            .where({ id: tx.id })
-            .update({ phase: 'EXPIRED', terminal_reason: 'REAUTH_WINDOW_EXPIRED' });
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Reauthentication expired',
-          );
-        }
-
-        const activeFamily = await trx('refresh_token_families')
-          .where({ id: sessionId, user_id: userRow.id })
-          .forUpdate()
-          .first('id', 'revoked_at', 'reuse_detected_at', 'browser_binding_hash', 'issued_epoch');
-        if (
-          !activeFamily ||
-          activeFamily.revoked_at !== null ||
-          activeFamily.reuse_detected_at !== null ||
-          !activeFamily.browser_binding_hash ||
-          !timingSafeHexEqual(activeFamily.browser_binding_hash, bindingHash) ||
-          Number(activeFamily.issued_epoch) !== Number(epochRow.epoch)
-        ) {
-          throw new AppError(
-            409,
-            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-            'Linking session expired',
-          );
-        }
-
-        try {
-          await trx('user_external_identities').insert({
-            id: randomUUID(),
-            user_id: userRow.id,
-            provider: 'google',
-            subject: claims.sub,
-            linked_at: now,
-          });
-        } catch (err) {
-          if (err?.code === '23505') {
+        return txResult;
+      } catch (err) {
+        if (err?.code === '23505') {
+          const constraint = String(err?.constraint ?? '').toLowerCase();
+          const isEmailRace = constraint.includes('uq_users_email');
+          if (createTxIdForRace && typeof database === 'function') {
+            await Promise.resolve()
+              .then(() =>
+                database('oidc_transactions')
+                  .where({ id: createTxIdForRace, phase: 'READY' })
+                  .update({
+                    phase: isEmailRace ? 'FAILED' : 'CANCELLED',
+                    terminal_reason: isEmailRace
+                      ? 'EMAIL_ALREADY_REGISTERED_UNLINKED'
+                      : 'IDENTITY_ALREADY_EXISTS_AT_COMPLETE',
+                  }),
+              )
+              .catch(() => {});
+          }
+          if (isEmailRace) {
             throw new AppError(
               403,
               OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-              'Google identity is already linked',
+              'Email is already registered; sign in with email and password to link Google',
             );
           }
-          throw err;
+          throw new AppError(
+            409,
+            OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+            'Google account state changed; retry sign-in',
+          );
         }
-
-        await trx('oidc_transactions')
-          .where({ id: tx.id })
-          .update({ phase: 'CONSUMED', consumed_at: now });
-
-        // Approved contract: successful LINK revokes all sessions, bumps security_version & epochs, requires reauthentication.
-        await revokeAllUserSessionsInTrx(trx, userRow.id, now, {
-          bumpSecurityVersion: true,
-          invalidateBrowserBindings: true,
-        });
-
-        return { intent: 'LINK', linked: true, reauthenticate: true };
-      });
+        throw err;
+      }
     },
 
     async cancelTransaction({

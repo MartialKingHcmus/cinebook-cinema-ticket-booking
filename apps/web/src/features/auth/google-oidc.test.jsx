@@ -223,8 +223,47 @@ describe('EXT-02 Frontend Google OIDC functional integration (mocked, lightweigh
     expect(msg).not.toMatch(/client_secret|secret_should_not_leak/);
   });
 
+  it('supports CREATE first-time customer signup confirmation on GoogleCompletePage', async () => {
+    Object.defineProperty(navigator, 'locks', {
+      value: { request: vi.fn((_n, _o, fn) => fn()) },
+      configurable: true,
+    });
+    globalThis.BroadcastChannel = class {};
+
+    vi.spyOn(googleOidcApi, 'preview').mockResolvedValueOnce({
+      step: 'CREATE',
+      confirmationId: '22222222-2222-4222-8222-222222222222',
+      maskedAccount: 'ne***@g***.com',
+      returnKey: 'MOVIES',
+      expiresIn: 60,
+    });
+    const completeGoogleLogin = vi.fn().mockResolvedValue({ id: 'u-new', roles: ['customer'] });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/auth/google/complete" element={<GoogleCompletePage />} />
+        <Route path="/movies" element={<div>MOVIES_OK</div>} />
+      </Routes>,
+      {
+        initialEntries: ['/auth/google/complete'],
+        authValue: { completeGoogleLogin },
+      },
+    );
+
+    expect((await screen.findByText('ne***@g***.com')).textContent).toBe('ne***@g***.com');
+    expect(screen.getByText(/Tài khoản Google này chưa được đăng ký trên Cinebook/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận tạo tài khoản và đăng nhập' }));
+    await waitFor(() =>
+      expect(completeGoogleLogin).toHaveBeenCalledWith({
+        confirmationId: '22222222-2222-4222-8222-222222222222',
+      }),
+    );
+    expect((await screen.findByText('MOVIES_OK')).textContent).toBe('MOVIES_OK');
+  });
+
   it('shows linking helper note under Google button and renders OIDC_NOT_ALLOWED with high-contrast text-destructive alert', async () => {
-    vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValue({
+    vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValueOnce({
       enabled: true,
       signupEnabled: false,
       linkingEnabled: true,
@@ -235,7 +274,20 @@ describe('EXT-02 Frontend Google OIDC functional integration (mocked, lightweigh
     ).toBeTruthy();
     rBtn.unmount();
 
-    vi.spyOn(googleOidcApi, 'preview').mockRejectedValue(
+    vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValueOnce({
+      enabled: true,
+      signupEnabled: true,
+      linkingEnabled: true,
+    });
+    const rBtnSignup = renderWithProviders(<GoogleSignInButton />);
+    expect(
+      await screen.findByText(
+        'Hỗ trợ tạo tài khoản khách hàng mới hoặc đăng nhập bằng tài khoản Google đã liên kết.',
+      ),
+    ).toBeTruthy();
+    rBtnSignup.unmount();
+
+    vi.spyOn(googleOidcApi, 'preview').mockRejectedValueOnce(
       Object.assign(new Error('not allowed'), { status: 403, code: 'OIDC_NOT_ALLOWED' }),
     );
     renderWithProviders(
