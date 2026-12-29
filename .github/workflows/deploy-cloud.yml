@@ -2,7 +2,7 @@ name: Deploy Cloud
 
 on:
   workflow_run:
-    workflows: ['CI']
+    workflows: ['CI', 'Compose E2E & Verification']
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -22,6 +22,11 @@ on:
         required: false
         type: string
         default: ''
+      allow_rollback:
+        description: Allow manual deploy of an older SHA than current main HEAD (approved rollback only)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,13 +41,13 @@ jobs:
     name: Preflight, Provenance & Secret Check
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (vars.ENABLE_CLOUD_AUTO_DEPLOY == 'true' &&
-       github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event == 'push')
     environment: cloud-demo
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      should_deploy: ${{ steps.plan.outputs.should_deploy }}
       target: ${{ steps.plan.outputs.target }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
       run_frontend: ${{ steps.plan.outputs.run_frontend }}
@@ -54,13 +59,18 @@ jobs:
           persist-credentials: false
 
       - id: plan
-        name: Resolve and verify release plan
+        name: Resolve and verify release plan (fail-closed CI + Compose E2E gate)
         env:
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_VALUE: ${{ github.ref }}
           INPUT_TARGET: ${{ inputs.target }}
           INPUT_RELEASE_SHA: ${{ inputs.release_sha }}
+          INPUT_ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
+          ENABLE_CLOUD_AUTO_DEPLOY: ${{ vars.ENABLE_CLOUD_AUTO_DEPLOY }}
           WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           CURRENT_SHA: ${{ github.sha }}
           ALLOW_DEVELOP_DISPATCH: ${{ vars.CLOUD_ALLOW_DEVELOP_DISPATCH }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -118,13 +128,28 @@ jobs:
               echo "::error::Commit ${HEAD_SHA} is not an ancestor of ${GITHUB_REF_VALUE}."
               exit 1
             fi
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            HEAD_SHA="$CURRENT_SHA"
+          else
+            HEAD_SHA="$(printf '%s' "${WORKFLOW_RUN_SHA:-$CURRENT_SHA}" | tr '[:upper:]' '[:lower:]')"
+            if ! printf '%s' "$HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "::error::Invalid workflow_run head_sha."
+              exit 1
+            fi
+          fi
 
-            HEAD_SHA="$HEAD_SHA" node --input-type=module -e "
-              const sha = process.env.HEAD_SHA;
+          MAIN_TIP_SHA="$(git rev-parse origin/main 2>/dev/null || echo '')"
+          GATE_JSON="$(HEAD_SHA="$HEAD_SHA" MAIN_TIP_SHA="$MAIN_TIP_SHA" TARGET="$TARGET" node --input-type=module -e "
+            import { evaluateCloudDeployGate } from './scripts/deploy-cloud-gate.mjs';
+            const sha = process.env.HEAD_SHA;
+            const target = process.env.TARGET;
+            const eventName = process.env.EVENT_NAME;
+            let workflowRuns = [];
+            if (target !== 'smoke-only' && (eventName !== 'workflow_run' || String(process.env.ENABLE_CLOUD_AUTO_DEPLOY).trim().toLowerCase() === 'true')) {
               const repo = process.env.GITHUB_REPOSITORY_VALUE;
               const token = process.env.GITHUB_TOKEN;
               const res = await fetch(
-                \`https://api.github.com/repos/\${repo}/actions/runs?head_sha=\${sha}&status=completed&per_page=100\`,
+                \`https://api.github.com/repos/\${repo}/actions/runs?head_sha=\${sha}&per_page=100\`,
                 {
                   headers: {
                     Authorization: \`Bearer \${token}\`,
@@ -138,32 +163,43 @@ jobs:
                 throw new Error(\`GitHub Actions API check failed (HTTP \${res.status})\`);
               }
               const data = await res.json();
-              const runs = Array.isArray(data?.workflow_runs) ? data.workflow_runs : [];
-              const greenCi = runs.some((run) => run.name === 'CI' && run.conclusion === 'success');
-              if (!greenCi) {
-                throw new Error(\`No successful CI workflow run found for commit \${sha}\`);
-              }
-              console.log(\`Verified green CI run for exact commit \${sha}\`);
-            "
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            HEAD_SHA="$CURRENT_SHA"
-          else
-            HEAD_SHA="$(printf '%s' "${WORKFLOW_RUN_SHA:-$CURRENT_SHA}" | tr '[:upper:]' '[:lower:]')"
-            if ! printf '%s' "$HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
-              echo "::error::Invalid workflow_run head_sha."
-              exit 1
-            fi
+              workflowRuns = Array.isArray(data?.workflow_runs) ? data.workflow_runs : [];
+            }
+            const verdict = evaluateCloudDeployGate({
+              eventName,
+              target,
+              enableAutoDeploy: process.env.ENABLE_CLOUD_AUTO_DEPLOY,
+              triggeringBranch: process.env.WORKFLOW_RUN_BRANCH,
+              triggeringEvent: process.env.WORKFLOW_RUN_EVENT,
+              triggeringConclusion: process.env.WORKFLOW_RUN_CONCLUSION,
+              releaseSha: sha,
+              currentMainTipSha: process.env.MAIN_TIP_SHA || null,
+              allowRollback: process.env.INPUT_ALLOW_ROLLBACK === 'true',
+              workflowRuns,
+            });
+            console.log(JSON.stringify(verdict));
+          ")"
+          echo "Gate verdict: $GATE_JSON"
+          SHOULD_DEPLOY="$(printf '%s' "$GATE_JSON" | node -e "const v = JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(String(v.shouldDeploy));")"
+          GATE_EXIT="$(printf '%s' "$GATE_JSON" | node -e "const v = JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(String(v.exitCode));")"
+          GATE_REASON="$(printf '%s' "$GATE_JSON" | node -e "const v = JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(String(v.reason));")"
+
+          if [ "$GATE_EXIT" != "0" ]; then
+            echo "::error::Cloud deploy blocked (fail-closed): $GATE_REASON"
+            exit 1
           fi
 
           {
+            echo "should_deploy=$SHOULD_DEPLOY"
             echo "target=$TARGET"
             echo "head_sha=$HEAD_SHA"
             echo "run_frontend=$RUN_FRONTEND"
             echo "run_backend=$RUN_BACKEND"
           } >> "$GITHUB_OUTPUT"
-          echo "Deploy plan: target=$TARGET, head_sha=$HEAD_SHA, frontend=$RUN_FRONTEND, backend=$RUN_BACKEND"
+          echo "Deploy plan: should_deploy=$SHOULD_DEPLOY, reason=$GATE_REASON, target=$TARGET, head_sha=$HEAD_SHA, frontend=$RUN_FRONTEND, backend=$RUN_BACKEND"
 
       - name: Validate required secrets for selected target
+        if: steps.plan.outputs.should_deploy == 'true'
         env:
           RUN_FRONTEND: ${{ steps.plan.outputs.run_frontend }}
           RUN_BACKEND: ${{ steps.plan.outputs.run_backend }}
@@ -190,7 +226,7 @@ jobs:
   deploy-backend:
     name: Deploy Backend (Render — Exact SHA)
     needs: preflight
-    if: needs.preflight.outputs.run_backend == 'true'
+    if: needs.preflight.outputs.should_deploy == 'true' && needs.preflight.outputs.run_backend == 'true'
     environment: cloud-demo
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -226,6 +262,7 @@ jobs:
     if: >-
       always() &&
       needs.preflight.result == 'success' &&
+      needs.preflight.outputs.should_deploy == 'true' &&
       needs.preflight.outputs.run_frontend == 'true' &&
       (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
     environment: cloud-demo
@@ -308,6 +345,7 @@ jobs:
     if: >-
       always() &&
       needs.preflight.result == 'success' &&
+      needs.preflight.outputs.should_deploy == 'true' &&
       needs.deploy-backend.result != 'failure' &&
       needs.deploy-backend.result != 'cancelled' &&
       needs.deploy-frontend.result != 'failure' &&
