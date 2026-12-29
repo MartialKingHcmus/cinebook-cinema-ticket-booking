@@ -90,6 +90,7 @@ jobs:
       - name: Validate isolated PostgreSQL test targets
         run: npm run test:db:validate
       - run: npm run test:coverage
+      - run: node --test scripts/manager-demo-layout.test.mjs
       - run: npm run build
       - run: npm run openapi:check
       - run: npm run docs:build
