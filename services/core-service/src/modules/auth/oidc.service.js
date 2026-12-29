@@ -35,10 +35,11 @@ export function resolveOidcEnvFlags(env = {}) {
   const enabled = env.GOOGLE_OIDC_ENABLED === 'true' || env.enabled === true;
   const linkingEnabled =
     enabled && (env.GOOGLE_OIDC_LINK_ENABLED === 'true' || env.linkingEnabled === true);
-  // Google-only signup remains strictly disabled in Phase 3 (deferred until recovery approval).
+  const signupEnabled =
+    enabled && (env.GOOGLE_OIDC_SIGNUP_ENABLED === 'true' || env.signupEnabled === true);
   return Object.freeze({
     enabled,
-    signupEnabled: false,
+    signupEnabled,
     linkingEnabled,
   });
 }

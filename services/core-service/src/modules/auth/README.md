@@ -69,7 +69,7 @@ Repository dùng advisory lock trong transaction để tuần tự hóa thao tá
 
 ## Google OIDC có điều kiện
 
-[Runtime assembly](../../shared/runtime-assembly.js) nạp cấu hình, [index.js](index.js) chỉ tạo router khi bật. `GOOGLE_OIDC_ENABLED` điều khiển tính năng, `GOOGLE_OIDC_LINK_ENABLED` điều khiển liên kết. Bật `GOOGLE_OIDC_SIGNUP_ENABLED` bị config từ chối. Không suy ra hỗ trợ tự đăng ký bằng Google từ cột mật khẩu nullable.
+[Runtime assembly](../../shared/runtime-assembly.js) nạp cấu hình, [index.js](index.js) chỉ tạo router khi bật. `GOOGLE_OIDC_ENABLED` điều khiển tính năng, `GOOGLE_OIDC_LINK_ENABLED` điều khiển liên kết, và `GOOGLE_OIDC_SIGNUP_ENABLED` (mặc định tắt) cho phép tự tạo tài khoản `customer` lần đầu qua Google khi đồng thời bật cờ chính sách DB `oidc_policy_versions.signup_enabled` và email Google đã xác minh thuộc nhà cung cấp có thẩm quyền. Không tự liên kết khi email đã tồn tại trên hệ thống và chỉ tài khoản role `customer` thuần mới được phép không có mật khẩu cục bộ.
 
 Dưới `/api/v1/auth/google`, [router](oidc.router.js) cung cấp GET `/capabilities` để đọc khả năng, POST `/start` để khởi tạo, GET `/callback` để nhận phản hồi provider, POST `/preview` và `/complete` để xem trước và hoàn tất, POST `/cancel` để hủy. POST dùng parser giới hạn 8 KiB. Callback có thể trả HTML hoặc chuyển hướng, không áp dụng giả định JSON cho mọi phản hồi.
 
