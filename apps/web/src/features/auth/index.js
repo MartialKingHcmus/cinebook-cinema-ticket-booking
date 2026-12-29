@@ -55,6 +55,8 @@ export const authCustomerRoutes = [
 ];
 
 export { AdminUsersPage } from './admin-users-page.jsx';
+export { authApi } from './auth.api.js';
+export { authQueryKeys } from './auth-query-keys.js';
 export { AuthRuntimeProvider } from './auth-provider.jsx';
 export { useAuthRuntime } from './auth-runtime-context.jsx';
 export { RequireAuth } from './protected-route.jsx';
