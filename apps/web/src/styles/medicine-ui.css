@@ -2401,16 +2401,34 @@
     --cine-sidebar-rail-space: 92px;
   }
   .cine-app-with-sidebar .cine-main-area {
-    margin-left: var(--cine-sidebar-rail-space);
-    width: calc(100% - var(--cine-sidebar-rail-space));
+    margin-left: 0;
+    width: 100%;
     min-width: 0;
   }
   .cine-app-with-sidebar .cine-main-area .content-container {
-    width: min(75rem, calc(100% - 2 * var(--gutter)));
-    margin-inline: auto;
+    width: min(75rem, calc(100% - var(--cine-sidebar-rail-space) - 2 * var(--gutter)));
+    margin-left: max(
+      calc(var(--cine-sidebar-rail-space) + var(--gutter)),
+      calc((100% + var(--cine-sidebar-rail-space) - 75rem) / 2)
+    );
+    margin-right: auto;
   }
   .cine-app-with-sidebar .cine-main-area .content-container:has(> .tv4-seat-map-scope) {
-    width: min(94rem, calc(100% - 2 * var(--gutter)));
+    width: min(94rem, calc(100% - var(--cine-sidebar-rail-space) - 2 * var(--gutter)));
+    margin-left: max(
+      calc(var(--cine-sidebar-rail-space) + var(--gutter)),
+      calc((100% + var(--cine-sidebar-rail-space) - 94rem) / 2)
+    );
+    margin-right: auto;
+  }
+  .cine-app-with-sidebar .cine-main-area .cine-detail-backdrop {
+    left: calc(50% - var(--cine-sidebar-rail-space) / 2);
+  }
+  .cine-app-with-sidebar .cine-main-area .tet-night {
+    padding-left: max(
+      calc(var(--cine-sidebar-rail-space) + var(--gutter)),
+      calc((100% - 1152px) / 2)
+    );
   }
   .cine-sidebar {
     left: 16px;
