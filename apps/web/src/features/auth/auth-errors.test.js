@@ -22,4 +22,10 @@ describe('Auth error copy', () => {
       'quản trị viên đang hoạt động cuối cùng',
     );
   });
+
+  it('explains OIDC_NOT_ALLOWED neutrally with linking instructions', () => {
+    expect(authErrorMessage({ code: 'OIDC_NOT_ALLOWED' })).toBe(
+      'Không thể đăng nhập bằng Google với tài khoản này. Nếu chưa liên kết, vui lòng đăng nhập bằng email & mật khẩu rồi vào mục Hồ sơ để liên kết tài khoản Google.',
+    );
+  });
 });
