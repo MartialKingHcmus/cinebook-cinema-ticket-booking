@@ -1,8 +1,10 @@
 import {
+  assertCompleteBaseFixtures,
   expandRooms,
   findLegacySeedMovieIds,
   legacyRooms,
   verifyLayouts,
+  verifyRetainedLegacyShowtimes,
 } from './manager-demo-layout.mjs';
 // Local Compose only. Run from the repository root with npm run seed:run.
 import knex from 'knex';
@@ -140,34 +142,8 @@ async function replaceLegacyMovies(db) {
 async function ensureBaseFixtures(db) {
   if (await db('rooms').where({ id: '46000000-0000-4000-8000-000000000001' }).first()) return;
   if (!process.env.CORE_SEED_DEMO_PASSWORD) {
-    const demoUsers = await db('users')
-      .whereIn('email', [
-        'admin@example.test',
-        'manager@example.test',
-        'staff@example.test',
-        'demo@example.test',
-      ])
-      .count('* as n')
-      .first();
-    const demoManager = await manager(db);
-    const baseRooms = await db('rooms').whereIn('id', legacyRooms).count('* as n').first();
-    const activeRules = await db('pricing_rules').where({ status: 'ACTIVE' }).first('id');
-    const activeCombos = await db('combos').where({ status: 'ACTIVE' }).first('id');
-    const uiMovies = await db('movies')
-      .where({ status: 'now_showing' })
-      .whereLike('poster_url', 'https://cdn.moveek.com/%')
-      .first('id');
-    if (
-      Number(demoUsers?.n) === 4 &&
-      demoManager.length > 0 &&
-      Number(baseRooms?.n) === legacyRooms.length &&
-      activeRules &&
-      activeCombos &&
-      uiMovies
-    ) {
-      return;
-    }
-    throw Error('Set CORE_SEED_DEMO_PASSWORD for the initial demo accounts (12+ characters).');
+    await assertCompleteBaseFixtures(db);
+    return;
   }
   const fixtures = [
     () => import('../services/core-service/src/db/seeds/01_tv1_roles_and_demo_users.js'),
@@ -565,6 +541,7 @@ async function verify(db, pay) {
       .first()),
   );
   assert.equal((await findLegacySeedMovieIds(db)).length, 0, 'Legacy seed movies still present');
+  await verifyRetainedLegacyShowtimes(db);
   assert(
     !(await db('showtimes as a')
       .join('showtimes as b', 'a.room_id', 'b.room_id')
