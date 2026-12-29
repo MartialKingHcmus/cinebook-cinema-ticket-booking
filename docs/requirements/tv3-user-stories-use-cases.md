@@ -266,7 +266,7 @@ Các luồng ghi hành vi nghiệp vụ, không ấn định endpoint hoặc fie
 - **Luồng chính:**
   1. Actor chọn phim, cinema, room, format, giờ bắt đầu và dữ liệu được phép theo contract.
   2. Server xác minh auth/role/cluster, tồn tại phim/phòng và quan hệ room–cinema.
-  3. Server validate thời gian và tính/kiểm tra giờ kết thúc, khoảng chiếm phòng theo duration/buffer đã duyệt.
+  3. Server validate thời gian và tính endAt từ duration phim và occupiedUntilAt = endAt + 15 phút. Kiểm phòng thuộc rạp và format nằm trong supportedFormats.
   4. Trong transaction Core, server áp dụng khóa/constraint hoặc cơ chế DB phù hợp để tuần tự hóa thao tác cạnh tranh trên cùng phòng.
   5. Server kiểm tra không có suất có khoảng chiếm phòng giao nhau theo policy trạng thái đã duyệt.
   6. Nếu hợp lệ, server lưu suất có UUID, commit và trả DTO; trạng thái ban đầu theo `O-02`, không tự mặc định `draft`.
@@ -384,7 +384,7 @@ Không có deadline, reviewer approval hoặc đáp án giả định được g
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
 | O-01 | Bộ field bắt buộc/tùy chọn, giới hạn độ dài/URL/age rating/date; enum phim; unique genre/slug; một hay nhiều genre/phim; điều kiện phim/room/format hợp lệ.          | TV3; TV2 review phần phòng, TV1 review convention/validation.   | UC-01, 03, 06, 08, 10; ERD và schema.                     |
 | O-02 | Trạng thái ban đầu của suất, có draft/cancelled hay không; guard và điều kiện publish, publish lặp, tập status public và trạng thái chiếm phòng.                     | TV3; TV4 consumer, TV1 scope.                                   | UC-04, 05, 10, 12, 13.                                    |
-| O-03 | Có buffer hay không, bao nhiêu; endAt là kết thúc phim hay kết thúc chiếm phòng; xử lý suất chạm biên và duration thay đổi.                                          | TV3; TV2 phòng, TV4 consumer.                                   | UC-10/11, overlap test/constraint.                        |
+| O-03 | TV1 chốt endAt hết phim, occupiedUntilAt = endAt + 15 phút. Cho phép suất kế bắt đầu đúng occupiedUntilAt.                                                           | TV3; TV2 phòng, TV4 consumer.                                   | UC-10/11, overlap test/constraint.                        |
 | O-04 | Policy ngừng hiển thị/archive/xóa phim và genre; dữ liệu public khi phim có suất đang bán; phim không tham chiếu có được xóa cứng hay không; bảo vệ genre đang dùng. | TV3; TV4 ảnh hưởng booking, TV1 review.                         | UC-01/03/07/08; không thay bất biến bảo vệ lịch sử BR-09. |
 | O-05 | Semantics q/status/genre/date/timeFrom/timeTo, tổ hợp filter; biên khoảng ngày/khung giờ, suất qua nửa đêm; sort/default/page vượt cap; route URL và query key.      | TV3; TV4 biên giờ, TV1 route/client.                            | UC-01/02/04/09; DTO list và test.                         |
 | O-06 | Minimum input/giới hạn gợi ý; so khớp hoa/thường, dấu tiếng Việt, thứ tự gợi ý và trường summary; debounce là lựa chọn triển khai.                                   | TV3; TV1 review convention UI/API nếu dùng chung.               | UC-02; không tự thêm fuzzy/LLM search.                    |
@@ -424,30 +424,30 @@ Mỗi contract cần endpoint/method, auth/scope, schema request/response/error,
 
 Đây là test scenarios để chuyển thành test trong triển khai, chưa có test output. Dữ liệu demo tối thiểu theo file 03 gồm phim/suất ở hai rạp và hai ngày; thêm hai cluster, hai phòng và manager tương ứng để kiểm quyền. Chỉ dùng dữ liệu giả, không PII thật.
 
-| Mã    | Kịch bản / kết quả cần chứng minh                                                                                      | Truy vết                      |
-| ----- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| TC-01 | Tab phim/genre + phân trang đúng; không có kết quả có empty state; URL reload/Back/Forward giữ filter.                 | UC-01; AC-01–03               |
-| TC-02 | Search có/không kết quả; autocomplete đúng giới hạn; request cũ về trễ không ghi đè từ khóa mới; bàn phím chọn gợi ý.  | UC-02; AC-04–05               |
-| TC-03 | SQL trong q/sort không thay logic query; script trong tên phim không thực thi.                                         | UC-02/06; AC-06, AC-C04       |
-| TC-04 | Chi tiết phim đủ dữ liệu; phim không tồn tại/không public theo policy; lỗi poster/trailer không vỡ layout.             | UC-03; AC-07–08               |
-| TC-05 | Kết hợp rạp/ngày/format/khung giờ; nhất quán lịch theo phim và rạp; không có lịch.                                     | UC-04; AC-09–10               |
-| TC-06 | Biên ngày Việt Nam, suất qua nửa đêm, start/end UTC; điểm 00:00 và biên cuối ngày theo O-05.                           | UC-04/10; AC-11, BR-05        |
-| TC-07 | Guest chọn suất không phải login; showtime ID đưa TV4 đúng phòng; không tạo hold chỉ vì chọn suất.                     | UC-05; AC-12/14               |
-| TC-08 | Lịch cache on_sale nhưng server xác định suất không bán: không cho đặt bằng dữ liệu cũ, có đường chọn lại.             | UC-05/13; AC-13/34            |
-| TC-09 | Tạo/sửa phim hợp lệ; thiếu tên, duration ≤0, URL/ngày/genre sai; client validation bị bỏ qua vẫn bị server chặn.       | UC-06; AC-15–16               |
-| TC-10 | Customer/manager/staff ghi phim/genre bị từ chối; guest gọi API ghi bị 401.                                            | UC-06/08; AC-17/21, AC-C01–02 |
-| TC-11 | Không hard-delete phim được tham chiếu; ẩn/archive và genre đang dùng theo policy đã duyệt.                            | UC-07/08; AC-18–21            |
-| TC-12 | Manager A không đọc/sửa lịch quản trị B khi đổi ID/filter; admin đúng quyền toàn hệ thống.                             | UC-09/11; AC-22–23/30         |
-| TC-13 | Suất hợp lệ lưu đúng UTC/UUID; room không tồn tại hoặc thuộc rạp khác; end trước start và format sai bị chặn.          | UC-10; AC-24, BR-03/06        |
-| TC-14 | Hai suất overlap cùng room →409; cùng giờ khác room được phép; hai request đồng thời không cùng lưu suất trùng.        | UC-10; AC-25–27               |
-| TC-15 | Sửa không tự overlap; chuyển phòng/giờ gây trùng không lưu một phần; biên sát nhau theo buffer đã duyệt.               | UC-11; AC-28–29, O-03         |
-| TC-16 | Sửa suất có booking/đổi duration phim theo policy O-09; lịch sử booking/vé được bảo vệ.                                | UC-06/11; BR-09, AC-C09       |
-| TC-17 | Mở bán hợp lệ, lặp, sai trạng thái, ngoài cluster; showtime ID không đổi, consumer thấy state mới.                     | UC-12; AC-31–32               |
-| TC-18 | on_sale → started → completed đúng trigger/biên giờ; trigger lặp/sai thứ tự; UI không tự quyết status.                 | UC-13; AC-33–34, O-07         |
-| TC-19 | Params/query sai →400, body sai →422; pageSize ≤100, sort allowlist, meta/requestId/DTO và lỗi nội bộ đúng chuẩn.      | AC-C03–05                     |
-| TC-20 | Form server error/submitting; loading/error/empty/success; keyboard/AA; ảnh khách 360/768/1280, admin tablet/desktop.  | AC-C06–08; 08 mục 5           |
-| TC-21 | Đo query/API danh sách với dataset/môi trường, EXPLAIN, tránh N+1, poster/route lazy; góp bundle/Lighthouse toàn nhóm. | T3-04; mục 6.3                |
-| TC-22 | Nếu làm EXT, test hủy/refund success/failure/lặp/recovery, không xóa lịch sử hoặc tự ghi bảng owner khác.              | UC-14; AC-35–36, O-10         |
+| Mã    | Kịch bản / kết quả cần chứng minh                                                                                                 | Truy vết                      |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| TC-01 | Tab phim/genre + phân trang đúng; không có kết quả có empty state; URL reload/Back/Forward giữ filter.                            | UC-01; AC-01–03               |
+| TC-02 | Search có/không kết quả; autocomplete đúng giới hạn; request cũ về trễ không ghi đè từ khóa mới; bàn phím chọn gợi ý.             | UC-02; AC-04–05               |
+| TC-03 | SQL trong q/sort không thay logic query; script trong tên phim không thực thi.                                                    | UC-02/06; AC-06, AC-C04       |
+| TC-04 | Chi tiết phim đủ dữ liệu; phim không tồn tại/không public theo policy; lỗi poster/trailer không vỡ layout.                        | UC-03; AC-07–08               |
+| TC-05 | Kết hợp rạp/ngày/format/khung giờ; nhất quán lịch theo phim và rạp; không có lịch.                                                | UC-04; AC-09–10               |
+| TC-06 | Biên ngày Việt Nam, suất qua nửa đêm, start/end UTC; điểm 00:00 và biên cuối ngày theo O-05.                                      | UC-04/10; AC-11, BR-05        |
+| TC-07 | Guest chọn suất không phải login; showtime ID đưa TV4 đúng phòng; không tạo hold chỉ vì chọn suất.                                | UC-05; AC-12/14               |
+| TC-08 | Lịch cache on_sale nhưng server xác định suất không bán: không cho đặt bằng dữ liệu cũ, có đường chọn lại.                        | UC-05/13; AC-13/34            |
+| TC-09 | Tạo/sửa phim hợp lệ; thiếu tên, duration ≤0, URL/ngày/genre sai; client validation bị bỏ qua vẫn bị server chặn.                  | UC-06; AC-15–16               |
+| TC-10 | Customer/manager/staff ghi phim/genre bị từ chối; guest gọi API ghi bị 401.                                                       | UC-06/08; AC-17/21, AC-C01–02 |
+| TC-11 | Không hard-delete phim được tham chiếu; ẩn/archive và genre đang dùng theo policy đã duyệt.                                       | UC-07/08; AC-18–21            |
+| TC-12 | Manager A không đọc/sửa lịch quản trị B khi đổi ID/filter; admin đúng quyền toàn hệ thống.                                        | UC-09/11; AC-22–23/30         |
+| TC-13 | Suất hợp lệ lưu đúng UTC/UUID; room không tồn tại hoặc thuộc rạp khác; end trước start và format sai bị chặn.                     | UC-10; AC-24, BR-03/06        |
+| TC-14 | Hai suất overlap cùng room →409; cùng giờ khác room được phép; hai request đồng thời không cùng lưu suất trùng.                   | UC-10; AC-25–27               |
+| TC-15 | Sửa không tự overlap; chuyển phòng/giờ gây trùng không lưu một phần; suất sau trước occupiedUntilAt bị 409, đúng biên thì hợp lệ. | UC-11; AC-28–29, O-03         |
+| TC-16 | Sửa suất có booking/đổi duration phim theo policy O-09; lịch sử booking/vé được bảo vệ.                                           | UC-06/11; BR-09, AC-C09       |
+| TC-17 | Mở bán hợp lệ, lặp, sai trạng thái, ngoài cluster; showtime ID không đổi, consumer thấy state mới.                                | UC-12; AC-31–32               |
+| TC-18 | on_sale → started → completed đúng trigger/biên giờ; trigger lặp/sai thứ tự; UI không tự quyết status.                            | UC-13; AC-33–34, O-07         |
+| TC-19 | Params/query sai →400, body sai →422; pageSize ≤100, sort allowlist, meta/requestId/DTO và lỗi nội bộ đúng chuẩn.                 | AC-C03–05                     |
+| TC-20 | Form server error/submitting; loading/error/empty/success; keyboard/AA; ảnh khách 360/768/1280, admin tablet/desktop.             | AC-C06–08; 08 mục 5           |
+| TC-21 | Đo query/API danh sách với dataset/môi trường, EXPLAIN, tránh N+1, poster/route lazy; góp bundle/Lighthouse toàn nhóm.            | T3-04; mục 6.3                |
+| TC-22 | Nếu làm EXT, test hủy/refund success/failure/lặp/recovery, không xóa lịch sử hoặc tự ghi bảng owner khác.                         | UC-14; AC-35–36, O-10         |
 
 Định nghĩa giao nhau cần test theo khoảng chiếm phòng đã duyệt: suất mới bắt đầu trước khi suất cũ kết thúc **và** kết thúc sau khi suất cũ bắt đầu. Ví dụ thuần để review: hai khoảng `[19:00, 21:00)` và `[20:30, 22:30)` trong cùng room giao nhau. Hai khoảng chạm nhau lúc 21:00 chỉ hợp lệ khi policy buffer/biên O-03 cho phép; ví dụ này không chốt buffer bằng 0.
 

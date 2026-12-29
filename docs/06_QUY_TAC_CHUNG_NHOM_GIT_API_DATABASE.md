@@ -364,6 +364,8 @@ Lỗi:
 
 Đây là format đã chốt trong quyết định Giai đoạn 1. Owner API phải mô tả response/error cụ thể của endpoint trong OpenAPI trước khi Front-end tích hợp.
 
+Chi tiết field validation dùng `details: [{ path, issue }]` theo Draft TV2/TV3. Error nghiệp vụ vẫn có thể mô tả details dạng object theo schema từng mã lỗi. TV1 đồng bộ runtime và timeout đọc body trong Foundation PR (M06).
+
 ### 5.3. HTTP status thống nhất
 
 | Status | Ý nghĩa |
@@ -401,9 +403,13 @@ Không tùy tiện dùng status khác nhau giữa các module cho cùng một lo
 
 Mỗi contract tích hợp tối thiểu ghi: endpoint/method, auth và scope, schema request/response/error, enum/status, ID và timestamp, idempotency/retry/timeout, version hoặc cách đổi tương thích, ví dụ thành công/lỗi. Provider viết contract/OpenAPI và test; consumer dùng contract để mock rồi thay bằng API thật. Không merge tích hợp khi hai bên đang hiểu khác về trường dữ liệu.
 
+TV1 duy trì [registry/permission matrix từng endpoint](api-contracts/endpoint-registry.md), [Auth contract và middleware interface](api-contracts/tv1-auth-api.md), [ERD tổng/thứ tự migration](database/system-erd-and-order.md). Registry/contract ở trạng thái **Proposed/Needs Review**. TV1 đã chọn baseline ERD, owner API/bảng xác nhận điểm giao và migration của mình. Mọi PR đổi route, role, schema, FK hoặc credential phải cập nhật registry và contract nguồn trong cùng PR. Cột quyền UI không thay `authenticate`, `authorize`, `scopeToCinema` và ownership check ở server. Module TV2/TV3/TV4/Reports trong Core gọi nhau bằng service/repository nội bộ; API key/HMAC/service token chỉ dùng khi qua ranh giới Express service.
+
 ## 6. Quy tắc Database và migration
 
 ### 6.1. Ownership
+
+TV1 Võ Minh Khoa là DBA cho ba database. Owner của module vẫn thiết kế ERD, viết migration/seed và test bảng của mình. Object owner PostgreSQL là role kỹ thuật do TV1 quản lý. TV1 hỗ trợ TV4 về constraint, transaction, locking và consistency. Xem [chính sách quản trị database và AI](database/database-governance-and-security.md).
 
 - Mỗi bảng có một owner duy nhất.
 - Chỉ owner tạo/sửa migration của bảng đó.
@@ -419,11 +425,15 @@ Mỗi contract tích hợp tối thiểu ghi: endpoint/method, auth và scope, s
 - Seed phải idempotent hoặc có hướng dẫn reset database.
 - Không commit dữ liệu cá nhân/thật vào seed.
 - Không chạy seed phá dữ liệu production.
-- Mọi FK, unique constraint, check constraint và index phải được khai báo rõ.
+- Mọi FK, unique constraint, check constraint và index phải được khai báo rõ theo [Database Design Baseline v1](database/system-erd-and-order.md). Chỉ tạo index bảo đảm tính toàn vẹn hoặc chống xung đột trong baseline. Dùng index PostgreSQL sinh từ PK/UNIQUE và GiST exclusion, tránh index trùng. Index tìm kiếm, JOIN, sắp xếp, phân trang và Reports theo [DB-PERF-01](implementation-backlog.md#database-performance-optimization-db-perf-01).
 - Kiểm tra migration trên database trống trước khi PR.
-- Migration có FK liên module phải chạy sau migration bảng đích; cụ thể TV1 `user_cluster_assignments.cluster_id` tham chiếu `cinema_clusters.id` do TV2 tạo. Owner bảng liên kết tạo migration sau khi bảng đích tồn tại. Không dùng migration của module khác để lách thứ tự.
+- Migration có FK liên module phải chạy sau migration bảng đích; cụ thể TV1 `user_cluster_assignments.cluster_id` tham chiếu `cinema_clusters.id` do TV2 tạo. Owner bảng liên kết tạo migration sau khi bảng đích tồn tại. TV1 điều phối tên và thứ tự timestamp theo ba chain trong ERD. Owner review mọi thay đổi xuyên module trong PR có ERD, contract liên quan và migration tương ứng.
+
+Shared dev áp ma trận quyền giới hạn. Runtime dùng credential DML riêng, dev dùng login cá nhân và chỉ ghi dữ liệu được cấp. DDL/DCL và metadata Knex thuộc TV1 hoặc pipeline đã duyệt; mọi thay đổi quyền phải được review. AI chỉ kết nối DB local/CI cách ly. Trên shared dev/production dùng API/tool có thao tác được cấp và không nhận raw SQL.
 
 ### 6.3. Transaction
+
+Baseline TV1 ngày 11/12/2026: khóa theo rooms → showtimes → showtime_seats (id ASC) → seat_holds → bookings → tickets khi các tài nguyên cùng tham gia. Khóa nhiều hàng cùng lớp theo ID tăng dần. Bỏ qua lớp không cần. Đọc ID trước nếu cần để lập tập khóa, đọc lại/kiểm guard dưới lock. Nếu phát hiện phải lấy lại lớp sớm hơn, rollback và thử lại hữu hạn. Quét ứng viên không được giữ khóa booking rồi mới lấy khóa ghế. Chi tiết từng flow ở [contract TV4–TV5](api-contracts/tv4-tv5-booking-payment-notification.md).
 
 - Transaction phải được mở trong service layer.
 - Repository nhận transaction (`trx`) khi cần để các thao tác nằm cùng transaction.
@@ -485,6 +495,7 @@ Một task chỉ được chuyển Done khi:
 - `main`: bản ổn định, chỉ merge code đã kiểm thử; bật branch protection.
 - `develop`: nhánh tích hợp hằng ngày.
 - Feature/fix/docs/test branches: tách từ `develop`, PR về `develop`.
+- Phát hành `develop` → `main` bằng PR release sau khi kiểm thử tích hợp và review; không gửi PR feature thẳng vào `main`. Hotfix từ `main` phải được đồng bộ ngược về `develop` bằng PR.
 - `release/*`: chỉ tạo khi chuẩn bị bản demo/nộp nếu nhóm thấy cần.
 - `hotfix/*`: tạo từ `main` cho lỗi nghiêm trọng sau khi đã có release.
 
@@ -575,7 +586,8 @@ Quy tắc review:
 - Tối thiểu 1 reviewer khác tác giả.
 - PR chạm `shared`, `app.js`, router root, Docker Compose, env schema, API contract hoặc migration chung cần TV1 và owner liên quan review.
 - Không tự approve PR của chính mình.
-- Không merge khi CI đỏ.
+- Comment `LGTM` không thay thế review **Approve** chính thức. PR thay contract/file chung cần TV1 và provider/consumer trực tiếp review; tác giả không tự approve.
+- Không merge khi CI đỏ, chưa chạy hoặc chưa có check bắt buộc; nếu GitHub chưa tạo CI run, TV1 phải sửa workflow/cấu hình trước khi merge. Chỉ đánh dấu Done sau khi có bằng chứng, không dựa vào checkbox tự khai.
 - Ưu tiên PR nhỏ theo một chức năng; nếu PR quá lớn, tách thành nhiều PR.
 - Sau khi merge, xóa branch đã merge.
 
@@ -596,10 +608,10 @@ git status
 git add <files>
 git commit -m "feat(booking): add seat hold endpoint"
 git fetch origin
-git rebase origin/develop
+git merge origin/develop
 ```
 
-Nếu nhóm không quen rebase, có thể dùng `git merge origin/develop`; nhóm phải chọn một cách thống nhất. Không rebase branch đã được người khác cùng sử dụng nếu chưa báo trước.
+Nhóm dùng `git merge origin/develop` trên branch đang cộng tác để không viết lại lịch sử. Xử lý conflict theo Markdown/schema nguồn, chạy lại kiểm tra rồi push commit merge bình thường.
 
 Push và tạo PR:
 
@@ -616,7 +628,7 @@ Không dùng `git push --force` trên branch dùng chung. Nếu buộc phải c�
 3. **Không đổi contract âm thầm:** sửa response field/status phải cập nhật OpenAPI, contract package và thông báo consumer.
 4. **Không import sâu vào nội bộ module khác:** dùng public export/service interface hoặc REST API giữa service.
 5. **Shared components có owner:** thay đổi Button, FormField, DataTable, API client, route root phải qua PR review.
-6. **Không commit file generated** nếu nhóm đã thống nhất generate trong CI/build; nếu phải commit OpenAPI artifact thì chỉ một workflow/người chịu trách nhiệm.
+6. **File generated:** `docs-site/index.html` được sinh từ `docs/**/*.md` bằng `npm run docs:build`; GitHub Pages tự build lại. Feature PR chỉ sửa Markdown nguồn thuộc owner, không commit lại toàn bộ HTML. TV1 hoặc PR tích hợp chuyên trách sinh/commit HTML khi cần drift check; không ghép HTML bằng tay. OpenAPI production sinh từ Zod, các file `*.draft.json` chỉ là bản review. Sau khi hợp nhất Markdown, sinh lại site và kiểm đủ tài liệu/liên kết.
 7. **Không chạy formatter khác nhau:** dùng chung ESLint/Prettier config và editor settings.
 8. **Không đổi package version tùy tiện:** cập nhật dependency qua PR, không để nhiều người cùng sửa lockfile trong branch song song nếu tránh được.
 9. **Tách file theo module:** hạn chế nhiều người chỉnh `App.jsx`, `routes.js`, `index.js`, `package.json` cùng lúc.
@@ -626,6 +638,12 @@ Không dùng `git push --force` trên branch dùng chung. Nếu buộc phải c�
 13. **Agent/AI trước khi code:** đọc `AGENTS.md`, tài liệu yêu cầu, quy tắc chung, UI context và file phân công; kiểm tra file hiện có bằng tìm kiếm trước khi tạo; nêu rõ owner và contract bị ảnh hưởng trong PR.
 14. **Không sửa rộng vì tiện tay:** không chạy formatter/rename toàn repo, không thay đổi cấu trúc/stack/lockfile khi task chỉ thuộc một feature; giữ nguyên thay đổi chưa commit của người khác.
 15. **Tích hợp theo thứ tự:** provider contract → migration/schema → API/test → consumer UI → E2E; nếu cần thay contract, mở PR riêng hoặc ghi thay đổi rõ để consumer cập nhật cùng đợt.
+16. **Đồng bộ nhánh:** TV1 kiểm tra commit `main` chưa có trong `develop`, đưa về PR tích hợp mà không cherry-pick trùng; không sửa lịch sử nhánh dùng chung. PR phụ thuộc cập nhật từ `develop` sau khi provider được duyệt. Generated conflict giải bằng nguồn và regenerate.
+17. **Giao diện contract chuẩn:** JSON camelCase, DB snake_case. Showtime dùng `startAt/endAt` ↔ `start_at/end_at`, UTC `Z`; lọc ngày theo `Asia/Ho_Chi_Minh`. Ghế vật lý TV2 có `status: ACTIVE|INACTIVE`; ghế theo suất TV4 có `AVAILABLE|HELD|BOOKED|BLOCKED`. `isActive` chỉ derive, không lưu song song. Ghế inactive không bán và không vào mẫu số occupancy.
+18. **ID:** entity ID trao đổi qua API/service là UUID (bao gồm bookingId, paymentId, refundId, eventId, ticketId). Booking code, ticket code, QR token, idempotency key và provider reference là mã riêng, có tên field riêng; không dùng `pay_`/`ref_`/`evt_` làm ví dụ UUID. Schema/DB/API/mock phải đồng bộ sau owner review.
+19. **Giá:** Core áp dụng phiên bản pricing rule hiệu lực tại thời điểm **server tính giá checkout**; điều kiện khung giờ/ngày chiếu nếu có tính theo giờ Việt Nam của suất. Client không quyết định giá hay `atTime`; giá hiển thị trước checkout là tham khảo. Nếu giá đổi, yêu cầu xác nhận lại trước payment. Booking lưu snapshot VND integer; Payment dùng amount Core đã chốt; ghế đôi tính một giá nhóm, phân bổ từng ghế không làm tăng tổng.
+20. **Luồng tiền:** Core commit hold/booking trước HTTP Payment; xác nhận tiền chỉ qua event server đã xác thực/đối soát, không qua browser redirect. Callback trễ/lặp/sai thứ tự cần event ID và idempotency; thu tiền khi hold hết hạn phải hoàn tiền/đối soát, không cấp vé. Refund lỗi giữ booking/vé/ghế; chỉ gửi email sau `CONFIRMED`, email lỗi không rollback. Core→Payment tạo/tra dùng API key, facts dùng service token Ed25519; Core→Notification dùng service token; Payment→Core dùng HMAC raw body/timestamp/event ID. Token dịch vụ tối đa 60 giây, kiểm `aud/scope/exp`, truyền request ID, timeout/retry hữu hạn.
+21. **Cổng Giai đoạn 1:** TV1 tổng hợp user stories, ERD tổng/owner/thứ tự migration, sơ đồ SOA và danh sách contract. Provider + consumer duyệt DTO, enum, success/error mock và bảng chuyển trạng thái trước khi code tích hợp; module độc lập có thể code theo phạm vi đã chốt. PR tài liệu Draft không tự biến thành contract Accepted hoặc task Done. TV1 chịu trách nhiệm root config, Core/shared bootstrap, auth/RBAC/scope, route/app shell, CI và tích hợp; TV2–TV5 vẫn tự triển khai module/migration/test của mình. Trạng thái, quyết định chờ review và thứ tự unblock hiện tại nằm ở [`architecture/tv1-readiness.md`](architecture/tv1-readiness.md).
 
 ## 11. Docker, môi trường và triển khai
 

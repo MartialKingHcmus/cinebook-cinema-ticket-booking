@@ -3,7 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.js"
+    ".": "./src/index.js",
+    "./request-context": "./src/request-context.js",
+    "./http-errors": "./src/http-errors.js",
+    "./http-validation": "./src/http-validation.js",
+    "./http-responses": "./src/http-responses.js",
+    "./s2s-client": "./src/s2s-client.js",
+    "./movie-share-html": "./src/movie-share-html.js",
+    "./lifecycle": "./src/lifecycle.js"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^8.0.0",

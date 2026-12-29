@@ -1,0 +1,70 @@
+.cinema-divider {
+  margin-block-end: 1.5rem;
+  text-align: center;
+  color: var(--foreground);
+}
+.cinema-divider h2 {
+  font-family: 'Be Vietnam Pro', system-ui, sans-serif;
+  line-height: 1.5;
+  padding-inline-start: 0.14em;
+}
+@supports (background-clip: text) {
+  @media (forced-colors: none) {
+    .cinema-divider h2 {
+      background:
+        radial-gradient(circle, var(--background) 0.75px, transparent 1.05px) center / 0.23em 0.23em,
+        var(--foreground);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+}
+.cinema-ribbon {
+  width: fit-content;
+  margin: 0.75rem auto 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--signature-foreground);
+  background: var(--signature);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 15px) 50%, 100% 100%, 0 100%, 15px 50%);
+}
+.cinema-ribbon a {
+  display: block;
+  padding: 0.65rem 2rem;
+  color: inherit;
+}
+.cinema-ribbon a:hover,
+.cinema-ribbon a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.cinema-rail-frame {
+  position: relative;
+}
+.cinema-rail-frame .cine-rail-controls {
+  position: absolute;
+  inset: 38% -14px auto;
+  z-index: 2;
+  pointer-events: none;
+  justify-content: space-between;
+}
+.cinema-rail-frame .cine-rail-controls button {
+  border-radius: 50%;
+  pointer-events: auto;
+  color: var(--signature-foreground);
+  background: var(--signature);
+}
+.cinema-rail-frame .cine-rail-controls button:disabled {
+  visibility: hidden;
+}
+@media (max-width: 439px) {
+  .cinema-divider > div:first-child {
+    gap: 0.5rem;
+  }
+}
+@media (max-width: 359px) {
+  .cinema-divider h2 {
+    font-size: 5.25vw;
+    letter-spacing: 0.1em;
+  }
+}

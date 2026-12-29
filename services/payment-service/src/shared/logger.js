@@ -1,9 +1,17 @@
 import pino from 'pino';
+import { createServiceLoggerOptions } from '@cinebook/contracts/request-context';
 
-export const logger = pino({
-  level: process.env.LOG_LEVEL || 'info',
-  redact: {
-    paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.token', '*.secret'],
-    remove: true,
-  },
-});
+export function createLogger(destination) {
+  const options = createServiceLoggerOptions({ service: 'payment' });
+  // Preserve shared correlation and safe serializers. Omit entire message envelopes as well.
+  const extra = ['payload', 'body', 'headers'].flatMap((key) => [key, '*.' + key]);
+  return pino(
+    {
+      ...options,
+      redact: { ...options.redact, paths: [...options.redact.paths, ...extra] },
+    },
+    destination,
+  );
+}
+
+export const logger = createLogger();

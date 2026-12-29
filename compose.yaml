@@ -6,6 +6,8 @@ services:
       dockerfile: infra/docker/web.Dockerfile
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001/api/v1}
+        VITE_SEAT_AVAILABILITY_WS_ENABLED: ${VITE_SEAT_AVAILABILITY_WS_ENABLED:-false}
+        VITE_WS_BASE_URL: ${VITE_WS_BASE_URL:-}
     ports:
       - '${WEB_PORT:-5173}:80'
     depends_on:
@@ -18,22 +20,96 @@ services:
       timeout: 3s
       retries: 5
 
+  db-governed-init:
+    build: { context: ., dockerfile: infra/docker/service.Dockerfile }
+    command: [node, infra/postgres/governance/compose-bootstrap.js]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
+      COMPOSE_CORE_ADMIN_URL: postgresql://core:${CORE_DB_PASSWORD}@core-db:5432/core_db
+      COMPOSE_PAYMENT_ADMIN_URL: postgresql://payment:${PAYMENT_DB_PASSWORD}@payment-db:5432/payment_db
+      COMPOSE_NOTIFICATION_ADMIN_URL: postgresql://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification_db
+      CB_CORE_MIGRATOR_PASSWORD: ${CB_CORE_MIGRATOR_PASSWORD:?Copy .env.example to .env}
+      CB_CORE_APP_PASSWORD: ${CB_CORE_APP_PASSWORD:?Copy .env.example to .env}
+      CB_CORE_POLICY_OPERATOR_PASSWORD: ${CB_CORE_POLICY_OPERATOR_PASSWORD:-}
+      CB_CORE_MAINTENANCE_PASSWORD: ${CB_CORE_MAINTENANCE_PASSWORD:-}
+      CB_PAYMENT_MIGRATOR_PASSWORD: ${CB_PAYMENT_MIGRATOR_PASSWORD:?Copy .env.example to .env}
+      CB_PAYMENT_APP_PASSWORD: ${CB_PAYMENT_APP_PASSWORD:?Copy .env.example to .env}
+      CB_NOTIFICATION_MIGRATOR_PASSWORD: ${CB_NOTIFICATION_MIGRATOR_PASSWORD:?Copy .env.example to .env}
+      CB_NOTIFICATION_APP_PASSWORD: ${CB_NOTIFICATION_APP_PASSWORD:?Copy .env.example to .env}
+      CB_NOTIFICATION_RETENTION_PASSWORD: ${CB_NOTIFICATION_RETENTION_PASSWORD:?Copy .env.example to .env}
+      ENABLE_COMPOSE_AUTO_DEMO_SEED: ${ENABLE_COMPOSE_AUTO_DEMO_SEED:-false}
+      CORE_SEED_DEMO_PASSWORD: ${CORE_SEED_DEMO_PASSWORD:-}
+    depends_on:
+      core-db: { condition: service_healthy }
+      payment-db: { condition: service_healthy }
+      notification-db: { condition: service_healthy }
+    networks: [core-private, payment-private, notification-private]
+    restart: 'no'
+
   core-service:
     build: { context: ., dockerfile: infra/docker/service.Dockerfile }
-    command:
-      [
-        sh,
-        -c,
-        'npm run migrate:latest -w @cinebook/core-service && npm run start -w @cinebook/core-service',
-      ]
+    command: [npm, run, start, -w, '@cinebook/core-service']
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      CINEBOOK_DEPLOYMENT_PROFILE: ${CINEBOOK_DEPLOYMENT_PROFILE:-}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
       CORE_PORT: 3001
-      CORE_DATABASE_URL: postgresql://core:${CORE_DB_PASSWORD}@core-db:5432/core_db
-      WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
+      CORE_DATABASE_URL: postgresql://cb_core_app:${CB_CORE_APP_PASSWORD}@core-db:5432/core_db
+      CORE_DB_POOL_MIN: ${CORE_DB_POOL_MIN:-0}
+      CORE_DB_POOL_MAX: ${CORE_DB_POOL_MAX:-10}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-5173}}
+      PAYMENT_SERVICE_URL: http://payment-service:3002
+      NOTIFICATION_SERVICE_URL: http://notification-service:3003
+      ENABLE_CORE_AUTH: ${ENABLE_CORE_AUTH:-false}
+      ENABLE_CORE_AUTH_EMAIL: ${ENABLE_CORE_AUTH_EMAIL:-false}
+      GOOGLE_OIDC_ENABLED: ${GOOGLE_OIDC_ENABLED:-false}
+      GOOGLE_OIDC_LINK_ENABLED: ${GOOGLE_OIDC_LINK_ENABLED:-false}
+      GOOGLE_OIDC_SIGNUP_ENABLED: 'false'
+      GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK: ${GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK:-false}
+      GOOGLE_OIDC_CLIENT_ID: ${GOOGLE_OIDC_CLIENT_ID:-}
+      GOOGLE_OIDC_CLIENT_SECRET: ${GOOGLE_OIDC_CLIENT_SECRET:-}
+      GOOGLE_OIDC_REDIRECT_URI: ${GOOGLE_OIDC_REDIRECT_URI:-}
+      GOOGLE_OIDC_TX_KEY: ${GOOGLE_OIDC_TX_KEY:-}
+      GOOGLE_OIDC_TX_KEY_VERSION: ${GOOGLE_OIDC_TX_KEY_VERSION:-k1}
+      ENABLE_TV4_SEAT_RESERVATIONS: ${ENABLE_TV4_SEAT_RESERVATIONS:-false}
+      ENABLE_TV4_SEAT_AVAILABILITY_WS: ${ENABLE_TV4_SEAT_AVAILABILITY_WS:-false}
+      WS_TRUSTED_PROXY_IPS: ${WS_TRUSTED_PROXY_IPS:-}
+      ENABLE_TV4_BOOKING_TICKETS: ${ENABLE_TV4_BOOKING_TICKETS:-false}
+      ENABLE_CORE_VNPAY_CHECKOUT: ${ENABLE_CORE_VNPAY_CHECKOUT:-false}
+      ENABLE_TV4_BOOKINGS: ${ENABLE_TV4_BOOKINGS:-false}
+      ENABLE_TV4_ADMIN_BOOKINGS: ${ENABLE_TV4_ADMIN_BOOKINGS:-false}
+      ENABLE_TV5_REPORTS_CLIENT: ${ENABLE_TV5_REPORTS_CLIENT:-false}
+      ENABLE_CORE_BOOKING_SWEEPER: ${ENABLE_CORE_BOOKING_SWEEPER:-false}
+      ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER: ${ENABLE_CORE_SHOWTIME_LIFECYCLE_WORKER:-true}
+      ENABLE_CORE_MOCK_PAYMENT_PROXY: ${ENABLE_CORE_MOCK_PAYMENT_PROXY:-false}
+      ENABLE_GOV_D06_PII_REDACTION: 'false'
+      CORE_ALLOW_E2E_RATE_LIMIT_BUDGET: ${CORE_ALLOW_E2E_RATE_LIMIT_BUDGET:-false}
+      CORE_GLOBAL_RATE_LIMIT_MAX: ${CORE_GLOBAL_RATE_LIMIT_MAX:-}
+      CORE_SWEEPER_POLL_INTERVAL_MS: ${CORE_SWEEPER_POLL_INTERVAL_MS:-5000}
+      CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS: ${CORE_SHOWTIME_LIFECYCLE_POLL_INTERVAL_MS:-15000}
+      JWT_ACCESS_KEY_ID: ${JWT_ACCESS_KEY_ID:-}
+      JWT_ACCESS_PRIVATE_KEY: ${JWT_ACCESS_PRIVATE_KEY:-}
+      JWT_ACCESS_PUBLIC_KEY: ${JWT_ACCESS_PUBLIC_KEY:-}
+      JWT_ACCESS_PUBLIC_KEYS_JSON: ${JWT_ACCESS_PUBLIC_KEYS_JSON:-}
+      SEAT_HOLD_SECRET: ${SEAT_HOLD_SECRET:-}
+      SEAT_GUEST_SESSION_SECRET: ${SEAT_GUEST_SESSION_SECRET:-}
+      SEAT_IP_HASH_PEPPER: ${SEAT_IP_HASH_PEPPER:-}
+      TICKET_QR_SECRET_V1: ${TICKET_QR_SECRET_V1:-}
+      CORE_TO_PAYMENT_API_KEY: ${CORE_TO_PAYMENT_API_KEY:-}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
+      S2S_ED25519_KEY_ID: ${S2S_ED25519_KEY_ID:-}
+      S2S_ED25519_PRIVATE_KEY: ${S2S_ED25519_PRIVATE_KEY:-}
     ports: ['${CORE_PORT:-3001}:3001']
     depends_on:
       core-db: { condition: service_healthy }
+      db-governed-init: { condition: service_completed_successfully }
     networks: [public, core-private]
     healthcheck:
       test:
@@ -49,20 +125,35 @@ services:
 
   payment-service:
     build: { context: ., dockerfile: infra/docker/service.Dockerfile }
-    command:
-      [
-        sh,
-        -c,
-        'npm run migrate:latest -w @cinebook/payment-service && npm run start -w @cinebook/payment-service',
-      ]
+    command: [npm, run, start, -w, '@cinebook/payment-service']
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      CINEBOOK_DEPLOYMENT_PROFILE: ${CINEBOOK_DEPLOYMENT_PROFILE:-}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
       PAYMENT_PORT: 3002
-      PAYMENT_DATABASE_URL: postgresql://payment:${PAYMENT_DB_PASSWORD}@payment-db:5432/payment_db
-      WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
+      PAYMENT_DATABASE_URL: postgresql://cb_payment_app:${CB_PAYMENT_APP_PASSWORD}@payment-db:5432/payment_db
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-5173}}
+      CORE_SERVICE_URL: http://core-service:3001
+      ENABLE_PAYMENT_VNPAY: ${ENABLE_PAYMENT_VNPAY:-false}
+      PAYMENT_VNPAY_SANDBOX_URL: ${PAYMENT_VNPAY_SANDBOX_URL:-}
+      PAYMENT_VNPAY_TMN_CODE: ${PAYMENT_VNPAY_TMN_CODE:-}
+      PAYMENT_VNPAY_HASH_SECRET: ${PAYMENT_VNPAY_HASH_SECRET:-}
+      ENABLE_PAYMENT_INTERNAL_API: ${ENABLE_PAYMENT_INTERNAL_API:-false}
+      ENABLE_PAYMENT_WEBHOOK_WORKER: ${ENABLE_PAYMENT_WEBHOOK_WORKER:-false}
+      ENABLE_PAYMENT_DEMO_MODE: ${ENABLE_PAYMENT_DEMO_MODE:-false}
+      PAYMENT_WEBHOOK_POLL_INTERVAL_MS: ${PAYMENT_WEBHOOK_POLL_INTERVAL_MS:-5000}
+      CORE_TO_PAYMENT_API_KEY: ${CORE_TO_PAYMENT_API_KEY:-}
+      CORE_TO_PAYMENT_API_KEY_PREVIOUS: ${CORE_TO_PAYMENT_API_KEY_PREVIOUS:-}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
+      PAYMENT_DEMO_GRANT_SECRET: ${PAYMENT_DEMO_GRANT_SECRET:-}
+      S2S_ED25519_PUBLIC_KEYS_JSON: ${S2S_ED25519_PUBLIC_KEYS_JSON:-}
     ports: ['${PAYMENT_PORT:-3002}:3002']
     depends_on:
       payment-db: { condition: service_healthy }
+      db-governed-init: { condition: service_completed_successfully }
     networks: [public, payment-private]
     healthcheck:
       test:
@@ -78,22 +169,38 @@ services:
 
   notification-service:
     build: { context: ., dockerfile: infra/docker/service.Dockerfile }
-    command:
-      [
-        sh,
-        -c,
-        'npm run migrate:latest -w @cinebook/notification-service && npm run start -w @cinebook/notification-service',
-      ]
+    command: [npm, run, start, -w, '@cinebook/notification-service']
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_GOVERNANCE_MODE: governed
+      DB_ALLOW_LOCAL_PLAINTEXT_FIXTURE: '1'
+      DB_ALLOW_COMPOSE_PRIVATE_PLAINTEXT: '1'
+      DB_SSL_MODE: disable
       NOTIFICATION_PORT: 3003
-      NOTIFICATION_DATABASE_URL: postgresql://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification_db
-      WEB_ORIGIN: http://localhost:${WEB_PORT:-5173}
-      SMTP_HOST: mailpit
-      SMTP_PORT: 1025
+      NOTIFICATION_DATABASE_URL: postgresql://cb_notification_app:${CB_NOTIFICATION_APP_PASSWORD}@notification-db:5432/notification_db
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-5173}}
+      EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-smtp}
+      SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
+      SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@cinebook.local}
+      ENABLE_NOTIFICATION_INTERNAL_API: ${ENABLE_NOTIFICATION_INTERNAL_API:-false}
+      ENABLE_NOTIFICATION_EMAIL_WORKER: ${ENABLE_NOTIFICATION_EMAIL_WORKER:-false}
+      NOTIFICATION_WORKER_POLL_INTERVAL_MS: ${NOTIFICATION_WORKER_POLL_INTERVAL_MS:-5000}
+      NOTIFICATION_WORKER_TIMEOUT_MS: ${NOTIFICATION_WORKER_TIMEOUT_MS:-5000}
+      NOTIFICATION_WORKER_LEASE_MS: ${NOTIFICATION_WORKER_LEASE_MS:-30000}
+      S2S_ED25519_PUBLIC_KEYS_JSON: ${S2S_ED25519_PUBLIC_KEYS_JSON:-}
+      NOTIFICATION_PAYLOAD_KEYS_JSON: ${NOTIFICATION_PAYLOAD_KEYS_JSON:-}
+      NOTIFICATION_FINGERPRINT_KEYS_JSON: ${NOTIFICATION_FINGERPRINT_KEYS_JSON:-}
     ports: ['${NOTIFICATION_PORT:-3003}:3003']
     depends_on:
       notification-db: { condition: service_healthy }
+      db-governed-init: { condition: service_completed_successfully }
+      mailpit: { condition: service_healthy }
     networks: [public, notification-private]
     healthcheck:
       test:
@@ -116,10 +223,12 @@ services:
         POSTGRES_DB: core_db,
       }
     ports: ['127.0.0.1:5433:5432']
-    volumes: [core-data:/var/lib/postgresql/data]
+    volumes:
+      - core-data:/var/lib/postgresql/data
+      - ./infra/postgres/core/010_btree_gist.sql:/docker-entrypoint-initdb.d/010_btree_gist.sql:ro
     networks: [core-private]
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U core -d core_db']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U core -d core_db']
       interval: 5s
       timeout: 3s
       retries: 10
@@ -160,7 +269,9 @@ services:
 
   mailpit:
     image: axllent/mailpit:latest
-    ports: ['127.0.0.1:8025:8025']
+    ports:
+      - '127.0.0.1:8025:8025'
+      - '127.0.0.1:1025:1025'
     networks: [notification-private, public]
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8025/api/v1/info]

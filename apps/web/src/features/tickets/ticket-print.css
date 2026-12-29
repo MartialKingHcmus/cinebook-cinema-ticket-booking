@@ -1,0 +1,99 @@
+/*
+ * High-contrast printable boarding-pass styles for TicketDetailPage.
+ * Ensures tickets remain crisp and fully readable in Save-as-PDF / Print dialogs
+ * even when "Background graphics" is disabled.
+ */
+@media print {
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #160b11 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .cine-app,
+  .cine-app-with-sidebar,
+  .cine-main {
+    min-height: auto !important;
+    background: #ffffff !important;
+    color: #160b11 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  .tv4-printable-ticket {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 17.5rem !important;
+    width: 100% !important;
+    max-width: 245mm !important;
+    margin: 8mm auto 0 !important;
+    border: 1.5pt solid #2b1118 !important;
+    border-radius: 12px !important;
+    background: #ffffff !important;
+    color: #160b11 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    overflow: hidden !important;
+  }
+
+  .tv4-printable-ticket * {
+    text-shadow: none !important;
+    box-shadow: none !important;
+  }
+
+  .tv4-printable-ticket-backdrop {
+    display: none !important;
+  }
+
+  .tv4-printable-ticket-stub {
+    background: #faf7f4 !important;
+    color: #160b11 !important;
+    border-top: 0 !important;
+    border-left: 1.5pt dashed #6b4b54 !important;
+  }
+
+  .tv4-printable-ticket h2,
+  .tv4-printable-ticket dd,
+  .tv4-printable-ticket strong,
+  .tv4-printable-ticket code,
+  .tv4-printable-ticket p,
+  .tv4-printable-ticket span {
+    color: #160b11 !important;
+  }
+
+  .tv4-printable-ticket dt,
+  .tv4-printable-ticket .tv4-ticket-muted {
+    color: #4f3a41 !important;
+  }
+
+  .tv4-printable-ticket .tv4-ticket-clock {
+    color: #8f1429 !important;
+  }
+
+  .tv4-printable-ticket .tv4-ticket-badge {
+    border-color: #2b1118 !important;
+    background: #f6eff1 !important;
+    color: #160b11 !important;
+  }
+
+  .tv4-printable-ticket .tv4-ticket-callout,
+  .tv4-printable-ticket code {
+    border-color: #6b4b54 !important;
+    background: #f9f6f4 !important;
+    color: #160b11 !important;
+  }
+
+  .tv4-printable-ticket [data-testid='ticket-qr-svg'] {
+    width: 44mm !important;
+    height: 44mm !important;
+  }
+}

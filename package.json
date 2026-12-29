@@ -11,6 +11,9 @@
     "packages/*"
   ],
   "scripts": {
+    "seed:init": "node scripts/init-demo-env.mjs",
+    "seed:run": "node --env-file=.env scripts/seed-manager-demo.mjs",
+    "seed:check": "npm run seed:run -- --check",
     "dev:web": "npm run dev -w @cinebook/web",
     "dev:core": "npm run dev -w @cinebook/core-service",
     "dev:payment": "npm run dev -w @cinebook/payment-service",
@@ -23,7 +26,8 @@
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "docs:build": "node scripts/build-docs.mjs",
     "docs:check": "node scripts/build-docs.mjs --check",
-    "openapi:check": "npm run openapi:check --workspaces --if-present"
+    "openapi:check": "npm run openapi:check --workspaces --if-present",
+    "test:db:validate": "node scripts/validate-test-databases.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

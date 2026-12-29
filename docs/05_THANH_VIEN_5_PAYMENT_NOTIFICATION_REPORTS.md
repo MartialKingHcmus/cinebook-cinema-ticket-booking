@@ -50,13 +50,7 @@ Không sở hữu:
 
 ### 3.1. Thiết kế database riêng
 
-Các bảng gợi ý:
-
-| Bảng | Mục đích | Trường chính gợi ý |
-|---|---|---|
-| `payment_transactions` | Giao dịch thanh toán | `id`, `booking_reference`, `amount_vnd`, `currency`, `status`, `provider_reference`, `idempotency_key`, `created_at`, `updated_at` |
-| `payment_events` | Event/webhook đã nhận/xử lý | `id`, `event_id`, `transaction_id`, `event_type`, `payload_hash`, `processed_at` |
-| `webhook_deliveries` | Theo dõi gửi webhook tới Core | `id`, `event_id`, `target`, `attempt_count`, `next_retry_at`, `status` |
+Bốn bảng Payment theo [ERD TV5](database/tv5-payment-notification-erd.md): `payment_transactions`, `payment_events`, `webhook_deliveries` và `payment_refunds`.
 
 Không lưu dữ liệu thẻ thanh toán thật. Chỉ lưu dữ liệu giả lập và reference cần thiết.
 
@@ -103,11 +97,7 @@ Hướng triển khai:
 
 ### 4.1. Thiết kế database
 
-| Bảng | Mục đích | Trường chính gợi ý |
-|---|---|---|
-| `notification_messages` | Lịch sử thông báo | `id`, `type`, `recipient`, `subject`, `status`, `provider_message_id`, `created_at`, `sent_at` |
-| `notification_attempts` | Lịch sử thử gửi | `id`, `notification_id`, `attempt_number`, `error_code`, `error_message`, `attempted_at` |
-| `notification_templates` | Template email | `id`, `code`, `subject_template`, `body_template`, `version`, `active` |
+Ba bảng Notification theo [ERD TV5](database/tv5-payment-notification-erd.md): `notification_templates`, `notification_messages`, `notification_attempts`.
 
 ### 4.2. Chức năng
 
@@ -118,7 +108,7 @@ Hướng triển khai:
 - Email thông báo thanh toán thành công/thất bại nếu nhóm chọn.
 - Tạo QR code bằng thư viện `qrcode`; QR chỉ chứa token/code không chứa PII.
 - Dùng Nodemailer và Mailpit để demo; không cần email thật.
-- Lưu trạng thái PENDING/SENT/FAILED và lịch sử thử gửi.
+- Job dùng QUEUED/SENT/FAILED, attempt dùng PENDING/SENT/FAILED.
 - Có retry khi Mailpit/SMTP tạm thời lỗi.
 - Không làm lỗi gửi email rollback booking đã thanh toán; notification là tác vụ hậu xử lý.
 - Template phải escape dữ liệu người dùng; không chèn HTML không tin cậy.
@@ -148,7 +138,7 @@ Hướng triển khai:
 - Dữ liệu showtime/movie/cinema/booking/ticket thuộc Core DB; module Reports trong Core Service truy vấn Core DB qua repository của Core Service.
 - Payment facts thuộc Payment DB; Core Reports gọi API nội bộ theo batch `bookingReference` để ghép khoản thu/hoàn tiền, không query thẳng Payment DB.
 - Doanh thu thuần = tổng khoản thu thành công trừ tổng khoản hoàn tiền thành công, tính từ payment facts; không tính trùng khi giao dịch đổi trạng thái từ `SUCCEEDED` sang `REFUNDED`. Ghi rõ thời gian và trạng thái đối soát trong báo cáo.
-- Tỷ lệ lấp đầy theo suất = số ghế đã xác nhận / số ghế có thể bán; loại ghế inactive/blocked khỏi mẫu số theo quyết định Giai đoạn 1.
+- Tỷ lệ lấp đầy theo suất = số ghế đã xác nhận / số ghế có thể bán; mẫu số là `showtimes.sellable_seat_count` do TV3 chốt lúc publish, đã loại ghế inactive/blocked.
 - Tính tỷ lệ phần trăm bằng số liệu server; tránh chia cho 0.
 - Truy vấn báo cáo phải có filter theo cluster scope; Core lọc phim/rạp/thời gian rồi lấy payment facts theo batch `bookingReference` qua Payment API.
 - Nếu query nặng, cân nhắc summary/query optimization; không cần làm hệ thống data warehouse cho đồ án.
@@ -321,3 +311,16 @@ apps/web/src/features/
 - **Review:** TV4 xác nhận payment event, refund và booking status; TV1 xác nhận email auth/service token; TV2–TV3 xác nhận filter cinema/movie cho báo cáo. TV5 không đọc trực tiếp Core DB từ Payment/Notification Service.
 
 Trước khi demo/bảo vệ, đối chiếu phần TV5 trong `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`; lưu PR, test bảo mật/E2E, Mailpit, dashboard và số đo thực tế để trả lời.
+
+### Bàn giao kỹ thuật từ TV1 (Proposed, cần TV5 review)
+
+- **Owner/bảng:** TV5 sở hữu 4 bảng Payment và 3 bảng Notification theo [Database Design Baseline v1](database/system-erd-and-order.md). TV5 review điểm giao và triển khai migration theo ERD TV5. Không FK/DB query xuyên service. Reports là module TV5 trong Core, dùng repository Core và Payment facts API.
+- **API/credential:** cung cấp Payment/Notification internal và Reports ở [registry](api-contracts/endpoint-registry.md). Core→Payment create/lookup/refund API key; facts batch và Core→Notification Ed25519 service token tách khóa user JWT; Payment→Core HMAC raw body. TV1 cần [email verification/reset payload](api-contracts/tv1-auth-api.md); TV4 cần [event/refund/notification contract](api-contracts/tv4-tv5-booking-payment-notification.md). TV5 duyệt type/field/TTL/idempotency rồi thêm OpenAPI và mock của mình.
+- **Có thể bắt đầu:** Payment/Notification schema, fake payment độc lập, template Mailpit và mock facts. Nối booking/refund/email auth cần TV4/TV1 review. Manager reports dùng `authenticate()+authorize('manager','admin')+scopeToCinema(resolver)` từ TV1, filter cluster ở Core trước khi gọi Payment facts; UI dùng route fragment/client/token chung.
+- **Acceptance/test:** 401 sai API key/service token/HMAC, replay/timeout/idempotency, refund facts không đếm hai lần, Mailpit retry, manager ngoài scope, report doanh thu thuần/vé/occupancy không chia 0; Compose smoke và formal review/CI trước merge.
+
+### Review bổ sung M02, M03 và M08
+
+- **M02:** TV5 review [schema email dùng chung](api-contracts/tv4-tv5-booking-payment-notification.md) cho xác thực, reset và vé QR, gồm ACK bền vững, replay và retry sau enqueue.
+- **M03:** Payment chỉ nhận tổng dương trong giới hạn PostgreSQL integer. Core xử lý tổng 0 trước khi tạo booking/payment, xem [contract phối hợp](api-contracts/tv4-tv5-booking-payment-notification.md).
+- **M08:** TV5 chuẩn bị schema/fixture payment facts, tích hợp snapshot lịch sử và test retry/refund theo [backlog Reports](implementation-backlog.md).

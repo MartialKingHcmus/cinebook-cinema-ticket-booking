@@ -274,3 +274,10 @@ apps/web/src/features/
 - **Review:** TV3 xác nhận room/cinema IDs dùng cho lịch chiếu; TV4 xác nhận seat/price/combo DTO; TV1 xác nhận cluster FK và quyền truy cập.
 
 Trước khi demo/bảo vệ, đối chiếu phần TV2 trong `10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`; lưu PR, kết quả test, ERD, ảnh và số đo thực tế để trả lời.
+
+### Bàn giao kỹ thuật từ TV1 (Proposed, cần TV2 review)
+
+- **Owner/bảng:** `cinema_clusters`, `cinemas`, `rooms`, `seat_types`, `seats`, `pricing_rules`, `combos`, `combo_items` trong Core DB; xem [ERD tổng/thứ tự migration](database/system-erd-and-order.md). TV1 tạo `user_cluster_assignments` **sau** `cinema_clusters`, TV2 không tự tạo bảng gán quyền.
+- **API cung cấp/tiêu thụ:** 19 route trong [registry](api-contracts/endpoint-registry.md); cung cấp room/format cho TV3, physical seat/quote/combo cho TV4. Tiêu thụ [Auth middleware TV1](api-contracts/tv1-auth-api.md): admin mutation dùng `authenticate()+authorize('admin')`; manager scoped read cần resolver tới cluster thật, không tin query `cinemaId` đơn độc. Các module Core gọi function/repository nội bộ, không HTTP giữa TV2–TV4.
+- **UI:** feature export route fragment; dùng shared API client, token và Query key trong [08](08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md). Có thể bắt đầu CRUD/seat layout/combos và mock quote. Trước khi tích hợp giá checkout, TV2+TV4 duyệt `atTime` server, `PRICE_CHANGED`, ghế đôi và physical `status`; TV2+TV3 duyệt `supportedFormats`/FK room–cinema; TV1 duyệt scope.
+- **Acceptance/test:** migration từ DB trống và unique/FK; quote rule hết hạn/trùng ưu tiên/giá cặp lẻ, ghế inactive không bán, 401/403/404, Zod/OpenAPI success/error; PR có formal review/CI. Không đánh dấu module đã an toàn chỉ vì registry có dòng quyền.

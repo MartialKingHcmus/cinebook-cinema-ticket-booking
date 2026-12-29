@@ -1,0 +1,110 @@
+/*
+ * Canonical UI.2 semantic tokens (DESIGN.md section 2 — 40 tokens).
+ * Values are opaque sRGB hex; Light and Dark palettes are declared explicitly
+ * without relying on historical prototype cascade.
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --background: #f5f2eb;
+  --surface: #ffffff;
+  --surface-elevated: #e9e4da;
+  --foreground: #17202c;
+  --muted-foreground: #575d65;
+  --primary: #80510a;
+  --primary-foreground: #ffffff;
+  --signature: #762b40;
+  --signature-foreground: #ffffff;
+  --secondary-background: #e9e4da;
+  --secondary-foreground: #344c63;
+  --border: #d7e2da;
+  --border-interactive: #7d7467;
+  --focus: #80510a;
+  --surface-hover: #f3eade;
+  --surface-active: #e9dac6;
+  --disabled-background: #e2e8e3;
+  --disabled-foreground: #575d65;
+  --success-foreground: #175d45;
+  --warning-foreground: #734b08;
+  --info-foreground: #245774;
+  --destructive: #8b2826;
+  --destructive-foreground: #ffffff;
+  --seat-available: #344c63;
+  --seat-selected: #80510a;
+  --seat-selected-foreground: #ffffff;
+  --seat-current-hold: #514385;
+  --seat-held: #734b08;
+  --seat-booked: #4b5967;
+  --seat-blocked: #8b2826;
+  --cinematic-background: #090e17;
+  --cinematic-foreground: #f5f2eb;
+  --cinematic-action: #f5cf55;
+  --cinematic-action-foreground: #171207;
+  --ticket-background: #4a1f2c;
+  --ticket-foreground: #f5f2eb;
+  --ticket-footer-background: #f5f2eb;
+  --ticket-footer-foreground: #17202c;
+  --qr-background: #ffffff;
+  --qr-foreground: #090e17;
+
+  /* Compatibility aliases preserved during UI.3 migration (DESIGN.md section 2). */
+  --muted: var(--muted-foreground);
+  --available: var(--seat-available);
+  --selected: var(--seat-selected);
+  --held: var(--seat-held);
+  --booked: var(--seat-booked);
+  --blocked: var(--seat-blocked);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --background: #090e17;
+  --surface: #141d2a;
+  --surface-elevated: #202b3b;
+  --foreground: #f1f0eb;
+  --muted-foreground: #a6afbc;
+  --primary: #f5cf55;
+  --primary-foreground: #171207;
+  --signature: #4a1f2c;
+  --signature-foreground: #f5f2eb;
+  --secondary-background: #202b3b;
+  --secondary-foreground: #b8cde2;
+  --border: #33434f;
+  --border-interactive: #758396;
+  --focus: #f5cf55;
+  --surface-hover: #263449;
+  --surface-active: #35445c;
+  --disabled-background: #34434b;
+  --disabled-foreground: #c2cdd0;
+  --success-foreground: #a0e0c2;
+  --warning-foreground: #f3d18e;
+  --info-foreground: #afdbf3;
+  --destructive: #ffb4ad;
+  --destructive-foreground: #171207;
+  --seat-available: #b8cde2;
+  --seat-selected: #f5cf55;
+  --seat-selected-foreground: #171207;
+  --seat-current-hold: #e1beff;
+  --seat-held: #f3d18e;
+  --seat-booked: #c2cbd3;
+  --seat-blocked: #ffb4ad;
+  --cinematic-background: #090e17;
+  --cinematic-foreground: #f5f2eb;
+  --cinematic-action: #f5cf55;
+  --cinematic-action-foreground: #171207;
+  --ticket-background: #4a1f2c;
+  --ticket-foreground: #f5f2eb;
+  --ticket-footer-background: #f5f2eb;
+  --ticket-footer-foreground: #17202c;
+  --qr-background: #ffffff;
+  --qr-foreground: #090e17;
+
+  /* Compatibility aliases preserved during UI.3 migration (DESIGN.md section 2). */
+  --muted: var(--muted-foreground);
+  --available: var(--seat-available);
+  --selected: var(--seat-selected);
+  --held: var(--seat-held);
+  --booked: var(--seat-booked);
+  --blocked: var(--seat-blocked);
+}

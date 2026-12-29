@@ -11,6 +11,7 @@
 | Customer tìm/lọc phim, chọn ghế/combo, thanh toán, nhận vé | TV3 tìm/lọc; TV4 checkout/vé; TV2 ghế/giá; TV5 payment/email | E2E trên Compose, email QR ở Mailpit, test giá server và tranh ghế | Trạng thái ghế theo suất, 7 phút hold, transaction, idempotency, nguồn giá và thời điểm cấp vé. |
 | Guest checkout không cần tài khoản, tra cứu/hủy theo mã | TV4; TV5 payment/refund/email; TV1 review bảo mật | E2E guest; mã đặt chỗ; DTO che PII; thử sai mã/email, rate limit, hủy trước/sau cutoff | Vì sao guest không cần JWT, cách chống đoán mã/IDOR, hoàn tiền và mở ghế lại. |
 | Manager tạo/mở bán suất; staff xem khách và check-in | TV3 lịch; TV4 check-in; TV1 scope | E2E manager/staff đúng và sai cluster; quét QR lần hai bị từ chối | Role và cluster scope, trạng thái `on_sale → started → completed`, check-in nguyên tử. |
+| Admin quản lý đặt chỗ toàn hệ thống, manager xem theo cụm (00 §2.1) | TV4 triển khai; TV1 review role/scope; TV5 refund | UC-TV4-06/T4-05, API list/detail/cancel, test 403/404, count theo cụm, cutoff/refund và DTO không lộ PII | Vì sao scope áp trước phân trang, cách ngăn IDOR và tái sử dụng hủy/refund |
 | Báo cáo doanh thu, vé bán, lấp đầy theo phim/rạp/thời gian | TV5; TV4 booking/ticket; TV2 ghế; TV3 phim/suất | Dashboard, API + test số liệu mẫu, ảnh biểu đồ, case refund/0 ghế | Công thức KPI, vì sao Core lấy payment facts qua API, cách lọc cluster và đối soát. |
 
 ## 2. Kiến trúc API/tài liệu — 15%; Front-end — 10%
@@ -50,6 +51,9 @@ Mục 3.1 của đề yêu cầu **mã xử lý, phép thử và kết quả ghi
 
 ## 4. Hiệu năng, UI, vận hành và sản phẩm nộp — 5% UI + 10% quy trình/triển khai + 5% báo cáo/demo
 
+
+**Nghiệm thu thiết kế UI.1:** TV1 đã duyệt 10 quyết định hình ảnh và SeatView cuối. Screenshot và report của prototype chỉ là evidence thiết kế; không đánh dấu hoàn thành frontend production hoặc tiêu chí UI của đồ án.
+
 | Yêu cầu | Chủ trì; phối hợp | Minh chứng cần có | Phải giải thích được |
 |---|---|---|---|
 | Index, phân trang, N+1, Knex pool, compression | TV1 pool/compression; TV2–TV5 truy vấn mình | Migration index, `EXPLAIN ANALYZE` cho truy vấn đại diện, API list dưới 200 ms với dữ liệu mẫu | Vì sao chọn index, N+1 xuất hiện ở đâu, điều kiện đo/khối lượng dữ liệu. |
@@ -82,7 +86,7 @@ Tạo một bảng theo dõi với các cột `yêu cầu | owner | PR/code | te
 | API/kiến trúc/tài liệu 15% | TV1 + owner API | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
 | Front-end 10% | TV1 + owner UI | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
 | Bảo mật/kiểm thử 15% | TV1 + owner module | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
-| UI/responsive 5% | TV1 + owner UI | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
+| UI/responsive 5% | TV1 + owner UI | Baseline thiết kế UI.1 đã duyệt; còn chờ minh chứng UI sản phẩm | Regression prototype 3/3 PASS; gallery/contact sheets; minh chứng production còn thiếu | Chưa có | Chưa hoàn thành | TV1 / owner UI |
 | Quy trình/triển khai 10% | TV1 + cả nhóm | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
 | Báo cáo/demo 5% | TV1 + cả nhóm | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
 

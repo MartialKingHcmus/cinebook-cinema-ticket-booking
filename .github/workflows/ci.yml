@@ -10,9 +10,54 @@ permissions:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      core-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cinebook_core_test
+          POSTGRES_USER: cinebook_core_test_user
+          POSTGRES_PASSWORD: cinebook_ci_core_fixture_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cinebook_core_test_user -d cinebook_core_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      payment-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cinebook_payment_test
+          POSTGRES_USER: cinebook_payment_test_user
+          POSTGRES_PASSWORD: cinebook_ci_payment_fixture_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cinebook_payment_test_user -d cinebook_payment_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      notification-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cinebook_notification_test
+          POSTGRES_USER: cinebook_notification_test_user
+          POSTGRES_PASSWORD: cinebook_ci_notification_fixture_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U cinebook_notification_test_user -d cinebook_notification_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      COMPOSE_PROJECT_NAME: cinebook-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -20,30 +65,237 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
-      - run: npm run test
+      - name: Provision extension and configure isolated test URLs
+        env:
+          CORE_TEST_CONTAINER: ${{ job.services.core-test-db.id }}
+          CORE_TEST_PORT: ${{ job.services.core-test-db.ports[5432] }}
+          PAYMENT_TEST_PORT: ${{ job.services.payment-test-db.ports[5432] }}
+          NOTIFICATION_TEST_PORT: ${{ job.services.notification-test-db.ports[5432] }}
+          CORE_TEST_DB_USER: cinebook_core_test_user
+          CORE_TEST_DB_PASSWORD: cinebook_ci_core_fixture_only
+          PAYMENT_TEST_DB_USER: cinebook_payment_test_user
+          PAYMENT_TEST_DB_PASSWORD: cinebook_ci_payment_fixture_only
+          NOTIFICATION_TEST_DB_USER: cinebook_notification_test_user
+          NOTIFICATION_TEST_DB_PASSWORD: cinebook_ci_notification_fixture_only
+        run: |
+          echo "::add-mask::$CORE_TEST_DB_PASSWORD"
+          echo "::add-mask::$PAYMENT_TEST_DB_PASSWORD"
+          echo "::add-mask::$NOTIFICATION_TEST_DB_PASSWORD"
+          docker exec -i "$CORE_TEST_CONTAINER" \
+            psql -X -U "$CORE_TEST_DB_USER" -d cinebook_core_test -v ON_ERROR_STOP=1 \
+            < infra/postgres/core/010_btree_gist.sql
+          printf 'CORE_TEST_DATABASE_URL=postgresql://%s:%s@127.0.0.1:%s/cinebook_core_test\n' "$CORE_TEST_DB_USER" "$CORE_TEST_DB_PASSWORD" "$CORE_TEST_PORT" >> "$GITHUB_ENV"
+          printf 'PAYMENT_TEST_DATABASE_URL=postgresql://%s:%s@127.0.0.1:%s/cinebook_payment_test\n' "$PAYMENT_TEST_DB_USER" "$PAYMENT_TEST_DB_PASSWORD" "$PAYMENT_TEST_PORT" >> "$GITHUB_ENV"
+          printf 'NOTIFICATION_TEST_DATABASE_URL=postgresql://%s:%s@127.0.0.1:%s/cinebook_notification_test\n' "$NOTIFICATION_TEST_DB_USER" "$NOTIFICATION_TEST_DB_PASSWORD" "$NOTIFICATION_TEST_PORT" >> "$GITHUB_ENV"
+      - name: Validate isolated PostgreSQL test targets
+        run: npm run test:db:validate
       - run: npm run test:coverage
       - run: npm run build
       - run: npm run openapi:check
       - run: npm run docs:build
       - run: npm run docs:check
-      - run: npm audit --audit-level=high
-      - name: Integration smoke on Compose
+      - run: git diff --exit-code -- docs-site/index.html
+      - name: Prepare isolated Compose environment
+        id: compose_env
+        run: cp .env.example .env
+      - name: Docker build context and Compose smoke
+        run: bash scripts/ci-compose-smoke.sh
+      - name: Compose diagnostics on failure
+        if: failure() && steps.compose_env.outcome == 'success'
         run: |
-          cp .env.example .env
-          docker compose up --build -d
-          docker compose ps
-          for port in 3001 3002 3003; do curl --fail --retry 10 --retry-delay 3 --retry-connrefused "http://localhost:$port/ready"; done
-          curl --fail --retry 10 --retry-delay 3 --retry-connrefused http://localhost:5173/
-          curl --fail http://localhost:5173/docs/index.html
-      - name: Compose logs on failure
-        if: failure()
-        run: docker compose logs --no-color
+          docker compose ps --all
+          docker compose logs --no-color --tail=80
       - name: Stop Compose
-        if: always()
-        run: docker compose down
+        if: always() && steps.compose_env.outcome == 'success'
+        run: docker compose down --volumes --remove-orphans
+      - run: npm audit --audit-level=high
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: coverage-reports
           path: '**/coverage/**'
           if-no-files-found: ignore
+
+  gov1-security-gate:
+    name: GOV.1 Mandatory PostgreSQL 17 Security Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install isolated pinned PG17 fixture
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov1-pg17
+        run: |
+          mkdir -p "$FIXTURE_DIR"
+          cp infra/postgres/governance/ci-fixture/package.json infra/postgres/governance/ci-fixture/package-lock.json "$FIXTURE_DIR/"
+          npm ci --prefix "$FIXTURE_DIR" --no-audit --no-fund
+      - name: Verify exact fixture pin and platform binary
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov1-pg17
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.env.FIXTURE_DIR;
+            const expected = "17.12.0-beta.19";
+            const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+            const lock = JSON.parse(fs.readFileSync(path.join(dir, "package-lock.json"), "utf8"));
+            const installedEp = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/embedded-postgres/package.json"), "utf8"));
+            const installedLinux = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/@embedded-postgres/linux-x64/package.json"), "utf8"));
+            if (manifest.dependencies?.["embedded-postgres"] !== expected) {
+              throw new Error("Manifest embedded-postgres mismatch");
+            }
+            if (lock.packages?.["node_modules/embedded-postgres"]?.version !== expected) {
+              throw new Error("Lockfile embedded-postgres mismatch");
+            }
+            if (lock.packages?.["node_modules/@embedded-postgres/linux-x64"]?.version !== expected) {
+              throw new Error("Lockfile linux-x64 mismatch");
+            }
+            if (installedEp.version !== expected) {
+              throw new Error("Installed embedded-postgres mismatch");
+            }
+            if (installedLinux.version !== expected) {
+              throw new Error("Installed linux-x64 mismatch");
+            }
+            console.log("Verified GOV.1 isolated PG17 fixture:", installedEp.version, installedLinux.version);
+          '
+      - name: Run mandatory GOV.1 PostgreSQL 17 security tests
+        env:
+          GOV_REQUIRE_PG_TESTS: '1'
+          GOV_EPHEMERAL_PG_PACKAGE_JSON: ${{ runner.temp }}/gov1-pg17/package.json
+          TAP_LOG: ${{ runner.temp }}/gov1-pg17/tap.log
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap infra/postgres/governance/provision.test.js | tee "$TAP_LOG"
+          node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.env.TAP_LOG, "utf8");
+            const metric = (name) => {
+              const m = tap.match(new RegExp(`^# ${name} (\\d+)$`, "m"));
+              return m ? Number(m[1]) : -1;
+            };
+            const tests = metric("tests");
+            const pass = metric("pass");
+            const fail = metric("fail");
+            const cancelled = metric("cancelled");
+            const skipped = metric("skipped");
+            if (tests < 22 || pass !== tests || fail !== 0 || cancelled !== 0 || skipped !== 0) {
+              throw new Error(`Unexpected TAP totals: tests=${tests} pass=${pass} fail=${fail} cancelled=${cancelled} skipped=${skipped}`);
+            }
+            if (/^ok \d+ .*# SKIP/im.test(tap) || /^not ok /im.test(tap)) {
+              throw new Error("TAP output contains SKIP or not ok entry");
+            }
+            console.log(`GOV.1 mandatory PG17 CI verified: ${pass}/${tests} passed, 0 failed, 0 skipped`);
+          '
+      - name: Cleanup isolated PG17 fixture
+        if: always()
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov1-pg17
+        run: rm -rf "$FIXTURE_DIR"
+
+  gov2-credential-separation-gate:
+    name: GOV.2 Mandatory PostgreSQL 17 Credential Separation Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install isolated pinned PG17 fixture
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov2-pg17
+        run: |
+          mkdir -p "$FIXTURE_DIR"
+          cp infra/postgres/governance/ci-fixture/package.json infra/postgres/governance/ci-fixture/package-lock.json "$FIXTURE_DIR/"
+          npm ci --prefix "$FIXTURE_DIR" --no-audit --no-fund
+      - name: Verify exact fixture pin and platform binary
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov2-pg17
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = process.env.FIXTURE_DIR;
+            const expected = "17.12.0-beta.19";
+            const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+            const lock = JSON.parse(fs.readFileSync(path.join(dir, "package-lock.json"), "utf8"));
+            const installedEp = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/embedded-postgres/package.json"), "utf8"));
+            const installedLinux = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/@embedded-postgres/linux-x64/package.json"), "utf8"));
+            if (manifest.dependencies?.["embedded-postgres"] !== expected) {
+              throw new Error("Manifest embedded-postgres mismatch");
+            }
+            if (lock.packages?.["node_modules/embedded-postgres"]?.version !== expected) {
+              throw new Error("Lockfile embedded-postgres mismatch");
+            }
+            if (lock.packages?.["node_modules/@embedded-postgres/linux-x64"]?.version !== expected) {
+              throw new Error("Lockfile linux-x64 mismatch");
+            }
+            if (installedEp.version !== expected) {
+              throw new Error("Installed embedded-postgres mismatch");
+            }
+            if (installedLinux.version !== expected) {
+              throw new Error("Installed linux-x64 mismatch");
+            }
+            console.log("Verified GOV.2 isolated PG17 fixture:", installedEp.version, installedLinux.version);
+          '
+      - name: Run mandatory GOV.2 PostgreSQL 17 credential separation tests
+        env:
+          GOV_REQUIRE_PG_TESTS: '1'
+          GOV_EPHEMERAL_PG_PACKAGE_JSON: ${{ runner.temp }}/gov2-pg17/package.json
+          TAP_LOG: ${{ runner.temp }}/gov2-pg17/tap.log
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap infra/postgres/governance/credential-separation.test.js | tee "$TAP_LOG"
+          node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.env.TAP_LOG, "utf8");
+            const topPlans = [...tap.matchAll(/^1\.\.(\d+)$/gm)];
+            if (!tap.trim() || topPlans.length !== 1 || Number(topPlans[0][1]) < 1) {
+              throw new Error("Empty, missing, or invalid top-level TAP plan");
+            }
+            const metric = (name) => {
+              const matches = [...tap.matchAll(new RegExp(`^# ${name} (\\d+)$`, "gm"))];
+              return matches.length === 1 ? Number(matches[0][1]) : -1;
+            };
+            const tests = metric("tests");
+            const pass = metric("pass");
+            const fail = metric("fail");
+            const cancelled = metric("cancelled");
+            const skipped = metric("skipped");
+            const todo = metric("todo");
+            if (
+              tests < 30 ||
+              pass !== tests ||
+              fail !== 0 ||
+              cancelled !== 0 ||
+              skipped !== 0 ||
+              todo !== 0
+            ) {
+              throw new Error(
+                `Unexpected TAP totals: tests=${tests} pass=${pass} fail=${fail} cancelled=${cancelled} skipped=${skipped} todo=${todo}`,
+              );
+            }
+            if (/^\s*(?:ok \d+ .*#\s*(?:SKIP|TODO)\b|not ok\b)/im.test(tap)) {
+              throw new Error("TAP output contains SKIP, TODO, or not ok entry");
+            }
+            console.log(
+              `GOV.2 mandatory PG17 CI verified: ${pass}/${tests} passed, 0 failed, 0 skipped, 0 todo`,
+            );
+          '
+      - name: Cleanup isolated PG17 fixture
+        if: always()
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/gov2-pg17
+        run: rm -rf "$FIXTURE_DIR"
