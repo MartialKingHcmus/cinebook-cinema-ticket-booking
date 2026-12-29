@@ -53,22 +53,28 @@ function buildTicketDetailDto(row, qrSecrets) {
 
 export function createBookingTicketsService({ repository, qrSecrets, checkInLeadMinutes = 60 }) {
   async function assertStaffClusterAccess(actor, showtimeId) {
+    const roles = extractNormalizedRoles(actor);
+    const isAdmin = roles.has('ADMIN');
+    if (!isAdmin && !roles.has('STAFF') && !roles.has('MANAGER')) {
+      throw new AppError(403, 'FORBIDDEN', 'Staff, manager, or admin role required');
+    }
+
+    if (
+      !isAdmin &&
+      (!actor?.id || typeof repository.listStaffUserActiveClusterIds !== 'function')
+    ) {
+      throw new AppError(403, 'FORBIDDEN', 'Staff cluster authorization is unavailable');
+    }
+
     const scope = await repository.findShowtimeScope(showtimeId);
     if (!scope) {
       throw new AppError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
     }
 
-    const roles = extractNormalizedRoles(actor);
-    if (roles.has('ADMIN')) {
+    if (isAdmin) {
       return scope;
     }
-    if (!roles.has('STAFF') && !roles.has('MANAGER')) {
-      throw new AppError(403, 'FORBIDDEN', 'Staff or manager role required');
-    }
 
-    if (!actor?.id || typeof repository.listStaffUserActiveClusterIds !== 'function') {
-      throw new AppError(403, 'FORBIDDEN', 'Staff cluster authorization is unavailable');
-    }
     const assignmentRoles = ['STAFF', 'MANAGER']
       .filter((role) => roles.has(role))
       .map((role) => role.toLowerCase());
@@ -78,11 +84,7 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
     );
 
     if (!allowedClusterIds || !allowedClusterIds.includes(scope.clusterId)) {
-      throw new AppError(
-        403,
-        'FORBIDDEN',
-        'Staff user does not have access to this cinema cluster',
-      );
+      throw new AppError(404, 'SHOWTIME_NOT_FOUND', 'Showtime not found');
     }
     return scope;
   }

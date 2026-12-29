@@ -4,7 +4,7 @@ import { isRouteGroupReady } from './route-readiness.js';
 export const routeRoles = {
   admin: ['admin'],
   manager: ['manager', 'admin'],
-  staff: ['staff'],
+  staff: ['staff', 'manager', 'admin'],
   history: ['customer'],
 };
 

@@ -221,7 +221,10 @@ function RequireStaff() {
 }
 
 function StaffShell() {
-  return <BackofficeShell role="staff" />;
+  const auth = useAuthRuntime();
+  const roles = (auth.user?.roles ?? []).map((role) => role.toLowerCase());
+  const role = roles.includes('admin') ? 'admin' : roles.includes('manager') ? 'manager' : 'staff';
+  return <BackofficeShell role={role} />;
 }
 
 function ManagerShell() {

@@ -586,7 +586,31 @@ describe.skipIf(!databaseConfigured)(
     });
 
     it('enforces role-specific scope on Staff attendees and check-in endpoints', async () => {
-      // Dual-role Manager@HCM + Staff@HN: allowed on HCM and HN, denied 403 on DN
+      // Customer gets 403 FORBIDDEN on staff endpoints (wrong role).
+      const custAttendees = await request(app)
+        .get(`/api/v1/staff/showtimes/${ids.showtimes.hcm}/attendees`)
+        .set('Authorization', `Bearer ${tokens.customer}`)
+        .expect(403);
+      expect(custAttendees.body.error.code).toBe('FORBIDDEN');
+      const custCheckIn = await request(app)
+        .post('/api/v1/staff/check-ins')
+        .set('Authorization', `Bearer ${tokens.customer}`)
+        .send({ showtimeId: ids.showtimes.hcm, qrToken: qrTokens.hcm })
+        .expect(403);
+      expect(custCheckIn.body.error.code).toBe('FORBIDDEN');
+
+      // Admin has global access across clusters.
+      await request(app)
+        .get(`/api/v1/staff/showtimes/${ids.showtimes.dn}/attendees`)
+        .set('Authorization', `Bearer ${tokens.admin}`)
+        .expect(200);
+      await request(app)
+        .post('/api/v1/staff/check-ins/verify')
+        .set('Authorization', `Bearer ${tokens.admin}`)
+        .send({ showtimeId: ids.showtimes.dn, qrToken: qrTokens.dn })
+        .expect(200);
+
+      // Dual-role Manager@HCM + Staff@HN: allowed on HCM and HN, anti-IDOR 404 SHOWTIME_NOT_FOUND on DN
       await request(app)
         .get(`/api/v1/staff/showtimes/${ids.showtimes.hcm}/attendees`)
         .set('Authorization', `Bearer ${tokens.dual}`)
@@ -595,39 +619,45 @@ describe.skipIf(!databaseConfigured)(
         .get(`/api/v1/staff/showtimes/${ids.showtimes.hn}/attendees`)
         .set('Authorization', `Bearer ${tokens.dual}`)
         .expect(200);
-      await request(app)
+      const dualOut = await request(app)
         .get(`/api/v1/staff/showtimes/${ids.showtimes.dn}/attendees`)
         .set('Authorization', `Bearer ${tokens.dual}`)
-        .expect(403);
+        .expect(404);
+      expect(dualOut.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
-      // Staff-only with orphaned assignment_role='manager' on HCM MUST be denied 403
-      await request(app)
+      // Staff-only with orphaned assignment_role='manager' on HCM MUST be denied 404 SHOWTIME_NOT_FOUND
+      const staffOrphanAtt = await request(app)
         .get(`/api/v1/staff/showtimes/${ids.showtimes.hcm}/attendees`)
         .set('Authorization', `Bearer ${tokens.staffOnlyOrphanMgr}`)
-        .expect(403);
-      await request(app)
+        .expect(404);
+      expect(staffOrphanAtt.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+      const staffOrphanCheckIn = await request(app)
         .post('/api/v1/staff/check-ins')
         .set('Authorization', `Bearer ${tokens.staffOnlyOrphanMgr}`)
         .send({ showtimeId: ids.showtimes.hcm, qrToken: qrTokens.hcm })
-        .expect(403);
+        .expect(404);
+      expect(staffOrphanCheckIn.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
-      // Manager-only with orphaned assignment_role='staff' on HN MUST be denied 403
-      await request(app)
+      // Manager-only with orphaned assignment_role='staff' on HN MUST be denied 404 SHOWTIME_NOT_FOUND
+      const mgrOrphanAtt = await request(app)
         .get(`/api/v1/staff/showtimes/${ids.showtimes.hn}/attendees`)
         .set('Authorization', `Bearer ${tokens.mgrOnlyOrphanStaff}`)
-        .expect(403);
-      await request(app)
+        .expect(404);
+      expect(mgrOrphanAtt.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+      const mgrOrphanCheckIn = await request(app)
         .post('/api/v1/staff/check-ins')
         .set('Authorization', `Bearer ${tokens.mgrOnlyOrphanStaff}`)
         .send({ showtimeId: ids.showtimes.hn, qrToken: qrTokens.hn })
-        .expect(403);
+        .expect(404);
+      expect(mgrOrphanCheckIn.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
-      // Dual-role check-in on DN denied 403; on HN (where staff) and HCM (where manager) allowed 200
-      await request(app)
+      // Dual-role check-in on DN denied 404 SHOWTIME_NOT_FOUND; on HN (where staff) and HCM (where manager) allowed 200
+      const dualCheckInDn = await request(app)
         .post('/api/v1/staff/check-ins')
         .set('Authorization', `Bearer ${tokens.dual}`)
         .send({ showtimeId: ids.showtimes.dn, qrToken: qrTokens.dn })
-        .expect(403);
+        .expect(404);
+      expect(dualCheckInDn.body.error.code).toBe('SHOWTIME_NOT_FOUND');
       await request(app)
         .post('/api/v1/staff/check-ins')
         .set('Authorization', `Bearer ${tokens.dual}`)

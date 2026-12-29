@@ -158,6 +158,11 @@ export function getStaffCheckInErrorInfo(error) {
             ? error.details.targetShowtimeId
             : null,
       };
+    case 'SHOWTIME_NOT_FOUND':
+      return {
+        title: 'Không tìm thấy suất chiếu',
+        message: 'Suất chiếu không tồn tại hoặc không nằm trong phạm vi cụm rạp được phân công.',
+      };
     case 'BOOKING_NOT_CONFIRMED':
       return {
         title: 'Đơn đặt vé chưa được xác nhận',
@@ -180,9 +185,8 @@ export function getStaffCheckInErrorInfo(error) {
       };
     case 403:
       return {
-        title: 'Không có quyền truy cập cụm rạp',
-        message:
-          'Tài khoản hiện tại không đủ quyền hoặc không còn được phân công phụ trách cụm rạp của suất chiếu này.',
+        title: 'Không có quyền thực hiện thao tác',
+        message: 'Tài khoản hiện tại không có vai trò phù hợp để thực hiện thao tác soát vé.',
       };
     case 404:
       return {
