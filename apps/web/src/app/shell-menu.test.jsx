@@ -50,7 +50,9 @@ it.each([
     expect(new Set(urls).size).toBe(urls.length);
     expect(urls).toContain('/bookings');
     expect(urls).toContain(expectedLink);
-    expect(urls.includes('/staff/check-ins')).toBe(role === 'staff');
+    expect(urls.includes('/staff/check-ins')).toBe(
+      role === 'staff' || role === 'manager' || role === 'admin',
+    );
     expect(urls.includes('/account/bookings')).toBe(role === 'customer');
     expect(!!container.querySelector('footer a[href="/account/bookings"]')).toBe(
       role === 'customer',
