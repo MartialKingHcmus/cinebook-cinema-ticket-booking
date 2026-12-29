@@ -33,6 +33,24 @@ export const actionUrlSchema = z
     'Must use http or https protocol',
   );
 
+export const templateCodes = [
+  'VERIFY_EMAIL',
+  'PASSWORD_RESET',
+  'BOOKING_TICKETS_QR',
+  'BOOKING_CANCELLED',
+  'LATE_PAYMENT_REFUNDED',
+];
+export const isAuthTemplate = (code) => code === 'VERIFY_EMAIL' || code === 'PASSWORD_RESET';
+export const refundPayloadSchema = z.strictObject({
+  bookingCode: nonEmptyTextSchema,
+  movieTitle: nonEmptyTextSchema,
+  cinemaName: nonEmptyTextSchema,
+  roomName: nonEmptyTextSchema,
+  showtimeStartIso: isoUtcSchema,
+  refundedAt: isoUtcSchema,
+  refundedAmountVnd: z.int().min(1).max(MAX_PG_INT),
+});
+
 const authPayloadSchema = z
   .object({
     actionUrl: actionUrlSchema,
@@ -81,6 +99,12 @@ export function hasSafeActionUrl(value) {
 }
 
 export function isValidEmailStructure({ templateCode, recipientName, payload }) {
+  if (!templateCodes.includes(templateCode)) return false;
+  if (!isAuthTemplate(templateCode) && templateCode !== 'BOOKING_TICKETS_QR')
+    return (
+      recipientNameSchema.safeParse(recipientName).success &&
+      refundPayloadSchema.safeParse(payload).success
+    );
   const schema =
     templateCode === 'BOOKING_TICKETS_QR' ? bookingTicketsPayloadSchema : authPayloadSchema;
   if (!recipientNameSchema.safeParse(recipientName).success || !schema.safeParse(payload).success)
@@ -91,7 +115,7 @@ export function isValidEmailStructure({ templateCode, recipientName, payload }) 
 }
 
 const templateDefinitionSchema = z.object({
-  code: z.enum(['VERIFY_EMAIL', 'PASSWORD_RESET', 'BOOKING_TICKETS_QR']),
+  code: z.enum(templateCodes),
   subject_template: nonEmptyTextSchema,
   body_template: nonEmptyTextSchema,
 });
@@ -179,7 +203,7 @@ function interpolateTemplate(parts, values) {
 function buildVariables(code, recipientName, payload) {
   const cleanRecipientName = recipientNameSchema.parse(recipientName);
 
-  if (code === 'VERIFY_EMAIL' || code === 'PASSWORD_RESET') {
+  if (isAuthTemplate(code)) {
     const parsed = authPayloadSchema.parse(payload);
     return {
       recipientName: cleanRecipientName,
@@ -188,6 +212,19 @@ function buildVariables(code, recipientName, payload) {
     };
   }
 
+  if (code !== 'BOOKING_TICKETS_QR') {
+    const data = refundPayloadSchema.parse(payload);
+    return {
+      recipientName: cleanRecipientName,
+      bookingCode: sanitizeInlineText(data.bookingCode),
+      movieTitle: sanitizeInlineText(data.movieTitle),
+      cinemaName: sanitizeInlineText(data.cinemaName),
+      roomName: sanitizeInlineText(data.roomName),
+      showtimeStartIso: formatVietnamDateTime(data.showtimeStartIso),
+      refundedAt: formatVietnamDateTime(data.refundedAt),
+      refundedAmountVnd: formatVndAmount(data.refundedAmountVnd),
+    };
+  }
   const parsed = bookingTicketsPayloadSchema.parse(payload);
   return {
     recipientName: cleanRecipientName,

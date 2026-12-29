@@ -1,0 +1,78 @@
+const table = 'refund_email_outbox';
+
+// Called inside the transaction that records the successful refund.
+export async function recordRefundEmail(trx, booking, templateCode, refundedAt, now) {
+  const row = await trx('showtimes as st')
+    .join('movies as m', 'm.id', 'st.movie_id')
+    .join('cinemas as c', 'c.id', 'st.cinema_id')
+    .join('rooms as r', 'r.id', 'st.room_id')
+    .where('st.id', booking.showtime_id)
+    .first('m.title as movieTitle', 'c.name as cinemaName', 'r.name as roomName');
+  const contact = booking.user_id
+    ? await trx('users').where('id', booking.user_id).first('email', 'full_name')
+    : { email: booking.guest_email, full_name: booking.guest_name };
+  const message =
+    row && contact?.email && contact.full_name
+      ? {
+          templateCode,
+          recipientEmail: contact.email,
+          recipientName: contact.full_name,
+          payload: {
+            ...row,
+            bookingCode: booking.booking_code,
+            showtimeStartIso: booking.showtime_start_at.toISOString(),
+            refundedAt: refundedAt ?? now.toISOString(),
+            refundedAmountVnd: booking.refund_amount_vnd,
+          },
+        }
+      : null;
+  await trx(table).insert({
+    refund_id: booking.refund_id,
+    booking_id: booking.id,
+    created_at: now,
+    message,
+    status: message ? 'PENDING' : 'FAILED',
+    next_attempt_at: message ? now : null,
+  });
+}
+
+export function createRefundEmailRepository(db) {
+  return {
+    async claim(refundId) {
+      return db.transaction(async (trx) => {
+        const query = trx(table)
+          .where({ status: 'PENDING' })
+          .whereRaw('next_attempt_at <= statement_timestamp()');
+        if (refundId) query.where({ refund_id: refundId });
+        const job = await query.orderBy('next_attempt_at').forUpdate().skipLocked().first();
+        if (!job) return null;
+        // Lease the row before HTTP. A crashed worker leaves it eligible again.
+        if (job.attempts < 6) {
+          await trx(table)
+            .where({ refund_id: job.refund_id })
+            .update({
+              attempts: ++job.attempts,
+              next_attempt_at: trx.raw("clock_timestamp() + interval '15 seconds'"),
+            });
+        } else {
+          await trx(table)
+            .where({ refund_id: job.refund_id })
+            .update({ status: 'FAILED', message: null, next_attempt_at: null });
+          return { exhausted: true };
+        }
+        return job;
+      });
+    },
+    async finish(job, { notificationId = null, nextAttemptAt = null }) {
+      // A stale response cannot overwrite a newer claim.
+      await db(table)
+        .where({ refund_id: job.refund_id, attempts: job.attempts, status: 'PENDING' })
+        .update({
+          status: notificationId ? 'QUEUED' : nextAttemptAt ? 'PENDING' : 'FAILED',
+          notification_id: notificationId,
+          next_attempt_at: nextAttemptAt,
+          ...(nextAttemptAt ? {} : { message: null }),
+        });
+    },
+  };
+}

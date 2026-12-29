@@ -1,7 +1,7 @@
 import QRCode from 'qrcode';
 import { checkActionUrl } from '../../config/web-origin.js';
 import { z } from 'zod';
-import { qrTokenSchema, renderPlainTextEmail } from './template-renderer.js';
+import { isAuthTemplate, qrTokenSchema, renderPlainTextEmail } from './template-renderer.js';
 
 function safeFileLabel(code) {
   return (
@@ -45,7 +45,7 @@ export async function sendTemplateEmail({
         content: await QRCode.toBuffer(token),
       });
     }
-  } else {
+  } else if (isAuthTemplate(templateCode)) {
     checkActionUrl(payload.actionUrl, webOrigin);
     deadlineMs = Math.min(deadlineMs, Date.parse(payload.expiresAt));
   }

@@ -929,7 +929,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17 + EXT-02 M1-M4 + DB-PERF-01, Payment P01-P05, and Notification N01-N05', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17 + EXT-02 M1-M4 + DB-PERF-01 + refund outbox, Payment P01-P05, and Notification N01-N06', async (t) => {
     if (!requireCluster(t)) return;
 
     const dbPerf01Indexes = [
@@ -950,9 +950,9 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       });
 
     const specs = [
-      ['core', coreDb, 34, 9, 23],
+      ['core', coreDb, 35, 9, 24],
       ['payment', paymentDb, 4, 0, 5],
-      ['notification', notificationDb, 3, 0, 5],
+      ['notification', notificationDb, 3, 0, 6],
     ];
 
     for (const [service, dbName, expectedTables, expectedEnums, expectedMigrations] of specs) {
@@ -1013,6 +1013,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
           '202612270004_tv1_ext02_m4_nullable_password_hash.js',
           '202612280001_tv1_db_perf_01_catalog_showtime_indexes.js',
           '202612280002_add_movie_backdrops.js',
+          '202612290001_tv4_refund_email_outbox.js',
         ]) {
           assert.ok(appliedNames.includes(extMig), `Missing Core migration ${extMig}`);
         }
@@ -1078,7 +1079,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       const { rows } = await c.query(
         'SELECT COUNT(*)::int AS cnt FROM public.notification_templates',
       );
-      assert.equal(rows[0].cnt, 3);
+      assert.equal(rows[0].cnt, 5);
     });
   });
 
@@ -1403,7 +1404,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
         action: 'latest',
       }),
     ]);
-    assert.equal(r1.result.applied.length + r2.result.applied.length, 5);
+    assert.equal(r1.result.applied.length + r2.result.applied.length, 6);
 
     // 2. Contended advisory lock times out cleanly without touching ledger.
     const lockKey = `notification:${concDb}`;

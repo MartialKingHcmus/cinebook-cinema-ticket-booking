@@ -13,6 +13,8 @@ export function matchesKey(code, key) {
         VERIFY_EMAIL: 'verify-email',
         PASSWORD_RESET: 'password-reset',
         BOOKING_TICKETS_QR: 'booking-confirmed',
+        BOOKING_CANCELLED: 'booking-cancelled',
+        LATE_PAYMENT_REFUNDED: 'late-refund',
       }[code]
   );
 }

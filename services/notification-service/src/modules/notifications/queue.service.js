@@ -3,12 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { checkActionUrl } from '../../config/web-origin.js';
 import { z } from 'zod';
 import { isValidRequestId } from '@cinebook/contracts/request-context';
-import { isValidEmailStructure, renderPlainTextEmail } from '../templates/template-renderer.js';
+import {
+  isAuthTemplate,
+  templateCodes,
+  isValidEmailStructure,
+  renderPlainTextEmail,
+} from '../templates/template-renderer.js';
 import { fingerprint, seal } from './payload.js';
 import { enqueueOnce, readStatus } from './queue.repository.js';
 
 const body = z.strictObject({
-  templateCode: z.enum(['VERIFY_EMAIL', 'PASSWORD_RESET', 'BOOKING_TICKETS_QR']),
+  templateCode: z.enum(templateCodes),
   recipientEmail: z.email(),
   recipientName: z.string().trim().min(1),
   payload: z.record(z.string(), z.unknown()),
@@ -42,7 +47,7 @@ export async function enqueueEmail({ db, keys, webOrigin }, { message, key, requ
       const { payload } = data;
       try {
         renderPlainTextEmail({ template, ...data });
-        if (data.templateCode !== 'BOOKING_TICKETS_QR') {
+        if (isAuthTemplate(data.templateCode)) {
           checkActionUrl(payload.actionUrl, webOrigin);
           if (Date.parse(payload.expiresAt) <= now.getTime()) return invalid;
         }

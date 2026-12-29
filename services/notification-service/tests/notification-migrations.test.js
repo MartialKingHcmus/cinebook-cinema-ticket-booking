@@ -7,6 +7,7 @@ import * as templates from '../src/db/migrations/202612140001_create_notificatio
 import * as messages from '../src/db/migrations/202612140002_create_notification_messages_table.js';
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
 import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
+import * as refundTemplates from '../src/db/migrations/202612290001_refund_templates.js';
 import * as dueIndex from '../src/db/migrations/202612260002_index_notification_messages_due.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { httpCases } from './notification-http.js';
@@ -15,7 +16,7 @@ const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_notification_test';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const connection = process.env[ENV_NAME];
-const migrations = [templates, messages, attempts, retention, dueIndex];
+const migrations = [templates, messages, attempts, retention, dueIndex, refundTemplates];
 
 function validateConnectionUrl(value) {
   if (!value) {
@@ -170,12 +171,14 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
     await expect(trx.transaction((tx) => tx(table).insert(row))).rejects.toMatchObject({ code });
   }
 
-  it('seeds exactly three active templates and preserves every row on replay', async () => {
+  it('seeds exactly five active templates and preserves every row on replay', async () => {
     const read = () => trx('notification_templates').orderBy('code');
     await seed(trx);
     const rows = await read();
     expect(rows.map((row) => row.code)).toEqual([
+      'BOOKING_CANCELLED',
       'BOOKING_TICKETS_QR',
+      'LATE_PAYMENT_REFUNDED',
       'PASSWORD_RESET',
       'VERIFY_EMAIL',
     ]);
@@ -196,7 +199,17 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
               'totalVnd',
               'tickets',
             ]
-          : ['actionUrl', 'expiresAt'];
+          : ['BOOKING_CANCELLED', 'LATE_PAYMENT_REFUNDED'].includes(row.code)
+            ? [
+                'bookingCode',
+                'movieTitle',
+                'cinemaName',
+                'roomName',
+                'showtimeStartIso',
+                'refundedAt',
+                'refundedAmountVnd',
+              ]
+            : ['actionUrl', 'expiresAt'];
       for (const field of fields) expect(row.body_template).toContain(`{{${field}}}`);
       expect(row.body_template).not.toContain('qrToken');
     }
@@ -214,7 +227,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
       .where({ code: historical.code })
       .orderBy('version');
     expect(versions).toMatchObject([historical, current]);
-    expect(await trx('notification_templates').where({ active: true })).toHaveLength(3);
+    expect(await trx('notification_templates').where({ active: true })).toHaveLength(5);
   });
 
   it('rolls back the seed if a disabled version cannot be inserted as active', async () => {
@@ -222,6 +235,20 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
     await trx('notification_templates').insert(disabled);
     await expect(seed(trx)).rejects.toThrow('No active template for VERIFY_EMAIL');
     expect(await trx('notification_templates')).toMatchObject([disabled]);
+  });
+
+  it('preserves refund history on rollback and allows rollback before delivery', async () => {
+    await seed(trx);
+    await refundTemplates.down(trx);
+    expect(await trx('notification_templates')).toHaveLength(3);
+    await refundTemplates.up(trx);
+    await seed(trx);
+    const { id } = await trx('notification_templates').where({ code: 'BOOKING_CANCELLED' }).first();
+    await trx('notification_messages').insert(message(id));
+    await expect(trx.transaction((tx) => refundTemplates.down(tx))).rejects.toMatchObject({
+      code: '23503',
+    });
+    expect(await trx('notification_templates')).toHaveLength(5);
   });
 
   it('restricts deletion of a seeded template referenced by a message', async () => {

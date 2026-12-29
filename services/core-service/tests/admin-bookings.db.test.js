@@ -10,7 +10,13 @@ const databaseConfigured = Boolean(process.env.CORE_TEST_DATABASE_URL);
 
 const allDiscoveredMigrations = new Map(
   Object.entries(
-    import.meta.glob('../src/db/migrations/2026121400[0-9][0-9]_*.js', { eager: true }),
+    import.meta.glob(
+      [
+        '../src/db/migrations/2026121400[0-9][0-9]_*.js',
+        '../src/db/migrations/*_refund_email_outbox.js',
+      ],
+      { eager: true },
+    ),
   )
     .map(([path, mod]) => [path.split('/').at(-1), mod])
     .sort(([a], [b]) => a.localeCompare(b)),
@@ -461,6 +467,7 @@ async function seedAdminBookingsFixtures(db) {
     showtimeFutureAId,
     showtimeBId,
     bookingCancellableId,
+    customerId,
     bookingCheckedInId,
     bookingNearId,
     bookingClusterBId,
@@ -682,6 +689,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(pendingCancel.status).toBe(409);
         expect(pendingCancel.body.error.code).toBe('BOOKING_NOT_CANCELLABLE');
 
+        expect(await db('refund_email_outbox')).toHaveLength(0);
         // Admin cancel on valid booking -> 200 CANCELLED + audit event + idempotent retry.
         const okCancel = await request(app)
           .post(`/api/v1/admin/bookings/${fixtures.bookingCancellableId}/cancel`)
@@ -691,6 +699,9 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(okCancel.body.data.status).toBe('CANCELLED');
         expect(okCancel.body.data.refundStatus).toBe('SUCCEEDED');
 
+        const [mail] = await db('refund_email_outbox');
+        expect(mail.message.recipientEmail).toBe('secret-guest@example.com');
+        expect(mail.message.payload).not.toHaveProperty('adminReason');
         const auditEvents = await db('booking_events')
           .where({ booking_id: fixtures.bookingCancellableId })
           .orderBy('created_at', 'asc');
@@ -715,6 +726,50 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       });
     }, 20000);
 
+    it('recovers customer cancellation email after a restart using the original contact', async () => {
+      await withFixtures(async ({ db, fixtures, bookingsMod, paymentClient }) => {
+        await db('bookings').where({ id: fixtures.bookingCancellableId }).update({
+          user_id: fixtures.customerId,
+          guest_email: null,
+          guest_phone: null,
+          guest_name: null,
+        });
+        const result = await bookingsMod.refundService.requestCancellation({
+          bookingId: fixtures.bookingCancellableId,
+          userId: fixtures.customerId,
+        });
+        expect(result.data.status).toBe('CANCELLED');
+        await db('users')
+          .where({ id: fixtures.customerId })
+          .update({ email: 'changed@example.test' });
+        const sendEmail = vi.fn(async (_message, { idempotencyKey }) => ({
+          status: 'QUEUED',
+          notificationId: randomUUID(),
+          idempotencyKey,
+        }));
+        const restarted = createBookingsModule({
+          database: db,
+          paymentClient,
+          notificationClient: { sendEmail },
+          holdSecret: 'pg-admin-hold-secret-16-chars',
+          webhookSecret: 'pg-admin-wh-secret-16-chars',
+          qrSecret: 'pg-admin-qr-secret-16-chars',
+        });
+        await restarted.sweeper.runCycle();
+        await restarted.sweeper.runCycle();
+        expect(sendEmail).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            templateCode: 'BOOKING_CANCELLED',
+            recipientEmail: 'vip-customer-pii@example.com',
+          }),
+          expect.any(Object),
+        );
+        expect(await db('refund_email_outbox')).toMatchObject([
+          { status: 'QUEUED', message: null },
+        ]);
+      });
+    }, 20000);
+
     it('returns 202 PENDING and keeps CONFIRMED/BOOKED intact when Payment refund times out', async () => {
       await withFixtures(async ({ app, db, fixtures }) => {
         const res = await request(app)
@@ -731,6 +786,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         const booking = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
         expect(booking.status).toBe('CONFIRMED');
         expect(booking.refund_status).toBe('PENDING');
+        expect(await db('refund_email_outbox')).toHaveLength(0);
 
         const seat = await db('showtime_seats')
           .where({ showtime_id: fixtures.showtimeFutureAId, seat_id: fixtures.seatA1Id })
@@ -777,6 +833,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         const manualRow = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
         expect(manualRow.refund_next_retry_at).toBeNull();
+        expect(await db('refund_email_outbox')).toHaveLength(0);
         expect(await bookingsMod.sweeper.processRefundRetries()).toBe(0);
 
         // R39-F04 & R39-F06: revoking manager cluster assignment blocks even with stale req.user.clusterIds & returns no-store on errors
@@ -828,6 +885,17 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           event_type: 'BOOKING_CANCELLED',
         });
         expect(cancelEvents).toHaveLength(1);
+        expect(
+          await db('refund_email_outbox').where({ booking_id: fixtures.bookingCancellableId }),
+        ).toMatchObject([
+          {
+            status: 'PENDING',
+            message: {
+              templateCode: 'BOOKING_CANCELLED',
+              recipientEmail: 'secret-guest@example.com',
+            },
+          },
+        ]);
 
         const seatRow = await db('showtime_seats')
           .where({ showtime_id: fixtures.showtimeFutureAId, seat_id: fixtures.seatA1Id })

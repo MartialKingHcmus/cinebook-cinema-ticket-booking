@@ -95,6 +95,38 @@
                       ]
                     }
                   }
+                },
+                "BOOKING_CANCELLED": {
+                  "value": {
+                    "templateCode": "BOOKING_CANCELLED",
+                    "recipientEmail": "demo@example.test",
+                    "recipientName": "Demo",
+                    "payload": {
+                      "bookingCode": "CBK9F4K2M8",
+                      "movieTitle": "Demo Movie",
+                      "cinemaName": "Cinebook",
+                      "roomName": "Phòng 02",
+                      "showtimeStartIso": "2026-12-31T12:00:00.000Z",
+                      "refundedAmountVnd": 115000,
+                      "refundedAt": "2026-12-29T09:30:00.000Z"
+                    }
+                  }
+                },
+                "LATE_PAYMENT_REFUNDED": {
+                  "value": {
+                    "templateCode": "LATE_PAYMENT_REFUNDED",
+                    "recipientEmail": "demo@example.test",
+                    "recipientName": "Demo",
+                    "payload": {
+                      "bookingCode": "CBK9F4K2M8",
+                      "movieTitle": "Demo Movie",
+                      "cinemaName": "Cinebook",
+                      "roomName": "Phòng 02",
+                      "showtimeStartIso": "2026-12-31T12:00:00.000Z",
+                      "refundedAmountVnd": 115000,
+                      "refundedAt": "2026-12-29T09:30:00.000Z"
+                    }
+                  }
                 }
               }
             }
@@ -758,6 +790,12 @@
           },
           {
             "$ref": "#/components/schemas/BOOKING_TICKETS_QR"
+          },
+          {
+            "$ref": "#/components/schemas/BOOKING_CANCELLED"
+          },
+          {
+            "$ref": "#/components/schemas/LATE_PAYMENT_REFUNDED"
           }
         ],
         "discriminator": {
@@ -765,7 +803,9 @@
           "mapping": {
             "VERIFY_EMAIL": "#/components/schemas/VERIFY_EMAIL",
             "PASSWORD_RESET": "#/components/schemas/PASSWORD_RESET",
-            "BOOKING_TICKETS_QR": "#/components/schemas/BOOKING_TICKETS_QR"
+            "BOOKING_TICKETS_QR": "#/components/schemas/BOOKING_TICKETS_QR",
+            "BOOKING_CANCELLED": "#/components/schemas/BOOKING_CANCELLED",
+            "LATE_PAYMENT_REFUNDED": "#/components/schemas/LATE_PAYMENT_REFUNDED"
           }
         }
       },
@@ -1331,6 +1371,136 @@
                   }
                 },
                 "minItems": 1
+              }
+            }
+          }
+        }
+      },
+      "BOOKING_CANCELLED": {
+        "type": "object",
+        "required": ["templateCode", "recipientEmail", "recipientName", "payload"],
+        "additionalProperties": false,
+        "properties": {
+          "templateCode": {
+            "type": "string",
+            "enum": ["BOOKING_CANCELLED"]
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "recipientName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object",
+            "required": [
+              "bookingCode",
+              "movieTitle",
+              "cinemaName",
+              "roomName",
+              "showtimeStartIso",
+              "refundedAmountVnd",
+              "refundedAt"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "bookingCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "movieTitle": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cinemaName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "roomName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "showtimeStartIso": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "refundedAmountVnd": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "refundedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
+          }
+        }
+      },
+      "LATE_PAYMENT_REFUNDED": {
+        "type": "object",
+        "required": ["templateCode", "recipientEmail", "recipientName", "payload"],
+        "additionalProperties": false,
+        "properties": {
+          "templateCode": {
+            "type": "string",
+            "enum": ["LATE_PAYMENT_REFUNDED"]
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email"
+          },
+          "recipientName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object",
+            "required": [
+              "bookingCode",
+              "movieTitle",
+              "cinemaName",
+              "roomName",
+              "showtimeStartIso",
+              "refundedAmountVnd",
+              "refundedAt"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "bookingCode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "movieTitle": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cinemaName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "roomName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "showtimeStartIso": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "refundedAmountVnd": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "refundedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
               }
             }
           }

@@ -7,6 +7,8 @@ Module nhận dữ liệu do SMTP worker cung cấp, kết xuất thư văn bả
 | `VERIFY_EMAIL`                     | Link xác thực đúng origin và còn hạn                              |
 | `PASSWORD_RESET`                   | Link đặt lại mật khẩu đúng origin và còn hạn                      |
 | `BOOKING_TICKETS_QR`               | Phim, phòng, ghế, giờ chiếu, số tiền và một tệp QR PNG cho mỗi vé |
+| `BOOKING_CANCELLED`                | Hủy vé thành công, mã đặt vé, suất chiếu, số tiền và giờ hoàn     |
+| `LATE_PAYMENT_REFUNDED`            | Thanh toán muộn, chưa phát hành vé, thông tin hoàn tiền           |
 
 Các mẫu ban đầu nằm trong [seed](../../db/seeds/01_tv5_notification_templates.js). `template-renderer.js` xử lý nội dung, định dạng giờ Việt Nam và VND. `mail.js` kiểm tra địa chỉ, mã mẫu và hạn gửi trước khi gọi SMTP. QR chỉ mã hóa token vé. Không ghi token, nội dung thư hoặc dữ liệu người nhận vào log.
 

@@ -24,6 +24,7 @@ export function createRefundService({
   refundSlaMs = DEFAULT_REFUND_SLA_MS,
   maxLateRefundAttempts = DEFAULT_MAX_LATE_REFUND_ATTEMPTS,
   availabilityBus = null,
+  dispatchRefundEmail,
 }) {
   async function resolvePaymentIdIfMissing({
     bookingId,
@@ -97,6 +98,7 @@ export function createRefundService({
           seatIds,
           refundId: refundResponse.refundId,
           refundedAmountVnd: refundResponse.amountVnd,
+          refundedAt: refundResponse.refundedAt,
           now,
         });
         return {
@@ -127,11 +129,17 @@ export function createRefundService({
       const completed = await tx.completeNonConfirmedBookingRefund({
         bookingId: booking.id,
         refundId: refundResponse.refundId,
+        refundedAmountVnd: refundResponse.amountVnd,
+        refundedAt: refundResponse.refundedAt,
         now,
       });
       return { applied: true, alreadySucceeded: false, booking: completed };
     });
 
+    if (result.applied && dispatchRefundEmail) {
+      // The durable row lets the sweeper recover even if this process exits.
+      void dispatchRefundEmail({ refundId: refundResponse.refundId }).catch(() => {});
+    }
     if (result.applied && result.releasedEvent) {
       try {
         availabilityBus?.publishSeatAvailabilityChanged(result.releasedEvent);

@@ -1,4 +1,5 @@
-﻿import { DomainError } from './errors.js';
+﻿import { recordRefundEmail } from './refund-email.repository.js';
+import { DomainError } from './errors.js';
 
 function toIso(value) {
   if (!value) return null;
@@ -617,6 +618,7 @@ export function createPostgresBookingStore(db) {
         seatIds,
         refundId,
         refundedAmountVnd,
+        refundedAt,
         now,
       }) {
         const [updated] = await trx('bookings')
@@ -644,6 +646,7 @@ export function createPostgresBookingStore(db) {
             });
         }
 
+        await recordRefundEmail(trx, updated, 'BOOKING_CANCELLED', refundedAt, now);
         await trx('tickets').where({ booking_id: bookingId }).update({ status: 'CANCELLED' });
         await trx('booking_events').insert({
           booking_id: bookingId,
@@ -657,18 +660,26 @@ export function createPostgresBookingStore(db) {
         return mapBookingRow(updated, seatRows, comboRows);
       },
 
-      async completeNonConfirmedBookingRefund({ bookingId, refundId, now }) {
+      async completeNonConfirmedBookingRefund({
+        bookingId,
+        refundId,
+        refundedAmountVnd,
+        refundedAt,
+        now,
+      }) {
         const [updated] = await trx('bookings')
           .where({ id: bookingId })
           .update({
             refund_status: 'SUCCEEDED',
             refund_next_retry_at: null,
             refund_id: refundId,
+            refund_amount_vnd: refundedAmountVnd,
             last_refund_error: null,
             updated_at: now,
           })
           .returning('*');
 
+        await recordRefundEmail(trx, updated, 'LATE_PAYMENT_REFUNDED', refundedAt, now);
         await trx('booking_events').insert({
           booking_id: bookingId,
           ticket_id: null,
