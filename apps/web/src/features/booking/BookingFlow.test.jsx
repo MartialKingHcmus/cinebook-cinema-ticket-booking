@@ -583,6 +583,7 @@ describe('TV4 Booking UI flow', () => {
     const mockRadio = screen.getByRole('radio', { name: /Thanh toán giả lập/i });
     const vnpayRadio = screen.getByRole('radio', { name: /VNPay Sandbox/i });
     expect(mockRadio.checked).toBe(true);
+    expect(screen.getByText(/Đơn hủy có thể cần đối soát thủ công/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Nguyễn Văn A' } });
     fireEvent.change(screen.getByLabelText('Email nhận vé QR'), {
@@ -797,6 +798,7 @@ describe('TV4 Booking UI flow', () => {
     expect(
       await screen.findByText(/Đang giữ nguyên lựa chọn và mã yêu cầu của lượt gửi trước/i),
     ).toBeTruthy();
+    expect(screen.getByText(/Đơn hủy có thể cần đối soát thủ công/)).toBeTruthy();
     const mockOnlyRetryBtn = screen.getByRole('button', { name: /Thanh toán qua VNPay Sandbox/i });
     expect(mockOnlyRetryBtn.disabled).toBe(false);
     fireEvent.click(mockOnlyRetryBtn);
@@ -879,7 +881,9 @@ describe('TV4 Booking UI flow', () => {
               data:
                 optionsMode === 'both'
                   ? { providers: ['MOCK', 'VNPAY'], defaultProvider: 'MOCK' }
-                  : { providers: ['MOCK'], defaultProvider: 'MOCK' },
+                  : optionsMode === 'vnpay-only'
+                    ? { providers: ['VNPAY'], defaultProvider: 'VNPAY' }
+                    : { providers: ['MOCK'], defaultProvider: 'MOCK' },
               meta: { requestId: 'r-opt-new-booking' },
             }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -901,11 +905,19 @@ describe('TV4 Booking UI flow', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /VNPay Sandbox/i }));
     expect(screen.getByRole('button', { name: /Thanh toán qua VNPay Sandbox/i })).toBeTruthy();
 
+    optionsMode = 'vnpay-only';
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['booking', 'payment-options'] });
+    });
+    expect(await screen.findByText('Đơn hủy có thể cần đối soát thủ công.')).toBeTruthy();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+
     optionsMode = 'mock-only';
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ['booking', 'payment-options'] });
     });
     expect(await screen.findByRole('button', { name: /Tạo đơn & Thanh toán/i })).toBeTruthy();
+    expect(screen.queryByText(/Đơn hủy có thể cần đối soát thủ công/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Nguyễn Văn B' } });
     fireEvent.change(screen.getByLabelText('Email nhận vé QR'), {
       target: { value: 'newguest@example.com' },

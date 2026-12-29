@@ -29,6 +29,8 @@ import {
 } from './booking.helpers.js';
 import { useBooking } from './booking-context.js';
 
+const VNPAY_REFUND_NOTICE = 'Đơn hủy có thể cần đối soát thủ công.';
+
 const guestContactFormSchema = z.object({
   guestName: z.string().trim().min(2, 'Nhập họ tên tối thiểu 2 ký tự.').max(120),
   guestEmail: z.string().trim().email('Email không hợp lệ.').max(255),
@@ -671,6 +673,9 @@ export function CheckoutPage() {
                     ? 'VNPay Sandbox (Cổng thử nghiệm)'
                     : 'Thanh toán giả lập (Mock)'}
                 </p>
+                {activePaymentProvider === 'VNPAY' && !singleVnpayBelowMin && (
+                  <p className="text-xs text-muted-foreground">{VNPAY_REFUND_NOTICE}</p>
+                )}
                 {singleVnpayBelowMin && (
                   <p role="alert" className="text-xs text-destructive">
                     VNPay Sandbox chỉ áp dụng cho đơn từ 5.000đ trở lên.
@@ -687,6 +692,9 @@ export function CheckoutPage() {
                   ? 'VNPay Sandbox (Cổng thử nghiệm)'
                   : 'Thanh toán giả lập (Mock)'}
               </p>
+              {pendingReplay.paymentProvider === 'VNPAY' && (
+                <p className="text-xs text-muted-foreground">{VNPAY_REFUND_NOTICE}</p>
+              )}
               <p className="text-xs text-muted-foreground">
                 Đang giữ nguyên lựa chọn và mã yêu cầu của lượt gửi trước để thử lại an toàn, tránh
                 tạo đơn trùng.
@@ -748,7 +756,7 @@ export function CheckoutPage() {
                       <span className="block font-semibold text-foreground">VNPay Sandbox</span>
                       <span className="block text-xs text-muted-foreground">
                         {vnpayEligible
-                          ? 'Cổng thử nghiệm VNPAY.'
+                          ? `Cổng thử nghiệm VNPay. ${VNPAY_REFUND_NOTICE}`
                           : 'Chỉ áp dụng cho đơn từ 5.000đ trở lên.'}
                       </span>
                     </span>

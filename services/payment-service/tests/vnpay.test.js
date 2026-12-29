@@ -214,6 +214,13 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
     expect(loadVnpayConfig(env)).toEqual(config);
+    expect(
+      loadVnpayConfig({
+        ...env,
+        ENABLE_PAYMENT_VNPAY_REFUND: 'false',
+        PAYMENT_VNPAY_REFUND_SERVER_IP: '192.0.2.5',
+      }),
+    ).toEqual(config);
     expect(() => loadVnpayConfig({ ...env, ENABLE_PAYMENT_VNPAY_REFUND: 'true' })).toThrow(
       /PAYMENT_VNPAY_REFUND_SERVER_IP/,
     );
