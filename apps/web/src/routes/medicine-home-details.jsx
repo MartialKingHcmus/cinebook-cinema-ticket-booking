@@ -168,7 +168,7 @@ export function ReferenceServices() {
         <ul>
           {SERVICES.map((service) => (
             <li key={service.id} id={service.id}>
-              <img src={ART + service.image} alt="" loading="lazy" />
+              <img src={ART + service.image} alt="" width={1400} height={1000} loading="lazy" />
               <h3>{service.title}</h3>
               <p>{service.text}</p>
               <Link className="cine-inline-link" to={service.to}>
@@ -229,7 +229,7 @@ export function ReferenceServices() {
         <div className="cine-service-pictures">
           {SERVICES.map((service, i) => (
             <div key={service.id} className="service-picture" data-on={i === active || undefined}>
-              <img src={ART + service.image} alt="" loading="lazy" />
+              <img src={ART + service.image} alt="" width={1400} height={1000} loading="lazy" />
             </div>
           ))}
         </div>

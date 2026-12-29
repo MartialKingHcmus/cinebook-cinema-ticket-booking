@@ -162,7 +162,14 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
           {movie ? (
             <MovieBackdrop movie={movie} className="cine-hero-backdrop hero-settle" />
           ) : (
-            <img className="cine-hero-backdrop" src="/tet-town.webp" alt="" />
+            <img
+              className="cine-hero-backdrop"
+              src="/tet-town.webp"
+              alt=""
+              width={1920}
+              height={640}
+              fetchPriority="high"
+            />
           )}
           <div className={'cine-source-shade ' + (movie ? 'hero-shade' : 'hero-shade-hot')} />
         </div>
