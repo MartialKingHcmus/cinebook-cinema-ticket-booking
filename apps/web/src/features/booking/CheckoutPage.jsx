@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { Clock3, Minus, Plus, ShoppingBag, Ticket } from 'lucide-react';
 import { z } from 'zod';
 import { useAuth } from '../../app/auth-context.js';
@@ -34,6 +34,45 @@ const guestContactFormSchema = z.object({
   guestEmail: z.string().trim().email('Email không hợp lệ.').max(255),
   guestPhone: z.string().trim().min(9, 'Số điện thoại tối thiểu 9 ký tự.').max(20),
 });
+
+const DEFINITIVE_NON_COMMIT_CODES = new Set([
+  'IDEMPOTENCY_CONFLICT',
+  'HOLD_EXPIRED',
+  'PAYMENT_PROVIDER_UNAVAILABLE',
+  'VNPAY_AMOUNT_BELOW_MIN',
+  'CHECKOUT_TOTAL_ZERO',
+  'VALIDATION_ERROR',
+  'INVALID_REQUEST',
+  'PRICE_CHANGED',
+]);
+
+function buildCheckoutBaseFields({
+  holdId,
+  totalVnd,
+  comboQuantities,
+  isAuthenticated,
+  guestValues,
+}) {
+  const comboItems = Object.entries(comboQuantities ?? {})
+    .filter(([, qty]) => qty > 0)
+    .map(([comboId, quantity]) => ({ comboId, quantity }))
+    .sort((a, b) => a.comboId.localeCompare(b.comboId));
+  const contact = isAuthenticated
+    ? null
+    : {
+        guestName: String(guestValues?.guestName ?? '').trim(),
+        guestEmail: String(guestValues?.guestEmail ?? '')
+          .trim()
+          .toLowerCase(),
+        guestPhone: String(guestValues?.guestPhone ?? '').trim(),
+      };
+  return {
+    holdId: holdId ?? null,
+    acceptedTotalVnd: totalVnd,
+    comboItems,
+    contact,
+  };
+}
 
 export function CheckoutPage() {
   const navigate = useNavigate();
@@ -92,6 +131,7 @@ export function CheckoutPage() {
       ? paymentOptionsQuery.data.data.defaultProvider
       : (availableProviders[0] ?? null);
   const [selectedProviderChoice, setSelectedProviderChoice] = useState(null);
+  const [lastAttempt, setLastAttempt] = useState(null);
 
   const isAuthenticatedCustomer = Boolean(accessToken);
   const profileQuery = useQuery({
@@ -101,6 +141,24 @@ export function CheckoutPage() {
     retry: 1,
     queryFn: ({ signal }) => authApi.getMe(accessToken, { signal }),
   });
+
+  const form = useForm({
+    resolver: zodResolver(guestContactFormSchema),
+    defaultValues: {
+      guestName: '',
+      guestEmail: '',
+      guestPhone: '',
+    },
+  });
+  const watchedGuestValues = useWatch({ control: form.control });
+
+  const checkoutKeyRef = useRef(null);
+
+  useEffect(() => {
+    setLastAttempt(null);
+    checkoutKeyRef.current = null;
+  }, [activeHold?.holdId, isAuthenticatedCustomer]);
+
   const combos = useMemo(() => combosQuery.data?.data ?? [], [combosQuery.data?.data]);
   const comboSubtotalVnd = useMemo(
     () => computeComboSubtotal(state.comboQuantities, combos),
@@ -109,12 +167,38 @@ export function CheckoutPage() {
   const seatTotalVnd = activeHold?.seatTotalVnd ?? 0;
   const totalVnd = seatTotalVnd + comboSubtotalVnd;
   const vnpayEligible = totalVnd >= 5000;
+  const currentBaseSignature = useMemo(
+    () =>
+      JSON.stringify(
+        buildCheckoutBaseFields({
+          holdId: activeHold?.holdId ?? null,
+          totalVnd,
+          comboQuantities: state.comboQuantities,
+          isAuthenticated: isAuthenticatedCustomer,
+          guestValues: watchedGuestValues,
+        }),
+      ),
+    [
+      activeHold?.holdId,
+      totalVnd,
+      state.comboQuantities,
+      isAuthenticatedCustomer,
+      watchedGuestValues,
+    ],
+  );
+  // Keep exact provider/key/body for safe idempotent replay when payment-options
+  // refetches to MOCK-only, empty, or error after an uncertain POST response.
+  const pendingReplay =
+    lastAttempt && lastAttempt.baseSignature === currentBaseSignature && lastAttempt.paymentProvider
+      ? lastAttempt
+      : null;
   const paymentOptionsLoading = Boolean(activeHold) && paymentOptionsQuery.isPending;
   const paymentOptionsError = Boolean(activeHold) && paymentOptionsQuery.isError;
   const paymentOptionsEmpty =
     Boolean(activeHold) && paymentOptionsQuery.isSuccess && availableProviders.length === 0;
   const showPaymentSelector = availableProviders.length > 1;
   const activePaymentProvider = (() => {
+    if (pendingReplay) return pendingReplay.paymentProvider;
     if (availableProviders.length === 0) return null;
     const preferred =
       selectedProviderChoice && availableProviders.includes(selectedProviderChoice)
@@ -126,53 +210,43 @@ export function CheckoutPage() {
     return preferred;
   })();
   const singleVnpayBelowMin =
-    availableProviders.length === 1 && activePaymentProvider === 'VNPAY' && !vnpayEligible;
-  const checkoutBlockedByPayment =
-    paymentOptionsLoading || paymentOptionsError || paymentOptionsEmpty || singleVnpayBelowMin;
+    !pendingReplay &&
+    availableProviders.length === 1 &&
+    activePaymentProvider === 'VNPAY' &&
+    !vnpayEligible;
+  const checkoutBlockedByPayment = pendingReplay
+    ? false
+    : paymentOptionsLoading || paymentOptionsError || paymentOptionsEmpty || singleVnpayBelowMin;
 
-  const form = useForm({
-    resolver: zodResolver(guestContactFormSchema),
-    defaultValues: {
-      guestName: '',
-      guestEmail: '',
-      guestPhone: '',
-    },
-  });
-
-  const checkoutKeyRef = useRef(null);
+  const handleSelectProvider = (nextProvider) => {
+    setSelectedProviderChoice(nextProvider);
+    if (lastAttempt && lastAttempt.paymentProvider !== nextProvider) {
+      setLastAttempt(null);
+      checkoutKeyRef.current = null;
+    }
+  };
 
   const bookingMutation = useMutation({
     mutationFn: async ({ targetHoldId, contactValues }) => {
       if (!activeHold || activeHold.holdId !== targetHoldId) {
         throw new Error('Không có lượt giữ ghế hợp lệ.');
       }
-      const comboItems = Object.entries(state.comboQuantities)
-        .filter(([, qty]) => qty > 0)
-        .map(([comboId, quantity]) => ({ comboId, quantity }))
-        .sort((a, b) => a.comboId.localeCompare(b.comboId));
-      const normalizedContact = accessToken
-        ? undefined
-        : {
-            guestName: contactValues.guestName.trim(),
-            guestEmail: contactValues.guestEmail.trim().toLowerCase(),
-            guestPhone: contactValues.guestPhone.trim(),
-          };
-      if (checkoutBlockedByPayment || !activePaymentProvider) {
-        throw new Error('Phương thức thanh toán hiện chưa sẵn sàng.');
-      }
-      const baseFields = {
+      const baseFields = buildCheckoutBaseFields({
         holdId: targetHoldId,
-        acceptedTotalVnd: totalVnd,
-        comboItems,
-        contact: normalizedContact ?? null,
-      };
+        totalVnd,
+        comboQuantities: state.comboQuantities,
+        isAuthenticated: Boolean(accessToken),
+        guestValues: contactValues,
+      });
       const baseSignature = JSON.stringify(baseFields);
       const lockedAttempt =
         checkoutKeyRef.current?.baseSignature === baseSignature &&
-        !selectedProviderChoice &&
         checkoutKeyRef.current?.paymentProvider
           ? checkoutKeyRef.current
           : null;
+      if (!lockedAttempt && (checkoutBlockedByPayment || !activePaymentProvider)) {
+        throw new Error('Phương thức thanh toán hiện chưa sẵn sàng.');
+      }
       const explicitProvider = lockedAttempt
         ? lockedAttempt.paymentProvider
         : activePaymentProvider;
@@ -189,20 +263,22 @@ export function CheckoutPage() {
       } else {
         key = createIdempotencyKey();
       }
-      checkoutKeyRef.current = {
+      const attempt = {
         fingerprint,
         baseSignature,
         paymentProvider: explicitProvider,
         key,
       };
+      checkoutKeyRef.current = attempt;
+      setLastAttempt(attempt);
       dispatch({ type: 'ENSURE_CHECKOUT_KEY', key, fingerprint });
 
       return createBooking(
         {
           holdId: targetHoldId,
           acceptedTotalVnd: totalVnd,
-          comboItems,
-          contact: normalizedContact,
+          comboItems: baseFields.comboItems,
+          contact: baseFields.contact ?? undefined,
           paymentProvider: explicitProvider,
         },
         {
@@ -215,6 +291,7 @@ export function CheckoutPage() {
     onSuccess: (response, variables) => {
       if (!mountedRef.current || activeHoldIdRef.current !== variables.targetHoldId) return;
       checkoutKeyRef.current = null;
+      setLastAttempt(null);
       const booking = response?.data;
       dispatch({ type: 'RESET' });
       if (!booking?.bookingCode) {
@@ -240,12 +317,14 @@ export function CheckoutPage() {
         queryClient.invalidateQueries({ queryKey: bookingQueryKeys.activeCombos() });
       }
       if (!mountedRef.current || activeHoldIdRef.current !== variables.targetHoldId) return;
-      if (error?.code === 'IDEMPOTENCY_CONFLICT') {
+      if (DEFINITIVE_NON_COMMIT_CODES.has(error?.code)) {
         checkoutKeyRef.current = null;
+        setLastAttempt(null);
+      }
+      if (error?.code === 'IDEMPOTENCY_CONFLICT') {
         dispatch({ type: 'ROTATE_CHECKOUT_KEY' });
       }
       if (error?.code === 'HOLD_EXPIRED') {
-        checkoutKeyRef.current = null;
         const showtimeId = variables.targetShowtimeId;
         dispatch({
           type: 'HOLD_CLEARED',
@@ -580,7 +659,8 @@ export function CheckoutPage() {
             </div>
           )}
 
-          {!paymentOptionsLoading &&
+          {!pendingReplay &&
+            !paymentOptionsLoading &&
             !paymentOptionsError &&
             availableProviders.length === 1 &&
             activePaymentProvider && (
@@ -598,6 +678,21 @@ export function CheckoutPage() {
                 )}
               </div>
             )}
+
+          {pendingReplay && !availableProviders.includes(pendingReplay.paymentProvider) && (
+            <div className="space-y-1 border-t border-border pt-3 text-sm">
+              <p className="font-bold text-foreground">Phương thức thanh toán</p>
+              <p className="text-muted-foreground">
+                {pendingReplay.paymentProvider === 'VNPAY'
+                  ? 'VNPay Sandbox (Cổng thử nghiệm)'
+                  : 'Thanh toán giả lập (Mock)'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Đang giữ nguyên lựa chọn và mã yêu cầu của lượt gửi trước để thử lại an toàn, tránh
+                tạo đơn trùng.
+              </p>
+            </div>
+          )}
 
           {showPaymentSelector && (
             <div className="border-t border-border pt-3">
@@ -619,7 +714,7 @@ export function CheckoutPage() {
                       value="MOCK"
                       checked={activePaymentProvider === 'MOCK'}
                       disabled={bookingMutation.isPending}
-                      onChange={() => setSelectedProviderChoice('MOCK')}
+                      onChange={() => handleSelectProvider('MOCK')}
                       className="mt-1 accent-[var(--primary)]"
                     />
                     <span className="min-w-0">
@@ -646,7 +741,7 @@ export function CheckoutPage() {
                       value="VNPAY"
                       checked={activePaymentProvider === 'VNPAY'}
                       disabled={bookingMutation.isPending || !vnpayEligible}
-                      onChange={() => setSelectedProviderChoice('VNPAY')}
+                      onChange={() => handleSelectProvider('VNPAY')}
                       className="mt-1 accent-[var(--primary)]"
                     />
                     <span className="min-w-0">
