@@ -940,23 +940,6 @@ export function SeatMapPage() {
         </div>
       </header>
 
-      {state.notice && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-3 rounded-lg border border-warning-foreground bg-surface p-4 text-sm text-foreground"
-        >
-          <span>{state.notice}</span>
-          <button
-            type="button"
-            aria-label="Đóng thông báo"
-            onClick={() => dispatch({ type: 'SET_NOTICE', notice: null })}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <X aria-hidden="true" size={16} />
-          </button>
-        </div>
-      )}
-
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_25rem] xl:grid-cols-[minmax(0,1fr)_27rem]">
         <section
           aria-label="Sơ đồ ghế phòng chiếu"
@@ -1047,13 +1030,24 @@ export function SeatMapPage() {
                       <div className="flex items-center gap-0">
                         {(() => {
                           const rowUnits = groupRowSeatUnits(row.seats);
-                          let consumedCols = 0;
-                          return rowUnits.map((unit) => {
-                            const prevColCount = consumedCols;
-                            consumedCols += unit.seats.length;
+                          return rowUnits.map((unit, unitIndex) => {
+                            const prevUnit = unitIndex > 0 ? rowUnits[unitIndex - 1] : null;
+                            const prevLastSeat = prevUnit
+                              ? prevUnit.seats[prevUnit.seats.length - 1]
+                              : null;
+                            const currFirstSeat = unit.seats[0];
+                            const prevCol = Number.isInteger(prevLastSeat?.positionX)
+                              ? prevLastSeat.positionX
+                              : Number.isInteger(prevLastSeat?.seatNumber)
+                                ? prevLastSeat.seatNumber
+                                : null;
+                            const currCol = Number.isInteger(currFirstSeat?.positionX)
+                              ? currFirstSeat.positionX
+                              : Number.isInteger(currFirstSeat?.seatNumber)
+                                ? currFirstSeat.seatNumber
+                                : null;
                             const isAisleBreak =
-                              row.seats.length >= 6 &&
-                              prevColCount === Math.floor(row.seats.length / 2);
+                              prevCol !== null && currCol !== null && currCol - prevCol > 1;
 
                             if (unit.kind === 'COUPLE') {
                               const [firstSeat, secondSeat] = unit.seats;
@@ -1110,6 +1104,7 @@ export function SeatMapPage() {
                               return (
                                 <span
                                   key={unit.key}
+                                  data-aisle-break={isAisleBreak ? 'true' : undefined}
                                   className={cn(
                                     'inline-flex p-[2px]',
                                     isAisleBreak
@@ -1225,6 +1220,7 @@ export function SeatMapPage() {
                             return (
                               <span
                                 key={unit.key}
+                                data-aisle-break={isAisleBreak ? 'true' : undefined}
                                 className={cn(
                                   'inline-flex p-[2px]',
                                   isAisleBreak
@@ -1418,6 +1414,23 @@ export function SeatMapPage() {
               </Button>
             )}
           </Card>
+
+          {state.notice && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-xl border border-warning-foreground bg-surface p-4 text-sm text-foreground"
+            >
+              <span className="min-w-0 break-words">{state.notice}</span>
+              <button
+                type="button"
+                aria-label="Đóng thông báo"
+                onClick={() => dispatch({ type: 'SET_NOTICE', notice: null })}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <X aria-hidden="true" size={16} />
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </div>
