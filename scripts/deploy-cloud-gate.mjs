@@ -121,9 +121,7 @@ export function evaluateCloudDeployGate({
       if (eventName === 'workflow_run' && r.event && r.event !== 'push') return false;
       return true;
     });
-    const hasSuccess = matching.some(
-      (r) => r.status === 'completed' && r.conclusion === 'success',
-    );
+    const hasSuccess = matching.some((r) => r.status === 'completed' && r.conclusion === 'success');
     if (hasSuccess) continue;
 
     const latestFailed = matching.some(

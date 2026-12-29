@@ -70,7 +70,12 @@ describe('evaluateCloudDeployGate (fail-closed CD)', () => {
       currentMainTipSha: SHA_NEW,
       workflowRuns: [
         { name: 'CI', event: 'push', status: 'completed', conclusion: 'success' },
-        { name: 'Compose E2E & Verification', event: 'push', status: 'in_progress', conclusion: null },
+        {
+          name: 'Compose E2E & Verification',
+          event: 'push',
+          status: 'in_progress',
+          conclusion: null,
+        },
       ],
     });
     assert.equal(res.decision, 'wait');
