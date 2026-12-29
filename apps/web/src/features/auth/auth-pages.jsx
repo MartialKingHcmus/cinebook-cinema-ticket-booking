@@ -645,6 +645,7 @@ export function ProfilePage() {
   const profileQuery = useQuery({
     queryKey: authQueryKeys.profile(auth.sessionScope),
     enabled: Boolean(auth.accessToken && auth.sessionScope),
+    staleTime: 60_000,
     queryFn: ({ signal }) => authApi.getMe(auth.accessToken, { signal }),
   });
   const form = useForm({
