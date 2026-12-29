@@ -1,9 +1,14 @@
 import { z } from 'zod';
+import { renderAuthEmailHtml } from './html/auth-email.js';
+import { renderBookingEmailHtml } from './html/booking-email.js';
+import { renderRefundEmailHtml } from './html/refund-email.js';
 
 const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 const PLACEHOLDER_PATTERN = /\{\{([a-zA-Z0-9_]+)\}\}/g;
 const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const MAX_PG_INT = 2_147_483_647;
+export const EMAIL_QR_IMAGE_PATH_PATTERN =
+  /^\/api\/v1\/tickets\/email-qr\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{32,128}$/i;
 
 const vietnamDateTimeFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: VIETNAM_TIME_ZONE,
@@ -41,9 +46,12 @@ export const templateCodes = [
   'LATE_PAYMENT_REFUNDED',
 ];
 export const isAuthTemplate = (code) => code === 'VERIFY_EMAIL' || code === 'PASSWORD_RESET';
+const artworkUrlFieldSchema = z.string().trim().min(1).max(2048).nullable().optional();
+
 export const refundPayloadSchema = z.strictObject({
   bookingCode: nonEmptyTextSchema,
   movieTitle: nonEmptyTextSchema,
+  posterUrl: artworkUrlFieldSchema,
   cinemaName: nonEmptyTextSchema,
   roomName: nonEmptyTextSchema,
   showtimeStartIso: isoUtcSchema,
@@ -62,9 +70,12 @@ const bookingTicketsPayloadSchema = z
   .object({
     bookingCode: nonEmptyTextSchema,
     movieTitle: nonEmptyTextSchema,
+    posterUrl: artworkUrlFieldSchema,
+    backdropUrl: artworkUrlFieldSchema,
     cinemaName: nonEmptyTextSchema,
     roomName: nonEmptyTextSchema,
     showtimeStartIso: isoUtcSchema,
+    showtimeEndIso: isoUtcSchema.optional(),
     seats: z.array(nonEmptyTextSchema).min(1),
     combos: z.array(
       z
@@ -82,6 +93,7 @@ const bookingTicketsPayloadSchema = z
             ticketCode: nonEmptyTextSchema,
             seatCode: nonEmptyTextSchema,
             qrToken: nonEmptyTextSchema,
+            qrImagePath: z.string().trim().regex(EMAIL_QR_IMAGE_PATH_PATTERN).optional(),
           })
           .strict(),
       )
@@ -251,4 +263,51 @@ export function renderPlainTextEmail({ template, recipientName, payload }) {
     subject: sanitizeInlineText(interpolateTemplate(subjectParts, variables)),
     text: interpolateTemplate(bodyParts, variables),
   };
+}
+
+export function renderHtmlEmail({
+  templateCode,
+  recipientName,
+  payload,
+  webOrigin,
+  emailQrOrigin,
+  logoUrl,
+}) {
+  const cleanRecipientName = recipientNameSchema.parse(recipientName);
+  if (isAuthTemplate(templateCode)) {
+    const parsed = authPayloadSchema.parse(payload);
+    return renderAuthEmailHtml({
+      templateCode,
+      recipientName: cleanRecipientName,
+      actionUrl: parsed.actionUrl,
+      expiresAtLabel: formatVietnamDateTime(parsed.expiresAt),
+      webOrigin,
+      logoUrl,
+    });
+  }
+  if (templateCode === 'BOOKING_TICKETS_QR') {
+    const parsed = bookingTicketsPayloadSchema.parse(payload);
+    return renderBookingEmailHtml({
+      recipientName: cleanRecipientName,
+      payload: parsed,
+      seatsLabel: formatSeatList(parsed.seats),
+      combosLabel: formatComboList(parsed.combos),
+      totalVndLabel: formatVndAmount(parsed.totalVnd),
+      webOrigin,
+      emailQrOrigin,
+      logoUrl,
+    });
+  }
+  if (templateCode === 'BOOKING_CANCELLED' || templateCode === 'LATE_PAYMENT_REFUNDED') {
+    const parsed = refundPayloadSchema.parse(payload);
+    return renderRefundEmailHtml({
+      templateCode,
+      recipientName: cleanRecipientName,
+      payload: parsed,
+      refundedAmountLabel: formatVndAmount(parsed.refundedAmountVnd),
+      webOrigin,
+      logoUrl,
+    });
+  }
+  throw new Error(`Unsupported email template code: ${templateCode}`);
 }

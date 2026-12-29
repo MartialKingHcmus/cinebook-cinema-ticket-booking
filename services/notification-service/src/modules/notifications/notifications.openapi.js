@@ -48,9 +48,12 @@ export const authPayloadSchema = z.strictObject({
 export const bookingTicketsPayloadSchema = z.strictObject({
   bookingCode: nonEmptyTextSchema,
   movieTitle: nonEmptyTextSchema,
+  posterUrl: z.string().trim().min(1).max(2048).nullable().optional(),
+  backdropUrl: z.string().trim().min(1).max(2048).nullable().optional(),
   cinemaName: nonEmptyTextSchema,
   roomName: nonEmptyTextSchema,
   showtimeStartIso: isoUtcSchema,
+  showtimeEndIso: isoUtcSchema.optional(),
   seats: z.array(nonEmptyTextSchema).min(1),
   combos: z.array(
     z.strictObject({
@@ -65,6 +68,11 @@ export const bookingTicketsPayloadSchema = z.strictObject({
         ticketCode: nonEmptyTextSchema,
         seatCode: nonEmptyTextSchema,
         qrToken: qrTokenSchema,
+        qrImagePath: z
+          .string()
+          .trim()
+          .regex(/^\/api\/v1\/tickets\/email-qr\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{32,128}$/i)
+          .optional(),
       }),
     )
     .min(1),

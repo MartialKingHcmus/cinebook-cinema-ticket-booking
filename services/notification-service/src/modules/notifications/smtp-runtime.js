@@ -2,7 +2,15 @@ import { sendTemplateEmail } from '../templates/mail.js';
 import { createEmailWorker } from './worker.service.js';
 
 // The process owns its DB, SMTP transport, rotation policy and polling loop.
-export async function createSmtpWorker({ db, keys, transport, from, webOrigin, schedule }) {
+export async function createSmtpWorker({
+  db,
+  keys,
+  transport,
+  from,
+  webOrigin,
+  emailQrOrigin,
+  schedule,
+}) {
   if (typeof transport?.sendMail !== 'function') throw new TypeError('Missing SMTP transport');
   const versions = keys?.payload?.keys;
   if (!(versions instanceof Map) || !versions.size) throw new Error('Missing payload keys');
@@ -19,6 +27,6 @@ export async function createSmtpWorker({ db, keys, transport, from, webOrigin, s
     db,
     keys,
     schedule,
-    send: (job) => sendTemplateEmail({ ...job, transport, from, webOrigin }),
+    send: (job) => sendTemplateEmail({ ...job, transport, from, webOrigin, emailQrOrigin }),
   });
 }

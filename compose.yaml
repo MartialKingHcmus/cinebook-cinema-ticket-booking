@@ -179,6 +179,7 @@ services:
       NOTIFICATION_PORT: 3003
       NOTIFICATION_DATABASE_URL: postgresql://cb_notification_app:${CB_NOTIFICATION_APP_PASSWORD}@notification-db:5432/notification_db
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-5173}}
+      EMAIL_QR_ORIGIN: ${EMAIL_QR_ORIGIN:-http://localhost:${CORE_PORT:-3001}}
       EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-smtp}
       SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
       SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
