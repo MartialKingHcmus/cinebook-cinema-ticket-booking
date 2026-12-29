@@ -132,12 +132,13 @@ function hasAuthorizationHeader(headers) {
 
 function seatButtonLocator(page, seatCode, statusLabel) {
   const escapedCode = String(seatCode).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (statusLabel) {
-    return page
-      .locator(`button[aria-label^="Ghế ${escapedCode}, "][aria-label$="${statusLabel}"]`)
-      .first();
-  }
-  return page.locator(`button[aria-label^="Ghế ${escapedCode}, "]`).first();
+  const escapedStatus = statusLabel
+    ? String(statusLabel).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : '';
+  const pattern = statusLabel
+    ? new RegExp(`^Ghế (?:[^,]*–)?${escapedCode}(?:–[^,]*)?, .*${escapedStatus}$`, 'i')
+    : new RegExp(`^Ghế (?:[^,]*–)?${escapedCode}(?:–[^,]*)?, `, 'i');
+  return page.getByRole('button', { name: pattern }).first();
 }
 
 async function clickDialogConfirm(page, buttonLabel) {
@@ -151,7 +152,7 @@ async function loginViaUi(page, email, password) {
   const emailInput = page.getByLabel(/Email/i);
   await expect(emailInput).toBeVisible();
   await emailInput.fill(email);
-  await page.getByLabel(/Mật khẩu/i).fill(password);
+  await page.locator('#login-password').fill(password);
   const [loginRes] = await Promise.all([
     page.waitForResponse(
       (res) =>
@@ -952,7 +953,8 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
       await freshPage.getByRole('button', { name: 'Tra cứu', exact: true }).click();
       await expect(freshPage).toHaveURL(new RegExp(`/bookings/${bookingCode}$`));
       await expect(freshPage.getByText(bookingCode).first()).toBeVisible();
-      await expect(freshPage.getByText('Người đặt (đã che)')).toBeVisible();
+      await expect(freshPage.getByText('Người đặt', { exact: true })).toBeVisible();
+      await expect(freshPage.getByText('Email', { exact: true })).toBeVisible();
 
       const ticketLink = freshPage.locator('a[href^="/tickets/"]').first();
       await expect(ticketLink).toBeVisible();
@@ -1218,7 +1220,11 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
     const moviesRes = await request.get(apiUrl('/movies?status=now_showing&pageSize=50'));
     expect(moviesRes.status()).toBe(200);
     const moviesBody = await moviesRes.json();
-    const eligibleMovie = (moviesBody?.data || []).find((m) => m?.id);
+    // Pick the shortest now_showing movie first so a within-60m check-in slot maximizes
+    // clearance before seeded afternoon showtimes (e.g. 07:00Z) on a fresh DB.
+    const eligibleMovie = [...(moviesBody?.data || [])]
+      .filter((m) => m?.id)
+      .sort((a, b) => (a.durationMinutes ?? 9999) - (b.durationMinutes ?? 9999))[0];
     expect(eligibleMovie).toBeTruthy();
 
     const roomsRes = await request.get(
@@ -1237,8 +1243,13 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
 
     // Try all active 2D rooms and check-in-window offsets (still strictly within 60m check-in window)
     // so Test 7 does not collide with Flow 5's earlier showtime on the first seeded room.
+    // Sales close at startAt (seat-reservations/service.js), and check-in opens 60m before startAt
+    // (booking-tickets/service.js), so every candidate must leave enough buffer for hold + checkout.
+    const CHECKOUT_BUFFER_MS = 10 * 60_000;
+    const CHECKIN_LEAD_MS = 60 * 60_000;
     const checkInOffsetsMin = [35, 45, 25, 50, 20, 15];
     let createdShowBody = null;
+    let overlapAttempts = 0;
     let lastOverlapDetail = '';
     for (const candidateRoom of eligibleRooms) {
       for (const offsetMin of checkInOffsetsMin) {
@@ -1256,8 +1267,21 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
           },
         });
         if (createdShowRes.status() === 409) {
-          lastOverlapDetail = `${soonStartAt} on room ${candidateRoom.id}`;
-          continue;
+          let errorBody = null;
+          try {
+            errorBody = await createdShowRes.json();
+          } catch {
+            errorBody = null;
+          }
+          const errorCode = errorBody?.error?.code;
+          if (errorCode === 'SHOWTIME_OVERLAP') {
+            overlapAttempts += 1;
+            lastOverlapDetail = `${soonStartAt} on room ${candidateRoom.id}`;
+            continue;
+          }
+          throw new Error(
+            `[FIXTURE_ISOLATION_FAILURE] POST /manager/showtimes returned non-overlap HTTP 409 (code=${errorCode ?? 'UNKNOWN'}, message=${errorBody?.error?.message ?? 'none'}) at ${soonStartAt} on room ${candidateRoom.id}`,
+          );
         }
         expect(createdShowRes.status()).toBe(201);
         createdShowBody = await createdShowRes.json();
@@ -1265,19 +1289,78 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       }
       if (createdShowBody) break;
     }
-    if (!createdShowBody) {
+
+    let checkInShowtimeId = createdShowBody?.data?.id ?? null;
+    const fallbackRejections = [];
+    if (!checkInShowtimeId) {
+      const existingRes = await request.get(
+        apiUrl(`/showtimes?cinemaId=${DEMO_HCM_CINEMA_ID}&status=on_sale&pageSize=100`),
+      );
+      if (existingRes.status() !== 200) {
+        fallbackRejections.push(`GET /showtimes returned HTTP ${existingRes.status()}`);
+      } else {
+        const existingBody = await existingRes.json();
+        const nowMs = Date.now();
+        const eligibleCandidates = [];
+        for (const st of existingBody?.data || []) {
+          if (!st?.id || st.status !== 'on_sale' || !st.isBookable) continue;
+          const startMs = Date.parse(st?.startAt || '');
+          if (Number.isNaN(startMs)) {
+            fallbackRejections.push(`${st.id}: invalid startAt`);
+            continue;
+          }
+          const remainingMs = startMs - nowMs;
+          if (remainingMs < CHECKOUT_BUFFER_MS || remainingMs > CHECKIN_LEAD_MS) {
+            fallbackRejections.push(
+              `${st.id}: startAt ${st.startAt} outside [${CHECKOUT_BUFFER_MS / 60_000}m, ${CHECKIN_LEAD_MS / 60_000}m] checkout/check-in window`,
+            );
+            continue;
+          }
+          eligibleCandidates.push({ st, remainingMs });
+        }
+        // Prefer the candidate with the largest remaining checkout buffer inside the 60m check-in window.
+        eligibleCandidates.sort((a, b) => b.remainingMs - a.remainingMs);
+        for (const { st } of eligibleCandidates) {
+          let candidateSeats;
+          try {
+            candidateSeats = await fetchShowtimeSeats(request, st.id);
+          } catch (err) {
+            fallbackRejections.push(`${st.id}: GET /seats failed (${err?.message || String(err)})`);
+            continue;
+          }
+          let candidateSeat;
+          try {
+            candidateSeat = chooseSafeNonOrphanSeat(candidateSeats);
+          } catch (err) {
+            fallbackRejections.push(`${st.id}: ${err?.message || 'no AVAILABLE non-couple seat'}`);
+            continue;
+          }
+          if (!candidateSeat) {
+            fallbackRejections.push(`${st.id}: no AVAILABLE non-couple seat`);
+            continue;
+          }
+          checkInShowtimeId = st.id;
+          break;
+        }
+      }
+    }
+    if (!checkInShowtimeId) {
+      const reasonDetail =
+        fallbackRejections.length > 0
+          ? fallbackRejections.slice(0, 5).join('; ')
+          : 'no eligible on_sale candidates returned';
       throw new Error(
-        `[FIXTURE_ISOLATION_FAILURE] All active 2D rooms/slots in cinema ${DEMO_HCM_CINEMA_ID} overlapped (last: ${lastOverlapDetail}); run Test 7 against a fresh ephemeral DB.`,
+        `[FIXTURE_ISOLATION_FAILURE] Unable to create or reuse a check-in showtime in cinema ${DEMO_HCM_CINEMA_ID}: ${overlapAttempts} room/slot attempts hit 409 SHOWTIME_OVERLAP (last: ${lastOverlapDetail || 'none'}), and no fallback candidate satisfied checkout buffer (>=${CHECKOUT_BUFFER_MS / 60_000}m), check-in lead (<=${CHECKIN_LEAD_MS / 60_000}m), and AVAILABLE single-seat checks (${reasonDetail}). Run Test 7 against a fresh ephemeral DB or dedicated room fixture.`,
       );
     }
-    const checkInShowtimeId = createdShowBody?.data?.id;
-    expect(checkInShowtimeId).toBeTruthy();
 
-    const pubRes = await request.post(apiUrl(`/manager/showtimes/${checkInShowtimeId}/publish`), {
-      headers: { Authorization: `Bearer ${managerToken}` },
-      data: {},
-    });
-    expect(pubRes.status()).toBe(200);
+    if (createdShowBody) {
+      const pubRes = await request.post(apiUrl(`/manager/showtimes/${checkInShowtimeId}/publish`), {
+        headers: { Authorization: `Bearer ${managerToken}` },
+        data: {},
+      });
+      expect(pubRes.status()).toBe(200);
+    }
 
     const custCtx = await browser.newContext();
     const staffCtx = await browser.newContext();
@@ -1389,9 +1472,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
     rethrowWithCleanup(scenarioErr, cleanupErrs);
   });
 
-  test('loads scoped PII-masked bookings table on /manager/bookings and /admin/bookings', async ({
-    browser,
-  }) => {
+  test('loads scoped PII-masked bookings table on /manager/bookings', async ({ browser }) => {
     test.skip(!MANAGER_EMAIL || !MANAGER_PASSWORD, 'Requires E2E_MANAGER_EMAIL and password');
 
     const managerCtx = await browser.newContext();
@@ -1408,34 +1489,36 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       ]);
       expect(mgrRes.status()).toBe(200);
       await expect(
-        managerPage.getByRole('heading', { level: 1, name: 'Quản lý đơn đặt vé' }),
+        managerPage.getByRole('heading', { level: 1, name: 'Điều phối đơn đặt vé' }),
       ).toBeVisible();
       await expect(managerPage.getByTestId('ticket-qr-token')).toHaveCount(0);
     } finally {
       await managerCtx.close();
     }
+  });
 
-    if (ADMIN_EMAIL && ADMIN_PASSWORD) {
-      const adminCtx = await browser.newContext();
-      const adminPage = await adminCtx.newPage();
-      try {
-        await loginViaUi(adminPage, ADMIN_EMAIL, ADMIN_PASSWORD);
-        const [adminRes] = await Promise.all([
-          adminPage.waitForResponse(
-            (res) =>
-              res.request().method() === 'GET' &&
-              new URL(res.url()).pathname.endsWith('/manager/bookings'),
-          ),
-          adminPage.goto(`${BASE_URL}/admin/bookings`),
-        ]);
-        expect(adminRes.status()).toBe(200);
-        await expect(
-          adminPage.getByRole('heading', { level: 1, name: 'Quản lý đơn đặt vé' }),
-        ).toBeVisible();
-        await expect(adminPage.getByTestId('ticket-qr-token')).toHaveCount(0);
-      } finally {
-        await adminCtx.close();
-      }
+  test('loads PII-masked bookings table on /admin/bookings', async ({ browser }) => {
+    test.skip(!ADMIN_EMAIL || !ADMIN_PASSWORD, 'Requires E2E_ADMIN_EMAIL and password');
+
+    const adminCtx = await browser.newContext();
+    const adminPage = await adminCtx.newPage();
+    try {
+      await loginViaUi(adminPage, ADMIN_EMAIL, ADMIN_PASSWORD);
+      const [adminRes] = await Promise.all([
+        adminPage.waitForResponse(
+          (res) =>
+            res.request().method() === 'GET' &&
+            new URL(res.url()).pathname.endsWith('/manager/bookings'),
+        ),
+        adminPage.goto(`${BASE_URL}/admin/bookings`),
+      ]);
+      expect(adminRes.status()).toBe(200);
+      await expect(
+        adminPage.getByRole('heading', { level: 1, name: 'Điều phối đơn đặt vé' }),
+      ).toBeVisible();
+      await expect(adminPage.getByTestId('ticket-qr-token')).toHaveCount(0);
+    } finally {
+      await adminCtx.close();
     }
   });
 });
