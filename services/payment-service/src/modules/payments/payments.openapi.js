@@ -272,7 +272,7 @@ export function registerPaymentsOpenApi(registry, { error } = {}) {
       403: failure('Endpoint is not authorized for API-key service access'),
       404: failure('Payment not found'),
       409: failure(
-        'Idempotency conflict, mismatched booking, refund rejected or VNPAY refund requires manual reconciliation (REFUND_MANUAL_REVIEW)',
+        'Idempotency conflict, mismatched booking, definite refund rejection or VNPAY refund requires manual review',
       ),
       413: failure('Payload exceeds 1mb limit'),
       422: validationFailure('Request body validation failed'),
