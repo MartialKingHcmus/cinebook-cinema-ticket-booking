@@ -1335,6 +1335,38 @@ async function run() {
       'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture',
     );
     const createFlow5Showtime = async () => {
+      // Reuse any seeded bookable showtime in HCM-CENTRAL already inside the 60-minute check-in window
+      // so Flow 5 does not fail with 409 SHOWTIME_OVERLAP when seed 08 fills the current slot (e.g., 10:00 UTC+7).
+      const existingRes = await apiJson(
+        `/showtimes?cinemaId=${encodeURIComponent(HCM_CENTRAL_CINEMA_ID_FOR_FLOW5)}&status=on_sale&page=1&pageSize=100`,
+      );
+      if (existingRes.status === 200 && Array.isArray(existingRes.payload?.data)) {
+        const nowMs = Date.now();
+        for (const st of existingRes.payload.data) {
+          const startMs = Date.parse(st.startAt);
+          if (
+            st.isBookable !== false &&
+            Number.isFinite(startMs) &&
+            startMs - nowMs >= 5 * 60_000 &&
+            startMs - nowMs <= 55 * 60_000
+          ) {
+            const seatsRes = await apiJson(`/showtimes/${st.id}/seats`);
+            const seats = seatsRes.payload?.data?.seatMap?.seats || [];
+            if (
+              seatsRes.status === 200 &&
+              seats.some(
+                (s) =>
+                  s.physicalStatus === 'ACTIVE' &&
+                  s.status === 'AVAILABLE' &&
+                  s.seatType !== 'COUPLE',
+              )
+            ) {
+              return st;
+            }
+          }
+        }
+      }
+
       const offsetsMin = [35, 45, 25, 50, 20, 15];
       let lastError = null;
       for (const candidateRoom of flow5Rooms) {
