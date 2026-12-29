@@ -352,7 +352,11 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
                     ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
                     : 'Đang chờ xử lý hoàn tiền (202)'}
                 </p>
-                <p>{cancelFeedback.data.message}</p>
+                <p>
+                  {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
+                    ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động.'
+                    : 'Yêu cầu hoàn tiền đã được tiếp nhận và đang chờ hệ thống xử lý.'}
+                </p>
               </div>
             )}
 

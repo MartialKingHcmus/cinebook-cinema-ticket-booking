@@ -1,9 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import * as schema from './ledger.schema.js';
-import { insertPayment, findPayment, recordRefund, readFacts } from './ledger.repository.js';
+import {
+  claimRefundQuery,
+  insertPayment,
+  findPayment,
+  recordRefund,
+  readFacts,
+  settleProviderRefund,
+} from './ledger.repository.js';
 
 import { buildVnpayCheckoutUrl, VNPAY_MIN_VND } from './vnpay.js';
+import { requestVnpayRefund } from './vnpay-refund.js';
 
 const conflict = { status: 409, code: 'IDEMPOTENCY_CONFLICT' };
 const missing = { status: 404, code: 'PAYMENT_NOT_FOUND' };
@@ -81,7 +89,12 @@ export async function lookupPayment(db, input) {
   return row ? { status: 200, data: snapshot(row) } : missing;
 }
 
-export async function refundPayment(db, input, key, { simulateRejection = false } = {}) {
+export async function refundPayment(
+  db,
+  input,
+  key,
+  { simulateRejection = false, vnpay, fetchImpl } = {},
+) {
   const body = schema.refund.parse(input);
   const [, , bookingId, attempt] = schema.attemptKey.parse(key);
   const hash = fingerprint(body);
@@ -96,7 +109,10 @@ export async function refundPayment(db, input, key, { simulateRejection = false 
       payment.status !== 'SUCCEEDED'
     )
       return conflict;
-    if (payment.provider === 'VNPAY') return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
+    const isVnpay = payment.provider === 'VNPAY';
+    if (isVnpay && (!vnpay?.refundIp || !/^[0-9]{1,15}$/.test(payment.provider_reference ?? ''))) {
+      return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
+    }
     return {
       insert: {
         id: randomUUID(),
@@ -106,14 +122,26 @@ export async function refundPayment(db, input, key, { simulateRejection = false 
         reason: body.reason,
         idempotency_key: key,
         request_hash: hash,
-        ...(simulateRejection
-          ? { status: 'FAILED', failure_code: 'REFUND_REJECTED', failure_http_status: 409 }
-          : { status: 'REFUNDED' }),
+        ...(isVnpay
+          ? { status: 'PENDING', provider_requested_at: true }
+          : simulateRejection
+            ? { status: 'FAILED', failure_code: 'REFUND_REJECTED', failure_http_status: 409 }
+            : { status: 'REFUNDED' }),
       },
     };
   });
-  const { row } = result;
-  if (!row) return result;
+  let { row } = result;
+  if (!row) return { status: result.status, code: result.code };
+  const { payment, created } = result;
+  if (row.status === 'PENDING' && row.provider_requested_at) {
+    if (!vnpay?.refundIp) return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
+    const claimed = created ? row : await claimRefundQuery(db, row.id);
+    if (claimed) {
+      const command = created ? 'refund' : 'querydr';
+      const outcome = await requestVnpayRefund(vnpay, payment, claimed, command, fetchImpl);
+      if (outcome.reference) row = await settleProviderRefund(db, payment.id, row.id, outcome);
+    }
+  }
   if (row.status === 'PENDING') return { status: 503, code: 'REFUND_IN_PROGRESS' };
   if (row.status === 'FAILED') return { status: row.failure_http_status, code: row.failure_code };
   return {

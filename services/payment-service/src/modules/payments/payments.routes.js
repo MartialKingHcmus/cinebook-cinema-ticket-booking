@@ -143,7 +143,14 @@ export function paymentRoutes({
       }
       const parsedBody = refundBodySchema.safeParse(req.body);
       if (!parsedBody.success) return unprocessableBody(parsedBody.error);
-      return refundPayment(db, { ...parsedBody.data, paymentId: parsedParams.data.paymentId }, key);
+      return refundPayment(
+        db,
+        { ...parsedBody.data, paymentId: parsedParams.data.paymentId },
+        key,
+        {
+          vnpay,
+        },
+      );
     }),
   );
 

@@ -177,6 +177,7 @@ export function SeatMapPage() {
   const [focusedSeatId, setFocusedSeatId] = useState(null);
   const [hoveredSeatId, setHoveredSeatId] = useState(null);
   const [aimedSeatId, setAimedSeatId] = useState(null);
+  const [pinnedPovSeatId, setPinnedPovSeatId] = useState(null);
   const [isTabVisible, setIsTabVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible',
   );
@@ -195,6 +196,7 @@ export function SeatMapPage() {
     setFocusedSeatId(null);
     setHoveredSeatId(null);
     setAimedSeatId(null);
+    setPinnedPovSeatId(null);
     beamAnimRef.current.curX = null;
     beamAnimRef.current.curY = null;
     beamAnimRef.current.targetX = null;
@@ -331,6 +333,14 @@ export function SeatMapPage() {
     () => computeSeatSubtotal(effectiveSelectedSeatIds, seats),
     [seats, effectiveSelectedSeatIds],
   );
+  const activePinnedSeatId = useMemo(() => {
+    if (effectiveSelectedSeatIds.length === 0) return null;
+    if (pinnedPovSeatId && selectedSeatIdSet.has(pinnedPovSeatId)) {
+      return pinnedPovSeatId;
+    }
+    return effectiveSelectedSeatIds[effectiveSelectedSeatIds.length - 1] ?? null;
+  }, [effectiveSelectedSeatIds, pinnedPovSeatId, selectedSeatIdSet]);
+
   const focusedSeat = useMemo(() => {
     if (focusedSeatId) {
       const found = seats.find((item) => item.seatId === focusedSeatId);
@@ -341,6 +351,14 @@ export function SeatMapPage() {
     }
     return null;
   }, [focusedSeatId, seats, effectiveSelectedSeatIds]);
+
+  const povSeat = useMemo(() => {
+    if (activePinnedSeatId) {
+      const pinned = seats.find((item) => item.seatId === activePinnedSeatId);
+      if (pinned) return pinned;
+    }
+    return focusedSeat;
+  }, [activePinnedSeatId, seats, focusedSeat]);
 
   const fallbackBeamSeatId = useMemo(() => {
     if (rows.length === 0) return null;
@@ -557,7 +575,11 @@ export function SeatMapPage() {
       aimTargetRef.current = null;
     }
     setHoveredSeatId((prev) => (prev === null ? prev : null));
-  }, []);
+    if (activePinnedSeatId) {
+      setAimedSeatId((prev) => (prev === activePinnedSeatId ? prev : activePinnedSeatId));
+      aimBeamAtSeat(activePinnedSeatId);
+    }
+  }, [activePinnedSeatId, aimBeamAtSeat]);
 
   const handleStagePointerDown = useCallback((event) => {
     if (event.pointerType && event.pointerType !== 'mouse') {
@@ -842,7 +864,23 @@ export function SeatMapPage() {
       seats,
       heldSeatIdSet,
     );
+    if (nextIds.includes(seat.seatId)) {
+      setPinnedPovSeatId(seat.seatId);
+    } else if (nextIds.length > 0) {
+      setPinnedPovSeatId(nextIds[nextIds.length - 1]);
+    } else {
+      setPinnedPovSeatId(null);
+    }
     dispatch({ type: 'SET_SELECTED_SEATS', seatIds: nextIds, notice: error });
+  }
+
+  function handleSelectPovSeat(seatId) {
+    setPinnedPovSeatId(seatId);
+    setFocusedSeatId(seatId);
+    setAimedSeatId(seatId);
+    aimModeRef.current = 'seat';
+    aimTargetRef.current = { mode: 'seat', seatId };
+    aimBeamAtSeat(seatId);
   }
 
   return (
@@ -1312,13 +1350,15 @@ export function SeatMapPage() {
 
         <aside className="min-w-0 space-y-4">
           <SeatPovPreview
-            seat={focusedSeat}
+            seat={povSeat}
             maxCol={maxCol}
             maxRow={maxRow}
             seats={seats}
             selectedSeats={selectedSeats}
             movieTitle={showtime?.movieTitle || ''}
             movieImageUrl={movieArtworkUrl}
+            isLockedToSelection={Boolean(activePinnedSeatId)}
+            onSelectSeat={handleSelectPovSeat}
           />
 
           <Card aria-label="Tóm tắt chọn ghế" className="space-y-4 p-5">
@@ -1337,13 +1377,32 @@ export function SeatMapPage() {
                 Chưa chọn ghế nào. Ghế đôi sẽ được chọn đủ cả cặp.
               </p>
             ) : (
-              <ul className="flex flex-wrap gap-2">
-                {selectedSeats.map((seat) => (
-                  <li key={seat.seatId}>
-                    <Badge>{seat.seatCode}</Badge>
-                  </li>
-                ))}
-              </ul>
+              <div className="space-y-2">
+                <ul className="flex flex-wrap gap-2">
+                  {selectedSeats.map((seat) => {
+                    const isPovPinned = activePinnedSeatId === seat.seatId;
+                    return (
+                      <li key={seat.seatId}>
+                        <button
+                          type="button"
+                          aria-pressed={isPovPinned}
+                          onClick={() => handleSelectPovSeat(seat.seatId)}
+                          className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                            isPovPinned
+                              ? 'border-primary bg-primary/20 text-primary ring-1 ring-primary'
+                              : 'border-border bg-surface-elevated text-foreground hover:border-border-interactive'
+                          }`}
+                        >
+                          {seat.seatCode}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="text-[11px] text-muted-foreground">
+                  Góc nhìn 3D đang khóa theo ghế đã chọn · Bấm mã ghế để chuyển góc nhìn.
+                </p>
+              </div>
             )}
 
             <div className="tv4-seat-actions md:space-y-3">

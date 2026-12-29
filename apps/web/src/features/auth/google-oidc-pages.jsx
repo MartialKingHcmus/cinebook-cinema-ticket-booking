@@ -286,81 +286,83 @@ export function GoogleCompletePage() {
   };
 
   return (
-    <section className="mx-auto w-full max-w-xl rounded-card border border-border bg-surface p-6 shadow-card sm:p-8">
-      <h1 className="text-2xl font-bold text-foreground">Hoàn tất xác thực Google</h1>
-      <div className="mt-5">
-        {phase === 'loading' ? <LoadingState label="Đang kiểm tra kết quả xác thực…" /> : null}
-        {phase === 'ready' && previewData ? (
-          <div className="grid gap-4">
-            <p className="text-sm text-foreground" role="status">
-              Tài khoản Google: <strong>{previewData.maskedAccount}</strong>
-            </p>
-            {previewData.step === 'CONFIRM_LINK' ? (
-              <p className="text-sm text-muted-foreground">
-                Xác nhận liên kết tài khoản này. Mọi phiên đang mở sẽ bị thu hồi và bạn cần đăng
-                nhập lại.
+    <div className="flex min-h-[calc(100dvh-14rem)] w-full items-center justify-center py-6">
+      <section className="mx-auto w-full max-w-xl rounded-card border border-border bg-surface p-6 shadow-card sm:p-8">
+        <h1 className="text-2xl font-bold text-foreground">Hoàn tất xác thực Google</h1>
+        <div className="mt-5">
+          {phase === 'loading' ? <LoadingState label="Đang kiểm tra kết quả xác thực…" /> : null}
+          {phase === 'ready' && previewData ? (
+            <div className="grid gap-4">
+              <p className="text-sm text-foreground" role="status">
+                Tài khoản Google: <strong>{previewData.maskedAccount}</strong>
               </p>
-            ) : previewData.step === 'CREATE' ? (
-              <p className="text-sm text-muted-foreground">
-                Tài khoản Google này chưa được đăng ký trên Cinebook. Xác nhận tạo tài khoản khách
-                hàng mới bằng email Google này và đăng nhập ngay.
-              </p>
-            ) : (
-              <p className="text-sm text-muted-foreground">Xác nhận đăng nhập vào Cinebook.</p>
-            )}
-            <div className="flex flex-wrap gap-3">
-              <Button type="button" onClick={handleConfirm}>
-                {previewData.step === 'CONFIRM_LINK'
-                  ? 'Xác nhận liên kết'
-                  : previewData.step === 'CREATE'
-                    ? 'Xác nhận tạo tài khoản và đăng nhập'
-                    : 'Xác nhận đăng nhập'}
-              </Button>
-              <Button type="button" variant="secondary" onClick={handleCancel}>
-                Hủy
-              </Button>
+              {previewData.step === 'CONFIRM_LINK' ? (
+                <p className="text-sm text-muted-foreground">
+                  Xác nhận liên kết tài khoản này. Mọi phiên đang mở sẽ bị thu hồi và bạn cần đăng
+                  nhập lại.
+                </p>
+              ) : previewData.step === 'CREATE' ? (
+                <p className="text-sm text-muted-foreground">
+                  Tài khoản Google này chưa được đăng ký trên Cinebook. Xác nhận tạo tài khoản khách
+                  hàng mới bằng email Google này và đăng nhập ngay.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">Xác nhận đăng nhập vào Cinebook.</p>
+              )}
+              <div className="flex flex-wrap gap-3">
+                <Button type="button" onClick={handleConfirm}>
+                  {previewData.step === 'CONFIRM_LINK'
+                    ? 'Xác nhận liên kết'
+                    : previewData.step === 'CREATE'
+                      ? 'Xác nhận tạo tài khoản và đăng nhập'
+                      : 'Xác nhận đăng nhập'}
+                </Button>
+                <Button type="button" variant="secondary" onClick={handleCancel}>
+                  Hủy
+                </Button>
+              </div>
             </div>
-          </div>
-        ) : null}
-        {phase === 'submitting' ? <LoadingState label="Đang hoàn tất…" /> : null}
-        {phase === 'cancelling' ? <LoadingState label="Đang hủy…" /> : null}
-        {phase === 'linked' ? (
-          <div className="grid gap-3">
-            <p className="text-sm text-foreground" role="status">
-              {message}
-            </p>
-            <Button type="button" onClick={() => navigate('/login', { replace: true })}>
-              Đăng nhập lại
-            </Button>
-          </div>
-        ) : null}
-        {phase === 'lost-ack' && lostAck ? (
-          <div className="grid gap-3">
-            <OidcErrorAlert message={message} />
-            <Button type="button" variant="secondary" onClick={handleReconcile}>
-              Kiểm tra phiên hiện tại
-            </Button>
-          </div>
-        ) : null}
-        {phase === 'cancelled' || phase === 'error' ? (
-          <div className="grid gap-3">
-            {phase === 'error' ? (
-              <OidcErrorAlert message={message} />
-            ) : (
+          ) : null}
+          {phase === 'submitting' ? <LoadingState label="Đang hoàn tất…" /> : null}
+          {phase === 'cancelling' ? <LoadingState label="Đang hủy…" /> : null}
+          {phase === 'linked' ? (
+            <div className="grid gap-3">
               <p className="text-sm text-foreground" role="status">
                 {message}
               </p>
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => navigate('/login', { replace: true })}
-            >
-              Quay lại đăng nhập
-            </Button>
-          </div>
-        ) : null}
-      </div>
-    </section>
+              <Button type="button" onClick={() => navigate('/login', { replace: true })}>
+                Đăng nhập lại
+              </Button>
+            </div>
+          ) : null}
+          {phase === 'lost-ack' && lostAck ? (
+            <div className="grid gap-3">
+              <OidcErrorAlert message={message} />
+              <Button type="button" variant="secondary" onClick={handleReconcile}>
+                Kiểm tra phiên hiện tại
+              </Button>
+            </div>
+          ) : null}
+          {phase === 'cancelled' || phase === 'error' ? (
+            <div className="grid gap-3">
+              {phase === 'error' ? (
+                <OidcErrorAlert message={message} />
+              ) : (
+                <p className="text-sm text-foreground" role="status">
+                  {message}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => navigate('/login', { replace: true })}
+              >
+                Quay lại đăng nhập
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </section>
+    </div>
   );
 }

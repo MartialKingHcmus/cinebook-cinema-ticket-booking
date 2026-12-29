@@ -33,6 +33,13 @@
       "requestId": "bbbbbbbb-2222-4444-8888-bbbbbbbbbbbb"
     }
   },
+  "refundInProgress": {
+    "error": {
+      "code": "REFUND_IN_PROGRESS",
+      "message": "Refund is currently in progress",
+      "requestId": "bbbbbbbb-2222-4444-8888-bbbbbbbbbbbb"
+    }
+  },
   "providerUnavailable": {
     "error": {
       "code": "SERVICE_UNAVAILABLE",

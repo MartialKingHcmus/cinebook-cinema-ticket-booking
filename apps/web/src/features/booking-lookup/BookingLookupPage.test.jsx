@@ -172,7 +172,9 @@ describe('BookingLookupPage (T4-03)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục hủy/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
-    expect(await screen.findByText(/automatic retry has stopped/i)).toBeTruthy();
+    expect(
+      await screen.findByText(/đối soát thủ công; hệ thống đã dừng thử lại tự động/i),
+    ).toBeTruthy();
   });
 
   it('refreshes booking state instead of replaying cancel on 409 REFUND_STATE_CONFLICT', async () => {

@@ -56,7 +56,7 @@ const TICKET_STATUS_LABEL = {
 const REFUND_LABELS = {
   NONE: 'Không có yêu cầu hoàn tiền',
   PENDING: 'Đang chờ hoàn tiền',
-  MANUAL_REVIEW: 'Đang đối soát thủ công (đã dừng retry tự động)',
+  MANUAL_REVIEW: 'Đang đối soát thủ công (đã dừng thử lại tự động)',
   SUCCEEDED: 'Đã hoàn tiền',
   FAILED: 'Hoàn tiền bị từ chối / thất bại',
 };
@@ -89,7 +89,7 @@ function getCancelErrorMessage(error) {
       if (error?.status === 429) {
         return 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.';
       }
-      return error?.message || 'Không thể thực hiện yêu cầu hủy đơn.';
+      return 'Không thể thực hiện yêu cầu hủy đơn. Vui lòng thử lại sau.';
   }
 }
 
@@ -150,14 +150,12 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
       } else if (result?.refundStatus === 'MANUAL_REVIEW') {
         setCancelFeedback({
           kind: 'warning',
-          message:
-            result.message ||
-            'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng retry tự động.',
+          message: 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động.',
         });
       } else {
         setCancelFeedback({
           kind: 'info',
-          message: result?.message || 'Yêu cầu hoàn tiền đang được xử lý.',
+          message: 'Yêu cầu hủy đơn và hoàn tiền đã được tiếp nhận, hệ thống đang xử lý.',
         });
       }
     },
