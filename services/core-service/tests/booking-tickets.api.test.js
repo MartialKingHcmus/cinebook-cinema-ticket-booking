@@ -384,6 +384,7 @@ function createTestApp(repository) {
     ['customer-2', { id: USER_2, roles: ['CUSTOMER'] }],
     ['staff-a', { id: STAFF_CLUSTER_A, roles: ['STAFF'], clusterIds: [CLUSTER_A] }],
     ['manager-a', { id: MANAGER_CLUSTER_A, roles: ['MANAGER'], clusterIds: [CLUSTER_A] }],
+    ['admin-1', { id: '01937650-0000-7000-8000-000000000099', roles: ['ADMIN'] }],
   ]);
 
   const authenticate = (req, res, next) => {
@@ -552,18 +553,52 @@ describe('booking-tickets API routes and wire contracts', () => {
     );
     expect(JSON.stringify(attendeesRes.body)).not.toContain('qrToken');
 
-    // Out-of-cluster showtime -> 403 FORBIDDEN on both attendees and check-ins.
+    // Out-of-cluster showtime -> 404 SHOWTIME_NOT_FOUND (anti-IDOR) on both attendees and check-ins.
+    const MISSING_SHOWTIME_ID = '01937650-1111-7000-8000-000000000999';
     const crossClusterAttendees = await request(app)
       .get(`/api/v1/staff/showtimes/${SHOWTIME_B}/attendees`)
       .set('Authorization', 'Bearer staff-a');
-    expect(crossClusterAttendees.status).toBe(403);
+    expect(crossClusterAttendees.status).toBe(404);
+    expect(errorResponseSchema.parse(crossClusterAttendees.body).error.code).toBe(
+      'SHOWTIME_NOT_FOUND',
+    );
+    const missingShowtimeAttendees = await request(app)
+      .get(`/api/v1/staff/showtimes/${MISSING_SHOWTIME_ID}/attendees`)
+      .set('Authorization', 'Bearer staff-a');
+    expect(missingShowtimeAttendees.status).toBe(404);
+    expect(errorResponseSchema.parse(missingShowtimeAttendees.body).error).toMatchObject({
+      code: 'SHOWTIME_NOT_FOUND',
+      message: crossClusterAttendees.body.error.message,
+    });
 
     const custQr = deriveQrToken(TICKET_CUST_ID, 1, QR_SECRET);
     const crossClusterCheckIn = await request(app)
       .post('/api/v1/staff/check-ins')
       .set('Authorization', 'Bearer staff-a')
       .send({ showtimeId: SHOWTIME_B, qrToken: custQr });
-    expect(crossClusterCheckIn.status).toBe(403);
+    expect(crossClusterCheckIn.status).toBe(404);
+    expect(errorResponseSchema.parse(crossClusterCheckIn.body).error.code).toBe(
+      'SHOWTIME_NOT_FOUND',
+    );
+
+    // Unauthenticated requests -> 401 UNAUTHENTICATED.
+    const unauthAttendees = await request(app).get(
+      `/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`,
+    );
+    expect(unauthAttendees.status).toBe(401);
+    expect(errorResponseSchema.parse(unauthAttendees.body).error.code).toBe('UNAUTHENTICATED');
+
+    const unauthVerify = await request(app)
+      .post('/api/v1/staff/check-ins/verify')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(unauthVerify.status).toBe(401);
+    expect(errorResponseSchema.parse(unauthVerify.body).error.code).toBe('UNAUTHENTICATED');
+
+    const unauthCheckIn = await request(app)
+      .post('/api/v1/staff/check-ins')
+      .send({ showtimeId: SHOWTIME_A, qrToken: custQr });
+    expect(unauthCheckIn.status).toBe(401);
+    expect(errorResponseSchema.parse(unauthCheckIn.body).error.code).toBe('UNAUTHENTICATED');
 
     // Malformed / unknown QR -> 404 TICKET_NOT_FOUND.
     const badQr = await request(app)
@@ -622,15 +657,60 @@ describe('booking-tickets API routes and wire contracts', () => {
       .set('Authorization', 'Bearer manager-a');
     expect(managerOk.status).toBe(200);
 
+    const MISSING_SHOWTIME_ID = '01937650-1111-7000-8000-000000000999';
     const managerOut = await request(app)
       .get(`/api/v1/staff/showtimes/${SHOWTIME_B}/attendees`)
       .set('Authorization', 'Bearer manager-a');
-    expect(managerOut.status).toBe(403);
+    expect(managerOut.status).toBe(404);
+    expect(errorResponseSchema.parse(managerOut.body).error.code).toBe('SHOWTIME_NOT_FOUND');
+
+    const managerMissing = await request(app)
+      .get(`/api/v1/staff/showtimes/${MISSING_SHOWTIME_ID}/attendees`)
+      .set('Authorization', 'Bearer manager-a');
+    expect(managerMissing.status).toBe(404);
+    expect(errorResponseSchema.parse(managerMissing.body).error).toMatchObject({
+      code: 'SHOWTIME_NOT_FOUND',
+      message: managerOut.body.error.message,
+    });
+
+    // Admin has global access across clusters, and still gets 404 on nonexistent showtimes.
+    const adminA = await request(app)
+      .get(`/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`)
+      .set('Authorization', 'Bearer admin-1');
+    expect(adminA.status).toBe(200);
+    const adminB = await request(app)
+      .get(`/api/v1/staff/showtimes/${SHOWTIME_B}/attendees`)
+      .set('Authorization', 'Bearer admin-1');
+    expect(adminB.status).toBe(200);
+    const adminMissing = await request(app)
+      .get(`/api/v1/staff/showtimes/${MISSING_SHOWTIME_ID}/attendees`)
+      .set('Authorization', 'Bearer admin-1');
+    expect(adminMissing.status).toBe(404);
+    expect(errorResponseSchema.parse(adminMissing.body).error.code).toBe('SHOWTIME_NOT_FOUND');
+
+    // Customer gets 403 FORBIDDEN on both existing AND nonexistent showtimes (no existence probe).
+    const customerExisting = await request(app)
+      .get(`/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`)
+      .set('Authorization', 'Bearer customer-1');
+    expect(customerExisting.status).toBe(403);
+    expect(errorResponseSchema.parse(customerExisting.body).error.code).toBe('FORBIDDEN');
+    const customerMissing = await request(app)
+      .get(`/api/v1/staff/showtimes/${MISSING_SHOWTIME_ID}/attendees`)
+      .set('Authorization', 'Bearer customer-1');
+    expect(customerMissing.status).toBe(403);
+    expect(errorResponseSchema.parse(customerMissing.body).error.code).toBe('FORBIDDEN');
 
     await expect(
       service.listStaffShowtimeAttendees(
         { id: USER_1, roles: ['CUSTOMER'], clusterIds: [CLUSTER_A] },
         SHOWTIME_A,
+        { page: 1, pageSize: 20, sort: 'seatCode', order: 'asc' },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    await expect(
+      service.listStaffShowtimeAttendees(
+        { id: USER_1, roles: ['CUSTOMER'], clusterIds: [CLUSTER_A] },
+        MISSING_SHOWTIME_ID,
         { page: 1, pageSize: 20, sort: 'seatCode', order: 'asc' },
       ),
     ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
@@ -709,21 +789,21 @@ describe('booking-tickets API routes and wire contracts', () => {
     expect(blockedByCode.headers['cache-control']).toBe('no-store');
     expect(errorResponseSchema.parse(blockedByCode.body).error.code).toBe('RATE_LIMITED');
 
-    // R37-F03: stale actor.clusterIds cannot bypass revoked DB assignment (reads AND check-ins)
+    // R37-F03: stale actor.clusterIds cannot bypass revoked DB assignment (reads AND check-ins -> 404 anti-IDOR)
     repository.state.staffClusterAssignments.set(STAFF_CLUSTER_A, []);
     const staleRes = await request(app)
       .get(`/api/v1/staff/showtimes/${SHOWTIME_A}/attendees`)
       .set('Authorization', 'Bearer staff-a');
-    expect(staleRes.status).toBe(403);
-    expect(errorResponseSchema.parse(staleRes.body).error.code).toBe('FORBIDDEN');
+    expect(staleRes.status).toBe(404);
+    expect(errorResponseSchema.parse(staleRes.body).error.code).toBe('SHOWTIME_NOT_FOUND');
 
     const custQrValid = deriveQrToken(TICKET_CUST_ID, 1, QR_SECRET);
     const staleCheckIn = await request(app)
       .post('/api/v1/staff/check-ins')
       .set('Authorization', 'Bearer staff-a')
       .send({ showtimeId: SHOWTIME_A, qrToken: custQrValid });
-    expect(staleCheckIn.status).toBe(403);
-    expect(errorResponseSchema.parse(staleCheckIn.body).error.code).toBe('FORBIDDEN');
+    expect(staleCheckIn.status).toBe(404);
+    expect(errorResponseSchema.parse(staleCheckIn.body).error.code).toBe('SHOWTIME_NOT_FOUND');
 
     // R37-F03-R01: missing authoritative assignment verifier fails closed even with actor.clusterIds
     const serviceWithoutVerifier = createBookingTicketsService({
@@ -874,7 +954,8 @@ describe('booking-tickets API routes and wire contracts', () => {
       .post('/api/v1/staff/check-ins/verify')
       .set('Authorization', 'Bearer staff-a')
       .send({ showtimeId: SHOWTIME_B, qrToken: custQr });
-    expect(crossClusterRes.status).toBe(403);
+    expect(crossClusterRes.status).toBe(404);
+    expect(errorResponseSchema.parse(crossClusterRes.body).error.code).toBe('SHOWTIME_NOT_FOUND');
 
     // 4. Wrong showtime in SAME cluster -> 200 WRONG_SHOWTIME with targetShowtimeId.
     ticketOverrides.set(TICKET_CUST_ID, { showtimeId: SHOWTIME_A2 });

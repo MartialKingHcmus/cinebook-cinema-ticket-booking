@@ -374,7 +374,8 @@ export function registerStaffBookingTicketsOpenApi(registry) {
     operationId: 'listStaffShowtimeAttendees',
     tags: ['Staff Check-in'],
     security: [{ bearerAuth: [] }],
-    summary: 'List tickets for a showtime in staff assigned cluster without qrToken',
+    summary:
+      'List tickets for a showtime in authorized cluster (or all clusters for admin) without qrToken',
     request: { params: showtimeIdParamSchema, query: staffAttendeesQuerySchema },
     responses: {
       200: {
@@ -390,11 +391,11 @@ export function registerStaffBookingTicketsOpenApi(registry) {
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       403: {
-        description: 'Outside assigned cluster or insufficient role',
+        description: 'Insufficient role (staff, manager, or admin required)',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       404: {
-        description: 'Showtime not found',
+        description: 'Showtime not found or outside assigned cluster',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },
@@ -430,11 +431,11 @@ export function registerStaffBookingTicketsOpenApi(registry) {
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       403: {
-        description: 'Outside assigned cluster or insufficient role',
+        description: 'Insufficient role (staff, manager, or admin required)',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       404: {
-        description: 'Showtime or ticket not found',
+        description: 'Showtime or ticket not found, or showtime outside assigned cluster',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       409: {
@@ -480,11 +481,11 @@ export function registerStaffBookingTicketsOpenApi(registry) {
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       403: {
-        description: 'Outside assigned cluster or insufficient role',
+        description: 'Insufficient role (staff, manager, or admin required)',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       404: {
-        description: 'Showtime or ticket not found',
+        description: 'Showtime or ticket not found, or showtime outside assigned cluster',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
       409: {

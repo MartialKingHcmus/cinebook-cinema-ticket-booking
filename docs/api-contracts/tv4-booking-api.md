@@ -24,20 +24,21 @@
   - Mã đặt chỗ `bookingCode` sinh ngẫu nhiên tối thiểu `CBK` + 10 ký tự Base32 (≈ 50 bit entropy, vẫn gọn trong `varchar(16)`).
   - Các mã `409 Conflict` tách rạch ròi theo hành động FE: `SEAT_CONFLICT` (refetch sơ đồ ghế), `IDEMPOTENCY_CONFLICT` (sinh `Idempotency-Key` mới), `HOLD_EXPIRED` (chọn ghế lại), `HOLD_ALREADY_CONVERTED` (chuyển sang booking hiện có), `CANCELLATION_CUTOFF_PASSED` / `TICKET_ALREADY_CHECKED_IN` / `REFUND_IN_PROGRESS` / `REFUND_REJECTED`, và `REFUND_STATE_CONFLICT` (refresh trạng thái booking mới nhất từ server, không tự replay hủy hoặc tạo attempt mới).
 
-|   # | Method   | Path                                            | Quyền                           | UC liên quan |
-| --: | -------- | ----------------------------------------------- | ------------------------------- | ------------ |
-|   1 | `GET`    | `/api/v1/showtimes/:showtimeId/seats`           | Public                          | `UC-TV4-01A` |
-|   2 | `POST`   | `/api/v1/showtimes/:showtimeId/seat-holds`      | Guest / Customer                | `UC-TV4-01B` |
-|   3 | `DELETE` | `/api/v1/seat-holds/:holdId`                    | Chủ hold                        | `UC-TV4-01C` |
-|   4 | `POST`   | `/api/v1/bookings`                              | Guest / Customer                | `UC-TV4-02A` |
-|   5 | `GET`    | `/api/v1/bookings/:bookingCode`                 | Public (theo mã + che PII)      | `UC-TV4-03A` |
-|   6 | `GET`    | `/api/v1/users/me/bookings`                     | Customer (`JWT`)                | `UC-TV4-03A` |
-|   7 | `POST`   | `/api/v1/bookings/:bookingCode/cancel`          | Chủ booking / Guest (`email`)   | `UC-TV4-03C` |
-|   8 | `POST`   | `/api/v1/bookings/:bookingCode/resend-email`    | Chủ booking / Guest (`email`)   | `UC-TV4-02C` |
-|   9 | `GET`    | `/api/v1/tickets/:ticketCode`                   | Customer (`JWT`)                | `UC-TV4-03B` |
-|  10 | `POST`   | `/api/v1/tickets/:ticketCode/access`            | Guest (`bookingCode` + `email`) | `UC-TV4-03B` |
-|  11 | `GET`    | `/api/v1/staff/showtimes/:showtimeId/attendees` | Staff (`JWT` + cluster scope)   | `UC-TV4-04A` |
-|  12 | `POST`   | `/api/v1/staff/check-ins`                       | Staff (`JWT` + cluster scope)   | `UC-TV4-04B` |
+|   # | Method   | Path                                            | Quyền                                                                | UC liên quan |
+| --: | -------- | ----------------------------------------------- | -------------------------------------------------------------------- | ------------ |
+|   1 | `GET`    | `/api/v1/showtimes/:showtimeId/seats`           | Public                                                               | `UC-TV4-01A` |
+|   2 | `POST`   | `/api/v1/showtimes/:showtimeId/seat-holds`      | Guest / Customer                                                     | `UC-TV4-01B` |
+|   3 | `DELETE` | `/api/v1/seat-holds/:holdId`                    | Chủ hold                                                             | `UC-TV4-01C` |
+|   4 | `POST`   | `/api/v1/bookings`                              | Guest / Customer                                                     | `UC-TV4-02A` |
+|   5 | `GET`    | `/api/v1/bookings/:bookingCode`                 | Public (theo mã + che PII)                                           | `UC-TV4-03A` |
+|   6 | `GET`    | `/api/v1/users/me/bookings`                     | Customer (`JWT`)                                                     | `UC-TV4-03A` |
+|   7 | `POST`   | `/api/v1/bookings/:bookingCode/cancel`          | Chủ booking / Guest (`email`)                                        | `UC-TV4-03C` |
+|   8 | `POST`   | `/api/v1/bookings/:bookingCode/resend-email`    | Chủ booking / Guest (`email`)                                        | `UC-TV4-02C` |
+|   9 | `GET`    | `/api/v1/tickets/:ticketCode`                   | Customer (`JWT`)                                                     | `UC-TV4-03B` |
+|  10 | `POST`   | `/api/v1/tickets/:ticketCode/access`            | Guest (`bookingCode` + `email`)                                      | `UC-TV4-03B` |
+|  11 | `GET`    | `/api/v1/staff/showtimes/:showtimeId/attendees` | Staff / Manager / Admin (`JWT` + cluster scope; Admin toàn hệ thống) | `UC-TV4-04A` |
+|  12 | `POST`   | `/api/v1/staff/check-ins`                       | Staff / Manager / Admin (`JWT` + cluster scope; Admin toàn hệ thống) | `UC-TV4-04B` |
+| 12a | `POST`   | `/api/v1/staff/check-ins/verify`                | Staff / Manager / Admin (`JWT` + cluster scope; Admin toàn hệ thống) | `UC-TV4-04B` |
 
 ---
 
@@ -576,7 +577,7 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 
 ### 2.10. `GET /api/v1/staff/showtimes/:showtimeId/attendees` — Danh sách khách theo suất
 
-- **Auth & Scope:** Staff (`Authorization: Bearer <JWT>`, kiểm tra rạp chứa suất chiếu thuộc `cluster` được gán cho Staff — sai cluster trả `403 Forbidden`).
+- **Auth & Scope:** Staff / Manager / Admin (`Authorization: Bearer <JWT>`). Staff và Manager chỉ được thao tác trong cụm rạp được phân quyền tương ứng; Admin có quyền toàn hệ thống.
 - **Query Params:** `page`, `pageSize` (≤ 100), `q` (tìm theo `bookingCode`, `ticketCode`, tên khách, mã ghế), `status` (allowlist: `VALID`, `CHECKED_IN`, `CANCELLED`).
 - **Response `200 OK` (`qrToken` & `qr_token_hash` tuyệt đối không xuất hiện):**
 
@@ -604,13 +605,13 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Lỗi:** `401 Unauthorized`, `403 Forbidden` (ngoài cluster), `404 Not Found` (`showtimeId` không tồn tại).
+- **Lỗi:** `401 UNAUTHENTICATED` (chưa xác thực hoặc token không hợp lệ), `403 FORBIDDEN` (đã xác thực nhưng không có role `STAFF` / `MANAGER` / `ADMIN`), `404 SHOWTIME_NOT_FOUND` (`showtimeId` không tồn tại hoặc nằm ngoài cluster scope của Staff/Manager — anti-IDOR).
 
 ---
 
 ### 2.11. `POST /api/v1/staff/check-ins` — Xác thực & Check-in vé QR
 
-- **Auth & Scope:** Staff (`Authorization: Bearer <JWT>` + cluster scope).
+- **Auth & Scope:** Staff / Manager / Admin (`Authorization: Bearer <JWT>`). Staff và Manager chỉ được thao tác trong cụm rạp được phân quyền tương ứng; Admin có quyền toàn hệ thống.
 - **Request Body:** `{ "showtimeId": "01937650-1111-7000-8000-000000000001", "qrToken": "CBK.dGhpcy1pcy1hLWRldGVybWluaXN0aWMtaG1hYy10b2tlbg" }`
 - **Response `200 OK`:**
 
@@ -628,8 +629,8 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 }
 ```
 
-- **Thứ tự kiểm tra & Mã lỗi chuẩn (`403` → `404` → `422` → `409`):**
-  1. Sai/thiếu JWT → `401`; Staff ngoài cluster → `403 FORBIDDEN`.
+- **Thứ tự kiểm tra & Mã lỗi chuẩn (`401` → `403` → `404` → `422` → `409`):**
+  1. Sai/thiếu JWT → `401 UNAUTHENTICATED`; không có role `STAFF` / `MANAGER` / `ADMIN` → `403 FORBIDDEN`; `showtimeId` không tồn tại hoặc nằm ngoài cluster scope của Staff/Manager → `404 SHOWTIME_NOT_FOUND` (anti-IDOR).
   2. Sai định dạng `CBK.<base64url>` hoặc không tìm thấy `qr_token_hash` → `404 TICKET_NOT_FOUND`.
   3. Vé không thuộc `showtimeId` → `422 TICKET_WRONG_SHOWTIME`.
   4. Ngoài cửa sổ 60 phút trước `showtimeStartAt` đến `showtimeEndAt` → `422 CHECKIN_WINDOW_CLOSED`.
@@ -657,13 +658,13 @@ _(Lưu ý: `holdToken` chỉ trả về cho phiên Guest; Customer trả `holdTo
 
 ### 2.11a. `POST /api/v1/staff/check-ins/verify` — Kiểm tra vé QR trước khi check-in (read-only)
 
-- **Auth & Scope:** Staff / Manager / Admin (`Authorization: Bearer <JWT>` + cluster scope).
+- **Auth & Scope:** Staff / Manager / Admin (`Authorization: Bearer <JWT>`). Staff và Manager chỉ được thao tác trong cụm rạp được phân quyền tương ứng; Admin có quyền toàn hệ thống.
 - **Tính chất:** **Chỉ đọc (read-only)** — không bao giờ thay đổi `tickets.status` hoặc `checked_in_at` trước khi gọi `POST /api/v1/staff/check-ins`.
 - **Request Body:** Giống §2.11 (`{ "showtimeId": "<uuid>", "qrToken": "CBK.<base64url>" }`).
 - **Response `200 OK` (`Cache-Control: no-store`):**
   - Hợp lệ để xác nhận check-in: `{ "eligible": true, "status": "PENDING_CONFIRMATION", "ticketCode", "bookingCode", "seatCode", "customerName", "showtimeId", "showtimeStartAt", "showtimeEndAt" }`.
   - Sai suất chiếu nhưng **cùng cụm rạp được phân quyền**: `{ "eligible": false, "status": "WRONG_SHOWTIME", "reasonCode": "TICKET_WRONG_SHOWTIME", "targetShowtimeId", "showtimeStartAt", "showtimeEndAt", "ticketCode", "bookingCode", "seatCode", "customerName" }`.
-- **Mã lỗi:** `401`, `403 FORBIDDEN` (ngoài cụm rạp), `404 TICKET_NOT_FOUND` (sai định dạng/không tồn tại/HMAC lệch), `422 TICKET_WRONG_SHOWTIME` (suất chiếu khác **ngoài cụm rạp** — không tiết lộ `targetShowtimeId`), `422 CHECKIN_WINDOW_CLOSED`, `409 TICKET_CANCELLED` / `BOOKING_NOT_CONFIRMED` / `REFUND_IN_PROGRESS` / `TICKET_ALREADY_USED`, `503 QR_SIGNING_UNAVAILABLE`.
+- **Mã lỗi:** `401 UNAUTHENTICATED`, `403 FORBIDDEN` (đã xác thực nhưng không có role `STAFF` / `MANAGER` / `ADMIN`), `404 SHOWTIME_NOT_FOUND` (`showtimeId` không tồn tại hoặc nằm ngoài cluster scope của Staff/Manager — anti-IDOR), `404 TICKET_NOT_FOUND` (sai định dạng/không tồn tại/HMAC lệch), `422 TICKET_WRONG_SHOWTIME` (suất chiếu khác **ngoài cụm rạp** — không tiết lộ `targetShowtimeId`), `422 CHECKIN_WINDOW_CLOSED`, `409 TICKET_CANCELLED` / `BOOKING_NOT_CONFIRMED` / `REFUND_IN_PROGRESS` / `TICKET_ALREADY_USED`, `503 QR_SIGNING_UNAVAILABLE`.
 
 ---
 
