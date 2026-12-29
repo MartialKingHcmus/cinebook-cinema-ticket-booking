@@ -1324,46 +1324,62 @@ async function run() {
       200,
       `GET manager rooms failed: HTTP ${flow5RoomsRes.status}`,
     );
-    const flow5Room = (flow5RoomsRes.payload.data || []).find(
+    const flow5Rooms = (flow5RoomsRes.payload.data || []).filter(
       (r) =>
         r.status === 'ACTIVE' &&
         Array.isArray(r.supportedFormats) &&
         r.supportedFormats.includes('2D'),
     );
-    assert.ok(flow5Room, 'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture');
-    const soonStartAt = new Date(
-      Math.ceil((Date.now() + 35 * 60_000) / 300_000) * 300_000,
-    ).toISOString();
-    const createFlow5Showtime = async (startAt) => {
-      const created = await apiJson('/manager/showtimes', {
-        method: 'POST',
-        token: managerToken,
-        body: {
-          movieId: selectedMovieForFlow5.id,
-          cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
-          roomId: flow5Room.id,
-          format: '2D',
-          startAt,
-        },
-      });
-      assert.equal(
-        created.status,
-        201,
-        `Create Flow 5 check-in showtime failed: ${JSON.stringify(created.payload)}`,
+    assert.ok(
+      flow5Rooms.length > 0,
+      'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture',
+    );
+    const createFlow5Showtime = async () => {
+      const offsetsMin = [35, 45, 25, 50, 20, 15];
+      let lastError = null;
+      for (const candidateRoom of flow5Rooms) {
+        for (const offsetMin of offsetsMin) {
+          const startAt = new Date(
+            Math.ceil((Date.now() + offsetMin * 60_000) / 300_000) * 300_000,
+          ).toISOString();
+          const created = await apiJson('/manager/showtimes', {
+            method: 'POST',
+            token: managerToken,
+            body: {
+              movieId: selectedMovieForFlow5.id,
+              cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
+              roomId: candidateRoom.id,
+              format: '2D',
+              startAt,
+            },
+          });
+          if (created.status === 409) {
+            lastError = created.payload;
+            continue;
+          }
+          assert.equal(
+            created.status,
+            201,
+            `Create Flow 5 check-in showtime failed: ${JSON.stringify(created.payload)}`,
+          );
+          const pub = await apiJson(`/manager/showtimes/${created.payload.data.id}/publish`, {
+            method: 'POST',
+            token: managerToken,
+            body: {},
+          });
+          assert.equal(
+            pub.status,
+            200,
+            `Publish Flow 5 check-in showtime failed: ${JSON.stringify(pub.payload)}`,
+          );
+          return created.payload.data;
+        }
+      }
+      assert.fail(
+        `Create Flow 5 check-in showtime overlapped across all active 2D rooms: ${JSON.stringify(lastError)}`,
       );
-      const pub = await apiJson(`/manager/showtimes/${created.payload.data.id}/publish`, {
-        method: 'POST',
-        token: managerToken,
-        body: {},
-      });
-      assert.equal(
-        pub.status,
-        200,
-        `Publish Flow 5 check-in showtime failed: ${JSON.stringify(pub.payload)}`,
-      );
-      return created.payload.data;
     };
-    const showtimeCheckIn = await createFlow5Showtime(soonStartAt);
+    const showtimeCheckIn = await createFlow5Showtime();
 
     // -------------------------------------------------------------------------
     // FLOW 3: Customer Hold -> Checkout -> Mock Payment SUCCEEDED -> Ticket QR -> Mailpit -> Cancel & Refund
