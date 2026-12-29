@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Armchair, CalendarClock, Clock3, Lock, MapPin, RefreshCw, X } from 'lucide-react';
+import {
+  Armchair,
+  CalendarClock,
+  Check,
+  Clock3,
+  Diamond,
+  Lock,
+  MapPin,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../app/auth-context.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
+import { SeatGlyph } from '../../components/ui/seat-glyph.jsx';
 import { SeatIndicator } from '../../components/ui/seat-indicator.jsx';
 import { formatVietnamClock, formatVietnamDate, formatVnd } from '../../lib/format.js';
 import { cn } from '../../lib/utils.js';
@@ -155,6 +166,14 @@ export function SeatMapPage() {
   const beamRayRef = useRef(null);
   const seatButtonRefs = useRef(new Map());
   const beamAnimRef = useRef({ curX: null, curY: null, targetX: null, targetY: null, rafId: null });
+  const lastPointerRef = useRef({
+    active: false,
+    clientX: null,
+    clientY: null,
+    pointerType: 'mouse',
+  });
+  const aimModeRef = useRef('idle');
+  const aimTargetRef = useRef(null);
   const [focusedSeatId, setFocusedSeatId] = useState(null);
   const [hoveredSeatId, setHoveredSeatId] = useState(null);
   const [aimedSeatId, setAimedSeatId] = useState(null);
@@ -180,6 +199,9 @@ export function SeatMapPage() {
     beamAnimRef.current.curY = null;
     beamAnimRef.current.targetX = null;
     beamAnimRef.current.targetY = null;
+    lastPointerRef.current = { active: false, clientX: null, clientY: null, pointerType: 'mouse' };
+    aimModeRef.current = 'idle';
+    aimTargetRef.current = null;
     if (validShowtimeId) {
       dispatch({ type: 'INIT_SHOWTIME', showtimeId });
       etagRef.current = null;
@@ -361,17 +383,18 @@ export function SeatMapPage() {
     const topRightX = screenRect.right - stageRect.left;
     const topY = screenRect.bottom - stageRect.top;
     const spread = Math.max(48, Math.min(92, stageRect.width * 0.1));
-    const clampedX = Math.max(24, Math.min(stageRect.width - 24, anim.curX));
-    const clampedY = Math.max(topY + 40, Math.min(stageRect.height - 20, anim.curY + 26));
+    const clampedX = Math.max(16, Math.min(stageRect.width - 16, anim.curX));
+    const tipY = Math.max(topY + 18, Math.min(stageRect.height - 18, anim.curY));
+    const coneBottomY = Math.min(stageRect.height, tipY + 24);
 
     polygonEl.setAttribute(
       'points',
-      `${topLeftX},${topY} ${topRightX},${topY} ${clampedX + spread},${clampedY} ${clampedX - spread},${clampedY}`,
+      `${topLeftX},${topY} ${topRightX},${topY} ${clampedX + spread},${coneBottomY} ${clampedX - spread},${coneBottomY}`,
     );
     rayEl.setAttribute('x1', String((topLeftX + topRightX) / 2));
     rayEl.setAttribute('y1', String(topY));
     rayEl.setAttribute('x2', String(clampedX));
-    rayEl.setAttribute('y2', String(clampedY - 22));
+    rayEl.setAttribute('y2', String(tipY));
 
     const pct = Math.max(15, Math.min(85, ((clampedX - topLeftX) / screenRect.width) * 100));
     screenEl.style.setProperty('--spot-pct', `${pct.toFixed(1)}%`);
@@ -384,6 +407,41 @@ export function SeatMapPage() {
     }
   }, []);
 
+  const scheduleBeamCoords = useCallback(
+    (targetX, targetY) => {
+      const anim = beamAnimRef.current;
+      anim.targetX = targetX;
+      anim.targetY = targetY;
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefersReducedMotion) {
+        if (anim.rafId !== null && typeof window !== 'undefined') {
+          window.cancelAnimationFrame(anim.rafId);
+          anim.rafId = null;
+        }
+        renderBeamFrame();
+        return;
+      }
+      if (!anim.rafId && typeof window !== 'undefined' && window.requestAnimationFrame) {
+        anim.rafId = window.requestAnimationFrame(renderBeamFrame);
+      }
+    },
+    [renderBeamFrame],
+  );
+
+  const aimBeamAtPointer = useCallback(
+    (clientX, clientY) => {
+      const stageEl = stageRef.current;
+      if (!stageEl) return;
+      const stageRect = stageEl.getBoundingClientRect();
+      if (!stageRect.width || !stageRect.height) return;
+      scheduleBeamCoords(clientX - stageRect.left, clientY - stageRect.top);
+    },
+    [scheduleBeamCoords],
+  );
+
   const aimBeamAtSeat = useCallback(
     (targetSeatId) => {
       if (!targetSeatId) return;
@@ -394,23 +452,151 @@ export function SeatMapPage() {
       const seatRect = btnEl.getBoundingClientRect();
       if (!stageRect.width || !seatRect.width) return;
 
-      const anim = beamAnimRef.current;
-      anim.targetX = seatRect.left - stageRect.left + seatRect.width / 2;
-      anim.targetY = seatRect.top - stageRect.top + seatRect.height / 2;
-      if (!anim.rafId && typeof window !== 'undefined' && window.requestAnimationFrame) {
-        anim.rafId = window.requestAnimationFrame(renderBeamFrame);
-      }
+      scheduleBeamCoords(
+        seatRect.left - stageRect.left + seatRect.width / 2,
+        seatRect.top - stageRect.top + seatRect.height / 2,
+      );
     },
-    [renderBeamFrame],
+    [scheduleBeamCoords],
   );
 
   const effectiveBeamSeatId =
-    hoveredSeatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+    aimModeRef.current === 'seat'
+      ? aimTargetRef.current?.seatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId
+      : aimModeRef.current === 'pointer'
+        ? hoveredSeatId ||
+          aimTargetRef.current?.seatId ||
+          aimedSeatId ||
+          focusedSeat?.seatId ||
+          fallbackBeamSeatId
+        : aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+
+  const syncPointerHoverUnderCursor = useCallback(() => {
+    const ptr = lastPointerRef.current;
+    const stageEl = stageRef.current;
+    if (
+      aimModeRef.current !== 'pointer' ||
+      !ptr.active ||
+      ptr.pointerType !== 'mouse' ||
+      ptr.clientX === null ||
+      ptr.clientY === null ||
+      !stageEl ||
+      typeof document === 'undefined' ||
+      typeof document.elementFromPoint !== 'function'
+    ) {
+      return false;
+    }
+    const hit = document.elementFromPoint(ptr.clientX, ptr.clientY);
+    const seatBtn = hit?.closest?.('button[data-seat-id]') ?? null;
+    if (seatBtn && stageEl.contains(seatBtn)) {
+      const seatId = seatBtn.getAttribute('data-seat-id');
+      if (seatId) {
+        setHoveredSeatId((prev) => (prev === seatId ? prev : seatId));
+        setFocusedSeatId((prev) => (prev === seatId ? prev : seatId));
+        setAimedSeatId((prev) => (prev === seatId ? prev : seatId));
+        aimTargetRef.current = {
+          mode: 'pointer',
+          seatId,
+          clientX: ptr.clientX,
+          clientY: ptr.clientY,
+        };
+        aimBeamAtPointer(ptr.clientX, ptr.clientY);
+        return true;
+      }
+    }
+    setHoveredSeatId((prev) => (prev === null ? prev : null));
+    aimTargetRef.current = null;
+    return false;
+  }, [aimBeamAtPointer]);
+
+  const handleStagePointerMove = useCallback(
+    (event) => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      const prevPtr = lastPointerRef.current;
+      const moved = prevPtr.clientX !== event.clientX || prevPtr.clientY !== event.clientY;
+      // Ignore synthetic pointermove fired at the same viewport coords while in keyboard/touch mode.
+      if (aimModeRef.current === 'seat' && !moved) return;
+
+      aimModeRef.current = 'pointer';
+      lastPointerRef.current = {
+        active: true,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        pointerType: 'mouse',
+      };
+      const stageEl = stageRef.current;
+      const seatBtn = event.target?.closest?.('button[data-seat-id]') ?? null;
+      if (seatBtn && stageEl?.contains(seatBtn)) {
+        const seatId = seatBtn.getAttribute('data-seat-id');
+        if (seatId) {
+          setHoveredSeatId((prev) => (prev === seatId ? prev : seatId));
+          setFocusedSeatId((prev) => (prev === seatId ? prev : seatId));
+          setAimedSeatId((prev) => (prev === seatId ? prev : seatId));
+          aimTargetRef.current = {
+            mode: 'pointer',
+            seatId,
+            clientX: event.clientX,
+            clientY: event.clientY,
+          };
+          aimBeamAtPointer(event.clientX, event.clientY);
+          return;
+        }
+      }
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
+      aimTargetRef.current = null;
+      const fallbackId = aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+      if (fallbackId) aimBeamAtSeat(fallbackId);
+    },
+    [aimBeamAtPointer, aimBeamAtSeat, aimedSeatId, fallbackBeamSeatId, focusedSeat?.seatId],
+  );
+
+  const handleStagePointerLeave = useCallback(() => {
+    lastPointerRef.current = { ...lastPointerRef.current, active: false };
+    if (aimModeRef.current === 'pointer') {
+      aimModeRef.current = 'idle';
+      aimTargetRef.current = null;
+    }
+    setHoveredSeatId((prev) => (prev === null ? prev : null));
+  }, []);
+
+  const handleStagePointerDown = useCallback((event) => {
+    if (event.pointerType && event.pointerType !== 'mouse') {
+      aimModeRef.current = 'seat';
+      lastPointerRef.current = {
+        ...lastPointerRef.current,
+        active: false,
+        pointerType: event.pointerType,
+      };
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
+    }
+  }, []);
 
   useEffect(() => {
-    if (!effectiveBeamSeatId) return undefined;
-    aimBeamAtSeat(effectiveBeamSeatId);
-    const handleReflow = () => aimBeamAtSeat(effectiveBeamSeatId);
+    if (
+      aimModeRef.current === 'pointer' &&
+      aimTargetRef.current?.mode === 'pointer' &&
+      lastPointerRef.current.active &&
+      lastPointerRef.current.clientX !== null &&
+      lastPointerRef.current.clientY !== null
+    ) {
+      aimBeamAtPointer(lastPointerRef.current.clientX, lastPointerRef.current.clientY);
+    } else if (effectiveBeamSeatId) {
+      aimBeamAtSeat(effectiveBeamSeatId);
+    }
+    const handleReflow = () => {
+      if (
+        aimModeRef.current === 'pointer' &&
+        lastPointerRef.current.active &&
+        lastPointerRef.current.pointerType === 'mouse'
+      ) {
+        if (syncPointerHoverUnderCursor()) return;
+      }
+      const fallbackId =
+        aimModeRef.current === 'seat'
+          ? aimTargetRef.current?.seatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId
+          : aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+      if (fallbackId) aimBeamAtSeat(fallbackId);
+    };
     window.addEventListener('resize', handleReflow);
     const scrollEl = seatScrollRef.current;
     if (scrollEl) scrollEl.addEventListener('scroll', handleReflow, { passive: true });
@@ -418,7 +604,16 @@ export function SeatMapPage() {
       window.removeEventListener('resize', handleReflow);
       if (scrollEl) scrollEl.removeEventListener('scroll', handleReflow);
     };
-  }, [effectiveBeamSeatId, rows, aimBeamAtSeat]);
+  }, [
+    aimBeamAtPointer,
+    aimBeamAtSeat,
+    aimedSeatId,
+    effectiveBeamSeatId,
+    fallbackBeamSeatId,
+    focusedSeat?.seatId,
+    rows,
+    syncPointerHoverUnderCursor,
+  ]);
 
   useEffect(
     () => () => {
@@ -614,9 +809,33 @@ export function SeatMapPage() {
   const hoveredSeatGroupId =
     hoveredSeat?.seatType === 'COUPLE' && hoveredSeat?.seatGroupId ? hoveredSeat.seatGroupId : null;
 
+  function handleSeatFocus(seatId, event) {
+    setFocusedSeatId(seatId);
+    setAimedSeatId(seatId);
+    const isKeyboardOrTouch =
+      !lastPointerRef.current.active ||
+      lastPointerRef.current.pointerType !== 'mouse' ||
+      (typeof event?.currentTarget?.matches === 'function' &&
+        event.currentTarget.matches(':focus-visible'));
+    if (isKeyboardOrTouch) {
+      aimModeRef.current = 'seat';
+      aimTargetRef.current = { mode: 'seat', seatId };
+      lastPointerRef.current = { ...lastPointerRef.current, active: false };
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
+      aimBeamAtSeat(seatId);
+    }
+  }
+
   function handleSeatClick(seat) {
     setFocusedSeatId(seat.seatId);
     setAimedSeatId(seat.seatId);
+    if (!lastPointerRef.current.active || lastPointerRef.current.pointerType !== 'mouse') {
+      aimModeRef.current = 'seat';
+      aimTargetRef.current = { mode: 'seat', seatId: seat.seatId };
+      lastPointerRef.current = { ...lastPointerRef.current, active: false };
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
+      aimBeamAtSeat(seat.seatId);
+    }
     const { nextIds, error } = toggleSeatSelection(
       effectiveSelectedSeatIds,
       seat,
@@ -627,7 +846,7 @@ export function SeatMapPage() {
   }
 
   return (
-    <div className="tv4-seat-map-scope w-full space-y-6 xl:relative xl:left-1/2 xl:w-[min(94rem,calc(100vw-5rem))] xl:-translate-x-1/2">
+    <div className="tv4-seat-map-scope w-full space-y-6">
       <header className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 md:flex-row md:items-center md:justify-between">
         <div className="space-y-2">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
@@ -721,86 +940,85 @@ export function SeatMapPage() {
         </div>
       </header>
 
-      {state.notice && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-3 rounded-lg border border-warning-foreground bg-surface p-4 text-sm text-foreground"
-        >
-          <span>{state.notice}</span>
-          <button
-            type="button"
-            aria-label="Đóng thông báo"
-            onClick={() => dispatch({ type: 'SET_NOTICE', notice: null })}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <X aria-hidden="true" size={16} />
-          </button>
-        </div>
-      )}
-
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_25rem] xl:grid-cols-[minmax(0,1fr)_27rem]">
         <section
           aria-label="Sơ đồ ghế phòng chiếu"
           className="min-w-0 space-y-6 rounded-xl border border-border bg-surface p-5 md:p-6"
         >
-          <div ref={stageRef} className="relative overflow-hidden rounded-xl pb-3 pt-1">
-            {/* Projector light cone sweeping from screen bar to aimed seat */}
-            <svg
-              ref={beamSvgRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-0 h-full w-full"
-              preserveAspectRatio="none"
-            >
-              <defs>
-                <linearGradient id={beamGradId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" style={{ stopColor: 'var(--tv4-beam-top)' }} />
-                  <stop offset="68%" style={{ stopColor: 'var(--tv4-beam-mid)' }} />
-                  <stop offset="100%" stopColor="transparent" />
-                </linearGradient>
-              </defs>
-              <polygon ref={beamPolygonRef} points="0,0 0,0 0,0 0,0" fill={`url(#${beamGradId})`} />
-              <line
-                ref={beamRayRef}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="0"
-                stroke="var(--tv4-beam-ray)"
-                strokeWidth="1.2"
-                strokeDasharray="4 6"
-              />
-            </svg>
-
-            <div className="relative z-10 mb-6 px-4 pt-3 text-center text-cinematic-foreground">
-              <div
-                ref={screenBarRef}
-                aria-hidden="true"
-                className="tv4-screen-bar mx-auto mb-2.5 h-2.5 w-4/5 rounded-full bg-cinematic-action shadow-[0_6px_28px_rgba(234,196,110,0.28)]"
-              />
-              <span className="text-xs font-bold uppercase tracking-[0.24em] text-foreground/85">
-                Màn hình chiếu
-              </span>
-            </div>
-
-            {rows.length === 0 ? (
-              <div className="relative z-10">
-                <EmptyState
-                  title="Chưa có sơ đồ ghế"
-                  description="Suất chiếu này chưa có ghế mở bán."
-                />
-              </div>
-            ) : (
-              <div
-                ref={seatScrollRef}
-                role="region"
-                aria-label="Bản đồ ghế có thể cuộn ngang"
-                tabIndex={0}
-                className="relative z-10 max-w-full overflow-x-auto px-2 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-              >
+          {rows.length === 0 ? (
+            <div className="relative overflow-hidden rounded-xl pb-3 pt-1">
+              <div className="relative z-10 mb-6 px-4 pt-3 text-center text-cinematic-foreground">
                 <div
-                  onMouseLeave={() => setHoveredSeatId(null)}
-                  className="mx-auto flex w-max min-w-full flex-col items-center gap-0"
+                  aria-hidden="true"
+                  className="tv4-screen-bar mx-auto mb-2.5 h-2.5 w-4/5 rounded-full bg-cinematic-action shadow-[0_6px_28px_rgba(234,196,110,0.28)]"
+                />
+                <span className="text-xs font-bold uppercase tracking-[0.24em] text-foreground/85">
+                  Màn hình chiếu
+                </span>
+              </div>
+              <EmptyState
+                title="Chưa có sơ đồ ghế"
+                description="Suất chiếu này chưa có ghế mở bán."
+              />
+            </div>
+          ) : (
+            <div
+              ref={seatScrollRef}
+              role="region"
+              aria-label="Bản đồ ghế có thể cuộn ngang"
+              tabIndex={0}
+              className="relative max-w-full overflow-x-auto px-2 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              <div
+                ref={stageRef}
+                onPointerMove={handleStagePointerMove}
+                onPointerLeave={handleStagePointerLeave}
+                onPointerDown={handleStagePointerDown}
+                className="relative mx-auto w-max min-w-full rounded-xl pb-3 pt-1"
+              >
+                {/* Projector light cone sharing the same coordinate system as screen bar & rows */}
+                <svg
+                  ref={beamSvgRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-0 h-full w-full"
+                  preserveAspectRatio="none"
                 >
+                  <defs>
+                    <linearGradient id={beamGradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" style={{ stopColor: 'var(--tv4-beam-top)' }} />
+                      <stop offset="68%" style={{ stopColor: 'var(--tv4-beam-mid)' }} />
+                      <stop offset="100%" stopColor="transparent" />
+                    </linearGradient>
+                  </defs>
+                  <polygon
+                    ref={beamPolygonRef}
+                    points="0,0 0,0 0,0 0,0"
+                    fill={`url(#${beamGradId})`}
+                  />
+                  <line
+                    ref={beamRayRef}
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="0"
+                    stroke="var(--tv4-beam-ray)"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 6"
+                  />
+                </svg>
+
+                <div className="relative z-10 mb-6 px-8 pt-3 text-center text-cinematic-foreground">
+                  <div
+                    ref={screenBarRef}
+                    aria-hidden="true"
+                    className="tv4-screen-bar mx-auto mb-2.5 h-2.5 w-4/5 rounded-full bg-cinematic-action shadow-[0_6px_28px_rgba(234,196,110,0.28)]"
+                  />
+                  <span className="text-xs font-bold uppercase tracking-[0.24em] text-foreground/85">
+                    Màn hình chiếu
+                  </span>
+                </div>
+
+                <div className="relative z-10 flex flex-col items-center gap-0">
                   {rows.map((row) => (
                     <div key={row.rowLabel} className="flex items-center gap-2">
                       <span
@@ -812,13 +1030,24 @@ export function SeatMapPage() {
                       <div className="flex items-center gap-0">
                         {(() => {
                           const rowUnits = groupRowSeatUnits(row.seats);
-                          let consumedCols = 0;
-                          return rowUnits.map((unit) => {
-                            const prevColCount = consumedCols;
-                            consumedCols += unit.seats.length;
+                          return rowUnits.map((unit, unitIndex) => {
+                            const prevUnit = unitIndex > 0 ? rowUnits[unitIndex - 1] : null;
+                            const prevLastSeat = prevUnit
+                              ? prevUnit.seats[prevUnit.seats.length - 1]
+                              : null;
+                            const currFirstSeat = unit.seats[0];
+                            const prevCol = Number.isInteger(prevLastSeat?.positionX)
+                              ? prevLastSeat.positionX
+                              : Number.isInteger(prevLastSeat?.seatNumber)
+                                ? prevLastSeat.seatNumber
+                                : null;
+                            const currCol = Number.isInteger(currFirstSeat?.positionX)
+                              ? currFirstSeat.positionX
+                              : Number.isInteger(currFirstSeat?.seatNumber)
+                                ? currFirstSeat.seatNumber
+                                : null;
                             const isAisleBreak =
-                              row.seats.length >= 6 &&
-                              prevColCount === Math.floor(row.seats.length / 2);
+                              prevCol !== null && currCol !== null && currCol - prevCol > 1;
 
                             if (unit.kind === 'COUPLE') {
                               const [firstSeat, secondSeat] = unit.seats;
@@ -863,21 +1092,19 @@ export function SeatMapPage() {
                               const pairDisplayPrice = `${formatVnd(combinedPrice)}/cặp`;
                               const PairIcon =
                                 pairState === 'SELECTED'
-                                  ? null
-                                  : pairState === 'BLOCKED'
-                                    ? X
-                                    : pairState === 'HELD'
-                                      ? Lock
-                                      : Armchair;
+                                  ? Check
+                                  : pairState === 'CURRENT_HOLD'
+                                    ? Diamond
+                                    : pairState === 'BLOCKED'
+                                      ? X
+                                      : pairState === 'HELD'
+                                        ? Lock
+                                        : null;
 
                               return (
                                 <span
                                   key={unit.key}
-                                  onMouseEnter={() => {
-                                    setHoveredSeatId(firstSeat.seatId);
-                                    setFocusedSeatId(firstSeat.seatId);
-                                    setAimedSeatId(firstSeat.seatId);
-                                  }}
+                                  data-aisle-break={isAisleBreak ? 'true' : undefined}
                                   className={cn(
                                     'inline-flex p-[2px]',
                                     isAisleBreak
@@ -895,6 +1122,7 @@ export function SeatMapPage() {
                                       }
                                     }}
                                     type="button"
+                                    data-seat-id={firstSeat.seatId}
                                     data-seat-tier="COUPLE"
                                     data-seat-state={pairState}
                                     data-couple-group={unit.groupId}
@@ -902,16 +1130,16 @@ export function SeatMapPage() {
                                     aria-disabled={!selectable}
                                     aria-pressed={isSelected}
                                     aria-label={`Ghế ${pairCode}, ${SEAT_TYPE_LABELS.COUPLE}, ${pairDisplayPrice}, ${statusLabel}`}
-                                    onFocus={() => {
-                                      setFocusedSeatId(firstSeat.seatId);
-                                      setAimedSeatId(firstSeat.seatId);
-                                    }}
+                                    onFocus={(event) => handleSeatFocus(firstSeat.seatId, event)}
                                     onClick={() => handleSeatClick(firstSeat)}
                                     className={cn(
                                       'relative rounded-lg p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
                                       selectable ? 'cursor-pointer' : 'opacity-75',
                                       selectable && isHovered
-                                        ? 'z-10 scale-[1.04] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
+                                        ? cn(
+                                            'z-10 scale-[1.04] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary',
+                                            !isSelected && '[&>span]:bg-surface-hover',
+                                          )
                                         : '',
                                       !selectable && isHovered
                                         ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
@@ -938,27 +1166,20 @@ export function SeatMapPage() {
                                     >
                                       <span
                                         aria-hidden="true"
-                                        className="flex items-center justify-center gap-1"
+                                        className="flex items-center justify-center"
                                       >
-                                        {pairState === 'SELECTED' ? (
-                                          <span className="text-sm font-extrabold">✓</span>
+                                        {PairIcon ? (
+                                          <PairIcon
+                                            size={maxSeatsInRow <= 10 ? 22 : 18}
+                                            strokeWidth={2.5}
+                                            fill="none"
+                                          />
                                         ) : (
-                                          <>
-                                            <PairIcon
-                                              size={maxSeatsInRow <= 10 ? 22 : 18}
-                                              strokeWidth={2.4}
-                                              fill={
-                                                pairState === 'BOOKED' ? 'currentColor' : 'none'
-                                              }
-                                            />
-                                            <PairIcon
-                                              size={maxSeatsInRow <= 10 ? 22 : 18}
-                                              strokeWidth={2.4}
-                                              fill={
-                                                pairState === 'BOOKED' ? 'currentColor' : 'none'
-                                              }
-                                            />
-                                          </>
+                                          <SeatGlyph
+                                            type="COUPLE"
+                                            size={maxSeatsInRow <= 10 ? 30 : 26}
+                                            filled={pairState === 'BOOKED'}
+                                          />
                                         )}
                                       </span>
                                       <span className="tracking-tight">{pairCode}</span>
@@ -999,11 +1220,7 @@ export function SeatMapPage() {
                             return (
                               <span
                                 key={unit.key}
-                                onMouseEnter={() => {
-                                  setHoveredSeatId(seat.seatId);
-                                  setFocusedSeatId(seat.seatId);
-                                  setAimedSeatId(seat.seatId);
-                                }}
+                                data-aisle-break={isAisleBreak ? 'true' : undefined}
                                 className={cn(
                                   'inline-flex p-[2px]',
                                   isAisleBreak
@@ -1019,16 +1236,14 @@ export function SeatMapPage() {
                                     else seatButtonRefs.current.delete(seat.seatId);
                                   }}
                                   type="button"
+                                  data-seat-id={seat.seatId}
                                   data-seat-tier={seat.seatType}
                                   data-seat-state={seatState}
                                   disabled={!selectable}
                                   aria-disabled={!selectable}
                                   aria-pressed={isSelected}
                                   aria-label={`Ghế ${seat.seatCode}, ${SEAT_TYPE_LABELS[seat.seatType] ?? seat.seatType}, ${displayPrice}, ${statusLabel}`}
-                                  onFocus={() => {
-                                    setFocusedSeatId(seat.seatId);
-                                    setAimedSeatId(seat.seatId);
-                                  }}
+                                  onFocus={(event) => handleSeatFocus(seat.seatId, event)}
                                   onClick={() => handleSeatClick(seat)}
                                   className={cn(
                                     'relative rounded-lg p-0 transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed',
@@ -1040,7 +1255,10 @@ export function SeatMapPage() {
                                       ? 'bg-surface-elevated/40 ring-1 ring-dashed ring-border-interactive'
                                       : '',
                                     selectable && isHovered
-                                      ? 'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary [&>span]:bg-surface-hover'
+                                      ? cn(
+                                          'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary',
+                                          !isSelected && '[&>span]:bg-surface-hover',
+                                        )
                                       : '',
                                     !selectable && isHovered
                                       ? 'ring-1 ring-border-interactive ring-offset-1 ring-offset-surface'
@@ -1050,7 +1268,11 @@ export function SeatMapPage() {
                                       : '',
                                   )}
                                 >
-                                  <SeatIndicator state={seatState} code={seat.seatCode} />
+                                  <SeatIndicator
+                                    state={seatState}
+                                    code={seat.seatCode}
+                                    tier={seat.seatType}
+                                  />
                                 </button>
                               </span>
                             );
@@ -1067,8 +1289,8 @@ export function SeatMapPage() {
                   ))}
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <ul
             aria-label="Chú giải trạng thái ghế"
@@ -1192,6 +1414,23 @@ export function SeatMapPage() {
               </Button>
             )}
           </Card>
+
+          {state.notice && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-xl border border-warning-foreground bg-surface p-4 text-sm text-foreground"
+            >
+              <span className="min-w-0 break-words">{state.notice}</span>
+              <button
+                type="button"
+                aria-label="Đóng thông báo"
+                onClick={() => dispatch({ type: 'SET_NOTICE', notice: null })}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <X aria-hidden="true" size={16} />
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </div>

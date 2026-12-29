@@ -23,7 +23,11 @@ IPN được xác nhận sau khi dữ liệu giao dịch, sự kiện và hàng 
 
 ### Phạm vi thử nghiệm
 
-Dùng terminal sandbox và điều kiện môi trường development/test. Core chọn VNPAY cho tất cả lượt checkout khi bật cờ Sandbox. IPN nghi ngờ được lưu chờ đối soát. Khoản hoàn VNPAY chuyển sang MANUAL_REVIEW tại Core và dừng retry. Giao dịch cũ mang mặc định `MOCK`. Chỉ hỗ trợ cùng thông tin merchant và khóa cho các giao dịch sandbox còn chờ xử lý.
+Dùng terminal sandbox và điều kiện môi trường `development`/`test` **hoặc profile tường minh `CINEBOOK_DEPLOYMENT_PROFILE=cloud-demo`** (vẫn chặn cứng khi `profile=production` hoặc `NODE_ENV=production` không có `cloud-demo`).
+
+- **Chế độ song song (dual-provider) trên `cloud-demo`:** khi bật đồng thời `ENABLE_CORE_MOCK_PAYMENT_PROXY=true` và `ENABLE_CORE_VNPAY_CHECKOUT=true` ở Core (kèm `ENABLE_PAYMENT_DEMO_MODE=true` và `ENABLE_PAYMENT_VNPAY=true` ở Payment), API `GET /api/v1/bookings/payment-options` trả `providers: ['MOCK', 'VNPAY']` với **`defaultProvider: 'MOCK'`**. Checkout cho phép gửi trường tùy chọn `paymentProvider: 'MOCK' | 'VNPAY'` (giữ nguyên mặc định `MOCK` để demo nhanh & auto-refund 1-click; đơn `VNPAY` yêu cầu ≥ 5.000đ và lưu `vnpay_checkout_ip` đã chuẩn hóa IPv4, bỏ prefix `::ffff:`). Đổi `paymentProvider` với cùng `Idempotency-Key` trả `409 IDEMPOTENCY_CONFLICT`.
+- **An toàn hoàn tiền & đối soát:** IPN nghi ngờ được lưu chờ đối soát. Khoản hoàn VNPAY chuyển sang `MANUAL_REVIEW` tại Core và dừng retry. Giao dịch cũ mang mặc định `MOCK`. Chỉ hỗ trợ cùng thông tin merchant và khóa cho các giao dịch sandbox còn chờ xử lý.
+- **Không cần migration mới:** tái dùng cột `bookings.vnpay_checkout_ip` (`C17`, `NULL` cho `MOCK`) và `payment_transactions.provider` (`P05`).
 
 Checkout, router, Compose và ingress công khai cần TV1/TV4 gắn theo hợp đồng tích hợp. Hoàn tiền VNPAY và chủ động đối soát qua QueryDr là việc tiếp theo trước khi dùng thanh toán tiền thật. Refund endpoint từ chối dùng cơ chế hoàn tiền giả lập cho giao dịch VNPAY. Trường hợp đã thu tiền nhưng chưa xử lý xong được đối chiếu trên cổng merchant Sandbox.
 

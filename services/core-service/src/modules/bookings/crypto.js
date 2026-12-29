@@ -59,7 +59,13 @@ export function hashQrToken(qrToken) {
   return createHash('sha256').update(qrToken, 'utf8').digest('hex');
 }
 
-export function hashCreateBookingRequest({ holdId, acceptedTotalVnd, comboItems, contact }) {
+export function hashCreateBookingRequest({
+  holdId,
+  acceptedTotalVnd,
+  comboItems,
+  contact,
+  paymentProvider,
+}) {
   const canonicalCombos = [...(comboItems ?? [])]
     .map((item) => ({ comboId: item.comboId, quantity: item.quantity }))
     .sort((a, b) => a.comboId.localeCompare(b.comboId));
@@ -71,16 +77,15 @@ export function hashCreateBookingRequest({ holdId, acceptedTotalVnd, comboItems,
       }
     : null;
 
-  return createHash('sha256')
-    .update(
-      JSON.stringify({
-        holdId,
-        acceptedTotalVnd,
-        comboItems: canonicalCombos,
-        contact: normalizedContact,
-      }),
-    )
-    .digest('hex');
+  const payload = {
+    holdId,
+    acceptedTotalVnd,
+    comboItems: canonicalCombos,
+    contact: normalizedContact,
+    ...(paymentProvider !== undefined ? { paymentProvider } : {}),
+  };
+
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 export function verifyWebhookSignature({

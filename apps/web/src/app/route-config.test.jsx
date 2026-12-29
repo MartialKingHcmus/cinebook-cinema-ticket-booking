@@ -4,7 +4,7 @@ import { matchRoutes } from 'react-router';
 import { BookingLayout, SeatMapPage, CheckoutPage } from '../features/booking/index.js';
 import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
 
-it('shares one guest-safe BookingLayout across SeatMap and Checkout without mounting protected routes', () => {
+it('shares one guest-safe BookingLayout across SeatMap and Checkout without mounting protected routes', async () => {
   const seat = matchRoutes(appRoutes, '/showtimes/11111111-1111-4111-8111-111111111111/seats');
   const checkout = matchRoutes(appRoutes, '/checkout');
   const seatLayout = seat.find(({ route }) => route.Component === BookingLayout);
@@ -15,8 +15,12 @@ it('shares one guest-safe BookingLayout across SeatMap and Checkout without moun
   expect(checkout.filter(({ route }) => route.Component === BookingLayout)).toHaveLength(1);
   expect(seat.some(({ route }) => route.Component === PublicBookingBoundary)).toBe(true);
   expect(checkout.some(({ route }) => route.Component === PublicBookingBoundary)).toBe(true);
-  expect(seat.at(-1).route.Component).toBe(SeatMapPage);
-  expect(checkout.at(-1).route.Component).toBe(CheckoutPage);
+  const seatRoute = seat.at(-1).route;
+  const checkoutRoute = checkout.at(-1).route;
+  expect(typeof seatRoute.lazy).toBe('function');
+  expect(typeof checkoutRoute.lazy).toBe('function');
+  expect((await seatRoute.lazy()).Component).toBe(SeatMapPage);
+  expect((await checkoutRoute.lazy()).Component).toBe(CheckoutPage);
 });
 
 it('registers the shared UI showcase only in the development route table', () => {

@@ -1083,3 +1083,37 @@ describe('TV1 Flow 5 deterministic fixture stability regressions (R01-R16)', () 
     assert.ok(runnerSource.includes('fixtureSource: flow5Fixture.fixtureSource'));
   });
 });
+
+describe('Initial JS+CSS gzip budget gate', () => {
+  it('fails closed when JS alone is under 250 KiB but JS+CSS reaches or exceeds 250000 B', async () => {
+    const { assertInitialAssetBudget, evaluateInitialAssetBudget } =
+      await import('./measure-csr-ssr-and-assets.mjs');
+
+    const overTotal = evaluateInitialAssetBudget([
+      { kind: 'js-script', path: '/assets/index.js', rawBytes: 600_000, gzipBytes: 220_000 },
+      { kind: 'css', path: '/assets/index.css', rawBytes: 170_000, gzipBytes: 35_000 },
+    ]);
+    assert.equal(overTotal.within250KbBudget, true);
+    assert.equal(overTotal.withinTotal250KbDecimalBudget, false);
+    assert.throws(() => assertInitialAssetBudget(overTotal), /255000 B must be < 250000 B/);
+
+    const exactBoundary = evaluateInitialAssetBudget([
+      { kind: 'js-script', path: '/assets/index.js', rawBytes: 500_000, gzipBytes: 218_000 },
+      { kind: 'js-inline', path: '<inline-script-1>', rawBytes: 1_000, gzipBytes: 600 },
+      { kind: 'css', path: '/assets/index.css', rawBytes: 150_000, gzipBytes: 31_400 },
+    ]);
+    assert.equal(exactBoundary.totalInitialAssetsGzipBytes, 250_000);
+    assert.equal(exactBoundary.withinTotal250KbDecimalBudget, false);
+    assert.throws(() => assertInitialAssetBudget(exactBoundary), /250000 B must be < 250000 B/);
+
+    const underBudget = evaluateInitialAssetBudget([
+      { kind: 'js-script', path: '/assets/index.js', rawBytes: 560_000, gzipBytes: 175_000 },
+      { kind: 'js-inline', path: '<inline-script-1>', rawBytes: 1_000, gzipBytes: 600 },
+      { kind: 'css', path: '/assets/index.css', rawBytes: 165_000, gzipBytes: 31_260 },
+    ]);
+    assert.equal(underBudget.totalInitialAssetsGzipBytes, 206_860);
+    assert.equal(underBudget.within250KbBudget, true);
+    assert.equal(underBudget.withinTotal250KbDecimalBudget, true);
+    assert.doesNotThrow(() => assertInitialAssetBudget(underBudget));
+  });
+});

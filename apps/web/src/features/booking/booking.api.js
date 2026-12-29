@@ -6,6 +6,7 @@ export const bookingQueryKeys = {
   all: ['booking'],
   showtimeSeats: (showtimeId) => ['showtimeSeats', showtimeId],
   activeCombos: () => ['combos', { status: 'ACTIVE', pageSize: 100 }],
+  paymentOptions: () => ['booking', 'payment-options'],
   detail: (bookingCode) => ['booking', bookingCode],
 };
 
@@ -92,8 +93,15 @@ export function fetchActiveCombos({ signal } = {}) {
   });
 }
 
+export function fetchPaymentOptions({ signal } = {}) {
+  return apiRequest('/bookings/payment-options', {
+    method: 'GET',
+    signal,
+  });
+}
+
 export function createBooking(
-  { holdId, acceptedTotalVnd, comboItems = [], contact },
+  { holdId, acceptedTotalVnd, comboItems = [], contact, paymentProvider },
   { accessToken, holdToken, idempotencyKey } = {},
 ) {
   const body = {
@@ -101,6 +109,7 @@ export function createBooking(
     acceptedTotalVnd,
     comboItems,
     ...(contact ? { contact } : {}),
+    ...(paymentProvider ? { paymentProvider } : {}),
   };
 
   return apiRequest('/bookings', {

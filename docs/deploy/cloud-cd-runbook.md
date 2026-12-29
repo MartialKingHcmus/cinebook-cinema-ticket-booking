@@ -16,11 +16,14 @@ Tài liệu mô tả quy trình **Continuous Deployment (CD)** có kiểm chứn
 
 ## 2. Cơ chế kích hoạt & kiểm soát phát hành (`.github/workflows/deploy-cloud.yml`)
 
-- **Mặc định tắt auto-deploy:** Trigger `workflow_run` sau khi `CI` xanh trên `main` **chỉ chạy khi** biến môi trường `ENABLE_CLOUD_AUTO_DEPLOY=true` được bật trong Environment `cloud-demo`. Trước khi bản release được duyệt, CD tự động luôn ở trạng thái tắt.
+- **Mặc định tắt auto-deploy:** Trigger `workflow_run` sau khi **`CI` hoặc `Compose E2E & Verification`** hoàn tất trên `main` **chỉ triển khai khi**:
+  1. `ENABLE_CLOUD_AUTO_DEPLOY=true` (kiểm tra trong step của job gắn `environment: cloud-demo` nên hỗ trợ đúng cả scope Repository lẫn Environment `cloud-demo`; **không** đặt `vars.*` ở job-level `if:`),
+  2. `head_sha` khớp `origin/main` mới nhất (không auto-deploy commit cũ đã bị vượt qua),
+  3. **Cả hai workflow `CI` và `Compose E2E & Verification`** đều có lượt `push` `completed`/`success` cho **đúng `head_sha` đó** (fail-closed, chống race condition giữa hai workflow độc lập).
 - **Chạy thủ công (`workflow_dispatch`):**
   - Chỉ cho phép chạy từ nhánh `main` (hoặc `develop` khi bật `CLOUD_ALLOW_DEVELOP_DISPATCH=true`).
   - Với `target` là `all`, `frontend`, hoặc `backend`, bắt buộc nhập `release_sha` (SHA commit 40 ký tự hex đầy đủ).
-  - Bước `preflight` xác minh commit tồn tại, là tổ tiên của nhánh được phép, **và có một lượt `CI` đã `success` cho đúng `release_sha` đó**.
+  - Bước `preflight` xác minh commit tồn tại, là tổ tiên của nhánh được phép, khớp `origin/main` (trừ khi bật rõ `allow_rollback=true` cho rollback đã duyệt), **và có lượt `success` của cả `CI` lẫn `Compose E2E & Verification` cho đúng `release_sha` đó**.
 - **Thứ tự deploy tuần tự:** Khi `target=all`, `deploy-backend` **phải deploy xong, khớp provenance commit SHA và `/ready` HTTP 200** rồi `deploy-frontend` mới bắt đầu build và deploy.
 - **Kiểm chứng provenance backend:** `scripts/render-deploy-and-verify.mjs` gọi `POST /v1/services/{id}/deploys` với `{ commitId: releaseSha }`, theo dõi đúng `deployId` mới tạo đến khi `status === 'live'`, đối chiếu `deploy.commit.id === releaseSha`, sau đó mới kiểm tra `/ready`.
 - **An toàn log & secret:** Mọi job gắn `environment: cloud-demo`. Quét secret trong `apps/web/dist` dùng `grep -rlE` (chỉ in tên file vi phạm, không bao giờ in nội dung secret; bao gồm cả `xsmtpsib-` và `xkeysib-` của Brevo). Worker đặt `observability.logs.invocation_logs: false` để tránh Cloudflare tự ghi URL/query thô; log lỗi có cấu trúc đã che UUID, mã đặt vé, mã vé và token trên đường dẫn (`redactPathname`).
