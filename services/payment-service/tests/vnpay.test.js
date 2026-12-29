@@ -7,8 +7,8 @@ import { createSafeHttpSerializers } from '@cinebook/contracts/request-context';
 import { createApp } from '../src/app.js';
 import { loadVnpayConfig } from '../src/config/vnpay-env.js';
 import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway.service.js';
-import { paymentFacts } from '../src/modules/payments/ledger.service.js';
-import { buildVnpayCheckoutUrl } from '../src/modules/payments/vnpay.js';
+import { paymentFacts, refundPayment } from '../src/modules/payments/ledger.service.js';
+import { buildVnpayCheckoutUrl, vnpayDate } from '../src/modules/payments/vnpay.js';
 import {
   createPaymentInternalRouter,
   loadPaymentRuntimeEntrypointOptions,
@@ -78,6 +78,132 @@ function ipnFields(paymentUrl) {
   };
 }
 
+function signedRefundResponse(command, fields, overrides = {}) {
+  const result = {
+    vnp_ResponseId: randomUUID().replaceAll('-', ''),
+    vnp_Command: command,
+    vnp_ResponseCode: '00',
+    vnp_Message: 'Request processed',
+    vnp_TmnCode: config.tmnCode,
+    vnp_TxnRef: fields.vnp_TxnRef,
+    vnp_Amount: fields.vnp_Amount,
+    vnp_BankCode: 'NCB',
+    vnp_PayDate: vnpayDate(new Date()),
+    vnp_TransactionNo: String(1_000_000_000 + parseInt(fields.vnp_TxnRef.slice(0, 8), 16)),
+    vnp_TransactionType: '02',
+    vnp_TransactionStatus: '00',
+    vnp_OrderInfo: 'Cinebook full refund',
+    ...(command === 'querydr' && { vnp_PromotionCode: '', vnp_PromotionAmount: '' }),
+    ...overrides,
+  };
+  return Response.json({ ...result, vnp_SecureHash: hmac(Object.values(result).join('|')) });
+}
+
+describePaymentDatabase(
+  'VNPAY refund recovery',
+  (getDb) => {
+    it.each([
+      'timeout',
+      'invalid signature',
+      'bank is processing',
+      'definitive rejection',
+      'immediate success',
+    ])('handles %s without resending the refund', async (scenario) => {
+      const db = getDb();
+      const api = buildApp(db);
+      const body = payload();
+      const {
+        body: { data },
+      } = await create(api, body).expect(201);
+      const capture = ipnFields(data.paymentUrl);
+      expect((await api.get(ipn + '?' + sign(capture))).body.RspCode).toBe('00');
+
+      const input = {
+        paymentId: data.paymentId,
+        bookingReference: body.bookingReference,
+        amountVnd: body.amountVnd,
+        reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+      };
+      const refundKey = 'refund:booking:' + body.bookingId + ':attempt-1';
+      const entered = Promise.withResolvers();
+      const responseReady = Promise.withResolvers();
+      const fetchImpl = vi.fn(async (_url, options) => {
+        entered.resolve();
+        await responseReady.promise;
+        const requestBody = JSON.parse(options.body);
+        const { vnp_SecureHash, ...unsigned } = requestBody;
+        expect(vnp_SecureHash).toBe(hmac(Object.values(unsigned).join('|')));
+        expect(unsigned.vnp_TransactionDate).toBe(capture.vnp_PayDate);
+        const command = unsigned.vnp_Command;
+        if (command === 'refund') {
+          if (scenario === 'timeout') throw new Error('Provider response lost');
+          if (scenario === 'invalid signature') {
+            const unsignedResponse = await signedRefundResponse(command, unsigned).json();
+            return Response.json({ ...unsignedResponse, vnp_SecureHash: '0'.repeat(128) });
+          }
+          return signedRefundResponse(command, unsigned, {
+            vnp_TransactionStatus:
+              {
+                'definitive rejection': '09',
+                'immediate success': '00',
+              }[scenario] ?? '06',
+          });
+        }
+        return signedRefundResponse(command, capture, {
+          vnp_TransactionType: fetchImpl.mock.calls.length === 2 ? '01' : '02',
+        });
+      });
+      const call = () =>
+        refundPayment(db, input, refundKey, {
+          vnpay: { ...config, refundIp: '192.0.2.5' },
+          fetchImpl,
+        });
+      const firstRequest = call();
+      let concurrentReplay;
+      try {
+        await Promise.race([entered.promise, firstRequest]);
+        concurrentReplay = await call();
+      } finally {
+        responseReady.resolve();
+      }
+      const first = await firstRequest;
+      const retry = await call();
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(concurrentReplay).toEqual({ status: 503, code: 'REFUND_IN_PROGRESS' });
+      if (scenario === 'definitive rejection') {
+        expect(first).toEqual({ status: 409, code: 'REFUND_REJECTED' });
+        expect(retry).toEqual(first);
+        return;
+      }
+      if (scenario === 'immediate success') {
+        expect(first).toMatchObject({ status: 200, data: { status: 'REFUNDED' } });
+        expect(retry).toEqual(first);
+        return;
+      }
+      expect(first).toEqual({ status: 503, code: 'REFUND_IN_PROGRESS' });
+      expect(retry).toEqual(first);
+      const makeQueryDue = () =>
+        db('payment_refunds')
+          .where({ payment_id: data.paymentId })
+          .update({ provider_next_query_at: new Date(0) });
+      await makeQueryDue();
+      expect(await call()).toEqual(first);
+      await makeQueryDue();
+      const success = await call();
+      expect(success).toMatchObject({
+        status: 200,
+        data: { status: 'REFUNDED', amountVnd: body.amountVnd },
+      });
+      expect(await call()).toEqual(success);
+      expect(
+        fetchImpl.mock.calls.map(([, options]) => JSON.parse(options.body).vnp_Command),
+      ).toEqual(['refund', 'querydr', 'querydr']);
+      expect(await db('payment_refunds').where({ payment_id: data.paymentId })).toHaveLength(1);
+    });
+  },
+  { concurrentConnections: true },
+);
+
 describe('VNPAY configuration and checkout', () => {
   it('requires opt-in and Sandbox credentials in development or test', () => {
     expect(loadVnpayConfig({})).toBeUndefined();
@@ -88,6 +214,16 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
     expect(loadVnpayConfig(env)).toEqual(config);
+    expect(() => loadVnpayConfig({ ...env, ENABLE_PAYMENT_VNPAY_REFUND: 'true' })).toThrow(
+      /PAYMENT_VNPAY_REFUND_SERVER_IP/,
+    );
+    expect(
+      loadVnpayConfig({
+        ...env,
+        ENABLE_PAYMENT_VNPAY_REFUND: 'true',
+        PAYMENT_VNPAY_REFUND_SERVER_IP: '192.0.2.5',
+      }),
+    ).toEqual({ ...config, refundIp: '192.0.2.5' });
     const sandboxUrl = 'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html';
     expect(loadVnpayConfig({ ...env, PAYMENT_VNPAY_SANDBOX_URL: sandboxUrl })).toEqual({
       ...config,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isIP } from 'node:net';
 import { formatSafeEnvValidationError } from '../../../../infra/postgres/governance/credential-config.js';
 import {
   isVnpaySandboxAllowed,
@@ -31,5 +32,19 @@ export function loadVnpayConfig(env = process.env) {
   if (!result.success) throw new Error(formatSafeEnvValidationError('VNPAY', result.error));
   const { PAYMENT_VNPAY_TMN_CODE: tmnCode, PAYMENT_VNPAY_HASH_SECRET: hashSecret } = result.data;
   const sandboxUrl = result.data.PAYMENT_VNPAY_SANDBOX_URL;
-  return Object.freeze({ tmnCode, hashSecret, ...(sandboxUrl ? { sandboxUrl } : {}) });
+  const refundEnabled = ['true', '1'].includes(
+    env.ENABLE_PAYMENT_VNPAY_REFUND?.trim().toLowerCase(),
+  );
+  const refundIp = env.PAYMENT_VNPAY_REFUND_SERVER_IP?.trim();
+  if (refundEnabled && (!refundIp || !isIP(refundIp))) {
+    throw new Error(
+      'PAYMENT_VNPAY_REFUND_SERVER_IP must be an IP address when refunds are enabled',
+    );
+  }
+  return Object.freeze({
+    tmnCode,
+    hashSecret,
+    ...(sandboxUrl ? { sandboxUrl } : {}),
+    ...(refundEnabled ? { refundIp } : {}),
+  });
 }

@@ -24,11 +24,11 @@ function signature(query, secret) {
   return createHmac('sha512', secret).update(query, 'utf8').digest('hex');
 }
 
-function vnpayDate(date) {
+export function vnpayDate(date) {
   return new Date(date.getTime() + VIETNAM_OFFSET_MS).toISOString().slice(0, 19).replace(/\D/g, '');
 }
 
-function payDate(raw) {
+export function payDate(raw) {
   if (!dateDigits.test(raw)) return null;
   const utc = Date.parse(
     raw.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3T$4:$5:$6+07:00'),

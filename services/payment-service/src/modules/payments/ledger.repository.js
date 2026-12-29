@@ -31,11 +31,15 @@ export function recordRefund(db, paymentId, key, decide) {
         .whereIn('status', ['PENDING', 'REFUNDED'])
         .first());
     const result = decide({ payment, previous, active });
-    if (!result.insert) return result;
+    if (!result.insert) return { ...result, payment };
     const [row] = await trx('payment_refunds')
       .insert({
         ...result.insert,
         refunded_at: result.insert.status === 'REFUNDED' ? trx.raw('clock_timestamp()') : null,
+        ...(result.insert.provider_requested_at && {
+          provider_requested_at: trx.raw('clock_timestamp()'),
+          provider_next_query_at: trx.raw("clock_timestamp() + interval '10 seconds'"),
+        }),
       })
       .returning('*');
     if (row.status === 'REFUNDED') {
@@ -43,7 +47,49 @@ export function recordRefund(db, paymentId, key, decide) {
         .where({ id: paymentId })
         .update({ status: 'REFUNDED', updated_at: row.refunded_at });
     }
-    return { row };
+    return { row, payment, created: true };
+  });
+}
+
+export async function claimRefundQuery(db, refundId) {
+  const [row] = await db('payment_refunds')
+    .where({ id: refundId, status: 'PENDING' })
+    .where('provider_next_query_at', '<=', db.raw('clock_timestamp()'))
+    .update({ provider_next_query_at: db.raw("clock_timestamp() + interval '10 seconds'") })
+    .returning('*');
+  return row;
+}
+
+export function settleProviderRefund(db, paymentId, refundId, result) {
+  return db.transaction(async (trx) => {
+    await trx('payment_transactions').where({ id: paymentId }).forUpdate().first('id');
+    const current = await trx('payment_refunds').where({ id: refundId }).first();
+    if (
+      current.status !== 'PENDING' ||
+      !result.reference ||
+      (current.provider_refund_reference && current.provider_refund_reference !== result.reference)
+    )
+      return current;
+
+    const [row] = await trx('payment_refunds')
+      .where({ id: refundId })
+      .update({
+        status: result.status,
+        provider_refund_reference: result.reference,
+        updated_at: trx.raw('clock_timestamp()'),
+        ...(result.status === 'REFUNDED' && { refunded_at: result.refundedAt }),
+        ...(result.status === 'FAILED' && {
+          failure_code: 'REFUND_REJECTED',
+          failure_http_status: 409,
+        }),
+      })
+      .returning('*');
+    if (row.status === 'REFUNDED') {
+      await trx('payment_transactions')
+        .where({ id: paymentId })
+        .update({ status: 'REFUNDED', updated_at: trx.raw('clock_timestamp()') });
+    }
+    return row;
   });
 }
 

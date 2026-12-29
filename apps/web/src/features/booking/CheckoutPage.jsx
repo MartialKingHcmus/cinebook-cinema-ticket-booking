@@ -748,7 +748,7 @@ export function CheckoutPage() {
                       <span className="block font-semibold text-foreground">VNPay Sandbox</span>
                       <span className="block text-xs text-muted-foreground">
                         {vnpayEligible
-                          ? 'Cổng thử nghiệm VNPay. Đơn hủy chuyển sang đối soát thủ công.'
+                          ? 'Cổng thử nghiệm VNPAY.'
                           : 'Chỉ áp dụng cho đơn từ 5.000đ trở lên.'}
                       </span>
                     </span>
