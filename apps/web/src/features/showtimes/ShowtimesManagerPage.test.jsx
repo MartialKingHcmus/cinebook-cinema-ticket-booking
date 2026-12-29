@@ -217,24 +217,17 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     renderWithQuery(<ShowtimesManagerPage accessToken="mgr-default-jwt" cacheScope="mgr-nt-1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Thêm suất chiếu' }));
-    const cinemaSelect = await screen.findByLabelText('Rạp chiếu');
-    await waitFor(() => {
-      expect(cinemaSelect.disabled).toBe(false);
-      expect(
-        screen.getAllByRole('option', { name: 'Cinebook Nguyễn Trãi' }).length,
-      ).toBeGreaterThan(0);
-    });
+    fireEvent.click(screen.getByRole('combobox', { name: /^Phim:/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Dune 2/ }));
+    const cinemaTrigger = screen.getByRole('combobox', { name: /^Rạp chiếu:/ });
+    await waitFor(() => expect(cinemaTrigger.disabled).toBe(false));
+    fireEvent.click(cinemaTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'Cinebook Nguyễn Trãi' }));
 
-    fireEvent.change(screen.getByLabelText('Phim'), { target: { value: MOVIE_ID } });
-    fireEvent.change(cinemaSelect, { target: { value: CINEMA_ID } });
-
-    const roomSelect = screen.getByLabelText('Phòng chiếu');
-    await waitFor(() => {
-      expect(roomSelect.disabled).toBe(false);
-      expect(screen.getByRole('option', { name: /Phòng IMAX 01/ })).toBeTruthy();
-    });
-
-    fireEvent.change(roomSelect, { target: { value: ROOM_ID } });
+    const roomTrigger = screen.getByRole('combobox', { name: /^Phòng chiếu:/ });
+    await waitFor(() => expect(roomTrigger.disabled).toBe(false));
+    fireEvent.click(roomTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: /Phòng IMAX 01/ }));
     fireEvent.change(screen.getByLabelText('Định dạng'), { target: { value: 'IMAX' } });
     fireEvent.change(screen.getByLabelText('Giờ bắt đầu (UTC+7)'), {
       target: { value: '2029-06-15T19:00' },

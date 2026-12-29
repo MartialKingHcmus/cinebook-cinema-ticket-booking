@@ -146,7 +146,7 @@ it('lets Core reject an out-of-scope cinemaId and retains the filter without fal
     options.query.cinemaId ? Promise.reject({ status: 404 }) : Promise.resolve({ data }),
   );
   page('manager-session', 'from=2026-12-01&to=2026-12-31&cinemaId=' + outsideCinemaId);
-  const cinemaSelect = await screen.findByRole('combobox', { name: 'Rạp' });
+  const cinemaSelect = await screen.findByLabelText('Rạp', { selector: 'select' });
   await screen.findByText('Không tìm thấy dữ liệu trong phạm vi được phép.');
   expect(cinemaSelect.getAttribute('aria-invalid')).toBeNull();
   expect(cinemaSelect.value).toBe(outsideCinemaId);

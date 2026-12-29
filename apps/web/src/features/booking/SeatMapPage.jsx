@@ -7,7 +7,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/async-sta
 import { Button } from '../../components/ui/button.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
 import { SeatIndicator } from '../../components/ui/seat-indicator.jsx';
-import { formatVietnamTime, formatVnd } from '../../lib/format.js';
+import { formatVietnamClock, formatVietnamDate, formatVnd } from '../../lib/format.js';
 import { cn } from '../../lib/utils.js';
 import { movieBackdrop } from '../movies/movie-presentation.js';
 import { fetchPublicMovies, movieQueryKeys } from '../movies/movies.api.js';
@@ -100,32 +100,16 @@ function formatShowtimeHeaderMeta(showtime) {
     if (stripped) roomLabel = stripped;
   }
 
-  let clock = '';
-  let dateLabel = '';
-  if (showtime?.startAt) {
-    const dt = new Date(showtime.startAt);
-    if (!Number.isNaN(dt.getTime())) {
-      clock = new Intl.DateTimeFormat('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(dt);
-      const weekday = new Intl.DateTimeFormat('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
+  const startAt = showtime?.startAt;
+  const clock = startAt ? formatVietnamClock(startAt) : '';
+  const dateLabel = startAt
+    ? formatVietnamDate(startAt, {
         weekday: 'long',
-      }).format(dt);
-      const datePart = new Intl.DateTimeFormat('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
-      }).format(dt);
-      dateLabel = `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${datePart}`;
-    } else {
-      dateLabel = formatVietnamTime(showtime.startAt);
-    }
-  }
+      })
+    : '';
 
   return { cinemaName, roomLabel, formatLabel, clock, dateLabel };
 }

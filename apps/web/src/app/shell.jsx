@@ -99,7 +99,7 @@ function SidebarLinks({ links, operations, profile, authenticated, close, onLogo
         return (
           <section key={title} className="cine-sidebar-group">
             {groupIdx > 0 && <div className="cine-sidebar-divider" aria-hidden="true" />}
-            <h3 className="cine-sidebar-section-title">{title}</h3>
+            <p className="cine-sidebar-section-title">{title}</p>
             <ul className="cine-sidebar-list">
               {items.map(([to, label]) => {
                 const Icon = menuIcons[to] ?? Ticket;

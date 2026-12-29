@@ -41,11 +41,9 @@ it.each([
     );
     const sidebar = container.querySelector('aside.cine-sidebar');
     const nav = within(sidebar).getByRole('navigation', { name: 'Menu chính' });
-    expect(
-      within(nav)
-        .getAllByRole('heading')
-        .map((el) => el.textContent),
-    ).toEqual(groups);
+    const labels = [...nav.querySelectorAll('p.cine-sidebar-section-title')];
+    expect(labels.map((el) => el.textContent)).toEqual(groups);
+    expect(within(nav).queryByRole('heading')).toBeNull();
     const urls = within(nav)
       .getAllByRole('link')
       .map((el) => el.getAttribute('href'));

@@ -111,9 +111,10 @@ describe('RoomsAdminPage', () => {
 
     expect(await screen.findByText('Chưa chọn rạp chiếu')).toBeTruthy();
 
-    await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'Cinebook Nguyễn Trãi' })).toBeTruthy();
-    });
+    const cinemaTrigger = screen.getByRole('combobox', { name: /^Chọn rạp chiếu:/ });
+    await waitFor(() => expect(cinemaTrigger.disabled).toBe(false));
+    fireEvent.click(cinemaTrigger);
+    const cinemaOption = await screen.findByRole('option', { name: 'Cinebook Nguyễn Trãi' });
     expect(requestUrls.some((url) => url.includes('/admin/cinemas'))).toBe(true);
     expect(
       requestUrls.some((url) => {
@@ -122,7 +123,7 @@ describe('RoomsAdminPage', () => {
       }),
     ).toBe(false);
 
-    fireEvent.change(screen.getByLabelText('Chọn rạp chiếu'), { target: { value: CINEMA_ID } });
+    fireEvent.click(cinemaOption);
     expect(await screen.findByText('Phòng 01 - IMAX')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Danh sách phòng chiếu' })).toBeTruthy();
 

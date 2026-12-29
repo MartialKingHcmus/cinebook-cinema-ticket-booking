@@ -1,3 +1,4 @@
+import { formatVietnamClock } from '../../lib/format.js';
 import { z } from 'zod';
 import { apiRequest } from '../../lib/api-client.js';
 
@@ -238,13 +239,6 @@ export function getShowtimeCheckInWindow(startAt, endAt, nowMs = Date.now()) {
     return null;
   }
   const windowStartMs = startMs - CHECKIN_LEAD_MINUTES * 60_000;
-  const fmt = (ms) =>
-    new Intl.DateTimeFormat('vi-VN', {
-      timeZone: 'Asia/Ho_Chi_Minh',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(new Date(ms));
 
   let state = 'UPCOMING';
   let statusLabel = 'Chưa mở soát vé';
@@ -259,7 +253,7 @@ export function getShowtimeCheckInWindow(startAt, endAt, nowMs = Date.now()) {
   return {
     windowStartAt: new Date(windowStartMs).toISOString(),
     windowEndAt: new Date(endMs).toISOString(),
-    rangeLabel: `${fmt(windowStartMs)} – ${fmt(endMs)}`,
+    rangeLabel: `${formatVietnamClock(windowStartMs)} – ${formatVietnamClock(endMs)}`,
     state,
     statusLabel,
   };

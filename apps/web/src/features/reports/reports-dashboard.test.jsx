@@ -74,8 +74,8 @@ it('preserves scoped movie and cinema filters on reload', async () => {
     'from=2026-10-01&to=2026-10-01&cinemaId=' + cinemaId + '&movieId=' + movieId,
   );
   await screen.findByText('Rạp thử');
-  expect(screen.getByRole('combobox', { name: 'Rạp' }).value).toBe(cinemaId);
-  expect(screen.getByRole('combobox', { name: 'Phim' }).value).toBe(movieId);
+  expect(screen.getByLabelText('Rạp', { selector: 'select' }).value).toBe(cinemaId);
+  expect(screen.getByLabelText('Phim', { selector: 'select' }).value).toBe(movieId);
   expect(fn.mock.calls[0][0]).toMatchObject({ cinemaId, movieId });
 });
 it('applies changed dates only on submission', async () => {
@@ -106,7 +106,7 @@ it('shows sparse transaction and attendance dates with independent metrics', asy
   expect(within(refund).getByText('Chưa xác định')).toBeTruthy();
   expect(within(attendance).getByText('4')).toBeTruthy();
   expect(within(attendance).getByText('50%')).toBeTruthy();
-  expect(queryByRole('rowheader', { name: '2026-12-02' })).toBeNull();
+  expect(queryByRole('rowheader', { name: '02/12/2026' })).toBeNull();
 });
 
 it.each(['cinemaId', 'movieId'])(
@@ -119,7 +119,7 @@ it.each(['cinemaId', 'movieId'])(
       { scopeKey: 'manager', loadReport },
       'from=2026-12-01&to=2026-12-02&' + field + '=' + id,
     );
-    const control = screen.getByRole('combobox', { name: label });
+    const control = screen.getByLabelText(label, { selector: 'select' });
     expect(control.value).toBe(id);
     expect(control.selectedOptions[0].textContent).toBe('Lựa chọn hiện không khả dụng');
     expect(control.getAttribute('aria-invalid')).toBe('true');
@@ -155,7 +155,7 @@ it('loads once the option carried by the URL becomes available', async () => {
       expect.any(AbortSignal),
     ),
   );
-  expect(screen.getByRole('combobox', { name: 'Rạp' }).value).toBe(id);
+  expect(screen.getByLabelText('Rạp', { selector: 'select' }).value).toBe(id);
 });
 
 it('discloses independent Core and Payment update times and shows the supplied Core timestamp', async () => {
@@ -256,6 +256,6 @@ it('cancels an in-flight report if its applied option disappears from the scoped
   expect(signal.aborted).toBe(true);
   await act(async () => pending.resolve(namedReport('Báo cáo của rạp cũ')));
   expect(screen.queryByText('Báo cáo của rạp cũ')).toBeNull();
-  expect(screen.getByRole('combobox', { name: 'Rạp' }).value).toBe(id);
+  expect(screen.getByLabelText('Rạp', { selector: 'select' }).value).toBe(id);
   expect(loadReport).toHaveBeenCalledTimes(1);
 });

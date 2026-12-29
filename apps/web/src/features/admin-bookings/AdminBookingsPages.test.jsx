@@ -171,7 +171,7 @@ describe('TV4 manager/admin bookings UI', () => {
     });
     expect(screen.getByText(/Combo Đôi/i)).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
+    fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }), {
       target: { value: 'CUSTOMER_REQUEST' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
@@ -505,7 +505,7 @@ describe('TV4 manager/admin bookings UI', () => {
     fireEvent.click(detailButtons[0]);
     await waitFor(() => expect(screen.getByText('A1')).toBeTruthy());
 
-    fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i), {
+    fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }), {
       target: { value: 'CUSTOMER_REQUEST' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Hủy đơn vận hành/i }));
@@ -514,7 +514,9 @@ describe('TV4 manager/admin bookings UI', () => {
     // Switch drawer to booking B before booking A cancel response arrives.
     fireEvent.click(detailButtons[1]);
     await waitFor(() => expect(screen.getByText('B2')).toBeTruthy());
-    expect(screen.getByLabelText(/Lý do hủy đơn/i).value).toBe('OPERATIONAL_ISSUE');
+    expect(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }).value).toBe(
+      'OPERATIONAL_ISSUE',
+    );
 
     resolveCancelA({
       ok: true,
@@ -534,7 +536,9 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tv4-admin-bookings'] });
     });
     expect(screen.queryByText(/Đã hủy và hoàn tiền thành công/i)).toBeNull();
-    expect(screen.getByLabelText(/Lý do hủy đơn/i).value).toBe('OPERATIONAL_ISSUE');
+    expect(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }).value).toBe(
+      'OPERATIONAL_ISSUE',
+    );
   });
 
   it('syncs filterDraft inputs with URL params during Back/Forward navigation', async () => {

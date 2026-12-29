@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formatVnd } from '../../lib/format.js';
 
 export const PG_INT32_MAX = 2_147_483_647;
 export const DEFAULT_PAGE_SIZE = 20;
@@ -77,7 +78,7 @@ export const comboFormSchema = z
       emptyMessage: 'Vui lòng nhập giá combo',
       min: 0,
       minMessage: 'Giá combo phải >= 0',
-      maxMessage: `Giá combo không vượt quá ${PG_INT32_MAX.toLocaleString('vi-VN')} ₫`,
+      maxMessage: `Giá combo không vượt quá ${formatVnd(PG_INT32_MAX)}`,
     }),
     imageUrl: z.string().trim().optional().default(''),
     status: z.enum(['ACTIVE', 'INACTIVE']).default('ACTIVE'),

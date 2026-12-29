@@ -953,20 +953,20 @@ async function run() {
       await comboRow.waitFor({ state: 'visible' });
       await comboRow.getByRole('button', { name: 'Ngừng bán', exact: true }).click();
       await clickDialogButton(page, 'Ngừng bán');
-      await page.getByLabel('Lọc combo theo trạng thái').selectOption('INACTIVE');
+      await page.getByLabel('Lọc combo theo trạng thái', { exact: true }).selectOption('INACTIVE');
       await page.locator('tr', { hasText: b43Ids.comboName }).waitFor({ state: 'visible' });
       await page
         .locator('tr', { hasText: b43Ids.comboName })
         .getByRole('button', { name: 'Mở bán' })
         .click();
       await clickDialogButton(page, 'Mở bán');
-      await page.getByLabel('Lọc combo theo trạng thái').selectOption('ACTIVE');
+      await page.getByLabel('Lọc combo theo trạng thái', { exact: true }).selectOption('ACTIVE');
       await page.locator('tr', { hasText: b43Ids.comboName }).waitFor({ state: 'visible' });
 
       // Step 3: Create Room under B43 cinemaId + Seat Layout (4x6 -> 5x6 + VIP E01 - A06 = 24 seats)
       currentStage = 'b43-room-seat-layout';
       await navigateAdminSidebar(page, 'Phòng chiếu', '/admin/rooms');
-      const cinemaSelect = page.getByLabel('Chọn rạp chiếu');
+      const cinemaSelect = page.getByLabel('Chọn rạp chiếu', { exact: true });
       await cinemaSelect
         .locator(`option[value="${b43Trace.cinemaId}"]`)
         .waitFor({ state: 'attached' });
@@ -1031,7 +1031,7 @@ async function run() {
       await page.getByText('Đã lưu sơ đồ ghế thành công.').waitFor();
 
       await page.reload({ waitUntil: 'networkidle' });
-      const reloadedSelect = page.getByLabel('Chọn rạp chiếu');
+      const reloadedSelect = page.getByLabel('Chọn rạp chiếu', { exact: true });
       await reloadedSelect
         .locator(`option[value="${b43Trace.cinemaId}"]`)
         .waitFor({ state: 'attached' });
@@ -1057,13 +1057,13 @@ async function run() {
         await page.getByRole('button', { name: 'Thêm quy tắc', exact: true }).click();
         const priceDialog = page.getByRole('dialog', { name: 'Thêm quy tắc giá' });
         await priceDialog.getByLabel('Tên quy tắc').fill(name);
-        await priceDialog.getByLabel('Phạm vi').selectOption('CINEMA');
-        const cinemaTarget = priceDialog.getByLabel('Rạp áp dụng');
+        await priceDialog.getByLabel('Phạm vi', { exact: true }).selectOption('CINEMA');
+        const cinemaTarget = priceDialog.getByLabel('Rạp áp dụng', { exact: true });
         await cinemaTarget
           .locator(`option[value="${b43Trace.cinemaId}"]`)
           .waitFor({ state: 'attached' });
         await cinemaTarget.selectOption(b43Trace.cinemaId);
-        await priceDialog.getByLabel('Loại ghế').selectOption(seatTypeCode);
+        await priceDialog.getByLabel('Loại ghế', { exact: true }).selectOption(seatTypeCode);
         await priceDialog.getByLabel('Định dạng', { exact: true }).selectOption('2D');
         await priceDialog.getByLabel('Giá mỗi ghế (VND)').fill(String(priceVnd));
         await priceDialog.getByText('Nâng cao', { exact: true }).click();
@@ -1186,33 +1186,25 @@ async function run() {
       const createShowtimeForm = page.locator('form', {
         has: page.getByRole('heading', { name: 'Tạo suất chiếu nháp mới', exact: true }),
       });
-      const movieSelect = createShowtimeForm.getByRole('combobox', { name: 'Phim', exact: true });
+      const movieSelect = createShowtimeForm.getByLabel('Phim', { exact: true });
       await movieSelect
         .locator(`option[value="${b43Trace.movieId}"]`)
         .waitFor({ state: 'attached' });
       await movieSelect.selectOption(b43Trace.movieId);
 
-      const showtimeCinemaSelect = createShowtimeForm.getByRole('combobox', {
-        name: 'Rạp chiếu',
-        exact: true,
-      });
+      const showtimeCinemaSelect = createShowtimeForm.getByLabel('Rạp chiếu', { exact: true });
       await showtimeCinemaSelect
         .locator(`option[value="${b43Trace.cinemaId}"]`)
         .waitFor({ state: 'attached' });
       await showtimeCinemaSelect.selectOption(b43Trace.cinemaId);
 
-      const showtimeRoomSelect = createShowtimeForm.getByRole('combobox', {
-        name: 'Phòng chiếu',
-        exact: true,
-      });
+      const showtimeRoomSelect = createShowtimeForm.getByLabel('Phòng chiếu', { exact: true });
       await showtimeRoomSelect
         .locator(`option[value="${b43Trace.roomId}"]`)
         .waitFor({ state: 'attached' });
       await showtimeRoomSelect.selectOption(b43Trace.roomId);
 
-      await createShowtimeForm
-        .getByRole('combobox', { name: 'Định dạng', exact: true })
-        .selectOption('2D');
+      await createShowtimeForm.getByLabel('Định dạng', { exact: true }).selectOption('2D');
       await createShowtimeForm
         .getByLabel('Giờ bắt đầu (UTC+7)', { exact: true })
         .fill(futureStartLocal);
