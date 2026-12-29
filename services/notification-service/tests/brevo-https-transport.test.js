@@ -87,7 +87,7 @@ describe('Brevo HTTPS transactional email transport', () => {
     expect(joinedLogs).not.toContain('smtp-relay.mailin.fr');
   });
 
-  it('encodes QR PNG attachments as exact base64 bytes without exposing QR tokens', async () => {
+  it('encodes single Cinebook PDF attachment as exact base64 bytes without exposing QR tokens', async () => {
     const { logger, lines } = createMemoryLogger();
     const message = structuredClone(M02.ticket.request.body);
     const template = (await loadSeededTemplates())[message.templateCode];
@@ -112,18 +112,21 @@ describe('Brevo HTTPS transactional email transport', () => {
       template,
       message,
       clock: () => Date.parse(M02.fixtureClockUtc),
+      artworkLoader: async () => ({ posterBuffer: null, backdropBuffer: null }),
     });
 
     expect(result).toEqual({ outcome: 'SENT' });
-    expect(capturedBody.attachment).toHaveLength(message.payload.tickets.length);
+    expect(capturedBody.htmlContent).toContain('<!DOCTYPE html>');
+    expect(capturedBody.attachment).toHaveLength(1);
     const att = capturedBody.attachment[0];
-    expect(att.name).toMatch(/^ticket-1-.*\.png$/);
-    const pngBytes = Buffer.from(att.content, 'base64');
-    // Exact PNG magic header (89 50 4E 47 0D 0A 1A 0A)
-    expect(pngBytes.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    expect(att.name).toBe(`Cinebook-${message.payload.bookingCode}.pdf`);
+    const pdfBytes = Buffer.from(att.content, 'base64');
+    expect(pdfBytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
 
     const qrToken = message.payload.tickets[0].qrToken;
-    expect(capturedBody.subject + capturedBody.textContent + att.name).not.toContain(qrToken);
+    expect(
+      capturedBody.subject + capturedBody.textContent + capturedBody.htmlContent + att.name,
+    ).not.toContain(qrToken);
     expect(lines.join('')).not.toContain(qrToken);
     expect(lines.join('')).not.toContain(message.recipientEmail);
   });

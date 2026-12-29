@@ -584,3 +584,9 @@ TableGroup TV4_Audit_Webhook_Idempotency [color: #7c3aed] {
 ```
 
 </details>
+
+## Thông báo hoàn tiền
+
+`bookings` 1 – N `refund_email_outbox` qua FK `booking_id` (RESTRICT). Mỗi khoản hoàn có một `refund_id` UUID làm khóa chính. Cả mã hoàn và `notification_id` chỉ là định danh liên service. Không có FK sang Payment hoặc Notification.
+
+Core giữ ảnh chụp JSON `message` gồm người nhận và nội dung khi `PENDING`. Worker lấy việc theo chỉ mục `next_attempt_at`, khóa bằng `SKIP LOCKED` rồi tăng `attempts` và giữ lượt 15 giây. Hạn chuyển giao là `created_at + 15 phút`. Khi `QUEUED` (đã nhận ACK) hoặc `FAILED` (hết lượt, quá hạn hoặc lỗi cố định), xóa `message` và lịch thử lại. Chỉ `QUEUED` lưu mã thông báo. Runtime Core có quyền đọc, thêm và cập nhật các cột xử lý. Không cấp quyền xóa hoặc đọc trực tiếp cho nhóm phát triển.

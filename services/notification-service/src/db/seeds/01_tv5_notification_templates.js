@@ -1,7 +1,44 @@
 // Plain-text placeholders follow §4.4. The worker must format lists and dates
 // (Asia/Ho_Chi_Minh), render only ticket/seat labels for {{tickets}}, escape
 // HTML when rendering rich emails, and attach/inline QR images separately.
+const refundDetails = `Mã đặt vé: {{bookingCode}}
+Phim: {{movieTitle}}
+Rạp: {{cinemaName}} · {{roomName}}
+Suất chiếu: {{showtimeStartIso}}
+
+Số tiền đã hoàn: {{refundedAmountVnd}} VND
+Thời điểm hoàn tiền: {{refundedAt}}
+
+Nếu cần hỗ trợ, vui lòng cung cấp mã đặt vé khi liên hệ với rạp.
+
+Trân trọng,
+Đội ngũ Cinebook`;
+
 const templates = [
+  {
+    id: '50000000-0000-4000-8000-000000000004',
+    code: 'BOOKING_CANCELLED',
+    version: 1,
+    subject_template: '[Cinebook] Hủy vé và hoàn tiền thành công',
+    body_template: `Chào {{recipientName}},
+
+Cinebook đã hủy đơn và hoàn lại toàn bộ số tiền bạn đã thanh toán.
+Tất cả vé và mã QR của đơn này đã hết hiệu lực.
+
+${refundDetails}`,
+  },
+  {
+    id: '50000000-0000-4000-8000-000000000005',
+    code: 'LATE_PAYMENT_REFUNDED',
+    version: 1,
+    subject_template: '[Cinebook] Hoàn tiền do đặt vé hết hạn',
+    body_template: `Chào {{recipientName}},
+
+Khi Cinebook nhận được xác nhận thanh toán, ghế của bạn không còn được giữ.
+Cinebook chưa phát hành vé cho đơn này và đã hoàn lại toàn bộ số tiền bạn đã thanh toán.
+
+${refundDetails}`,
+  },
   {
     id: '50000000-0000-4000-8000-000000000001',
     code: 'VERIFY_EMAIL',

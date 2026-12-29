@@ -1,3 +1,4 @@
+import refundSamples from '../../../docs/api-contracts/examples/refund-emails.json';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { errorResponseSchema, validationErrorResponseSchema } from '@cinebook/contracts';
@@ -114,7 +115,7 @@ describe('Notification OpenAPI 3.1 contract', () => {
   });
 
   it('validates template request and status fixtures strictly without leaking payload or PII', () => {
-    for (const sample of [M02.verify, M02.reset, M02.ticket]) {
+    for (const sample of [M02.verify, M02.reset, M02.ticket, ...Object.values(refundSamples)]) {
       expect(enqueueEmailRequestSchema.parse(sample.request.body)).toEqual(sample.request.body);
       expect(notificationEnqueueDataSchema.parse(sample.response.body.data)).toEqual(
         sample.response.body.data,

@@ -338,6 +338,14 @@ export const ACL_OBJECT_MANIFESTS = Object.freeze({
           tv4: ['showtime_id', 'status', 'checked_in_at', 'created_at'],
         }),
       }),
+      refund_email_outbox: Object.freeze({
+        runtime: [
+          'SELECT',
+          'INSERT',
+          'UPDATE(message, status, notification_id, attempts, next_attempt_at)',
+        ],
+        devGroups: Object.freeze({}),
+      }),
       booking_events: Object.freeze({
         runtime: ['SELECT', 'INSERT'],
         devGroups: Object.freeze({

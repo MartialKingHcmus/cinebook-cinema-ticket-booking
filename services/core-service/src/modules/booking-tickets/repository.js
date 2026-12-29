@@ -342,6 +342,31 @@ export function createPostgresBookingTicketsRepository(db) {
       };
     },
 
+    async findTicketForEmailQr(ticketId) {
+      const row = await db('tickets as t')
+        .join('bookings as b', 'b.id', 't.booking_id')
+        .select(
+          't.id',
+          't.status as ticketStatus',
+          't.qr_key_version as qrKeyVersion',
+          't.qr_token_hash as qrTokenHash',
+          'b.status as bookingStatus',
+          'b.refund_status as refundStatus',
+          'b.showtime_end_at as showtimeEndAt',
+          db.raw('clock_timestamp() AS "serverNow"'),
+        )
+        .where('t.id', ticketId)
+        .first();
+
+      if (!row) return null;
+      return {
+        ...row,
+        qrKeyVersion: Number(row.qrKeyVersion),
+        showtimeEndAt: toIso(row.showtimeEndAt),
+        serverNow: toIso(row.serverNow),
+      };
+    },
+
     async findTicketByQrHash(qrTokenHash) {
       const row = await db('tickets as t')
         .join('bookings as b', 'b.id', 't.booking_id')

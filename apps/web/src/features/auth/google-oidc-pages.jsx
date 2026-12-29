@@ -71,7 +71,7 @@ export function GoogleSignInButton({ returnKey = 'HOME', onRedirect = defaultRed
   };
 
   return (
-    <div className="mt-4 grid gap-2">
+    <div className="grid gap-2">
       <Button
         type="button"
         variant="secondary"

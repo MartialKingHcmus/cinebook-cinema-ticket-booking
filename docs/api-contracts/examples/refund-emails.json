@@ -1,0 +1,92 @@
+{
+  "cancel": {
+    "request": {
+      "headers": {
+        "Idempotency-Key": "notify:booking-cancelled:01937651-8f2a-7c10-9a11-000000000021",
+        "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000031"
+      },
+      "body": {
+        "templateCode": "BOOKING_CANCELLED",
+        "recipientEmail": "demo@example.test",
+        "recipientName": "Demo",
+        "payload": {
+          "bookingCode": "CBK9F4K2M8",
+          "movieTitle": "Demo Movie",
+          "cinemaName": "Cinebook",
+          "roomName": "Phòng 02",
+          "showtimeStartIso": "2026-12-31T12:00:00.000Z",
+          "refundedAmountVnd": 115000,
+          "refundedAt": "2026-12-29T09:30:00.000Z"
+        }
+      }
+    },
+    "response": {
+      "status": 202,
+      "body": {
+        "data": {
+          "notificationId": "01937651-8f2a-7c10-9a11-000000000041",
+          "status": "QUEUED",
+          "idempotencyKey": "notify:booking-cancelled:01937651-8f2a-7c10-9a11-000000000021"
+        },
+        "meta": {
+          "requestId": "01937651-8f2a-7c10-9a11-000000000031"
+        }
+      }
+    },
+    "conflict": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "IDEMPOTENCY_CONFLICT",
+          "message": "Idempotency key already used with different payload",
+          "requestId": "01937651-8f2a-7c10-9a11-000000000031"
+        }
+      }
+    }
+  },
+  "late": {
+    "request": {
+      "headers": {
+        "Idempotency-Key": "notify:late-refund:01937651-8f2a-7c10-9a11-000000000022",
+        "X-Request-Id": "01937651-8f2a-7c10-9a11-000000000032"
+      },
+      "body": {
+        "templateCode": "LATE_PAYMENT_REFUNDED",
+        "recipientEmail": "demo@example.test",
+        "recipientName": "Demo",
+        "payload": {
+          "bookingCode": "CBK9F4K2M8",
+          "movieTitle": "Demo Movie",
+          "cinemaName": "Cinebook",
+          "roomName": "Phòng 02",
+          "showtimeStartIso": "2026-12-31T12:00:00.000Z",
+          "refundedAmountVnd": 115000,
+          "refundedAt": "2026-12-29T09:30:00.000Z"
+        }
+      }
+    },
+    "response": {
+      "status": 202,
+      "body": {
+        "data": {
+          "notificationId": "01937651-8f2a-7c10-9a11-000000000042",
+          "status": "QUEUED",
+          "idempotencyKey": "notify:late-refund:01937651-8f2a-7c10-9a11-000000000022"
+        },
+        "meta": {
+          "requestId": "01937651-8f2a-7c10-9a11-000000000032"
+        }
+      }
+    },
+    "conflict": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "IDEMPOTENCY_CONFLICT",
+          "message": "Idempotency key already used with different payload",
+          "requestId": "01937651-8f2a-7c10-9a11-000000000032"
+        }
+      }
+    }
+  }
+}

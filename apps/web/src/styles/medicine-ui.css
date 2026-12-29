@@ -2401,16 +2401,34 @@
     --cine-sidebar-rail-space: 92px;
   }
   .cine-app-with-sidebar .cine-main-area {
-    margin-left: var(--cine-sidebar-rail-space);
-    width: calc(100% - var(--cine-sidebar-rail-space));
+    margin-left: 0;
+    width: 100%;
     min-width: 0;
   }
   .cine-app-with-sidebar .cine-main-area .content-container {
-    width: min(75rem, calc(100% - 2 * var(--gutter)));
-    margin-inline: auto;
+    width: min(75rem, calc(100% - var(--cine-sidebar-rail-space) - 2 * var(--gutter)));
+    margin-left: max(
+      calc(var(--cine-sidebar-rail-space) + var(--gutter)),
+      calc((100% + var(--cine-sidebar-rail-space) - 75rem) / 2)
+    );
+    margin-right: auto;
   }
   .cine-app-with-sidebar .cine-main-area .content-container:has(> .tv4-seat-map-scope) {
-    width: min(94rem, calc(100% - 2 * var(--gutter)));
+    width: min(94rem, calc(100% - var(--cine-sidebar-rail-space) - 2 * var(--gutter)));
+    margin-left: max(
+      calc(var(--cine-sidebar-rail-space) + var(--gutter)),
+      calc((100% + var(--cine-sidebar-rail-space) - 94rem) / 2)
+    );
+    margin-right: auto;
+  }
+  .cine-app-with-sidebar .cine-main-area .cine-detail-backdrop {
+    left: calc(50% - var(--cine-sidebar-rail-space) / 2);
+  }
+  .cine-app-with-sidebar .cine-main-area .tet-night {
+    padding-left: max(
+      calc(var(--cine-sidebar-rail-space) + var(--gutter)),
+      calc((100% - 1152px) / 2)
+    );
   }
   .cine-sidebar {
     left: 16px;
@@ -2427,26 +2445,26 @@
     z-index: 42;
   }
   .cine-sidebar:hover,
-  .cine-sidebar:focus-within {
+  .cine-sidebar:has(:focus-visible) {
     width: 248px;
     border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
     box-shadow: 0 20px 52px rgb(0 0 0 / 0.45);
   }
   .cine-sidebar:hover .cine-sidebar-scroll,
-  .cine-sidebar:focus-within .cine-sidebar-scroll {
+  .cine-sidebar:has(:focus-visible) .cine-sidebar-scroll {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--primary) 42%, transparent) transparent;
   }
   .cine-sidebar:hover .cine-sidebar-scroll::-webkit-scrollbar,
-  .cine-sidebar:focus-within .cine-sidebar-scroll::-webkit-scrollbar {
+  .cine-sidebar:has(:focus-visible) .cine-sidebar-scroll::-webkit-scrollbar {
     width: 4px;
   }
   .cine-sidebar:hover .cine-sidebar-scroll::-webkit-scrollbar-track,
-  .cine-sidebar:focus-within .cine-sidebar-scroll::-webkit-scrollbar-track {
+  .cine-sidebar:has(:focus-visible) .cine-sidebar-scroll::-webkit-scrollbar-track {
     background: transparent;
   }
   .cine-sidebar:hover .cine-sidebar-scroll::-webkit-scrollbar-thumb,
-  .cine-sidebar:focus-within .cine-sidebar-scroll::-webkit-scrollbar-thumb {
+  .cine-sidebar:has(:focus-visible) .cine-sidebar-scroll::-webkit-scrollbar-thumb {
     background: color-mix(in srgb, var(--primary) 42%, transparent);
     border-radius: 9999px;
   }
@@ -2460,7 +2478,7 @@
       padding 200ms ease;
   }
   .cine-sidebar:hover .cine-sidebar-section-title,
-  .cine-sidebar:focus-within .cine-sidebar-section-title {
+  .cine-sidebar:has(:focus-visible) .cine-sidebar-section-title {
     opacity: 1;
     max-height: 28px;
     padding: 6px 14px 4px;
@@ -2473,7 +2491,7 @@
       transform 200ms ease;
   }
   .cine-sidebar:hover .cine-sidebar-label,
-  .cine-sidebar:focus-within .cine-sidebar-label {
+  .cine-sidebar:has(:focus-visible) .cine-sidebar-label {
     opacity: 1;
     transform: translateX(0);
   }

@@ -130,6 +130,7 @@ export async function attachNotificationEmailWorker({
       : createTransportFn(buildSmtpTransportOptions(workerConfig));
 
   let processNext;
+  const emailQrOrigin = settings.emailQrOrigin;
   if (typeof createWorkerFn === 'function') {
     processNext = await createWorkerFn({
       db: database,
@@ -138,10 +139,12 @@ export async function attachNotificationEmailWorker({
       transport,
       from: workerConfig.from,
       webOrigin: settings.webOrigin,
+      emailQrOrigin,
       send: (job) =>
         sendTemplateEmail({
           ...job,
           webOrigin: settings.webOrigin,
+          emailQrOrigin,
           from: workerConfig.from,
           transport,
         }),
@@ -153,6 +156,7 @@ export async function attachNotificationEmailWorker({
       transport,
       from: workerConfig.from,
       webOrigin: settings.webOrigin,
+      emailQrOrigin,
       schedule: workerConfig.schedule,
     });
   } else {
@@ -164,6 +168,7 @@ export async function attachNotificationEmailWorker({
         sendTemplateEmail({
           ...job,
           webOrigin: settings.webOrigin,
+          emailQrOrigin,
           from: workerConfig.from,
           transport,
         }),

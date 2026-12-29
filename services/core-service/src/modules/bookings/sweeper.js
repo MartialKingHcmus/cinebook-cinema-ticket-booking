@@ -16,6 +16,7 @@ export function createBookingSweeper({
   store,
   refundService,
   notificationClient,
+  dispatchRefundEmail,
   qrSecret,
   qrSecrets,
   qrKeyVersion = 1,
@@ -360,6 +361,7 @@ export function createBookingSweeper({
     const expiredHolds = await expireActiveSeatHolds();
     const refundRetries = await processRefundRetries();
     const notifyRetries = await processNotificationRetries();
+    await dispatchRefundEmail?.({ limit: batchLimit });
     return { expiredBookings, expiredHolds, refundRetries, notifyRetries };
   }
 

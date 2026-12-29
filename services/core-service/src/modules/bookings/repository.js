@@ -1,4 +1,5 @@
-﻿import { DomainError } from './errors.js';
+﻿import { recordRefundEmail } from './refund-email.repository.js';
+import { DomainError } from './errors.js';
 
 function toIso(value) {
   if (!value) return null;
@@ -617,6 +618,7 @@ export function createPostgresBookingStore(db) {
         seatIds,
         refundId,
         refundedAmountVnd,
+        refundedAt,
         now,
       }) {
         const [updated] = await trx('bookings')
@@ -644,6 +646,7 @@ export function createPostgresBookingStore(db) {
             });
         }
 
+        await recordRefundEmail(trx, updated, 'BOOKING_CANCELLED', refundedAt, now);
         await trx('tickets').where({ booking_id: bookingId }).update({ status: 'CANCELLED' });
         await trx('booking_events').insert({
           booking_id: bookingId,
@@ -657,18 +660,26 @@ export function createPostgresBookingStore(db) {
         return mapBookingRow(updated, seatRows, comboRows);
       },
 
-      async completeNonConfirmedBookingRefund({ bookingId, refundId, now }) {
+      async completeNonConfirmedBookingRefund({
+        bookingId,
+        refundId,
+        refundedAmountVnd,
+        refundedAt,
+        now,
+      }) {
         const [updated] = await trx('bookings')
           .where({ id: bookingId })
           .update({
             refund_status: 'SUCCEEDED',
             refund_next_retry_at: null,
             refund_id: refundId,
+            refund_amount_vnd: refundedAmountVnd,
             last_refund_error: null,
             updated_at: now,
           })
           .returning('*');
 
+        await recordRefundEmail(trx, updated, 'LATE_PAYMENT_REFUNDED', refundedAt, now);
         await trx('booking_events').insert({
           booking_id: bookingId,
           ticket_id: null,
@@ -765,9 +776,18 @@ export function createPostgresBookingStore(db) {
             recipientEmail: snapshot.recipientEmail,
             recipientName: snapshot.recipientName,
             movieTitle: snapshot.movieTitle,
+            ...(typeof snapshot.posterUrl === 'string' && snapshot.posterUrl.trim()
+              ? { posterUrl: snapshot.posterUrl.trim() }
+              : {}),
+            ...(typeof snapshot.backdropUrl === 'string' && snapshot.backdropUrl.trim()
+              ? { backdropUrl: snapshot.backdropUrl.trim() }
+              : {}),
             cinemaName: snapshot.cinemaName,
             roomName: snapshot.roomName,
             showtimeStartIso: snapshot.showtimeStartIso,
+            ...(typeof snapshot.showtimeEndIso === 'string' && snapshot.showtimeEndIso.trim()
+              ? { showtimeEndIso: snapshot.showtimeEndIso.trim() }
+              : {}),
             seats: snapshot.seats,
             combos: snapshot.combos,
             totalVnd: snapshot.totalVnd,
@@ -851,8 +871,11 @@ export function createPostgresBookingStore(db) {
             'u.email as userEmail',
             'u.full_name as userName',
             'b.showtime_start_at as showtimeStartAt',
+            'b.showtime_end_at as showtimeEndAt',
             'b.total_vnd as totalVnd',
             'm.title as movieTitle',
+            'm.poster_url as posterUrl',
+            'm.backdrop_url as backdropUrl',
             'c.name as cinemaName',
             'r.name as roomName',
           )
@@ -882,9 +905,16 @@ export function createPostgresBookingStore(db) {
           recipientEmail: row.userEmail ?? row.guestEmail,
           recipientName: row.userName ?? row.guestName,
           movieTitle: row.movieTitle,
+          posterUrl:
+            typeof row.posterUrl === 'string' && row.posterUrl.trim() ? row.posterUrl.trim() : null,
+          backdropUrl:
+            typeof row.backdropUrl === 'string' && row.backdropUrl.trim()
+              ? row.backdropUrl.trim()
+              : null,
           cinemaName: row.cinemaName,
           roomName: row.roomName,
           showtimeStartIso: toIso(row.showtimeStartAt),
+          showtimeEndIso: toIso(row.showtimeEndAt),
           seats: [...seatRows.map((s) => s.seatCode)].sort(),
           combos: comboRows.map((c) => ({ name: c.name, quantity: c.quantity })),
           totalVnd: row.totalVnd,

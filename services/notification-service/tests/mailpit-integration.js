@@ -1,3 +1,4 @@
+import refundSamples from '../../../docs/api-contracts/examples/refund-emails.json';
 import { createTransport } from 'nodemailer';
 import { z } from 'zod';
 import { expect, it } from 'vitest';
@@ -13,7 +14,7 @@ const { M02 } = createRequire(import.meta.url)(
 const ring = () => ({ current: 1, keys: new Map([[1, randomBytes(32)]]) });
 const port = z.coerce.number().int().positive().max(65535);
 export function mailpitCases(getDb) {
-  it('sends three queued templates through isolated Mailpit and replays each ACK', async () => {
+  it('sends five queued templates through isolated Mailpit and replays each ACK', async () => {
     const db = getDb();
     await seed(db);
     const keys = { payload: ring(), fingerprint: ring() };
@@ -35,11 +36,12 @@ export function mailpitCases(getDb) {
         from: 'cinebook@example.test',
         schedule: { timeoutMs: 5000, leaseMs: 10000, maxAgeMs: 86400000, backoffMs: [1000] },
       });
-      for (const kind of ['verify', 'reset', 'ticket']) {
-        const { body, headers } = structuredClone(M02[kind].request);
+      for (const kind of ['verify', 'reset', 'ticket', 'cancel', 'late']) {
+        const { body, headers } = structuredClone((M02[kind] ?? refundSamples[kind]).request);
         body.recipientEmail = randomUUID() + '@example.test';
-        if (kind !== 'ticket') body.payload.expiresAt = new Date(Date.now() + 600000).toISOString();
-        else
+        if (kind === 'verify' || kind === 'reset')
+          body.payload.expiresAt = new Date(Date.now() + 600000).toISOString();
+        else if (kind === 'ticket')
           body.payload.tickets[0].qrToken =
             'CBK.' +
             createHmac('sha256', randomBytes(32))
@@ -62,6 +64,22 @@ export function mailpitCases(getDb) {
           m.To.some((t) => t.Address === body.recipientEmail),
         ).length;
         expect(count).toBe(1);
+        if (refundSamples[kind]) {
+          const entry = messages.find((m) => m.To.some((t) => t.Address === body.recipientEmail));
+          const mail = await (
+            await fetch(
+              'http://127.0.0.1:' +
+                port.parse(process.env.MAILPIT_HTTP_PORT) +
+                '/api/v1/message/' +
+                entry.ID,
+              { redirect: 'error', signal: AbortSignal.timeout(3000) },
+            )
+          ).json();
+          expect(mail.Text).toContain('115.000 VND');
+          expect(mail.Text).toContain('16:30 29/12/2026 (GMT+7)');
+          expect(mail.Text).toContain(kind === 'cancel' ? 'đã hết hiệu lực' : 'chưa phát hành vé');
+          expect(mail.Attachments ?? []).toHaveLength(0);
+        }
       }
     } finally {
       transport.close();

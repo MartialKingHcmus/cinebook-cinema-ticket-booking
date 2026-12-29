@@ -1,7 +1,13 @@
-import QRCode from 'qrcode';
 import { checkActionUrl } from '../../config/web-origin.js';
 import { z } from 'zod';
-import { qrTokenSchema, renderPlainTextEmail } from './template-renderer.js';
+import { loadBookingArtworkBuffers } from './movie-artwork.js';
+import { generateBookingTicketsPdfBuffer } from './pdf/booking-ticket-pdf.js';
+import {
+  isAuthTemplate,
+  qrTokenSchema,
+  renderHtmlEmail,
+  renderPlainTextEmail,
+} from './template-renderer.js';
 
 function safeFileLabel(code) {
   return (
@@ -24,11 +30,15 @@ export async function sendTemplateEmail({
   transport,
   from,
   webOrigin,
+  emailQrOrigin,
+  logoUrl,
   template,
   message,
   clock = Date.now,
   deadlineMs = Infinity,
   signal,
+  artworkLoader = loadBookingArtworkBuffers,
+  pdfGenerator = generateBookingTicketsPdfBuffer,
 }) {
   const { recipientEmail, recipientName, templateCode, payload } = message;
   if (template.code !== templateCode) throw new Error('Template mismatch');
@@ -37,19 +47,36 @@ export async function sendTemplateEmail({
   const mail = renderPlainTextEmail({ template, recipientName, payload });
   const attachments = [];
   if (templateCode === 'BOOKING_TICKETS_QR') {
-    for (const [index, ticket] of payload.tickets.entries()) {
-      const token = qrTokenSchema.parse(ticket.qrToken);
-      attachments.push({
-        filename: `ticket-${index + 1}-${safeFileLabel(ticket.ticketCode)}-seat-${safeFileLabel(ticket.seatCode)}.png`,
-        contentType: 'image/png',
-        content: await QRCode.toBuffer(token),
-      });
+    for (const ticket of payload.tickets) {
+      qrTokenSchema.parse(ticket.qrToken);
     }
-  } else {
+    if (signal?.aborted) return { outcome: 'SMTP_TIMEOUT' };
+    const artwork = await artworkLoader({
+      posterUrl: payload.posterUrl,
+      backdropUrl: payload.backdropUrl,
+      webOrigin,
+      signal,
+    }).catch(() => ({ posterBuffer: null, backdropBuffer: null }));
+    if (signal?.aborted) return { outcome: 'SMTP_TIMEOUT' };
+    const pdfBuffer = await pdfGenerator({ payload, artwork });
+    attachments.push({
+      filename: `Cinebook-${safeFileLabel(payload.bookingCode)}.pdf`,
+      contentType: 'application/pdf',
+      content: pdfBuffer,
+    });
+  } else if (isAuthTemplate(templateCode)) {
     checkActionUrl(payload.actionUrl, webOrigin);
     deadlineMs = Math.min(deadlineMs, Date.parse(payload.expiresAt));
   }
-  // Recheck after rendering and asynchronous QR generation, immediately before SMTP.
+  const html = renderHtmlEmail({
+    templateCode,
+    recipientName,
+    payload,
+    webOrigin,
+    emailQrOrigin,
+    logoUrl,
+  });
+  // Recheck after rendering and asynchronous PDF/artwork preparation, immediately before SMTP.
   const now = clock();
   if (!Number.isFinite(now) || !(deadlineMs === Infinity || Number.isFinite(deadlineMs)))
     throw new Error('Invalid clock');
@@ -58,6 +85,7 @@ export async function sendTemplateEmail({
   try {
     const result = await transport.sendMail({
       ...mail,
+      html,
       from: sender,
       to,
       attachments,

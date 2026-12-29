@@ -1,7 +1,8 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { AppError } from './errors.js';
 
 export const QR_TOKEN_REGEX = /^CBK\.[A-Za-z0-9_-]{32,128}$/;
+export const EMAIL_QR_SIGNATURE_REGEX = /^[A-Za-z0-9_-]{32,128}$/;
 
 function assertNonEmptySecret(secret, label) {
   if (typeof secret !== 'string' || secret.length < 16) {
@@ -36,6 +37,48 @@ export function deriveQrToken(ticketId, keyVersion, secret) {
     .update(`ticket:${ticketId}:v${keyVersion}`)
     .digest('base64url');
   return `CBK.${digest}`;
+}
+
+function normalizeIsoTimestamp(value) {
+  const parsed = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  if (!Number.isFinite(parsed)) {
+    throw new Error('Invalid showtimeEndIso timestamp');
+  }
+  return new Date(parsed).toISOString();
+}
+
+function deriveEmailQrKey(secret) {
+  return createHmac('sha256', secret).update('cinebook-email-qr-key-v1').digest();
+}
+
+export function deriveEmailQrSignature(ticketId, showtimeEndIso, keyVersion, secret) {
+  assertNonEmptySecret(secret, 'QR secret');
+  const normalizedEnd = normalizeIsoTimestamp(showtimeEndIso);
+  const key = deriveEmailQrKey(secret);
+  return createHmac('sha256', key)
+    .update(`email-qr:${ticketId}:${normalizedEnd}:v${keyVersion}`)
+    .digest('base64url');
+}
+
+export function verifyEmailQrSignature(signature, ticketId, showtimeEndIso, keyVersion, secret) {
+  if (typeof signature !== 'string' || !EMAIL_QR_SIGNATURE_REGEX.test(signature)) {
+    return false;
+  }
+  if (!ticketId || !showtimeEndIso) {
+    return false;
+  }
+  let expected;
+  try {
+    expected = deriveEmailQrSignature(ticketId, showtimeEndIso, keyVersion, secret);
+  } catch {
+    return false;
+  }
+  const actualBuf = Buffer.from(signature, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (actualBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(actualBuf, expectedBuf);
 }
 
 export function hashQrToken(qrToken) {

@@ -375,16 +375,22 @@ Trong PENDING/MANUAL_REVIEW không cho check-in, không hủy vé hay nhả gh�
 
 ### 4.4. Notification email contract
 
-**M02 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract. TV5 provider, TV1 và TV4 consumer.** `POST /internal/notifications/email` dùng chung cho ba loại email. Xem [OpenAPI Draft](tv4-tv5-openapi.draft.json) và [mock](examples/merge-readiness-examples.json).
+**M02 · TV1 đã chốt phương án; provider/consumer chờ xác nhận contract. TV5 provider, TV1 và TV4 consumer.** `POST /internal/notifications/email` dùng chung cho năm loại email. Xem [OpenAPI Draft](tv4-tv5-openapi.draft.json) và [mock](examples/merge-readiness-examples.json).
 
 - Bắt buộc có Bearer service token theo §3 với scope `notifications:send`, `X-Request-Id` là correlation ID của Core (chuỗi, giữ nguyên qua service) và `Idempotency-Key` ở header. Response HTTP trả cùng ID ở header và envelope.
 - Body JSON strict: `{ templateCode, recipientEmail, recipientName, payload }`. Email hợp lệ, tên không rỗng, dữ liệu người nhận lấy từ Core, tên và nội dung dùng khi render phải được escape. `templateCode` quyết định schema của `payload`. Không có template `ACCOUNT_ACTIVATION` trong MVP.
 
-| Template             | Dữ liệu trong `payload`                                               | Key ổn định cho cùng yêu cầu                                                                                      |
-| -------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `VERIFY_EMAIL`       | `actionUrl`, `expiresAt` ISO UTC                                      | `notify:verify-email:<tokenRecordId>`                                                                             |
-| `PASSWORD_RESET`     | `actionUrl`, `expiresAt` ISO UTC                                      | `notify:password-reset:<tokenRecordId>`                                                                           |
-| `BOOKING_TICKETS_QR` | Snapshot booking/ghế/combo/vé như ví dụ bên dưới, chỉ sau `CONFIRMED` | `notify:booking-confirmed:<bookingId>`. Resend chủ động dùng `notify:booking-resend:<bookingId>:<resendAttempt>`. |
+| Template                | Dữ liệu trong `payload`                                               | Key ổn định cho cùng yêu cầu                                                                                      |
+| ----------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `VERIFY_EMAIL`          | `actionUrl`, `expiresAt` ISO UTC                                      | `notify:verify-email:<tokenRecordId>`                                                                             |
+| `PASSWORD_RESET`        | `actionUrl`, `expiresAt` ISO UTC                                      | `notify:password-reset:<tokenRecordId>`                                                                           |
+| `BOOKING_TICKETS_QR`    | Snapshot booking/ghế/combo/vé như ví dụ bên dưới, chỉ sau `CONFIRMED` | `notify:booking-confirmed:<bookingId>`. Resend chủ động dùng `notify:booking-resend:<bookingId>:<resendAttempt>`. |
+| `BOOKING_CANCELLED`     | Hủy đơn đã xác nhận, hoàn tiền thành công                             | `notify:booking-cancelled:<refundId>`                                                                             |
+| `LATE_PAYMENT_REFUNDED` | Hoàn tiền cho đơn hết hạn hoặc thanh toán thất bại, chưa phát hành vé | `notify:late-refund:<refundId>`                                                                                   |
+
+Hai mẫu hoàn tiền dùng cùng [dữ liệu và ví dụ 202/409](examples/refund-emails.json). Payload gồm `bookingCode`, `movieTitle`, `cinemaName`, `roomName`, `showtimeStartIso`, `refundedAt` (hai mốc thời gian UTC kết thúc bằng Z) và `refundedAmountVnd` nguyên dương. Không kèm vé, token, QR hay lý do nội bộ của admin. UUID trong key là mã hoàn tiền đã xác nhận từ Payment.
+
+Core ghi một yêu cầu vào `refund_email_outbox` khi hoàn tiền chuyển sang `SUCCEEDED`. Gửi sau commit, độc lập với email QR. Giả định mở rộng GOV-D09 cho thư hoàn tiền là dùng lịch thử lại bên dưới với hạn 15 phút tính từ lúc Core ghi nhận hoàn tiền. ACK 202 kết thúc việc chuyển giao. Khi chưa có ACK, booking sweeper tiếp tục với cùng key và nội dung. Không gửi lại cho các đơn lịch sử.
 
 Với mail Auth, Core dựng `actionUrl` từ `WEB_ORIGIN`, TV5 kiểm origin cấu hình và từ chối payload hết hạn khi tiếp nhận. Worker bỏ lượt gửi Auth đã hết hạn. Token, URL hành động, QR token và PII không xuất hiện trong log. UUID bản ghi token dùng trong key, token thô chỉ có trong URL gửi đến người dùng.
 

@@ -7,6 +7,8 @@ import {
   createCheckoutService,
   deriveHoldToken,
 } from '../src/modules/bookings/index.js';
+import { createRefundEmailRepository } from '../src/modules/bookings/refund-email.repository.js';
+import { createRefundEmailDispatcher } from '../src/modules/bookings/refund-email.js';
 import { bookingCheckoutDtoSchema } from '../src/modules/bookings/schemas.js';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
 
@@ -17,7 +19,14 @@ const QR_SECRET = 'pg-qr-secret-v1-at-least-16-chars';
 
 const allDiscoveredMigrations = new Map(
   Object.entries(
-    import.meta.glob('../src/db/migrations/2026121400[0-9][0-9]_*.js', { eager: true }),
+    import.meta.glob(
+      [
+        '../src/db/migrations/2026121400[0-9][0-9]_*.js',
+        '../src/db/migrations/202612280002_add_movie_backdrops.js',
+        '../src/db/migrations/*_refund_email_outbox.js',
+      ],
+      { eager: true },
+    ),
   )
     .map(([path, mod]) => [path.split('/').at(-1), mod])
     .sort(([a], [b]) => a.localeCompare(b)),
@@ -292,7 +301,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       await context?.close();
     });
 
-    async function withFixtures(run) {
+    async function withFixtures(run, sendEmail) {
       const schema = await context.createSchema();
       try {
         await schema.db.migrate.latest(migrationOptions(schema.name));
@@ -330,6 +339,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         };
 
         const notificationClient = {
+          sendEmail,
           sendBookingTicketsEmail: vi.fn(async (payload) => {
             const notificationId = randomUUID();
             emails.push({ notificationId, payload });
@@ -655,6 +665,36 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           },
         );
 
+        const refundMail = () =>
+          db('refund_email_outbox').where({ booking_id: created.bookingId }).first();
+        const initial = await refundMail();
+        expect(initial.message).toMatchObject({
+          templateCode: 'BOOKING_CANCELLED',
+          recipientEmail: 'guest@example.com',
+          payload: { bookingCode: created.bookingCode },
+        });
+        const sendEmail = vi
+          .fn()
+          .mockRejectedValueOnce({ status: 503 })
+          .mockImplementation(async (_, { idempotencyKey }) => ({
+            notificationId: randomUUID(),
+            status: 'QUEUED',
+            idempotencyKey,
+          }));
+        const dispatch = () =>
+          createRefundEmailDispatcher(createRefundEmailRepository(db), { sendEmail })();
+        await Promise.all([dispatch(), dispatch()]);
+        expect(sendEmail).toHaveBeenCalledTimes(1);
+        expect(await refundMail()).toMatchObject({ status: 'PENDING', attempts: 1 });
+        await db('refund_email_outbox').update({ next_attempt_at: db.fn.now() });
+        await dispatch();
+        expect(sendEmail).toHaveBeenCalledTimes(2);
+        for (const [message, options] of sendEmail.mock.calls) {
+          expect(message).toEqual(initial.message);
+          expect(options.idempotencyKey).toBe('notify:booking-cancelled:' + initial.refund_id);
+        }
+        expect(await refundMail()).toMatchObject({ status: 'QUEUED', message: null, attempts: 2 });
+
         // Sequential retry after completion is idempotent 200 without calling refundPayment again.
         const c3 = await request(app)
           .post(`/api/v1/bookings/${created.bookingCode}/cancel`)
@@ -684,6 +724,11 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
     }, 20000);
 
     it('rejects cancel <2h before showtime and triggers late-payment refund without clobbering reclaimed seat on PG17', async () => {
+      const sendEmail = vi.fn(async (_message, { idempotencyKey }) => ({
+        notificationId: randomUUID(),
+        status: 'QUEUED',
+        idempotencyKey,
+      }));
       await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
         // 1. Near showtime (45m away) confirmed -> cancel blocked by 2h cutoff.
         const nearHoldId = randomUUID();
@@ -731,6 +776,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(cutoffRes.status).toBe(409);
         expect(cutoffRes.body.error.code).toBe('CANCELLATION_CUTOFF_PASSED');
 
+        expect(await db('refund_email_outbox')).toHaveLength(0);
         // 2. Late webhook after hold expiry & seat F05 reclaimed by customer2 -> EXPIRED + Refund SUCCEEDED, zero clobber!
         const staleHoldId = randomUUID();
         await seedHold(db, {
@@ -813,6 +859,21 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .first();
         expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
 
+        await vi.waitFor(async () => {
+          expect(await db('refund_email_outbox')).toMatchObject([
+            { status: 'QUEUED', attempts: 1, message: null },
+          ]);
+        });
+        expect(sendEmail).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            templateCode: 'LATE_PAYMENT_REFUNDED',
+            recipientEmail: 'cust1-bookings@example.com',
+            payload: expect.objectContaining({ refundedAmountVnd: 115000 }),
+          }),
+          expect.objectContaining({
+            idempotencyKey: 'notify:late-refund:' + lateBooking.refund_id,
+          }),
+        );
         const issuedTickets = await db('tickets').where({ booking_id: lateBooking.id });
         expect(issuedTickets).toHaveLength(0);
 
@@ -822,7 +883,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           .first();
         expect(seatRow.status).toBe('HELD');
         expect(seatRow.current_hold_id).toBe(cust2HoldId);
-      });
+      }, sendEmail);
     }, 20000);
 
     it('R38-F02/F05/F06/F07: verifies strict checkout DTO, webhook notification persistence, cross-hold 23505 idempotency, and final clock hold expiry on PG17', async () => {
