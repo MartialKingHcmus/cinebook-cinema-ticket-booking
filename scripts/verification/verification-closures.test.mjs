@@ -498,7 +498,7 @@ describe('E2E-B43-02/03 disambiguated semantic locator contracts', () => {
         "page.locator('form', {\n        has: page.getByRole('heading', { name: 'Tạo suất chiếu nháp mới', exact: true }),\n      })",
       ),
     );
-    assert.ok(runnerSource.includes("getByRole('combobox', { name: 'Phim', exact: true })"));
+    assert.ok(runnerSource.includes("getByLabel('Phim', { exact: true })"));
     assert.ok(
       runnerSource.includes(
         "getByRole('heading', { level: 1, name: b43Ids.movieTitle, exact: true })",

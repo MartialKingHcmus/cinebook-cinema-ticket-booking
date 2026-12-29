@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
 import { Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamClock, formatVietnamDate } from '../../lib/format.js';
 import {
   DEFAULT_SHOWTIME_PAGE_SIZE,
   SHOWTIME_FORMATS,
@@ -61,13 +61,10 @@ function ShowtimeDateStrip({ options, date, onSelect }) {
           const weekday = day.label.startsWith('Hôm nay')
             ? 'Hôm nay'
             : dt
-              ? new Intl.DateTimeFormat('vi-VN', {
-                  weekday: 'short',
-                  timeZone: 'Asia/Ho_Chi_Minh',
-                }).format(dt)
+              ? formatVietnamDate(dt, { weekday: 'short' })
               : 'Lịch chiếu';
           const short = dt
-            ? day.value.split('-').slice(1).reverse().join('/')
+            ? formatVietnamDate(dt, { day: '2-digit', month: '2-digit' })
             : day.value || 'Tất cả';
           return (
             <button
@@ -103,11 +100,6 @@ const vietnamHour = (value) =>
       hourCycle: 'h23',
     }).format(new Date(value)),
   );
-const formatShowtimeTime = (isoValue) =>
-  formatVietnamTime(isoValue, {
-    dateStyle: undefined,
-    timeStyle: 'short',
-  });
 function parseShowtimeFilters(searchParams) {
   const date = (searchParams.get('date') || '').trim();
   const rawFormat = searchParams.get('format') || '';
@@ -443,10 +435,7 @@ export function ShowtimesDiscoverySection({
                   </h3>
                   <span className="inline-flex items-center gap-1 text-metadata text-muted-foreground">
                     <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
-                    {formatVietnamTime(group.items[0].startAt, {
-                      dateStyle: 'medium',
-                      timeStyle: undefined,
-                    })}
+                    {formatVietnamDate(group.items[0].startAt)}
                   </span>
                 </header>
 
@@ -504,8 +493,8 @@ export function ShowtimesDiscoverySection({
                                 <div className="min-w-0 text-sm">
                                   <span className="text-muted-foreground">Đã chọn: </span>
                                   <strong className="font-semibold text-foreground tabular-nums">
-                                    {formatShowtimeTime(partSelectedShowtime.startAt)} –{' '}
-                                    {formatShowtimeTime(partSelectedShowtime.endAt)}
+                                    {formatVietnamClock(partSelectedShowtime.startAt)} –{' '}
+                                    {formatVietnamClock(partSelectedShowtime.endAt)}
                                   </strong>
                                   <span className="text-muted-foreground">
                                     {' '}

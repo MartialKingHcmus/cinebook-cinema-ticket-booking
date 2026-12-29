@@ -129,12 +129,15 @@ export function Select({
 }) {
   const generated = useId();
   const controlId = id || generated;
+  const labelId = controlId + '-label';
+  const valueId = controlId + '-value';
+  const listboxId = controlId + '-options';
   const wrapperRef = useRef(null);
   const triggerRef = useRef(null);
   const selectRef = useRef(null);
-  const popupRef = useRef(null);
+  const listboxRef = useRef(null);
+  const [activeOptionIndex, setActiveOptionIndex] = useState(-1);
   const [open, setOpen] = useState(false);
-  const listId = controlId + '-listbox';
 
   const parsedOptions = useMemo(() => parseSelectOptions(options, children), [options, children]);
 
@@ -163,10 +166,17 @@ export function Select({
     }
   }, [isControlled, parsedOptions, uncontrolledValue]);
 
+  const currentValue = isControlled ? String(value ?? '') : uncontrolledValue;
+  const selectedOption =
+    parsedOptions.find((opt) => opt.value === currentValue) ?? parsedOptions[0] ?? null;
+  const valueLabel = selectedOption ? selectedOption.label : 'Chọn một mục…';
+  const fieldName = ariaLabel || (typeof label === 'string' ? label : '');
+  const labelledBy = !fieldName && label ? labelId : undefined;
+
   useLayoutEffect(() => {
-    const popup = popupRef.current;
+    const popup = listboxRef.current;
     const trigger = triggerRef.current;
-    if (!open || !popup || !trigger) return;
+    if (!open || disabled || !popup || !trigger) return;
 
     const topLayer = typeof popup.showPopover === 'function';
     if (topLayer) {
@@ -203,14 +213,14 @@ export function Select({
     }
 
     placePopup();
-    (
-      popup.querySelector('[aria-selected="true"]:not(:disabled)') ??
-      popup.querySelector('[role="option"]:not(:disabled)') ??
-      popup
-    ).focus({ preventScroll: true });
-    const option = popup.querySelector(':focus');
-    if (option)
-      popup.scrollTop = option.offsetTop - popup.clientHeight / 2 + option.offsetHeight / 2;
+    const selected = popup.querySelector('[role="option"][aria-selected="true"]:not(:disabled)');
+    const first = popup.querySelector('[role="option"]:not(:disabled)');
+    const focusTarget = selected ?? first ?? popup;
+    focusTarget.focus({ preventScroll: true });
+    if (focusTarget !== popup) {
+      popup.scrollTop =
+        focusTarget.offsetTop - popup.clientHeight / 2 + focusTarget.offsetHeight / 2;
+    }
 
     function handleOutside(event) {
       if (!wrapperRef.current?.contains(event.target)) setOpen(false);
@@ -229,41 +239,61 @@ export function Select({
       window.visualViewport?.removeEventListener('scroll', placePopup);
       if (topLayer && popup.matches(':popover-open')) popup.hidePopover();
     };
-  }, [open, disabled]);
+  }, [open, disabled, currentValue]);
 
-  function closePopup() {
+  function openMenu() {
+    setOpen(true);
+  }
+
+  function closeMenuAndFocusTrigger() {
     setOpen(false);
     triggerRef.current?.focus();
   }
 
-  function navigatePopup(event) {
-    if (event.key === 'Escape') {
+  function handleListboxKeyDown(event) {
+    const enabled = [...listboxRef.current.querySelectorAll('[role="option"]:not(:disabled)')];
+    const index = enabled.indexOf(event.target);
+
+    if (event.key === 'Tab' && event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      closePopup();
+      closeMenuAndFocusTrigger();
       return;
     }
-    if (event.key === 'Tab') {
-      closePopup();
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const options = [...event.currentTarget.querySelectorAll('[role="option"]:not(:disabled)')];
-    const index = options.indexOf(document.activeElement);
-    const last = options.length - 1;
-    const next = {
-      ArrowDown: Math.min(index + 1, last),
-      ArrowUp: index < 0 ? last : Math.max(index - 1, 0),
-      Home: 0,
-      End: last,
-    }[event.key];
-    options[next]?.focus();
-  }
 
-  const currentValue = isControlled ? String(value ?? '') : uncontrolledValue;
-  const selectedOption =
-    parsedOptions.find((opt) => opt.value === currentValue) ?? parsedOptions[0] ?? null;
+    if (event.key === 'Tab') {
+      closeMenuAndFocusTrigger();
+      return;
+    }
+
+    if (event.key === 'Enter' || event.key === ' ') {
+      if (index >= 0) {
+        event.preventDefault();
+        enabled[index].click();
+      }
+      return;
+    }
+
+    let nextIndex;
+    switch (event.key) {
+      case 'ArrowDown':
+        nextIndex = Math.min(index + 1, enabled.length - 1);
+        break;
+      case 'ArrowUp':
+        nextIndex = index < 0 ? enabled.length - 1 : Math.max(index - 1, 0);
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = enabled.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    enabled[nextIndex]?.focus();
+  }
 
   function handleNativeChange(event) {
     if (!isControlled) {
@@ -277,7 +307,7 @@ export function Select({
     if (!isControlled) {
       setUncontrolledValue(nextValue);
     }
-    closePopup();
+    closeMenuAndFocusTrigger();
 
     const selectEl = selectRef.current;
     if (selectEl) {
@@ -297,20 +327,46 @@ export function Select({
     .join(' ');
 
   return (
-    <div ref={wrapperRef} className="relative min-w-0 space-y-1">
-      {label ? <Label htmlFor={controlId}>{label}</Label> : null}
+    <div
+      ref={wrapperRef}
+      className="relative min-w-0 space-y-1"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeMenuAndFocusTrigger();
+        }
+      }}
+    >
+      {label && (
+        <Label
+          id={labelId}
+          htmlFor={controlId}
+          onClick={(event) => {
+            event.preventDefault();
+            triggerRef.current?.focus();
+          }}
+        >
+          {label}
+        </Label>
+      )}
 
-      {/* Native select preserved (sr-only) for form registration, accessibility & tests */}
+      {/* The visible combobox represents the field; the native select owns the form value. */}
       <select
         {...props}
         ref={setSelectRef}
         id={controlId}
         tabIndex={-1}
+        aria-hidden="true"
         disabled={disabled}
         value={isControlled ? value : undefined}
         defaultValue={!isControlled ? defaultValue : undefined}
         onChange={handleNativeChange}
         onBlur={onBlur}
+        onFocus={() => triggerRef.current?.focus()}
         aria-label={ariaLabel}
         aria-invalid={error ? true : invalid}
         aria-describedby={references || undefined}
@@ -328,26 +384,23 @@ export function Select({
       <button
         ref={triggerRef}
         type="button"
+        role="combobox"
         disabled={disabled}
         aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        aria-label={
-          [ariaLabel ?? (typeof label === 'string' ? label : ''), selectedOption?.label]
-            .filter(Boolean)
-            .join(', ') || undefined
-        }
+        aria-expanded={open && !disabled}
+        aria-controls={open && !disabled ? listboxId : undefined}
+        aria-label={fieldName ? fieldName + ': ' + valueLabel : undefined}
+        aria-labelledby={labelledBy ? labelledBy + ' ' + valueId : undefined}
         aria-describedby={references || undefined}
         aria-invalid={error ? true : invalid}
-        onClick={() => (open ? closePopup() : setOpen(true))}
+        onClick={() => {
+          if (open) closeMenuAndFocusTrigger();
+          else openMenu();
+        }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            setOpen(true);
-          } else if (event.key === 'Escape' && open) {
-            event.preventDefault();
-            event.stopPropagation();
-            closePopup();
+            openMenu();
           }
         }}
         className={cn(
@@ -356,7 +409,9 @@ export function Select({
           className,
         )}
       >
-        <span className="truncate">{selectedOption ? selectedOption.label : 'Chọn một mục…'}</span>
+        <span id={valueId} className="truncate">
+          {valueLabel}
+        </span>
         <ChevronDown
           className={cn(
             'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150',
@@ -369,30 +424,33 @@ export function Select({
       {/* Cinebook themed dropdown popover */}
       {open && !disabled && (
         <div
-          ref={popupRef}
-          id={listId}
+          ref={listboxRef}
+          id={listboxId}
           role="listbox"
           tabIndex={-1}
-          aria-label={ariaLabel || (typeof label === 'string' ? label : 'Danh sách lựa chọn')}
-          onKeyDown={navigatePopup}
+          aria-label={fieldName || (!labelledBy ? 'Danh sách lựa chọn' : undefined)}
+          aria-labelledby={labelledBy}
+          onKeyDown={handleListboxKeyDown}
           className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-64 overflow-y-auto overscroll-contain rounded-xl border border-border-interactive bg-surface p-1.5 text-foreground shadow-2xl"
+          style={{ backgroundColor: 'var(--surface)' }}
         >
           {parsedOptions.length === 0 ? (
             <div className="px-3 py-2 text-xs text-muted-foreground">Không có lựa chọn nào.</div>
           ) : (
-            parsedOptions.map((opt) => {
+            parsedOptions.map((opt, index) => {
               const isSelected = opt.value === currentValue;
               return (
                 <button
                   key={`${opt.value}-${opt.label}`}
                   type="button"
                   role="option"
-                  tabIndex={-1}
                   aria-selected={isSelected}
+                  tabIndex={activeOptionIndex === index && !opt.disabled ? 0 : -1}
                   disabled={opt.disabled}
+                  onFocus={() => setActiveOptionIndex(index)}
                   onClick={() => handlePickOption(opt.value)}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50',
+                    'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50',
                     isSelected
                       ? 'bg-primary/20 font-semibold text-foreground'
                       : 'text-foreground/90 hover:bg-primary/10 hover:text-foreground',

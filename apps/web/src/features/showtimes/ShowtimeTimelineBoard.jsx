@@ -2,7 +2,7 @@ import { Calendar, ChevronLeft, ChevronRight, Clock, Pencil, Plus, Rocket } from
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamClock, formatVietnamDate, formatVietnamTime } from '../../lib/format.js';
 import { SHOWTIME_STATUS_LABELS } from './showtimes.api.js';
 
 const START_HOUR = 7;
@@ -38,11 +38,10 @@ function getWeekDates(anchorDateStr) {
   const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
   return Array.from({ length: 7 }, (_, i) => {
     const dateStr = addDays(anchorDateStr, mondayOffset + i);
-    const [, month, day] = dateStr.split('-');
     return {
       dateStr,
       dayLabel: DAY_LABELS[i],
-      shortDate: `${day}/${month}`,
+      shortDate: formatVietnamDate(dateStr, { day: '2-digit', month: '2-digit' }),
     };
   });
 }
@@ -59,17 +58,6 @@ function toVnMinutesOfDay(isoString) {
   const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
   const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
   return hour * 60 + minute;
-}
-
-function formatClock(isoString) {
-  const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return '';
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(dt);
 }
 
 const STATUS_BLOCK_STYLES = {
@@ -492,7 +480,7 @@ export function ShowtimeTimelineBoard({
                                 </p>
                                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums opacity-95">
                                   <span>
-                                    {formatClock(st.startAt)}–{formatClock(st.endAt)}
+                                    {formatVietnamClock(st.startAt)}–{formatVietnamClock(st.endAt)}
                                   </span>
                                   <span className="rounded bg-background/70 px-1.5 py-0.5 text-[10px] font-bold">
                                     {st.format}
@@ -539,11 +527,12 @@ export function ShowtimeTimelineBoard({
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
               <span className="inline-flex items-center gap-1 font-semibold text-foreground">
                 <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                {formatVietnamTime(focusedShowtime.startAt)} → {formatClock(focusedShowtime.endAt)}
+                {formatVietnamTime(focusedShowtime.startAt)} →{' '}
+                {formatVietnamClock(focusedShowtime.endAt)}
               </span>
               <span>
                 Hết dọn phòng (+{focusedShowtime.bufferMinutes ?? 15}p):{' '}
-                {formatClock(focusedShowtime.occupiedUntilAt || focusedShowtime.endAt)}
+                {formatVietnamClock(focusedShowtime.occupiedUntilAt || focusedShowtime.endAt)}
               </span>
               <span>{cinemaNameById.get(focusedShowtime.cinemaId) || ''}</span>
             </p>

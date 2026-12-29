@@ -34,7 +34,12 @@ import {
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { formatVietnamTime, formatVnd } from '../../lib/format.js';
+import {
+  formatVietnamClock,
+  formatVietnamDate,
+  formatVietnamTime,
+  formatVnd,
+} from '../../lib/format.js';
 import { Button } from '../../components/ui/button.jsx';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 
@@ -104,27 +109,6 @@ const today = () =>
   new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short' }).format(
     new Date(),
   );
-
-function formatVnClock(isoString) {
-  const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return '';
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(dt);
-}
-
-function formatVnShortDate(isoString) {
-  const dt = new Date(isoString);
-  if (Number.isNaN(dt.getTime())) return '';
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-  }).format(dt);
-}
 
 function MiniMoviePoster({ posterUrl, title }) {
   const [failed, setFailed] = useState(false);
@@ -375,10 +359,10 @@ function UpcomingShowtimesPanel({ upcomingShowtimes }) {
               <div className="flex min-w-0 items-center gap-3">
                 <div className="shrink-0 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-center tabular-nums">
                   <p className="text-sm font-extrabold leading-tight text-primary">
-                    {formatVnClock(st.startAt)}
+                    {formatVietnamClock(st.startAt)}
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    {formatVnShortDate(st.startAt)}
+                    {formatVietnamDate(st.startAt, { day: '2-digit', month: '2-digit' })}
                   </p>
                 </div>
                 <div className="min-w-0">
@@ -544,7 +528,9 @@ function Results({
                     <BarChart accessibilityLayer={false} data={daily}>
                       <CartesianGrid vertical={false} stroke="var(--border)" />
                       <XAxis
-                        tickFormatter={(day) => day.slice(5).split('-').reverse().join('/')}
+                        tickFormatter={(day) =>
+                          formatVietnamDate(day, { day: '2-digit', month: '2-digit' })
+                        }
                         dataKey="day"
                         tick={{ fill: 'var(--muted-foreground)' }}
                       />
@@ -609,9 +595,9 @@ function Results({
                     </thead>
                     <tbody>
                       {daily.map((row) => (
-                        <tr key={row.day} className="border-t border-border">
+                        <tr key={formatVietnamDate(row.day)} className="border-t border-border">
                           <th scope="row" className="whitespace-nowrap px-3 py-2 text-left">
-                            {row.day}
+                            {formatVietnamDate(row.day)}
                           </th>
                           <td className="whitespace-nowrap px-3 py-2">
                             {formatVnd(row.revenueVnd)}

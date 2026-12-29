@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
 import { Button } from '../../components/ui/button.jsx';
+import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Checkbox, Input, Select } from '../../components/ui/fields.jsx';
 import { Pagination } from '../../components/ui/pagination.jsx';
 import {
@@ -46,6 +47,9 @@ export function AdminUsersPage() {
   const rawStatus = searchParams.get('status') ?? '';
   const statusFilter = STATUS_OPTIONS.includes(rawStatus) ? rawStatus : '';
   const [selectedId, setSelectedId] = useState(null);
+  const [lockTarget, setLockTarget] = useState(null);
+  const [lockError, setLockError] = useState(null);
+  const detailHeadingRef = useRef(null);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const sessionScopeRef = useRef(auth.sessionScope);
@@ -143,17 +147,37 @@ export function AdminUsersPage() {
         sessionScopeRef.current !== variables.sessionScope
       )
         return;
+      if (variables.status === 'LOCKED') setLockTarget(null);
       clearMessage();
       setMessage('Đã cập nhật trạng thái. Phiên của người dùng có thể đã bị thu hồi.');
     },
     onError: (error, variables) => {
       if (
-        selectedIdRef.current === variables.targetUserId &&
-        sessionScopeRef.current === variables.sessionScope
+        selectedIdRef.current !== variables.targetUserId ||
+        sessionScopeRef.current !== variables.sessionScope
       )
-        fail(error);
+        return;
+      if (variables.status === 'LOCKED') setLockError(authErrorMessage(error));
+      else fail(error);
     },
   });
+
+  const lockDialogOpen =
+    Boolean(lockTarget) &&
+    lockTarget.id === selectedId &&
+    lockTarget.sessionScope === auth.sessionScope;
+
+  function confirmLock() {
+    if (!lockDialogOpen || statusMutation.isPending || !auth.accessToken) return;
+    setLockError(null);
+    statusMutation.mutate({
+      targetUserId: lockTarget.id,
+      sessionScope: lockTarget.sessionScope,
+      accessToken: auth.accessToken,
+      status: 'LOCKED',
+    });
+  }
+
   const rolesMutation = useMutation({
     mutationFn: ({ targetUserId, body, accessToken }) =>
       authApi.updateAdminUserRoles(targetUserId, body, accessToken),
@@ -308,6 +332,7 @@ export function AdminUsersPage() {
                         type="button"
                         variant="outline"
                         onClick={() => {
+                          if (selectedId !== user.id) setLockTarget(null);
                           setSelectedId(user.id);
                           clearMessage();
                         }}
@@ -333,7 +358,9 @@ export function AdminUsersPage() {
           className="min-w-0 rounded-card border border-border bg-surface p-4"
           aria-label="Chi tiết người dùng"
         >
-          <h2 className="mb-4 text-lg font-bold">Chi tiết và quyền</h2>
+          <h2 ref={detailHeadingRef} tabIndex={-1} className="mb-4 text-lg font-bold">
+            Chi tiết và quyền
+          </h2>
           {!selectedId ? (
             <p className="text-muted-foreground">Chọn một người dùng để xem hoặc cập nhật quyền.</p>
           ) : null}
@@ -385,14 +412,15 @@ export function AdminUsersPage() {
                     type="button"
                     variant="destructive"
                     disabled={statusMutation.isPending || detailQuery.data.status === 'LOCKED'}
-                    onClick={() =>
-                      statusMutation.mutate({
-                        targetUserId: selectedId,
+                    onClick={() => {
+                      clearMessage();
+                      setLockError(null);
+                      setLockTarget({
+                        id: selectedId,
                         sessionScope: auth.sessionScope,
-                        accessToken: auth.accessToken,
-                        status: 'LOCKED',
-                      })
-                    }
+                        label: detailQuery.data.fullName || detailQuery.data.email,
+                      });
+                    }}
                   >
                     Khóa tài khoản
                   </Button>
@@ -578,6 +606,26 @@ export function AdminUsersPage() {
           ) : null}
         </section>
       </div>
+      <ConfirmDialog
+        open={lockDialogOpen}
+        title="Khóa tài khoản?"
+        description={
+          <>
+            Tài khoản <strong>{lockTarget?.label}</strong> sẽ không thể đăng nhập. Các phiên hiện
+            tại có thể bị thu hồi.
+            {lockError && (
+              <span className="mt-2 block text-sm text-destructive-foreground" role="alert">
+                {lockError}
+              </span>
+            )}
+          </>
+        }
+        confirmLabel="Khóa tài khoản"
+        loading={statusMutation.isPending}
+        onClose={() => setLockTarget(null)}
+        onConfirm={confirmLock}
+        returnFocusRef={detailHeadingRef}
+      />
     </section>
   );
 }

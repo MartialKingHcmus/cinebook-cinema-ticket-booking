@@ -1,10 +1,10 @@
+import { formatVietnamDate } from '../../lib/format.js';
 import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useState } from 'react';
 import { displayMovieDuration } from './movie-presentation.js';
 import { Link } from 'react-router';
 import { Film, Ticket, CalendarDays } from 'lucide-react';
 
-const dateLabel = (value) => value?.split('-').reverse().join('/');
 export function MovieCard({ movie, onSelectMovie, to, showStatus = false }) {
   const [failedPosterUrl, setFailedPosterUrl] = useState(null);
   const soon = movie.status === 'coming_soon';
@@ -48,7 +48,7 @@ export function MovieCard({ movie, onSelectMovie, to, showStatus = false }) {
         <span>
           {soon
             ? movie.releaseDate
-              ? 'Khởi chiếu ' + dateLabel(movie.releaseDate)
+              ? 'Khởi chiếu ' + formatVietnamDate(movie.releaseDate)
               : 'Khởi chiếu chưa công bố'
             : displayMovieDuration(movie)}
         </span>
