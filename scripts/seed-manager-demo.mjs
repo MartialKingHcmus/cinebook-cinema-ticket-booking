@@ -1,4 +1,9 @@
-import { expandRooms, legacyRooms, verifyLayouts } from './manager-demo-layout.mjs';
+import {
+  expandRooms,
+  findLegacySeedMovieIds,
+  legacyRooms,
+  verifyLayouts,
+} from './manager-demo-layout.mjs';
 // Local Compose only. Run from the repository root with npm run seed:run.
 import knex from 'knex';
 import assert from 'node:assert/strict';
@@ -91,16 +96,7 @@ async function replaceLegacyMovies(db) {
       genre_id: (await db('genres').where({ name: genre }).first()).id,
     });
   }
-  const legacy = await db('movies')
-    .whereIn(
-      'id',
-      Array.from(
-        { length: 12 },
-        (_, i) => '10000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
-      ),
-    )
-    .whereLike('poster_url', 'https://example.com/cinebook/%')
-    .pluck('id');
+  const legacy = await findLegacySeedMovieIds(db);
   if (!legacy.length) return;
   const available = await db('movies')
     .whereNotIn('id', legacy)
@@ -126,6 +122,7 @@ async function replaceLegacyMovies(db) {
         (m.status === 'now_showing' || +show.start_at < now) &&
         m.duration_minutes <= 135,
     );
+    assert(choices.length > 0, `No replacement movie available for legacy showtime ${show.id}`);
     const movie = choices[parseInt(hash(show.id).slice(0, 6), 16) % choices.length];
     const end_at = new Date(+show.start_at + movie.duration_minutes * minute);
     await db('showtimes')
@@ -142,8 +139,36 @@ async function replaceLegacyMovies(db) {
 // an expanded database. Keeping this entry point separate also preserves Core-only tests.
 async function ensureBaseFixtures(db) {
   if (await db('rooms').where({ id: '46000000-0000-4000-8000-000000000001' }).first()) return;
-  if (!process.env.CORE_SEED_DEMO_PASSWORD)
+  if (!process.env.CORE_SEED_DEMO_PASSWORD) {
+    const demoUsers = await db('users')
+      .whereIn('email', [
+        'admin@example.test',
+        'manager@example.test',
+        'staff@example.test',
+        'demo@example.test',
+      ])
+      .count('* as n')
+      .first();
+    const demoManager = await manager(db);
+    const baseRooms = await db('rooms').whereIn('id', legacyRooms).count('* as n').first();
+    const activeRules = await db('pricing_rules').where({ status: 'ACTIVE' }).first('id');
+    const activeCombos = await db('combos').where({ status: 'ACTIVE' }).first('id');
+    const uiMovies = await db('movies')
+      .where({ status: 'now_showing' })
+      .whereLike('poster_url', 'https://cdn.moveek.com/%')
+      .first('id');
+    if (
+      Number(demoUsers?.n) === 4 &&
+      demoManager.length > 0 &&
+      Number(baseRooms?.n) === legacyRooms.length &&
+      activeRules &&
+      activeCombos &&
+      uiMovies
+    ) {
+      return;
+    }
     throw Error('Set CORE_SEED_DEMO_PASSWORD for the initial demo accounts (12+ characters).');
+  }
   const fixtures = [
     () => import('../services/core-service/src/db/seeds/01_tv1_roles_and_demo_users.js'),
     () => import('../services/core-service/src/db/seeds/02_tv2_cinema_room_seat.js'),
@@ -539,6 +564,7 @@ async function verify(db, pay) {
       .orWhere('poster_url', '')
       .first()),
   );
+  assert.equal((await findLegacySeedMovieIds(db)).length, 0, 'Legacy seed movies still present');
   assert(
     !(await db('showtimes as a')
       .join('showtimes as b', 'a.room_id', 'b.room_id')

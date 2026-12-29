@@ -3,6 +3,48 @@ import { randomUUID } from 'node:crypto';
 
 export const legacyRooms = ['1', '2', '3'].map((n) => '40000000-0000-4000-8000-00000000000' + n);
 
+// Exact (id, slug) fixtures from services/core-service/src/db/seeds/05_tv3_movie_genre.js.
+export const LEGACY_SEED_MOVIES = Object.freeze([
+  ['10000000-0000-4000-8000-000000000001', 'chuyen-tau-cuoi-cung'],
+  ['10000000-0000-4000-8000-000000000002', 'mua-gio-qua-san'],
+  ['10000000-0000-4000-8000-000000000003', 'hem-nho-nhieu-chuyen'],
+  ['10000000-0000-4000-8000-000000000004', 'canh-buom-giay'],
+  ['10000000-0000-4000-8000-000000000005', 'tin-hieu-tu-bien'],
+  ['10000000-0000-4000-8000-000000000006', 'ban-do-dem'],
+  ['10000000-0000-4000-8000-000000000007', 'chuyen-tau-mua-xuan'],
+  ['10000000-0000-4000-8000-000000000008', 'dao-may'],
+  ['10000000-0000-4000-8000-000000000009', 'vung-sang-thu-hai'],
+  ['10000000-0000-4000-8000-000000000010', 'la-thu-khong-ten'],
+  ['10000000-0000-4000-8000-000000000011', 'goc-pho-cu'],
+  ['10000000-0000-4000-8000-000000000012', 'mat-ma-suong-mu'],
+]);
+
+const LEGACY_SLUG_BY_ID = new Map(LEGACY_SEED_MOVIES);
+
+export function isLegacySeedPosterUrl(posterUrl, slug) {
+  if (typeof posterUrl !== 'string' || !posterUrl) return false;
+  if (posterUrl.startsWith('https://example.com/cinebook/')) return true;
+  if (posterUrl === `/images/posters/poster-${slug}.svg`) return true;
+  if (slug === 'chuyen-tau-cuoi-cung' && posterUrl === '/images/posters/poster-demo.svg') {
+    return true;
+  }
+  return false;
+}
+
+export function isLegacySeedMovie(movie) {
+  if (!movie || typeof movie.id !== 'string' || typeof movie.slug !== 'string') return false;
+  const expectedSlug = LEGACY_SLUG_BY_ID.get(movie.id.toLowerCase());
+  if (!expectedSlug || movie.slug !== expectedSlug) return false;
+  return isLegacySeedPosterUrl(movie.poster_url, movie.slug);
+}
+
+export async function findLegacySeedMovieIds(db) {
+  const candidates = await db('movies')
+    .whereIn(['id', 'slug'], LEGACY_SEED_MOVIES)
+    .select('id', 'slug', 'poster_url');
+  return candidates.filter(isLegacySeedMovie).map((movie) => movie.id);
+}
+
 // Widths divisible by four keep the central aisle between pairs.
 export function layout(roomId) {
   const [width, height] = [

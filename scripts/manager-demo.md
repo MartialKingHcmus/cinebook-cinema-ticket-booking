@@ -23,7 +23,7 @@ Mở http://localhost:5173 và đăng nhập manager@example.test, staff@example
 
 seed:init không thay đổi file đang dùng. Cần NODE_ENV=development, CORE_DB_PASSWORD, PAYMENT_DB_PASSWORD, TICKET_QR_SECRET_V1 giống Core và CORE_SEED_DEMO_PASSWORD (12 ký tự trở lên, tối đa 72 byte, khớp tài khoản nếu đã seed Core). Dùng cấu hình runtime từ scripts/generate-local-env.mjs để bật Auth, TV4, TV5 Reports và Payment trước khi khởi động lần đầu. Không thay khóa QR sau khi tạo vé. Core và Payment DB mặc định nghe tại 127.0.0.1:5433 và 5434. Nếu đã đổi cổng, đặt DEMO_CORE_PORT và DEMO_PAYMENT_PORT tương ứng.
 
-Dừng thao tác đặt vé trong lúc seed. Chỉ dùng DB demo riêng có thể khôi phục. Script sửa phòng, thay thế 12 phim fixture dùng URL example.com và điều chỉnh thời lượng suất demo cũ. Không chạy lại seed cơ sở trên DB đã mở rộng.
+Dừng thao tác đặt vé trong lúc seed. Chỉ dùng DB demo riêng có thể khôi phục. Script sửa phòng, thay thế 12 phim fixture mẫu (`05_tv3_movie_genre.js`, cả URL `example.com` cũ và poster `/images/posters/*.svg` hiện tại theo đúng ID + slug) và điều chỉnh thời lượng suất demo cũ. Không chạy lại seed cơ sở trên DB đã mở rộng.
 
 ```sh
 node --test scripts/manager-demo-layout.test.mjs
