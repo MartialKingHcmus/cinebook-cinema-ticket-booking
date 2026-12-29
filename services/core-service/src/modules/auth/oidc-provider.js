@@ -313,9 +313,13 @@ export function createGoogleOidcProvider({
       }
 
       const config = await ensureConfig();
+      // Always rebuild callback URL from the configured redirectUri so openid-client sends
+      // the registered redirect_uri (not the placeholder http://localhost base from parseOidcCallbackQuery).
+      const canonicalCallbackUrl = new URL(redirectUri);
+      canonicalCallbackUrl.search = currentUrl.search;
       let tokens;
       try {
-        tokens = await openidClient.authorizationCodeGrant(config, currentUrl, {
+        tokens = await openidClient.authorizationCodeGrant(config, canonicalCallbackUrl, {
           expectedState,
           expectedNonce,
           pkceCodeVerifier,
