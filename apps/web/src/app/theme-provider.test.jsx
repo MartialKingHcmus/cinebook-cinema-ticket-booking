@@ -9,7 +9,9 @@ import { ThemeControl, ThemeProvider } from './theme-provider.jsx';
 const key = 'cinebook-theme';
 const current = () => document.documentElement.dataset.theme;
 const select = (value) =>
-  fireEvent.change(screen.getByRole('combobox', { name: 'Giao diện' }), { target: { value } });
+  fireEvent.change(screen.getByLabelText('Giao diện', { selector: 'select' }), {
+    target: { value },
+  });
 function mount(path = '/') {
   const router = createMemoryRouter([{ path: '*', Component: ThemeControl }], {
     initialEntries: [path],
