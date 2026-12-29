@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
-import { bookingRoutes } from './index.js';
+import { CheckoutPage, SeatMapPage, bookingRoutes } from './index.js';
 import {
   computeSeatSubtotal,
   formatCountdown,
@@ -107,6 +107,10 @@ const seatMapPayload = {
 function renderBookingApp(initialEntry, { accessToken = null } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const BookingLayout = bookingRoutes[0].Component;
+  const routeComponents = {
+    'showtimes/:showtimeId/seats': SeatMapPage,
+    checkout: CheckoutPage,
+  };
   return render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={{ accessToken, setAccessToken: vi.fn() }}>
@@ -114,7 +118,7 @@ function renderBookingApp(initialEntry, { accessToken = null } = {}) {
           <Routes>
             <Route element={<BookingLayout />}>
               {bookingRoutes[0].children.map((child) => {
-                const ChildComponent = child.Component;
+                const ChildComponent = child.Component ?? routeComponents[child.path];
                 return <Route key={child.path} path={child.path} element={<ChildComponent />} />;
               })}
             </Route>
@@ -537,7 +541,7 @@ describe('TV4 Booking UI flow', () => {
           element: <BookingLayout />,
           children: bookingRoutes[0].children.map((child) => ({
             path: child.path,
-            Component: child.Component,
+            ...(child.Component ? { Component: child.Component } : { lazy: child.lazy }),
           })),
         },
       ],

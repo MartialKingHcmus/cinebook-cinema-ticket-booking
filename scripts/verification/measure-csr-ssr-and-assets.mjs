@@ -24,20 +24,34 @@ function summarize(samples) {
 }
 
 function extractInitialAssets(html) {
+  const seen = new Set();
   const assets = [];
-  const scriptRegex = /<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
+  const inlineScripts = [];
+  const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   const linkRegex =
     /<link\b[^>]*\brel=["'](?:modulepreload|stylesheet)["'][^>]*\bhref=["']([^"']+)["'][^>]*>|<link\b[^>]*\bhref=["']([^"']+)["'][^>]*\brel=["'](?:modulepreload|stylesheet)["'][^>]*>/gi;
 
   for (const match of html.matchAll(scriptRegex)) {
-    assets.push({ kind: 'js-script', path: match[1] });
+    const attrs = match[1] || '';
+    const srcMatch = attrs.match(/\bsrc=["']([^"']+)["']/i);
+    if (srcMatch) {
+      const path = srcMatch[1];
+      if (!seen.has(path)) {
+        seen.add(path);
+        assets.push({ kind: 'js-script', path });
+      }
+    } else if (!/\btype=["']application\/(?:ld\+)?json["']/i.test(attrs) && match[2].trim()) {
+      inlineScripts.push(match[2]);
+    }
   }
   for (const match of html.matchAll(linkRegex)) {
     const href = match[1] || match[2];
+    if (!href || seen.has(href)) continue;
+    seen.add(href);
     const kind = href.endsWith('.css') ? 'css' : 'js-modulepreload';
     assets.push({ kind, path: href });
   }
-  return assets;
+  return { assets, inlineScripts };
 }
 
 async function fetchJson(url) {
@@ -125,7 +139,7 @@ async function main() {
   // 1. Measure all initial JS + CSS assets declared in initial HTML from Docker Nginx `/`
   const csrRoot = await measureHttpTarget(`${WEB_URL}/`);
   assert.equal(csrRoot.status, 200, `Failed to load ${WEB_URL}/`);
-  const assetRefs = extractInitialAssets(csrRoot.body);
+  const { assets: assetRefs, inlineScripts } = extractInitialAssets(csrRoot.body);
   const measuredAssets = [];
   for (const ref of assetRefs) {
     const assetUrl = new URL(ref.path, WEB_URL).toString();
@@ -139,11 +153,21 @@ async function main() {
       gzipBytes: gzipSync(buf).length,
     });
   }
+  for (let i = 0; i < inlineScripts.length; i += 1) {
+    const buf = Buffer.from(inlineScripts[i], 'utf8');
+    measuredAssets.push({
+      kind: 'js-inline',
+      path: `<inline-script-${i + 1}>`,
+      rawBytes: buf.length,
+      gzipBytes: gzipSync(buf).length,
+    });
+  }
 
   const jsAssets = measuredAssets.filter((a) => a.kind.startsWith('js-'));
   const cssAssets = measuredAssets.filter((a) => a.kind === 'css');
   const totalInitialJsGzipBytes = jsAssets.reduce((acc, a) => acc + a.gzipBytes, 0);
   const totalInitialCssGzipBytes = cssAssets.reduce((acc, a) => acc + a.gzipBytes, 0);
+  const totalInitialAssetsGzipBytes = totalInitialJsGzipBytes + totalInitialCssGzipBytes;
 
   // 2. Select real public movie for CSR (/movies/:id) vs SSR (/share/movies/:id) HTTP comparison
   const movies = await fetchJson(`${CORE_API_BASE}/movies`);
@@ -216,11 +240,12 @@ async function main() {
       totalInitialJsGzipBytes,
       totalInitialJsGzipKb: Number((totalInitialJsGzipBytes / 1024).toFixed(2)),
       totalInitialCssGzipBytes,
-      totalInitialAssetsGzipKb: Number(
-        ((totalInitialJsGzipBytes + totalInitialCssGzipBytes) / 1024).toFixed(2),
-      ),
+      totalInitialAssetsGzipBytes,
+      totalInitialAssetsGzipKb: Number((totalInitialAssetsGzipBytes / 1024).toFixed(2)),
       budget250KbLimitBytes: 250 * 1024,
+      budget250DecimalBytes: 250_000,
       within250KbBudget: totalInitialJsGzipBytes <= 250 * 1024,
+      withinTotal250KbDecimalBudget: totalInitialAssetsGzipBytes < 250_000,
     },
     httpErrorStatusChecks: {
       invalidMovieIdStatus: badIdRes.status,
