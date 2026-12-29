@@ -21,5 +21,8 @@ describe('Auth error copy', () => {
     expect(authErrorMessage({ code: 'LAST_ADMIN_REQUIRED' })).toContain(
       'quản trị viên đang hoạt động cuối cùng',
     );
+    expect(authErrorMessage({ code: 'OIDC_NOT_ALLOWED' })).toContain('Hồ sơ');
+    expect(authErrorMessage({ code: 'OIDC_RESTART_REQUIRED' })).toContain('hết hạn');
+    expect(authErrorMessage({ code: 'OIDC_DISABLED' })).toContain('đang tắt');
   });
 });

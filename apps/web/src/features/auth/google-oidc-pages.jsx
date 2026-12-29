@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CircleAlert } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../components/ui/button.jsx';
@@ -6,6 +7,20 @@ import { LoadingState } from '../../components/async-state.jsx';
 import { useAuthRuntime } from './auth-runtime-context.jsx';
 import { authErrorMessage } from './auth-errors.js';
 import { RETURN_PATH_BY_KEY, googleOidcApi } from './google-oidc.api.js';
+
+function OidcErrorAlert({ id, message }) {
+  if (!message) return null;
+  return (
+    <div
+      id={id}
+      role="alert"
+      className="flex items-start gap-2.5 rounded-lg border border-destructive/60 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive"
+    >
+      <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
+}
 
 function isBrowserCoordinationSupported() {
   return (
@@ -66,11 +81,7 @@ export function GoogleSignInButton({ returnKey = 'HOME', onRedirect = defaultRed
       >
         {busy ? 'Đang chuyển tới Google…' : 'Tiếp tục với Google'}
       </Button>
-      {message ? (
-        <p className="text-sm text-destructive-foreground" role="alert">
-          {message}
-        </p>
-      ) : null}
+      <OidcErrorAlert message={message} />
     </div>
   );
 }
@@ -148,15 +159,13 @@ export function GoogleAccountLinkSection({ onRedirect = defaultRedirect }) {
           id="google-link-password"
           type="password"
           autoComplete="current-password"
+          aria-invalid={message ? 'true' : 'false'}
+          aria-describedby={message ? 'google-link-error' : undefined}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           className="min-h-11 rounded-control border border-border bg-background px-3 text-foreground"
         />
-        {message ? (
-          <p className="text-sm text-destructive-foreground" role="alert">
-            {message}
-          </p>
-        ) : null}
+        <OidcErrorAlert id="google-link-error" message={message} />
         <Button type="submit" variant="secondary" disabled={busy}>
           {busy ? 'Đang mở xác thực Google…' : 'Liên kết Google'}
         </Button>
@@ -286,12 +295,21 @@ export function GoogleCompletePage() {
                 Xác nhận liên kết tài khoản này. Mọi phiên đang mở sẽ bị thu hồi và bạn cần đăng
                 nhập lại.
               </p>
+            ) : previewData.step === 'CREATE' ? (
+              <p className="text-sm text-muted-foreground">
+                Tài khoản Google này chưa được đăng ký trên Cinebook. Xác nhận tạo tài khoản khách
+                hàng mới bằng email Google này và đăng nhập ngay.
+              </p>
             ) : (
               <p className="text-sm text-muted-foreground">Xác nhận đăng nhập vào Cinebook.</p>
             )}
             <div className="flex flex-wrap gap-3">
               <Button type="button" onClick={handleConfirm}>
-                {previewData.step === 'CONFIRM_LINK' ? 'Xác nhận liên kết' : 'Xác nhận đăng nhập'}
+                {previewData.step === 'CONFIRM_LINK'
+                  ? 'Xác nhận liên kết'
+                  : previewData.step === 'CREATE'
+                    ? 'Xác nhận tạo tài khoản và đăng nhập'
+                    : 'Xác nhận đăng nhập'}
               </Button>
               <Button type="button" variant="secondary" onClick={handleCancel}>
                 Hủy
@@ -313,9 +331,7 @@ export function GoogleCompletePage() {
         ) : null}
         {phase === 'lost-ack' && lostAck ? (
           <div className="grid gap-3">
-            <p className="text-sm text-destructive-foreground" role="alert">
-              {message}
-            </p>
+            <OidcErrorAlert message={message} />
             <Button type="button" variant="secondary" onClick={handleReconcile}>
               Kiểm tra phiên hiện tại
             </Button>
@@ -323,12 +339,13 @@ export function GoogleCompletePage() {
         ) : null}
         {phase === 'cancelled' || phase === 'error' ? (
           <div className="grid gap-3">
-            <p
-              className={phase === 'error' ? 'text-sm text-destructive-foreground' : 'text-sm'}
-              role={phase === 'error' ? 'alert' : 'status'}
-            >
-              {message}
-            </p>
+            {phase === 'error' ? (
+              <OidcErrorAlert message={message} />
+            ) : (
+              <p className="text-sm text-foreground" role="status">
+                {message}
+              </p>
+            )}
             <Button
               type="button"
               variant="secondary"

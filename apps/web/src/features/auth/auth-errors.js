@@ -5,6 +5,13 @@ const AUTH_MESSAGES = {
   EMAIL_ALREADY_REGISTERED: 'Email này đã được đăng ký.',
   NOTIFICATION_UNAVAILABLE: 'Email chưa thể được gửi lúc này. Tài khoản chưa được xác thực.',
   OIDC_UNAVAILABLE: 'Đăng nhập Google hiện tạm thời không khả dụng. Vui lòng thử lại sau.',
+  OIDC_NOT_ALLOWED:
+    'Tài khoản Google này chưa đủ điều kiện hoặc chưa được liên kết. Nếu email đã có tài khoản Cinebook, hãy đăng nhập bằng email và mật khẩu để liên kết trong Hồ sơ.',
+  OIDC_RESTART_REQUIRED:
+    'Phiên xác thực Google đã hết hạn hoặc bị gián đoạn. Vui lòng thử đăng nhập lại.',
+  OIDC_CONFIG_CHANGED: 'Cấu hình đăng nhập Google vừa được cập nhật. Vui lòng thử lại.',
+  OIDC_EXPIRED: 'Phiên xác thực Google đã hết hạn. Vui lòng thử lại.',
+  OIDC_DISABLED: 'Đăng nhập Google hiện đang tắt.',
   UNAUTHENTICATED: 'Phiên đăng nhập không còn hợp lệ. Hãy đăng nhập lại.',
   INVALID_TOKEN: 'Liên kết không hợp lệ hoặc đã được sử dụng.',
   TOKEN_EXPIRED: 'Liên kết đã hết hạn. Hãy yêu cầu gửi liên kết mới.',
