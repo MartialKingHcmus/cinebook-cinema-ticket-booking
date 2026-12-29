@@ -15,7 +15,7 @@ export function SeatGlyph({ type = 'NORMAL', off = false, filled = false, size =
     >
       {type === 'COUPLE' ? (
         <>
-          <path d="M4 12V7a2 2 0 0 1 2-2h4.5A1.5 1.5 0 0 1 12 6.5V12m0-5.5A1.5 1.5 0 0 1 13.5 5H18a2 2 0 0 1 2 2v5" />
+          <path d="M4 12V7a2 2 0 0 1 2-2h4.5A1.5 1.5 0 0 1 12 6.5V12M12 12V6.5A1.5 1.5 0 0 1 13.5 5H18a2 2 0 0 1 2 2v5" />
           <path d="M1.5 12.75a1.25 1.25 0 0 1 2.5 0v1.75h16v-1.75a1.25 1.25 0 0 1 2.5 0v3.75a2 2 0 0 1-2 2h-17a2 2 0 0 1-2-2Z" />
           <path d="M5.5 18.5v2m13-2v2" fill="none" />
         </>
