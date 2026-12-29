@@ -298,7 +298,7 @@ export function buildRunnerExecutionPlan() {
           'Existing Guest Mock FAILED -> seat AVAILABLE -> /bookings lookup preserved intact',
       },
       flow5ManagerReportsAndStaffCheckIn:
-        'Manager showtimes/reports + Staff check-in 200 & duplicate 409 using separate seeded HCM-CENTRAL check-in fixture',
+        'Manager showtimes/reports + Staff check-in 200 & duplicate 409 using isolated per-run 2D room in Manager cluster scope (zero seeded-room/clock overlap dependency)',
     },
   };
 }
@@ -376,6 +376,94 @@ export function selectEligibleBookingMovie({ movies, showtimes = [] } = {}) {
   );
 
   return eligible.find((movie) => bookableShowtimeMovieIds.has(movie.id)) ?? eligible[0];
+}
+
+/**
+ * Computes a Flow 5 showtime `startAt` strictly inside both the online booking window
+ * (`startAt > now`) and the 60-minute staff check-in window (`now >= startAt - 60m`),
+ * independent of wall-clock hour or seeded demo showtimes.
+ */
+export function buildFlow5CheckInStartAt({ now = new Date(), leadMinutes = 35 } = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  assert.ok(Number.isFinite(nowMs), 'Invalid timestamp for Flow 5 check-in startAt calculation');
+  assert.ok(
+    Number.isFinite(leadMinutes) && leadMinutes >= 10 && leadMinutes <= 50,
+    'Flow 5 leadMinutes must stay safely inside both booking (>0m) and 60-minute check-in window',
+  );
+  return new Date(Math.ceil((nowMs + leadMinutes * 60_000) / 60_000) * 60_000).toISOString();
+}
+
+/**
+ * Deterministic 2x4 (8 ACTIVE NORMAL seats) physical layout for Flow 5's dedicated per-run room.
+ * 4 seats per row guarantees single-seat selection never triggers the orphan-seat rule.
+ */
+export function buildFlow5RoomSeatLayout() {
+  const rows = ['A', 'B'];
+  const totalCols = 4;
+  const seats = [];
+  let displayOrder = 1;
+  for (let y = 0; y < rows.length; y += 1) {
+    for (let x = 0; x < totalCols; x += 1) {
+      const seatNumber = x + 1;
+      seats.push({
+        seatCode: `${rows[y]}${String(seatNumber).padStart(2, '0')}`,
+        rowLabel: rows[y],
+        seatNumber,
+        displayOrder,
+        positionX: x,
+        positionY: y,
+        seatTypeCode: 'NORMAL',
+        seatGroupId: null,
+        status: 'ACTIVE',
+      });
+      displayOrder += 1;
+    }
+  }
+  return {
+    totalRows: rows.length,
+    totalCols,
+    seats,
+  };
+}
+
+/**
+ * Deterministically selects an ACTIVE cinema inside Manager's cluster scope for Flow 5,
+ * preferring the canonical seeded HCM-CENTRAL cinema when present.
+ */
+export function selectFlow5TargetCinema(
+  cinemas,
+  preferredCinemaId = HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
+) {
+  assert.ok(Array.isArray(cinemas), 'Manager /manager/cinemas response data must be an array');
+  const activeCinemas = cinemas
+    .filter((cinema) => cinema && typeof cinema.id === 'string' && cinema.status === 'ACTIVE')
+    .sort((a, b) => a.id.localeCompare(b.id, 'en'));
+  assert.ok(
+    activeCinemas.length > 0,
+    'No ACTIVE cinema found in manager cluster scope for Flow 5 check-in fixture',
+  );
+  return activeCinemas.find((cinema) => cinema.id === preferredCinemaId) ?? activeCinemas[0];
+}
+
+/**
+ * Returns true if at least one ACTIVE pricing rule covers all provided timestamps.
+ */
+export function hasEffectivePricingRuleAt(rules, timestamps = []) {
+  if (!Array.isArray(rules) || rules.length === 0) return false;
+  const checkTimes = (Array.isArray(timestamps) ? timestamps : [timestamps]).map((ts) => {
+    const ms = ts instanceof Date ? ts.getTime() : Date.parse(ts);
+    assert.ok(Number.isFinite(ms), 'Invalid timestamp for pricing effectiveness check');
+    return ms;
+  });
+  if (checkTimes.length === 0) return false;
+  return rules.some((rule) => {
+    if (!rule || rule.status !== 'ACTIVE') return false;
+    const validFromMs = rule.validFrom ? Date.parse(rule.validFrom) : null;
+    const validToMs = rule.validTo ? Date.parse(rule.validTo) : null;
+    return checkTimes.every(
+      (ms) => (validFromMs === null || validFromMs <= ms) && (validToMs === null || ms < validToMs),
+    );
+  });
 }
 
 async function loadPlaywright() {
@@ -1301,119 +1389,6 @@ async function run() {
     }
 
     // -------------------------------------------------------------------------
-    // Separate seeded HCM-CENTRAL fixture strictly for Flow 5 (Manager/Staff check-in scope).
-    // NOT used by B43 (Flow 2), Flow 3, or Flow 4.
-    // -------------------------------------------------------------------------
-    currentFlow = 'flow5ManagerReportsAndStaffCheckIn';
-    currentStage = 'fixture-setup';
-    const managerToken = await loginApi('manager@example.test', DEMO_PASSWORD);
-    const moviesRes = await apiJson('/movies?status=now_showing&pageSize=100');
-    assert.equal(moviesRes.status, 200, `GET /movies failed: HTTP ${moviesRes.status}`);
-    const showtimesRes = await apiJson('/showtimes?pageSize=100');
-    assert.equal(showtimesRes.status, 200, `GET /showtimes failed: HTTP ${showtimesRes.status}`);
-    const selectedMovieForFlow5 = selectEligibleBookingMovie({
-      movies: moviesRes.payload.data,
-      showtimes: showtimesRes.payload.data,
-    });
-    const flow5RoomsRes = await apiJson(
-      `/manager/cinemas/${HCM_CENTRAL_CINEMA_ID_FOR_FLOW5}/rooms?pageSize=50`,
-      { token: managerToken },
-    );
-    assert.equal(
-      flow5RoomsRes.status,
-      200,
-      `GET manager rooms failed: HTTP ${flow5RoomsRes.status}`,
-    );
-    const flow5Rooms = (flow5RoomsRes.payload.data || []).filter(
-      (r) =>
-        r.status === 'ACTIVE' &&
-        Array.isArray(r.supportedFormats) &&
-        r.supportedFormats.includes('2D'),
-    );
-    assert.ok(
-      flow5Rooms.length > 0,
-      'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture',
-    );
-    const createFlow5Showtime = async () => {
-      // Reuse any seeded bookable showtime in HCM-CENTRAL already inside the 60-minute check-in window
-      // so Flow 5 does not fail with 409 SHOWTIME_OVERLAP when seed 08 fills the current slot (e.g., 10:00 UTC+7).
-      const existingRes = await apiJson(
-        `/showtimes?cinemaId=${encodeURIComponent(HCM_CENTRAL_CINEMA_ID_FOR_FLOW5)}&status=on_sale&page=1&pageSize=100`,
-      );
-      if (existingRes.status === 200 && Array.isArray(existingRes.payload?.data)) {
-        const nowMs = Date.now();
-        for (const st of existingRes.payload.data) {
-          const startMs = Date.parse(st.startAt);
-          if (
-            st.isBookable !== false &&
-            Number.isFinite(startMs) &&
-            startMs - nowMs >= 5 * 60_000 &&
-            startMs - nowMs <= 55 * 60_000
-          ) {
-            const seatsRes = await apiJson(`/showtimes/${st.id}/seats`);
-            const seats = seatsRes.payload?.data?.seatMap?.seats || [];
-            if (
-              seatsRes.status === 200 &&
-              seats.some(
-                (s) =>
-                  s.physicalStatus === 'ACTIVE' &&
-                  s.status === 'AVAILABLE' &&
-                  s.seatType !== 'COUPLE',
-              )
-            ) {
-              return st;
-            }
-          }
-        }
-      }
-
-      const offsetsMin = [35, 45, 25, 50, 20, 15];
-      let lastError = null;
-      for (const candidateRoom of flow5Rooms) {
-        for (const offsetMin of offsetsMin) {
-          const startAt = new Date(
-            Math.ceil((Date.now() + offsetMin * 60_000) / 300_000) * 300_000,
-          ).toISOString();
-          const created = await apiJson('/manager/showtimes', {
-            method: 'POST',
-            token: managerToken,
-            body: {
-              movieId: selectedMovieForFlow5.id,
-              cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
-              roomId: candidateRoom.id,
-              format: '2D',
-              startAt,
-            },
-          });
-          if (created.status === 409) {
-            lastError = created.payload;
-            continue;
-          }
-          assert.equal(
-            created.status,
-            201,
-            `Create Flow 5 check-in showtime failed: ${JSON.stringify(created.payload)}`,
-          );
-          const pub = await apiJson(`/manager/showtimes/${created.payload.data.id}/publish`, {
-            method: 'POST',
-            token: managerToken,
-            body: {},
-          });
-          assert.equal(
-            pub.status,
-            200,
-            `Publish Flow 5 check-in showtime failed: ${JSON.stringify(pub.payload)}`,
-          );
-          return created.payload.data;
-        }
-      }
-      assert.fail(
-        `Create Flow 5 check-in showtime overlapped across all active 2D rooms: ${JSON.stringify(lastError)}`,
-      );
-    };
-    const showtimeCheckIn = await createFlow5Showtime();
-
-    // -------------------------------------------------------------------------
     // FLOW 3: Customer Hold -> Checkout -> Mock Payment SUCCEEDED -> Ticket QR -> Mailpit -> Cancel & Refund
     // -------------------------------------------------------------------------
     currentFlow = 'flow3CustomerBookingPaymentQrMailpitCancelRefund';
@@ -1725,10 +1700,123 @@ async function run() {
 
     // -------------------------------------------------------------------------
     // FLOW 5: Manager Showtimes & Reports Scope + Staff Check-in (200 + Duplicate 409)
+    // Provisions a dedicated per-run 2D room + 2x4 seat layout inside Manager/Staff cluster scope
+    // right before Flow 5 runs so check-in never collides with seeded showtimes or wall-clock hours.
     // -------------------------------------------------------------------------
     currentFlow = 'flow5ManagerReportsAndStaffCheckIn';
-    currentStage = 'manager-reports-and-staff-checkin';
+    currentStage = 'fixture-setup';
     {
+      const adminTokenFlow5 = await loginApi('admin@example.test', DEMO_PASSWORD);
+      const managerToken = await loginApi('manager@example.test', DEMO_PASSWORD);
+      const managerCinemasRes = await apiJson('/manager/cinemas?status=ACTIVE&pageSize=50', {
+        token: managerToken,
+      });
+      assert.equal(
+        managerCinemasRes.status,
+        200,
+        `GET /manager/cinemas failed: HTTP ${managerCinemasRes.status}`,
+      );
+      const flow5Cinema = selectFlow5TargetCinema(managerCinemasRes.payload?.data);
+
+      const flow5RoomRes = await apiJson(`/admin/cinemas/${flow5Cinema.id}/rooms`, {
+        method: 'POST',
+        token: adminTokenFlow5,
+        body: {
+          name: `Flow5_Room_${b43Ids.runId}`,
+          screenType: '2D',
+          supportedFormats: ['2D'],
+          status: 'ACTIVE',
+        },
+      });
+      assert.equal(
+        flow5RoomRes.status,
+        201,
+        `Create isolated Flow 5 room failed: ${JSON.stringify(flow5RoomRes.payload)}`,
+      );
+      const flow5RoomId = flow5RoomRes.payload?.data?.id;
+      assert.ok(flow5RoomId, 'Missing roomId from isolated Flow 5 room creation');
+
+      const flow5SeatsRes = await apiJson(`/admin/rooms/${flow5RoomId}/seats`, {
+        method: 'PUT',
+        token: adminTokenFlow5,
+        body: buildFlow5RoomSeatLayout(),
+      });
+      assert.equal(
+        flow5SeatsRes.status,
+        200,
+        `Populate isolated Flow 5 room seats failed: ${JSON.stringify(flow5SeatsRes.payload)}`,
+      );
+
+      const flow5Now = new Date();
+      const flow5StartAt = buildFlow5CheckInStartAt({ now: flow5Now, leadMinutes: 35 });
+
+      const flow5PricingRead = await apiJson(
+        `/admin/pricing-rules?scopeType=CINEMA&scopeId=${encodeURIComponent(flow5Cinema.id)}&seatTypeCode=NORMAL&format=2D&status=ACTIVE&pageSize=50`,
+        { token: adminTokenFlow5 },
+      );
+      assert.equal(
+        flow5PricingRead.status,
+        200,
+        `GET /admin/pricing-rules for Flow 5 failed: HTTP ${flow5PricingRead.status}`,
+      );
+      if (!hasEffectivePricingRuleAt(flow5PricingRead.payload?.data, [flow5Now, flow5StartAt])) {
+        const flow5PriceRes = await apiJson('/admin/pricing-rules', {
+          method: 'POST',
+          token: adminTokenFlow5,
+          body: {
+            name: `Flow5 Normal 2D ${b43Ids.runId}`,
+            scopeType: 'CINEMA',
+            scopeId: flow5Cinema.id,
+            seatTypeCode: 'NORMAL',
+            format: '2D',
+            priceVnd: 85000,
+            priority: 100,
+            status: 'ACTIVE',
+          },
+        });
+        assert.equal(
+          flow5PriceRes.status,
+          201,
+          `Create Flow 5 2D NORMAL pricing rule failed: ${JSON.stringify(flow5PriceRes.payload)}`,
+        );
+      }
+
+      const flow5MovieId = b43Trace.movieId;
+      assert.ok(flow5MovieId, 'Missing B43 movieId for isolated Flow 5 check-in fixture');
+
+      const createdFlow5Showtime = await apiJson('/manager/showtimes', {
+        method: 'POST',
+        token: managerToken,
+        body: {
+          movieId: flow5MovieId,
+          cinemaId: flow5Cinema.id,
+          roomId: flow5RoomId,
+          format: '2D',
+          startAt: flow5StartAt,
+        },
+      });
+      assert.equal(
+        createdFlow5Showtime.status,
+        201,
+        `Create isolated Flow 5 check-in showtime failed: ${JSON.stringify(createdFlow5Showtime.payload)}`,
+      );
+      const showtimeCheckIn = createdFlow5Showtime.payload.data;
+
+      const publishedFlow5Showtime = await apiJson(
+        `/manager/showtimes/${showtimeCheckIn.id}/publish`,
+        {
+          method: 'POST',
+          token: managerToken,
+          body: {},
+        },
+      );
+      assert.equal(
+        publishedFlow5Showtime.status,
+        200,
+        `Publish isolated Flow 5 check-in showtime failed: ${JSON.stringify(publishedFlow5Showtime.payload)}`,
+      );
+
+      currentStage = 'manager-reports-and-staff-checkin';
       // Create confirmed customer ticket on within-60-minute showtimeCheckIn via real browser flow
       const custTracked = await openTrackedContext();
       const { page: custPage } = custTracked;
@@ -1804,6 +1892,12 @@ async function run() {
 
       summary.flows.flow5ManagerReportsAndStaffCheckIn = {
         status: 'PASS',
+        fixtureIsolation: 'DEDICATED_PER_RUN_ROOM',
+        cinemaId: flow5Cinema.id,
+        roomId: flow5RoomId,
+        movieId: flow5MovieId,
+        showtimeId: showtimeCheckIn.id,
+        startAt: showtimeCheckIn.startAt,
         managerCinemasEndpoint200: true,
         managerReportsOverview200: true,
         staffCheckIn200: true,

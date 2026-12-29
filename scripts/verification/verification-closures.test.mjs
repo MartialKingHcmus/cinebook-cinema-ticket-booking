@@ -6,12 +6,16 @@ import { resolveComposeAutoDemoSeedConfig } from '../../infra/postgres/governanc
 import {
   buildAdminPricingRulesReadbackPath,
   buildB43RunIdentifiers,
+  buildFlow5CheckInStartAt,
+  buildFlow5RoomSeatLayout,
   buildPartialFailureSummary,
   buildRunnerExecutionPlan,
   formatVietnamLocalDateTimeInput,
   hasAuthorizationHeader,
+  hasEffectivePricingRuleAt,
   resolveBrowserLaunchOptions,
   selectEligibleBookingMovie,
+  selectFlow5TargetCinema,
 } from './playwright-mvp-e2e.mjs';
 import { evaluateWorkspaceCoverageSummaries } from './verify-coverage-reports.mjs';
 
@@ -513,6 +517,132 @@ describe('E2E-B43-02/03 disambiguated semantic locator contracts', () => {
       runnerSource.includes("getByRole('textbox', { name: 'Mã đơn đặt vé', exact: true })"),
     );
     assert.ok(runnerSource.includes("getByRole('textbox', { name: 'Email đặt vé', exact: true })"));
+  });
+});
+
+describe('E2E-FLOW5-ISOLATION clock- and seed-independent check-in fixture', () => {
+  const runnerSource = readFileSync(
+    fileURLToPath(new URL('./playwright-mvp-e2e.mjs', import.meta.url)),
+    'utf8',
+  );
+
+  it('computes startAt strictly inside both online-booking and 60-minute check-in windows across seeded collision hours', () => {
+    const wallClockSamples = [
+      '2026-12-29T10:00:00+07:00',
+      '2026-12-29T10:30:17+07:00',
+      '2026-12-29T14:15:42+07:00',
+      '2026-12-29T18:00:00+07:00',
+      '2026-12-29T23:55:30+07:00',
+    ];
+    for (const sample of wallClockSamples) {
+      const nowMs = Date.parse(sample);
+      const startAt = buildFlow5CheckInStartAt({ now: new Date(nowMs) });
+      const startMs = Date.parse(startAt);
+      const leadMs = startMs - nowMs;
+      assert.ok(
+        leadMs >= 35 * 60_000,
+        `Expected >= 35m booking margin for ${sample}, got ${leadMs}`,
+      );
+      assert.ok(leadMs <= 36 * 60_000, `Expected <= 36m lead for ${sample}, got ${leadMs}`);
+      assert.ok(
+        nowMs >= startMs - 60 * 60_000,
+        `Check-in window must already be open at ${sample}`,
+      );
+    }
+    assert.throws(() => buildFlow5CheckInStartAt({ now: 'invalid-date' }));
+    assert.throws(() => buildFlow5CheckInStartAt({ leadMinutes: 65 }));
+    assert.throws(() => buildFlow5CheckInStartAt({ leadMinutes: 5 }));
+  });
+
+  it('builds a deterministic 2x4 NORMAL seat layout with unique codes/coords and no orphan-seat trap', () => {
+    const layout = buildFlow5RoomSeatLayout();
+    assert.equal(layout.totalRows, 2);
+    assert.equal(layout.totalCols, 4);
+    assert.equal(layout.seats.length, 8);
+    assert.equal(new Set(layout.seats.map((s) => s.seatCode)).size, 8);
+    assert.equal(new Set(layout.seats.map((s) => `${s.positionX}:${s.positionY}`)).size, 8);
+    assert.ok(
+      layout.seats.every(
+        (s) =>
+          s.status === 'ACTIVE' &&
+          s.seatTypeCode === 'NORMAL' &&
+          s.seatGroupId === null &&
+          s.positionX < layout.totalCols &&
+          s.positionY < layout.totalRows,
+      ),
+    );
+  });
+
+  it('selects preferred ACTIVE cinema in manager scope and falls back deterministically', () => {
+    const preferred = '30000000-0000-4000-8000-000000000001';
+    const pickedPreferred = selectFlow5TargetCinema([
+      { id: '30000000-0000-4000-8000-000000000099', status: 'ACTIVE' },
+      { id: preferred, status: 'ACTIVE' },
+    ]);
+    assert.equal(pickedPreferred.id, preferred);
+
+    const pickedFallback = selectFlow5TargetCinema([
+      { id: preferred, status: 'INACTIVE' },
+      { id: '30000000-0000-4000-8000-000000000020', status: 'ACTIVE' },
+      { id: '30000000-0000-4000-8000-000000000010', status: 'ACTIVE' },
+    ]);
+    assert.equal(pickedFallback.id, '30000000-0000-4000-8000-000000000010');
+
+    assert.throws(
+      () => selectFlow5TargetCinema([{ id: preferred, status: 'INACTIVE' }]),
+      /No ACTIVE cinema/,
+    );
+  });
+
+  it('checks effective ACTIVE pricing rules across both publish and showtime timestamps', () => {
+    const now = '2026-12-29T03:30:00.000Z';
+    const startAt = '2026-12-29T04:05:00.000Z';
+    assert.equal(
+      hasEffectivePricingRuleAt(
+        [{ status: 'ACTIVE', validFrom: '2026-01-01T00:00:00.000Z', validTo: null }],
+        [now, startAt],
+      ),
+      true,
+    );
+    assert.equal(
+      hasEffectivePricingRuleAt(
+        [
+          {
+            status: 'ACTIVE',
+            validFrom: '2025-01-01T00:00:00.000Z',
+            validTo: '2025-12-31T23:59:59.000Z',
+          },
+        ],
+        [now, startAt],
+      ),
+      false,
+    );
+    assert.equal(
+      hasEffectivePricingRuleAt(
+        [{ status: 'INACTIVE', validFrom: null, validTo: null }],
+        [now, startAt],
+      ),
+      false,
+    );
+    assert.equal(
+      hasEffectivePricingRuleAt(
+        [{ status: 'ACTIVE', validFrom: '2026-12-29T04:00:00.000Z', validTo: null }],
+        [now, startAt],
+      ),
+      false,
+    );
+  });
+
+  it('provisions Flow 5 dedicated room after Flow 4 instead of reusing seeded rooms or retrying overlap offsets', () => {
+    const flow3Idx = runnerSource.indexOf(
+      "currentFlow = 'flow3CustomerBookingPaymentQrMailpitCancelRefund'",
+    );
+    const flow4Idx = runnerSource.indexOf("currentFlow = 'flow4GuestFailedPaymentAndLookup'");
+    const flow5Idx = runnerSource.indexOf("currentFlow = 'flow5ManagerReportsAndStaffCheckIn'");
+    assert.ok(flow3Idx > 0 && flow4Idx > flow3Idx && flow5Idx > flow4Idx);
+    assert.equal(runnerSource.includes('offsetsMin = [35, 45, 25, 50, 20, 15]'), false);
+    assert.ok(runnerSource.includes('name: `Flow5_Room_${b43Ids.runId}`'));
+    assert.ok(runnerSource.includes("fixtureIsolation: 'DEDICATED_PER_RUN_ROOM'"));
   });
 });
 
