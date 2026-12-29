@@ -839,9 +839,16 @@ export function SeatLayoutEditorPage({
                           ? 'right'
                           : ''
                       : '';
+                  const pairPartner =
+                    pairedSide === 'left'
+                      ? seatsByPosition.get(positionY + ':' + (positionX + 1))
+                      : pairedSide === 'right'
+                        ? seatsByPosition.get(positionY + ':' + (positionX - 1))
+                        : null;
+                  const iconSize = Math.max(2, Math.round((24 * zoom) / 100));
                   const pairJoin =
                     pairedSide === 'left'
-                      ? ' rounded-r-none! border-r-0!'
+                      ? ' z-10 overflow-visible rounded-r-none! border-r-0!'
                       : pairedSide === 'right'
                         ? ' rounded-l-none! border-l-0!'
                         : '';
@@ -892,7 +899,9 @@ export function SeatLayoutEditorPage({
                             (tool === 'ADD' ? ' — Thêm ghế' : '')
                       }
                       className={
-                        'relative flex min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-control px-1 py-1 text-center text-metadata font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ' +
+                        'relative flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-control py-1 text-center text-metadata font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ' +
+                        (pairedSide ? 'px-0 ' : 'px-1 ') +
+                        (pairedSide === 'left' ? '' : 'overflow-hidden ') +
                         (seat
                           ? seatStyle(seat, isAnchor)
                           : 'border border-dashed border-border-interactive bg-background text-muted-foreground') +
@@ -925,11 +934,36 @@ export function SeatLayoutEditorPage({
                       {seat ? (
                         <>
                           {designer ? (
-                            <SeatGlyph
-                              type={seat.seatTypeCode}
-                              off={seat.status === 'INACTIVE'}
-                              size={Math.max(2, Math.round((24 * zoom) / 100))}
-                            />
+                            pairedSide === 'left' ? (
+                              <span
+                                aria-hidden="true"
+                                className="relative flex w-full shrink-0 items-center justify-center"
+                                style={{ height: iconSize }}
+                              >
+                                <span className="pointer-events-none absolute top-1/2 left-full z-10 -translate-x-1/2 -translate-y-1/2">
+                                  <SeatGlyph
+                                    type="COUPLE"
+                                    off={
+                                      seat.status === 'INACTIVE' &&
+                                      pairPartner?.status === 'INACTIVE'
+                                    }
+                                    size={Math.max(2, Math.round((30 * zoom) / 100))}
+                                  />
+                                </span>
+                              </span>
+                            ) : pairedSide === 'right' ? (
+                              <span
+                                aria-hidden="true"
+                                className="shrink-0"
+                                style={{ height: iconSize }}
+                              />
+                            ) : (
+                              <SeatGlyph
+                                type={seat.seatTypeCode}
+                                off={seat.status === 'INACTIVE'}
+                                size={iconSize}
+                              />
+                            )
                           ) : seat.seatTypeCode === 'COUPLE' ? (
                             <Sofa size={20} aria-hidden="true" />
                           ) : (
@@ -939,6 +973,7 @@ export function SeatLayoutEditorPage({
                             <span
                               className={
                                 (seat.status === 'INACTIVE' ? 'line-through ' : '') +
+                                (pairedSide ? 'px-1 ' : '') +
                                 'max-w-full truncate'
                               }
                             >
