@@ -166,7 +166,13 @@ export function SeatMapPage() {
   const beamRayRef = useRef(null);
   const seatButtonRefs = useRef(new Map());
   const beamAnimRef = useRef({ curX: null, curY: null, targetX: null, targetY: null, rafId: null });
-  const lastPointerRef = useRef({ active: false, clientX: 0, clientY: 0, pointerType: 'mouse' });
+  const lastPointerRef = useRef({
+    active: false,
+    clientX: null,
+    clientY: null,
+    pointerType: 'mouse',
+  });
+  const aimModeRef = useRef('idle');
   const aimTargetRef = useRef(null);
   const [focusedSeatId, setFocusedSeatId] = useState(null);
   const [hoveredSeatId, setHoveredSeatId] = useState(null);
@@ -193,7 +199,8 @@ export function SeatMapPage() {
     beamAnimRef.current.curY = null;
     beamAnimRef.current.targetX = null;
     beamAnimRef.current.targetY = null;
-    lastPointerRef.current.active = false;
+    lastPointerRef.current = { active: false, clientX: null, clientY: null, pointerType: 'mouse' };
+    aimModeRef.current = 'idle';
     aimTargetRef.current = null;
     if (validShowtimeId) {
       dispatch({ type: 'INIT_SHOWTIME', showtimeId });
@@ -454,12 +461,29 @@ export function SeatMapPage() {
   );
 
   const effectiveBeamSeatId =
-    hoveredSeatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+    aimModeRef.current === 'seat'
+      ? aimTargetRef.current?.seatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId
+      : aimModeRef.current === 'pointer'
+        ? hoveredSeatId ||
+          aimTargetRef.current?.seatId ||
+          aimedSeatId ||
+          focusedSeat?.seatId ||
+          fallbackBeamSeatId
+        : aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
 
   const syncPointerHoverUnderCursor = useCallback(() => {
     const ptr = lastPointerRef.current;
     const stageEl = stageRef.current;
-    if (!ptr.active || ptr.pointerType !== 'mouse' || !stageEl || typeof document === 'undefined') {
+    if (
+      aimModeRef.current !== 'pointer' ||
+      !ptr.active ||
+      ptr.pointerType !== 'mouse' ||
+      ptr.clientX === null ||
+      ptr.clientY === null ||
+      !stageEl ||
+      typeof document === 'undefined' ||
+      typeof document.elementFromPoint !== 'function'
+    ) {
       return false;
     }
     const hit = document.elementFromPoint(ptr.clientX, ptr.clientY);
@@ -488,6 +512,12 @@ export function SeatMapPage() {
   const handleStagePointerMove = useCallback(
     (event) => {
       if (event.pointerType && event.pointerType !== 'mouse') return;
+      const prevPtr = lastPointerRef.current;
+      const moved = prevPtr.clientX !== event.clientX || prevPtr.clientY !== event.clientY;
+      // Ignore synthetic pointermove fired at the same viewport coords while in keyboard/touch mode.
+      if (aimModeRef.current === 'seat' && !moved) return;
+
+      aimModeRef.current = 'pointer';
       lastPointerRef.current = {
         active: true,
         clientX: event.clientX,
@@ -521,29 +551,50 @@ export function SeatMapPage() {
   );
 
   const handleStagePointerLeave = useCallback(() => {
-    lastPointerRef.current.active = false;
+    lastPointerRef.current = { ...lastPointerRef.current, active: false };
+    if (aimModeRef.current === 'pointer') {
+      aimModeRef.current = 'idle';
+      aimTargetRef.current = null;
+    }
     setHoveredSeatId((prev) => (prev === null ? prev : null));
-    aimTargetRef.current = null;
   }, []);
 
   const handleStagePointerDown = useCallback((event) => {
     if (event.pointerType && event.pointerType !== 'mouse') {
-      lastPointerRef.current.active = false;
-      lastPointerRef.current.pointerType = event.pointerType;
+      aimModeRef.current = 'seat';
+      lastPointerRef.current = {
+        ...lastPointerRef.current,
+        active: false,
+        pointerType: event.pointerType,
+      };
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
     }
   }, []);
 
   useEffect(() => {
-    if (aimTargetRef.current?.mode === 'pointer' && lastPointerRef.current.active) {
+    if (
+      aimModeRef.current === 'pointer' &&
+      aimTargetRef.current?.mode === 'pointer' &&
+      lastPointerRef.current.active &&
+      lastPointerRef.current.clientX !== null &&
+      lastPointerRef.current.clientY !== null
+    ) {
       aimBeamAtPointer(lastPointerRef.current.clientX, lastPointerRef.current.clientY);
     } else if (effectiveBeamSeatId) {
       aimBeamAtSeat(effectiveBeamSeatId);
     }
     const handleReflow = () => {
-      if (lastPointerRef.current.active && lastPointerRef.current.pointerType === 'mouse') {
+      if (
+        aimModeRef.current === 'pointer' &&
+        lastPointerRef.current.active &&
+        lastPointerRef.current.pointerType === 'mouse'
+      ) {
         if (syncPointerHoverUnderCursor()) return;
       }
-      const fallbackId = aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
+      const fallbackId =
+        aimModeRef.current === 'seat'
+          ? aimTargetRef.current?.seatId || aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId
+          : aimedSeatId || focusedSeat?.seatId || fallbackBeamSeatId;
       if (fallbackId) aimBeamAtSeat(fallbackId);
     };
     window.addEventListener('resize', handleReflow);
@@ -767,7 +818,10 @@ export function SeatMapPage() {
       (typeof event?.currentTarget?.matches === 'function' &&
         event.currentTarget.matches(':focus-visible'));
     if (isKeyboardOrTouch) {
+      aimModeRef.current = 'seat';
       aimTargetRef.current = { mode: 'seat', seatId };
+      lastPointerRef.current = { ...lastPointerRef.current, active: false };
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
       aimBeamAtSeat(seatId);
     }
   }
@@ -776,7 +830,10 @@ export function SeatMapPage() {
     setFocusedSeatId(seat.seatId);
     setAimedSeatId(seat.seatId);
     if (!lastPointerRef.current.active || lastPointerRef.current.pointerType !== 'mouse') {
+      aimModeRef.current = 'seat';
       aimTargetRef.current = { mode: 'seat', seatId: seat.seatId };
+      lastPointerRef.current = { ...lastPointerRef.current, active: false };
+      setHoveredSeatId((prev) => (prev === null ? prev : null));
       aimBeamAtSeat(seat.seatId);
     }
     const { nextIds, error } = toggleSeatSelection(
