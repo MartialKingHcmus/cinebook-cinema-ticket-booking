@@ -57,93 +57,95 @@ export function LoginPage() {
           <p className="mt-1 text-sm text-muted-foreground">Chào mừng bạn trở lại với Cinebook.</p>
         </div>
 
-        <form onSubmit={submit} className="grid gap-4">
-          <label
-            htmlFor="login-email"
-            className="grid gap-1.5 text-sm font-semibold text-foreground"
-          >
-            Email
-            <div className="relative">
-              <Mail
-                size={17}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <input
-                id="login-email"
-                required
-                type="email"
-                autoComplete="username"
-                placeholder="ban@example.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className="cine-form-input w-full"
-                style={{ paddingLeft: '2.75rem' }}
-              />
-            </div>
-          </label>
-
-          <div className="grid gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="login-password" className="text-sm font-semibold text-foreground">
-                Mật khẩu
-              </label>
-              <Link
-                to="/forgot-password"
-                className="text-xs font-medium text-primary/90 hover:text-primary hover:underline"
-              >
-                Quên mật khẩu?
-              </Link>
-            </div>
-            <div className={`relative transition-all ${showPassword ? 'tet-pass-lit' : ''}`}>
-              <LockKeyhole
-                size={17}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <input
-                id="login-password"
-                required
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="cine-form-input w-full"
-                style={{ paddingLeft: '2.75rem', paddingRight: '2.9rem' }}
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
-              >
-                {showPassword ? (
-                  <EyeOff size={17} aria-hidden="true" />
-                ) : (
-                  <Eye size={17} aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/60 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive"
+        <div className="grid gap-3">
+          <form onSubmit={submit} className="grid gap-4">
+            <label
+              htmlFor="login-email"
+              className="grid gap-1.5 text-sm font-semibold text-foreground"
             >
-              {error}
+              Email
+              <div className="relative">
+                <Mail
+                  size={17}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <input
+                  id="login-email"
+                  required
+                  type="email"
+                  autoComplete="username"
+                  placeholder="ban@example.com"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="cine-form-input w-full"
+                  style={{ paddingLeft: '2.75rem' }}
+                />
+              </div>
+            </label>
+
+            <div className="grid gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="login-password" className="text-sm font-semibold text-foreground">
+                  Mật khẩu
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-primary/90 hover:text-primary hover:underline"
+                >
+                  Quên mật khẩu?
+                </Link>
+              </div>
+              <div className={`relative transition-all ${showPassword ? 'tet-pass-lit' : ''}`}>
+                <LockKeyhole
+                  size={17}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <input
+                  id="login-password"
+                  required
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="cine-form-input w-full"
+                  style={{ paddingLeft: '2.75rem', paddingRight: '2.9rem' }}
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                >
+                  {showPassword ? (
+                    <EyeOff size={17} aria-hidden="true" />
+                  ) : (
+                    <Eye size={17} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
-          )}
 
-          <Button className="sweep mt-1 w-full justify-center" disabled={busy} type="submit">
-            <span>{busy ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
-            {!busy && <ArrowRight size={17} className="ml-1.5" aria-hidden="true" />}
-          </Button>
-        </form>
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/60 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive"
+              >
+                {error}
+              </div>
+            )}
 
-        <GoogleSignInButton returnKey="HOME" />
+            <Button className="sweep mt-1 w-full justify-center" disabled={busy} type="submit">
+              <span>{busy ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
+              {!busy && <ArrowRight size={17} className="ml-1.5" aria-hidden="true" />}
+            </Button>
+          </form>
+
+          <GoogleSignInButton returnKey="HOME" />
+        </div>
 
         <div className="space-y-3 border-t border-border/70 pt-4 text-sm">
           <p className="text-muted-foreground">
