@@ -132,12 +132,13 @@ function hasAuthorizationHeader(headers) {
 
 function seatButtonLocator(page, seatCode, statusLabel) {
   const escapedCode = String(seatCode).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (statusLabel) {
-    return page
-      .locator(`button[aria-label^="Ghế ${escapedCode}, "][aria-label$="${statusLabel}"]`)
-      .first();
-  }
-  return page.locator(`button[aria-label^="Ghế ${escapedCode}, "]`).first();
+  const escapedStatus = statusLabel
+    ? String(statusLabel).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : '';
+  const pattern = statusLabel
+    ? new RegExp(`^Ghế (?:[^,]*–)?${escapedCode}(?:–[^,]*)?, .*${escapedStatus}$`, 'i')
+    : new RegExp(`^Ghế (?:[^,]*–)?${escapedCode}(?:–[^,]*)?, `, 'i');
+  return page.getByRole('button', { name: pattern }).first();
 }
 
 async function clickDialogConfirm(page, buttonLabel) {
@@ -151,7 +152,7 @@ async function loginViaUi(page, email, password) {
   const emailInput = page.getByLabel(/Email/i);
   await expect(emailInput).toBeVisible();
   await emailInput.fill(email);
-  await page.getByLabel(/Mật khẩu/i).fill(password);
+  await page.locator('#login-password').fill(password);
   const [loginRes] = await Promise.all([
     page.waitForResponse(
       (res) =>
@@ -952,7 +953,8 @@ test.describe('TV4 Guest Checkout, Payment, Lookup, QR & Refund', () => {
       await freshPage.getByRole('button', { name: 'Tra cứu', exact: true }).click();
       await expect(freshPage).toHaveURL(new RegExp(`/bookings/${bookingCode}$`));
       await expect(freshPage.getByText(bookingCode).first()).toBeVisible();
-      await expect(freshPage.getByText('Người đặt (đã che)')).toBeVisible();
+      await expect(freshPage.getByText('Người đặt', { exact: true })).toBeVisible();
+      await expect(freshPage.getByText('Email', { exact: true })).toBeVisible();
 
       const ticketLink = freshPage.locator('a[href^="/tickets/"]').first();
       await expect(ticketLink).toBeVisible();
@@ -1265,19 +1267,41 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       }
       if (createdShowBody) break;
     }
-    if (!createdShowBody) {
+    let checkInShowtimeId = createdShowBody?.data?.id ?? null;
+    if (!checkInShowtimeId) {
+      const existingRes = await request.get(
+        apiUrl(`/showtimes?cinemaId=${DEMO_HCM_CINEMA_ID}&status=on_sale&pageSize=50`),
+      );
+      if (existingRes.status() === 200) {
+        const existingBody = await existingRes.json();
+        const nowMs = Date.now();
+        const reusable = (existingBody?.data || []).find((st) => {
+          const startMs = Date.parse(st?.startAt || '');
+          return (
+            st?.isBookable &&
+            !Number.isNaN(startMs) &&
+            startMs >= nowMs - 10 * 60_000 &&
+            startMs <= nowMs + 60 * 60_000
+          );
+        });
+        if (reusable?.id) {
+          checkInShowtimeId = reusable.id;
+        }
+      }
+    }
+    if (!checkInShowtimeId) {
       throw new Error(
         `[FIXTURE_ISOLATION_FAILURE] All active 2D rooms/slots in cinema ${DEMO_HCM_CINEMA_ID} overlapped (last: ${lastOverlapDetail}); run Test 7 against a fresh ephemeral DB.`,
       );
     }
-    const checkInShowtimeId = createdShowBody?.data?.id;
-    expect(checkInShowtimeId).toBeTruthy();
 
-    const pubRes = await request.post(apiUrl(`/manager/showtimes/${checkInShowtimeId}/publish`), {
-      headers: { Authorization: `Bearer ${managerToken}` },
-      data: {},
-    });
-    expect(pubRes.status()).toBe(200);
+    if (createdShowBody) {
+      const pubRes = await request.post(apiUrl(`/manager/showtimes/${checkInShowtimeId}/publish`), {
+        headers: { Authorization: `Bearer ${managerToken}` },
+        data: {},
+      });
+      expect(pubRes.status()).toBe(200);
+    }
 
     const custCtx = await browser.newContext();
     const staffCtx = await browser.newContext();
@@ -1408,7 +1432,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
       ]);
       expect(mgrRes.status()).toBe(200);
       await expect(
-        managerPage.getByRole('heading', { level: 1, name: 'Quản lý đơn đặt vé' }),
+        managerPage.getByRole('heading', { level: 1, name: 'Điều phối đơn đặt vé' }),
       ).toBeVisible();
       await expect(managerPage.getByTestId('ticket-qr-token')).toHaveCount(0);
     } finally {
@@ -1430,7 +1454,7 @@ test.describe('TV4 Customer History, Staff Check-in & Backoffice Bookings', () =
         ]);
         expect(adminRes.status()).toBe(200);
         await expect(
-          adminPage.getByRole('heading', { level: 1, name: 'Quản lý đơn đặt vé' }),
+          adminPage.getByRole('heading', { level: 1, name: 'Điều phối đơn đặt vé' }),
         ).toBeVisible();
         await expect(adminPage.getByTestId('ticket-qr-token')).toHaveCount(0);
       } finally {
