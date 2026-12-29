@@ -21,6 +21,7 @@ function createRepositoryTestHarness({
   existingEmailUser = null,
   customerRoleId = 'role-customer-1',
   onInsertUsersError = null,
+  onInsertIdentityError = null,
 } = {}) {
   const inserted = {
     users: [],
@@ -28,6 +29,7 @@ function createRepositoryTestHarness({
     user_external_identities: [],
   };
   const txUpdates = [];
+  const txStats = { committed: 0, rolledBack: 0 };
   const baseTx = txRow ?? {
     id: 'tx-signup-1',
     binding_hash: BINDING_HASH,
@@ -106,6 +108,7 @@ function createRepositoryTestHarness({
             }
             if (table === 'user_roles') inserted.user_roles.push(payload);
             if (table === 'user_external_identities') {
+              if (onInsertIdentityError) throw onInsertIdentityError;
               inserted.user_external_identities.push(payload);
             }
             return Promise.resolve([payload]);
@@ -122,7 +125,14 @@ function createRepositoryTestHarness({
         }
         return { rows: [] };
       };
-      return fn(trx);
+      try {
+        const res = await fn(trx);
+        txStats.committed += 1;
+        return res;
+      } catch (err) {
+        txStats.rolledBack += 1;
+        throw err;
+      }
     },
   };
 
@@ -131,6 +141,7 @@ function createRepositoryTestHarness({
     baseTx,
     inserted,
     txUpdates,
+    txStats,
   };
 }
 
@@ -327,6 +338,48 @@ describe('EXT-02 opt-in Google customer signup (lightweight unit)', () => {
       email_verified_at: now,
       security_version: 0,
     });
+
+    // Multi-word email local part is formatted cleanly as title-cased words
+    const namedHarness = createRepositoryTestHarness({
+      txRow: {
+        id: 'tx-create-named',
+        binding_hash: BINDING_HASH,
+        tx_cookie_hash: TX_COOKIE_HASH,
+        finish_hash: FINISH_HASH,
+        confirmation_id: CONFIRMATION_ID,
+        link_user_id: null,
+        intent: 'LOGIN',
+        phase: 'READY',
+        step: 'CREATE',
+        return_key: 'MOVIES',
+        expected_epoch: 0,
+        config_version: 1,
+        expires_at: new Date(now.getTime() + 120_000),
+        finish_expires_at: new Date(now.getTime() + 60_000),
+        claims_ciphertext: 'sealed',
+        aead_key_version: 'k1',
+      },
+    });
+    const namedRes = await namedHarness.repo.completeTransaction({
+      envFlags: { enabled: true, signupEnabled: true, linkingEnabled: true },
+      bindingHash: BINDING_HASH,
+      txCookieHash: TX_COOKIE_HASH,
+      finishHash: FINISH_HASH,
+      confirmationId: CONFIRMATION_ID,
+      nextRefreshTokenHash: sha256Hex('next-refresh-token-named'),
+      refreshExpiresAt: new Date(now.getTime() + 600_000),
+      unsealClaims: () => ({
+        v: 1,
+        sub: 'google-sub-named',
+        email: 'nguyen.van-a@gmail.com',
+        createCustomer: true,
+      }),
+      authRepository: {
+        createRefreshSession: vi.fn(async () => ({ familyId: 'fam-google-named' })),
+      },
+      now,
+    });
+    expect(namedRes.user.fullName).toBe('Nguyen Van A');
     expect(createHarness.inserted.user_roles).toHaveLength(1);
     expect(createHarness.inserted.user_roles[0].role_id).toBe('role-customer-1');
     expect(createHarness.inserted.user_external_identities).toHaveLength(1);
@@ -373,7 +426,7 @@ describe('EXT-02 opt-in Google customer signup (lightweight unit)', () => {
       aead_key_version: 'k1',
     });
 
-    // Disabled policy between callback & complete -> 409 OIDC_CONFIG_CHANGED
+    // Disabled policy between callback & complete -> commits CANCELLED before throwing 409 OIDC_CONFIG_CHANGED
     const disabledHarness = createRepositoryTestHarness({ txRow: mkTx() });
     await expect(
       disabledHarness.repo.completeTransaction({
@@ -394,6 +447,37 @@ describe('EXT-02 opt-in Google customer signup (lightweight unit)', () => {
         now,
       }),
     ).rejects.toMatchObject({ status: 409, code: 'OIDC_CONFIG_CHANGED' });
+    expect(disabledHarness.txStats).toEqual({ committed: 1, rolledBack: 0 });
+    expect(disabledHarness.baseTx.phase).toBe('CANCELLED');
+    expect(disabledHarness.baseTx.terminal_reason).toBe('POLICY_DISABLED_AT_COMPLETE');
+
+    // Concurrent local registration before completeTransaction -> commits FAILED before throwing 403 OIDC_NOT_ALLOWED
+    const lateEmailHarness = createRepositoryTestHarness({
+      txRow: mkTx(),
+      existingEmailUser: { id: 'existing-late-1', email: 'race@gmail.com' },
+    });
+    await expect(
+      lateEmailHarness.repo.completeTransaction({
+        envFlags: { enabled: true, signupEnabled: true, linkingEnabled: true },
+        bindingHash: BINDING_HASH,
+        txCookieHash: TX_COOKIE_HASH,
+        finishHash: FINISH_HASH,
+        confirmationId: CONFIRMATION_ID,
+        nextRefreshTokenHash: sha256Hex('next-refresh-token'),
+        refreshExpiresAt: new Date(now.getTime() + 600_000),
+        unsealClaims: () => ({
+          v: 1,
+          sub: 'google-sub-race',
+          email: 'race@gmail.com',
+          createCustomer: true,
+        }),
+        authRepository: { createRefreshSession: vi.fn() },
+        now,
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'OIDC_NOT_ALLOWED' });
+    expect(lateEmailHarness.txStats).toEqual({ committed: 1, rolledBack: 0 });
+    expect(lateEmailHarness.baseTx.phase).toBe('FAILED');
+    expect(lateEmailHarness.baseTx.terminal_reason).toBe('EMAIL_ALREADY_REGISTERED_UNLINKED');
 
     // PG 23505 uq_users_email_normalized -> 403 OIDC_NOT_ALLOWED (no 500)
     const emailRaceErr = Object.assign(new Error('dup email'), {
@@ -423,5 +507,36 @@ describe('EXT-02 opt-in Google customer signup (lightweight unit)', () => {
         now,
       }),
     ).rejects.toMatchObject({ status: 403, code: 'OIDC_NOT_ALLOWED' });
+    expect(emailRaceHarness.txStats).toEqual({ committed: 0, rolledBack: 1 });
+
+    // PG 23505 uq_uei_provider_subject -> 409 OIDC_RESTART_REQUIRED (no 500)
+    const identityRaceErr = Object.assign(new Error('dup google sub'), {
+      code: '23505',
+      constraint: 'uq_uei_provider_subject',
+    });
+    const identityRaceHarness = createRepositoryTestHarness({
+      txRow: mkTx(),
+      onInsertIdentityError: identityRaceErr,
+    });
+    await expect(
+      identityRaceHarness.repo.completeTransaction({
+        envFlags: { enabled: true, signupEnabled: true, linkingEnabled: true },
+        bindingHash: BINDING_HASH,
+        txCookieHash: TX_COOKIE_HASH,
+        finishHash: FINISH_HASH,
+        confirmationId: CONFIRMATION_ID,
+        nextRefreshTokenHash: sha256Hex('next-refresh-token'),
+        refreshExpiresAt: new Date(now.getTime() + 600_000),
+        unsealClaims: () => ({
+          v: 1,
+          sub: 'google-sub-race',
+          email: 'unique-race@gmail.com',
+          createCustomer: true,
+        }),
+        authRepository: { createRefreshSession: vi.fn() },
+        now,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'OIDC_RESTART_REQUIRED' });
+    expect(identityRaceHarness.txStats).toEqual({ committed: 0, rolledBack: 1 });
   });
 });

@@ -6,7 +6,7 @@ const AUTH_MESSAGES = {
   NOTIFICATION_UNAVAILABLE: 'Email chưa thể được gửi lúc này. Tài khoản chưa được xác thực.',
   OIDC_UNAVAILABLE: 'Đăng nhập Google hiện tạm thời không khả dụng. Vui lòng thử lại sau.',
   OIDC_NOT_ALLOWED:
-    'Tài khoản Google này chưa đủ điều kiện hoặc chưa được liên kết. Nếu email đã có tài khoản Cinebook, hãy đăng nhập bằng email và mật khẩu để liên kết trong Hồ sơ.',
+    'Không thể đăng nhập bằng Google với tài khoản này. Nếu chưa liên kết, vui lòng đăng nhập bằng email & mật khẩu rồi vào mục Hồ sơ để liên kết tài khoản Google.',
   OIDC_RESTART_REQUIRED:
     'Phiên xác thực Google đã hết hạn hoặc bị gián đoạn. Vui lòng thử đăng nhập lại.',
   OIDC_CONFIG_CHANGED: 'Cấu hình đăng nhập Google vừa được cập nhật. Vui lòng thử lại.',

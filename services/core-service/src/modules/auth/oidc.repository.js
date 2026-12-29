@@ -40,12 +40,24 @@ function deriveCustomerFullNameFromEmail(email) {
     .replace(/[._-]+/g, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      const [first, ...rest] = [...word];
+      return first ? first.toUpperCase() + rest.join('').toLowerCase() : '';
+    })
+    .join(' ');
   const truncated = [...normalized].slice(0, 120).join('').trim();
   if (truncated.length >= 2) {
     return truncated;
   }
   return 'Cinebook Member';
+}
+
+async function markCompleteTerminal(trx, txId, { phase, reason, status, code, message }) {
+  await trx('oidc_transactions').where({ id: txId }).update({ phase, terminal_reason: reason });
+  return { outcome: 'TERMINAL_ERROR', status, code, message };
 }
 
 export function createOidcRepository(database) {
@@ -702,11 +714,11 @@ export function createOidcRepository(database) {
               );
             }
             // No auto-link by email: existing password/registered account must sign in locally and link.
+            // Plain read if !userRow avoids acquiring a late `users` row lock after epochs/tx.
             const existingEmailUser =
               userRow ??
               (await trx('users')
                 .whereRaw('lower(btrim(email)) = ?', [identity.email])
-                .forUpdate()
                 .first('id'));
             if (existingEmailUser) {
               return failTerminal(
@@ -1000,8 +1012,9 @@ export function createOidcRepository(database) {
       authRepository,
       now = new Date(),
     }) {
+      let createTxIdForRace = null;
       try {
-        return await database.transaction(async (trx) => {
+        const txResult = await database.transaction(async (trx) => {
           const policyRow = await readPolicyWithSharedLock(trx);
           const policy = evaluatePolicySnapshot(policyRow, envFlags);
           if (!policy.enabled) {
@@ -1053,6 +1066,7 @@ export function createOidcRepository(database) {
           );
           const isCreateCustomer = lookup.intent === 'LOGIN' && lookup.step === 'CREATE';
           if (isCreateCustomer) {
+            createTxIdForRace = lookup.id;
             if (
               claims?.createCustomer !== true ||
               lookup.link_user_id ||
@@ -1135,56 +1149,51 @@ export function createOidcRepository(database) {
             now.getTime() >= toMs(tx.finish_expires_at) ||
             now.getTime() >= toMs(tx.expires_at)
           ) {
-            await trx('oidc_transactions')
-              .where({ id: tx.id })
-              .update({ phase: 'EXPIRED', terminal_reason: 'EXPIRED_AT_COMPLETE' });
-            throw new AppError(
-              409,
-              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-              'Transaction expired',
-            );
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'EXPIRED',
+              reason: 'EXPIRED_AT_COMPLETE',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Transaction expired',
+            });
           }
           if (
             Number(epochRow.epoch) !== Number(tx.expected_epoch) ||
             policy.configVersion !== Number(tx.config_version)
           ) {
-            await trx('oidc_transactions')
-              .where({ id: tx.id })
-              .update({ phase: 'CANCELLED', terminal_reason: 'STATE_CHANGED_AT_COMPLETE' });
-            throw new AppError(
-              409,
-              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-              'Session or policy changed',
-            );
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'CANCELLED',
+              reason: 'STATE_CHANGED_AT_COMPLETE',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Session or policy changed',
+            });
           }
 
           if (tx.step === 'CREATE') {
             if (!policy.signupEnabled) {
-              await trx('oidc_transactions')
-                .where({ id: tx.id })
-                .update({ phase: 'CANCELLED', terminal_reason: 'POLICY_DISABLED_AT_COMPLETE' });
-              throw new AppError(
-                409,
-                OIDC_SAFE_DIAGNOSTIC_CODES.CONFIG_CHANGED,
-                'Google signup is disabled; restart sign-in',
-              );
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'CANCELLED',
+                reason: 'POLICY_DISABLED_AT_COMPLETE',
+                status: 409,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.CONFIG_CHANGED,
+                message: 'Google signup is disabled; restart sign-in',
+              });
             }
 
+            // Plain read if !userRow avoids taking a `users` lock after epochs/tx; concurrent inserts hit uq_users_email_normalized (23505).
             const conflictingEmailUser =
               userRow ??
-              (await trx('users')
-                .whereRaw('lower(btrim(email)) = ?', [claims.email])
-                .forUpdate()
-                .first('id'));
+              (await trx('users').whereRaw('lower(btrim(email)) = ?', [claims.email]).first('id'));
             if (conflictingEmailUser) {
-              await trx('oidc_transactions')
-                .where({ id: tx.id })
-                .update({ phase: 'FAILED', terminal_reason: 'EMAIL_ALREADY_REGISTERED_UNLINKED' });
-              throw new AppError(
-                403,
-                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-                'Email is already registered; sign in with email and password to link Google',
-              );
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'FAILED',
+                reason: 'EMAIL_ALREADY_REGISTERED_UNLINKED',
+                status: 403,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+                message:
+                  'Email is already registered; sign in with email and password to link Google',
+              });
             }
 
             const existingIdentity = await trx('user_external_identities')
@@ -1192,15 +1201,13 @@ export function createOidcRepository(database) {
               .forUpdate()
               .first('id');
             if (existingIdentity) {
-              await trx('oidc_transactions').where({ id: tx.id }).update({
+              return markCompleteTerminal(trx, tx.id, {
                 phase: 'CANCELLED',
-                terminal_reason: 'IDENTITY_ALREADY_EXISTS_AT_COMPLETE',
+                reason: 'IDENTITY_ALREADY_EXISTS_AT_COMPLETE',
+                status: 409,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+                message: 'Google account state changed; retry sign-in',
               });
-              throw new AppError(
-                409,
-                OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-                'Google account state changed; retry sign-in',
-              );
             }
 
             const customerRole = await trx('roles').where({ code: 'customer' }).first('id');
@@ -1274,14 +1281,13 @@ export function createOidcRepository(database) {
             !isPureCustomer(roles) ||
             Number(userRow.security_version) !== Number(claims.sv)
           ) {
-            await trx('oidc_transactions')
-              .where({ id: tx.id })
-              .update({ phase: 'CANCELLED', terminal_reason: 'SECURITY_STATE_CHANGED' });
-            throw new AppError(
-              409,
-              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-              'Account state changed',
-            );
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'CANCELLED',
+              reason: 'SECURITY_STATE_CHANGED',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Account state changed',
+            });
           }
 
           if (tx.intent === 'LOGIN') {
@@ -1290,14 +1296,13 @@ export function createOidcRepository(database) {
               .forUpdate()
               .first('id');
             if (!identityRow) {
-              await trx('oidc_transactions')
-                .where({ id: tx.id })
-                .update({ phase: 'FAILED', terminal_reason: 'IDENTITY_MISSING_AT_COMPLETE' });
-              throw new AppError(
-                403,
-                OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
-                'Google account not linked',
-              );
+              return markCompleteTerminal(trx, tx.id, {
+                phase: 'FAILED',
+                reason: 'IDENTITY_MISSING_AT_COMPLETE',
+                status: 403,
+                code: OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,
+                message: 'Google account not linked',
+              });
             }
 
             // Mark CONSUMED BEFORE createRefreshSession so cancelPendingOidcTransactionsInTrx skips this tx.
@@ -1355,14 +1360,13 @@ export function createOidcRepository(database) {
             );
           }
           if (now.getTime() - toMs(tx.reauthenticated_at) > LINK_REAUTH_MAX_AGE_MS) {
-            await trx('oidc_transactions')
-              .where({ id: tx.id })
-              .update({ phase: 'EXPIRED', terminal_reason: 'REAUTH_WINDOW_EXPIRED' });
-            throw new AppError(
-              409,
-              OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
-              'Reauthentication expired',
-            );
+            return markCompleteTerminal(trx, tx.id, {
+              phase: 'EXPIRED',
+              reason: 'REAUTH_WINDOW_EXPIRED',
+              status: 409,
+              code: OIDC_SAFE_DIAGNOSTIC_CODES.RESTART_REQUIRED,
+              message: 'Reauthentication expired',
+            });
           }
 
           const activeFamily = await trx('refresh_token_families')
@@ -1415,10 +1419,30 @@ export function createOidcRepository(database) {
 
           return { intent: 'LINK', linked: true, reauthenticate: true };
         });
+
+        if (txResult?.outcome === 'TERMINAL_ERROR') {
+          throw new AppError(txResult.status, txResult.code, txResult.message);
+        }
+        return txResult;
       } catch (err) {
         if (err?.code === '23505') {
           const constraint = String(err?.constraint ?? '').toLowerCase();
-          if (constraint.includes('uq_users_email')) {
+          const isEmailRace = constraint.includes('uq_users_email');
+          if (createTxIdForRace && typeof database === 'function') {
+            await Promise.resolve()
+              .then(() =>
+                database('oidc_transactions')
+                  .where({ id: createTxIdForRace, phase: 'READY' })
+                  .update({
+                    phase: isEmailRace ? 'FAILED' : 'CANCELLED',
+                    terminal_reason: isEmailRace
+                      ? 'EMAIL_ALREADY_REGISTERED_UNLINKED'
+                      : 'IDENTITY_ALREADY_EXISTS_AT_COMPLETE',
+                  }),
+              )
+              .catch(() => {});
+          }
+          if (isEmailRace) {
             throw new AppError(
               403,
               OIDC_SAFE_DIAGNOSTIC_CODES.NOT_ALLOWED,

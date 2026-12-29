@@ -14,7 +14,7 @@ function OidcErrorAlert({ id, message }) {
     <div
       id={id}
       role="alert"
-      className="flex items-start gap-2.5 rounded-lg border border-destructive/60 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive"
+      className="flex items-start gap-2 rounded-control border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
     >
       <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <span>{message}</span>
@@ -81,6 +81,11 @@ export function GoogleSignInButton({ returnKey = 'HOME', onRedirect = defaultRed
       >
         {busy ? 'Đang chuyển tới Google…' : 'Tiếp tục với Google'}
       </Button>
+      <p className="text-center text-xs text-muted-foreground">
+        {capabilitiesQuery.data?.signupEnabled
+          ? 'Hỗ trợ tạo tài khoản khách hàng mới hoặc đăng nhập bằng tài khoản Google đã liên kết.'
+          : 'Áp dụng cho tài khoản khách hàng đã liên kết Google trong Hồ sơ.'}
+      </p>
       <OidcErrorAlert message={message} />
     </div>
   );

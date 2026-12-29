@@ -262,24 +262,45 @@ describe('EXT-02 Frontend Google OIDC functional integration (mocked, lightweigh
     expect((await screen.findByText('MOVIES_OK')).textContent).toBe('MOVIES_OK');
   });
 
-  it('renders Google OIDC error alerts with high-contrast text-destructive instead of text-destructive-foreground', async () => {
-    vi.spyOn(googleOidcApi, 'preview').mockRejectedValueOnce(
-      Object.assign(new Error('denied'), {
-        status: 403,
-        code: 'OIDC_NOT_ALLOWED',
-      }),
-    );
+  it('shows linking helper note under Google button and renders OIDC_NOT_ALLOWED with high-contrast text-destructive alert', async () => {
+    vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValueOnce({
+      enabled: true,
+      signupEnabled: false,
+      linkingEnabled: true,
+    });
+    const rBtn = renderWithProviders(<GoogleSignInButton />);
+    expect(
+      await screen.findByText('Áp dụng cho tài khoản khách hàng đã liên kết Google trong Hồ sơ.'),
+    ).toBeTruthy();
+    rBtn.unmount();
 
+    vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValueOnce({
+      enabled: true,
+      signupEnabled: true,
+      linkingEnabled: true,
+    });
+    const rBtnSignup = renderWithProviders(<GoogleSignInButton />);
+    expect(
+      await screen.findByText(
+        'Hỗ trợ tạo tài khoản khách hàng mới hoặc đăng nhập bằng tài khoản Google đã liên kết.',
+      ),
+    ).toBeTruthy();
+    rBtnSignup.unmount();
+
+    vi.spyOn(googleOidcApi, 'preview').mockRejectedValueOnce(
+      Object.assign(new Error('not allowed'), { status: 403, code: 'OIDC_NOT_ALLOWED' }),
+    );
     renderWithProviders(
       <Routes>
         <Route path="/auth/google/complete" element={<GoogleCompletePage />} />
       </Routes>,
       { initialEntries: ['/auth/google/complete'] },
     );
-
     const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Không thể đăng nhập bằng Google với tài khoản này. Nếu chưa liên kết, vui lòng đăng nhập bằng email & mật khẩu rồi vào mục Hồ sơ để liên kết tài khoản Google.',
+    );
     expect(alert.className).toContain('text-destructive');
     expect(alert.className).not.toContain('text-destructive-foreground');
-    expect(alert.textContent).toContain('Tài khoản Google này chưa đủ điều kiện');
   });
 });
