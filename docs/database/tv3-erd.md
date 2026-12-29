@@ -1,8 +1,8 @@
 # TV3 – ERD phim, thể loại và suất chiếu
 
 - **Owner:** TV3 – Lê Hoàng Nam.
-- **Ngày soạn:** 02/12/2026 (cập nhật đồng bộ hiện trạng `develop` ngày 27/12/2026).
-- **Trạng thái hiện tại:** **Implemented & PostgreSQL 17 Verified trên `develop`** — migrations `C09` (`genres`, `movies`), `C10` (`movie_genres`) và `C11` (`showtimes` kèm GiST exclusion `ex_showtimes_room_occupied`) đã merge và kiểm chứng trên PostgreSQL 17; tối ưu overlap `tstzrange &&` đã merge (PR #76); seed `05_tv3_movie_genre.js` & `06_tv3_showtime.js` đã đồng bộ với `07_tv4_showtime_seats.js` trong demo seed tier (PR #78/#84). Các phần thiết kế gốc bên dưới được giữ nguyên làm tài liệu đối chiếu.
+- **Ngày soạn:** 02/12/2026 (cập nhật đồng bộ hiện trạng `develop @ 5932990` ngày 29/12/2026).
+- **Trạng thái hiện tại:** **Implemented & PostgreSQL 17 Verified trên `develop`** — migrations `C09` (`genres`, `movies`), `C10` (`movie_genres`), `C11` (`showtimes` kèm GiST exclusion `ex_showtimes_room_occupied`), **6 index DB-PERF-01** (`202612280001_tv1_db_perf_01_catalog_showtime_indexes.js`, PR #109) và cột **`movies.backdrop_url`** (`202612280002_add_movie_backdrops.js`, PR #114) đã merge và kiểm chứng trên PostgreSQL 17 (GOV.1/GOV.2 CI xanh); tối ưu overlap `tstzrange &&` đã merge (PR #76); Showtime Lifecycle polling worker đã nối vào `core-service` runtime (PR #99); seed `05_tv3_movie_genre.js`, `06_tv3_showtime.js` và `08_tv3_ui_demo_catalogue.js` đã đồng bộ với `07_tv4_showtime_seats.js`. Các phần thiết kế gốc bên dưới được giữ nguyên làm tài liệu đối chiếu.
 - **Phạm vi:** phần ERD của TV3 trong Core DB, đầu vào ERD tổng `RF-03`, contract `RF-04`, task `T3-01`, `T3-02`, `T3-04`.
 - **Liên kết kiểm chứng:** [Báo cáo benchmark DB-PERF-01 TV3](../reports/tv3-performance-benchmark.md) (EXPLAIN ANALYZE 21 truy vấn + chứng minh $O(1)$ không N+1).
 
@@ -136,22 +136,23 @@ Không dùng cardinality 1..N để ép mọi phim phải có genre hoặc suấ
 
 ### 4.1. movies
 
-| Cột                | PostgreSQL    | Null/default đề xuất            | Khóa / ràng buộc / ý nghĩa                                                                                                                          |
-| ------------------ | ------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`               | `uuid`        | NN; server sinh                 | PK `pk_movies`; không dùng title/slug làm định danh liên module.                                                                                    |
-| `title`            | `text`        | NN                              | `CHECK (btrim(title) <> '')`; không UNIQUE vì các phim khác nhau có thể trùng tên.                                                                  |
-| `slug`             | `text`        | NN                              | UNIQUE `uq_movies_slug`; không rỗng, chuẩn hóa chữ thường/trim trước lưu, CHECK tương ứng. D-02 cần duyệt sinh/đổi slug.                            |
-| `synopsis`         | `text`        | NULL                            | Mô tả; xử lý như dữ liệu không tin cậy ở UI. Required khi public nếu contract yêu cầu.                                                              |
-| `duration_minutes` | `integer`     | NN                              | `CHECK (duration_minutes > 0)`; không tự áp một giới hạn phút tối đa chưa chốt.                                                                     |
-| `director`         | `text`        | NULL                            | Tên đạo diễn dạng nội dung; chưa tạo entity người/đạo diễn riêng ngoài phạm vi.                                                                     |
-| `cast_names`       | `text[]`      | NN; `ARRAY[]::text[]`           | Danh sách tên diễn viên đề xuất để lưu nội dung; cấm phần tử rỗng/null bằng validation. Đây là thay cách đặt cột gợi ý `cast`, cần D-02/DTO review. |
-| `poster_url`       | `text`        | NULL                            | URL poster; Zod kiểm URL/scheme theo contract, không coi regex DB là bộ kiểm URL đầy đủ.                                                            |
-| `trailer_url`      | `text`        | NULL                            | URL trailer; validate như poster. Không thêm upload/media service vào ERD này.                                                                      |
-| `age_rating`       | `text`        | NULL                            | Mã phân loại; tập giá trị/required theo D-02, chưa tự chọn enum.                                                                                    |
-| `release_date`     | `date`        | NULL                            | Ngày phát hành theo lịch, không phải timestamp; required/range theo contract.                                                                       |
-| `status`           | `text`        | NN; service gán                 | CHECK IN (now_showing, coming_soon, hidden).                                                                                                        |
-| `created_at`       | `timestamptz` | NN; `CURRENT_TIMESTAMP`         | Thời điểm tạo.                                                                                                                                      |
-| `updated_at`       | `timestamptz` | NN; `CURRENT_TIMESTAMP` khi tạo | Service cập nhật khi sửa; default không tự chạy lại trên UPDATE.                                                                                    |
+| Cột                | PostgreSQL    | Null/default đề xuất            | Khóa / ràng buộc / ý nghĩa                                                                                                                                                        |
+| ------------------ | ------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`               | `uuid`        | NN; server sinh                 | PK `pk_movies`; không dùng title/slug làm định danh liên module.                                                                                                                  |
+| `title`            | `text`        | NN                              | `CHECK (btrim(title) <> '')`; không UNIQUE vì các phim khác nhau có thể trùng tên.                                                                                                |
+| `slug`             | `text`        | NN                              | UNIQUE `uq_movies_slug`; không rỗng, chuẩn hóa chữ thường/trim trước lưu, CHECK tương ứng. D-02 cần duyệt sinh/đổi slug.                                                          |
+| `synopsis`         | `text`        | NULL                            | Mô tả; xử lý như dữ liệu không tin cậy ở UI. Required khi public nếu contract yêu cầu.                                                                                            |
+| `duration_minutes` | `integer`     | NN                              | `CHECK (duration_minutes > 0)`; không tự áp một giới hạn phút tối đa chưa chốt.                                                                                                   |
+| `director`         | `text`        | NULL                            | Tên đạo diễn dạng nội dung; chưa tạo entity người/đạo diễn riêng ngoài phạm vi.                                                                                                   |
+| `cast_names`       | `text[]`      | NN; `ARRAY[]::text[]`           | Danh sách tên diễn viên đề xuất để lưu nội dung; cấm phần tử rỗng/null bằng validation. Đây là thay cách đặt cột gợi ý `cast`, cần D-02/DTO review.                               |
+| `poster_url`       | `text`        | NULL                            | URL poster; Zod kiểm URL/scheme theo contract, không coi regex DB là bộ kiểm URL đầy đủ.                                                                                          |
+| `backdrop_url`     | `text`        | NULL                            | URL ảnh nền ngang (`16:9`) cho hero/banner phim; bổ sung qua migration `202612280002_add_movie_backdrops.js` (PR #114), chấp nhận `http(s)://` hoặc đường dẫn cùng origin `/...`. |
+| `trailer_url`      | `text`        | NULL                            | URL trailer; validate như poster. Không thêm upload/media service vào ERD này.                                                                                                    |
+| `age_rating`       | `text`        | NULL                            | Mã phân loại; tập giá trị/required theo D-02, chưa tự chọn enum.                                                                                                                  |
+| `release_date`     | `date`        | NULL                            | Ngày phát hành theo lịch, không phải timestamp; required/range theo contract.                                                                                                     |
+| `status`           | `text`        | NN; service gán                 | CHECK IN (now_showing, coming_soon, hidden).                                                                                                                                      |
+| `created_at`       | `timestamptz` | NN; `CURRENT_TIMESTAMP`         | Thời điểm tạo.                                                                                                                                                                    |
+| `updated_at`       | `timestamptz` | NN; `CURRENT_TIMESTAMP` khi tạo | Service cập nhật khi sửa; default không tự chạy lại trên UPDATE.                                                                                                                  |
 
 **Bắt buộc để lưu nháp trong bản đề xuất:** id, title, slug, duration, status và timestamps. Nullability mô tả/poster/tuổi/ngày không tự cho phép công khai phim thiếu thông tin; điều kiện publish/hiển thị phải theo D-02 và use cases O-01/O-04.
 
@@ -321,7 +322,14 @@ PK/UNIQUE đã có index bảo vệ; FK không tự tạo index ở phía con, c
 
 ### 7.2. Tối ưu truy vấn
 
-Index phục vụ search, lịch theo rạp/phim, pagination và report đánh giá trong [DB-PERF-01](../implementation-backlog.md#database-performance-optimization-db-perf-01).
+6 index tối ưu cho `movies`, `movie_genres` và `showtimes` đã được đánh giá trong [Báo cáo benchmark DB-PERF-01 TV3](../reports/tv3-performance-benchmark.md) và chính thức áp dụng lên Core DB qua migration `202612280001_tv1_db_perf_01_catalog_showtime_indexes.js` (PR #109):
+
+- `idx_movies_status_release_id` trên `movies (status, release_date DESC NULLS LAST, id DESC)`
+- `idx_movie_genres_genre_movie` trên `movie_genres (genre_id, movie_id)`
+- `idx_showtimes_movie_start_id` trên `showtimes (movie_id, start_at, id)`
+- `idx_showtimes_cinema_start_id` trên `showtimes (cinema_id, start_at, id)`
+- `idx_showtimes_status_start_id` trên `showtimes (status, start_at, id)`
+- `idx_showtimes_active_lifecycle_end` (partial index) trên `showtimes (end_at) WHERE status IN ('on_sale', 'started')`
 
 ## 8. Phân quyền và các ràng buộc thuộc service
 
@@ -340,7 +348,7 @@ TV4 phải phối hợp race giữa **sửa room/thời gian suất** và **tạ
 
 ## 9. Thứ tự migration và seed
 
-TV3 tạo movies và genres ở C09, movie_genres ở C10 và showtimes ở C11. TV1 provision btree_gist trước C11 theo [chính sách quản trị database](database-governance-and-security.md). Các khóa đích users, cinemas, rooms(id, cinema_id) có trước C11. Seed theo [ERD tổng](system-erd-and-order.md). Với suất demo đã publish, chạy logic tạo ghế theo suất và chốt sức chứa ở mục 6.1 trong cùng transaction.
+TV3 tạo `movies` và `genres` ở `C09` (`202612140009`), `movie_genres` ở `C10` (`202612140010`), `showtimes` ở `C11` (`202612140011`), 6 index hiệu năng DB-PERF-01 ở `202612280001_tv1_db_perf_01_catalog_showtime_indexes.js` (PR #109) và cột `movies.backdrop_url` ở `202612280002_add_movie_backdrops.js` (PR #114). TV1 provision `btree_gist` trước `C11` theo [chính sách quản trị database](database-governance-and-security.md). Các khóa đích `users`, `cinemas`, `rooms(id, cinema_id)` có trước `C11`. Seed demo gồm `05_tv3_movie_genre.js`, `06_tv3_showtime.js` và `08_tv3_ui_demo_catalogue.js` đồng bộ với `07_tv4_showtime_seats.js` theo [ERD tổng](system-erd-and-order.md). Với suất demo đã publish, chạy logic tạo ghế theo suất và chốt sức chứa ở mục 6.1 trong cùng transaction.
 
 ## 10. Các lựa chọn thiết kế cần review
 

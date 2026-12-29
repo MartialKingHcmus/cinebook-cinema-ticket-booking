@@ -20,6 +20,7 @@ export function ShowtimeFormDialog({
   hasScopedProviders,
   hasScopedCinemasProvider,
   hasScopedRoomsProvider,
+  errorMessage = null,
   isPending,
 }) {
   const dialogRef = useRef(null);
@@ -72,6 +73,14 @@ export function ShowtimeFormDialog({
 
         <form onSubmit={onSubmit} noValidate className="space-y-4 px-6 py-5">
           {!editingShowtime && <h2 className="sr-only">Tạo suất chiếu nháp mới</h2>}
+          {errorMessage && (
+            <div
+              role="alert"
+              className="rounded-control border border-destructive bg-destructive/10 p-3 text-sm font-medium text-destructive"
+            >
+              {errorMessage}
+            </div>
+          )}
           <Select label="Phim" error={errors.movieId?.message} {...register('movieId')}>
             <option value="">Chọn phim</option>
             {movies.map((movie) => (

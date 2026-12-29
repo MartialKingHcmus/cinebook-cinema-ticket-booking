@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchManagerCinemas,
@@ -447,11 +447,16 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
       target: { value: '2029-06-15T19:00' },
     });
 
-    // First submit hits 409 SHOWTIME_OVERLAP
+    // First submit hits 409 SHOWTIME_OVERLAP -> single alert rendered inside open dialog, none outside
+    const overlapMessage = 'Phòng chiếu đã có lịch trùng (gồm 15 phút buffer dọn phòng).';
     fireEvent.click(screen.getByRole('button', { name: 'Tạo suất nháp' }));
-    expect(
-      await screen.findByText('Phòng chiếu đã có lịch trùng (gồm 15 phút buffer dọn phòng).'),
-    ).toBeTruthy();
+    const openCreateDialog = document.querySelector('dialog[open]');
+    expect(openCreateDialog).toBeTruthy();
+    const createDialogAlert = await within(openCreateDialog).findByRole('alert');
+    expect(createDialogAlert.textContent).toContain(overlapMessage);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getAllByRole('alert')[0]).toBe(createDialogAlert);
+    expect(screen.getAllByText(overlapMessage)).toHaveLength(1);
 
     // Verify RFC 3339 +07:00 conversion
     const createReq = requests.find(
@@ -459,10 +464,13 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     );
     expect(createReq?.body?.startAt).toBe('2029-06-15T19:00:00+07:00');
 
-    // Second submit succeeds
+    // Second submit succeeds -> closes modal and shows status banner outside
     failCreateOverlap = false;
     fireEvent.click(screen.getByRole('button', { name: 'Tạo suất nháp' }));
     expect(await screen.findByText('Đã tạo suất chiếu nháp.')).toBeTruthy();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Đã tạo suất chiếu nháp.');
 
     // Publish draft with confirmation dialog
     fireEvent.click(screen.getByRole('button', { name: 'Mở bán' }));
@@ -473,6 +481,116 @@ describe('TV3 Backoffice Manager UI (Showtimes)', () => {
     expect(
       requests.some((r) => r.method === 'POST' && r.url.endsWith(`/${SHOWTIME_ID}/publish`)),
     ).toBe(true);
+  });
+
+  it('renders API error alert strictly once inside the edit dialog and closes modal after successful update', async () => {
+    const patchRequests = [];
+    let failEditOverlap = true;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/movies')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: MOVIE_ID, title: 'Dune 2', durationMinutes: 166, status: 'now_showing' }],
+            meta: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1, requestId: 'r-m' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (init.method === 'PATCH' && urlStr.includes(`/manager/showtimes/${SHOWTIME_ID}`)) {
+        patchRequests.push(init.body ? JSON.parse(init.body) : null);
+        if (failEditOverlap) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'SHOWTIME_OVERLAP',
+                message: 'Overlap on update',
+                requestId: 'r-st-patch-overlap',
+              },
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: SHOWTIME_ID,
+              movieId: MOVIE_ID,
+              cinemaId: CINEMA_ID,
+              roomId: ROOM_ID,
+              format: 'IMAX',
+              startAt: '2029-06-15T13:00:00.000Z',
+              endAt: '2029-06-15T15:46:00.000Z',
+              status: 'draft',
+            },
+            meta: { requestId: 'r-patch-ok' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: SHOWTIME_ID,
+              movieId: MOVIE_ID,
+              cinemaId: CINEMA_ID,
+              roomId: ROOM_ID,
+              format: 'IMAX',
+              startAt: '2029-06-15T12:00:00.000Z',
+              endAt: '2029-06-15T14:46:00.000Z',
+              bufferMinutes: 15,
+              occupiedUntilAt: '2029-06-15T15:01:00.000Z',
+              status: 'draft',
+            },
+          ],
+          meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1, requestId: 'r-list' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderWithQuery(
+      <ShowtimesManagerPage
+        accessToken="manager-jwt"
+        cacheScope="mgr-edit-1"
+        listManagerCinemas={mockScopedCinemas}
+        listManagerRooms={mockScopedRooms}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
+    expect(await screen.findByText('Dune 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    const openEditDialog = document.querySelector('dialog[open]');
+    expect(openEditDialog).toBeTruthy();
+    expect(await within(openEditDialog).findByText('Phòng IMAX 01 (2D/IMAX)')).toBeTruthy();
+
+    fireEvent.change(within(openEditDialog).getByLabelText('Giờ bắt đầu (UTC+7)'), {
+      target: { value: '2029-06-15T20:00' },
+    });
+
+    // First PATCH fails with 409 SHOWTIME_OVERLAP -> single alert strictly inside dialog, none outside
+    const overlapMessage = 'Phòng chiếu đã có lịch trùng (gồm 15 phút buffer dọn phòng).';
+    fireEvent.click(within(openEditDialog).getByRole('button', { name: 'Lưu suất chiếu' }));
+    const dialogAlert = await within(openEditDialog).findByRole('alert');
+    expect(dialogAlert.textContent).toContain(overlapMessage);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getAllByRole('alert')[0]).toBe(dialogAlert);
+    expect(screen.getAllByText(overlapMessage)).toHaveLength(1);
+    expect(document.querySelector('dialog[open]')).toBe(openEditDialog);
+
+    // Second PATCH succeeds -> closes modal and displays status banner outside
+    failEditOverlap = false;
+    fireEvent.click(within(openEditDialog).getByRole('button', { name: 'Lưu suất chiếu' }));
+    expect(await screen.findByText('Đã cập nhật suất chiếu nháp.')).toBeTruthy();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Đã cập nhật suất chiếu nháp.');
+    expect(patchRequests).toHaveLength(2);
+    expect(patchRequests[1]?.startAt).toBe('2029-06-15T20:00:00+07:00');
   });
 
   it('isolates local edit/confirm/pending-mutation state across sessions and resets when scoped providers drop out (R47-F03-R04)', async () => {
