@@ -379,6 +379,11 @@ describe('TV4 Booking UI flow', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/vừa có người giữ hoặc đặt/i);
+    const summaryCard = screen.getByLabelText('Tóm tắt chọn ghế');
+    expect(alert.closest('aside')).not.toBeNull();
+    expect(
+      summaryCard.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('reuses the exact Idempotency-Key when retrying hold after a lost response and rotates when seats change', async () => {
@@ -1397,5 +1402,70 @@ describe('TV4 Booking UI flow', () => {
 
   it('maps ORPHAN_SEAT_NOT_ALLOWED to a clear Vietnamese validation message', () => {
     expect(getBookingErrorMessage({ code: 'ORPHAN_SEAT_NOT_ALLOWED' })).toContain('ghế trống lẻ');
+  });
+
+  it('renders aisle breaks only for real positionX coordinate gaps', async () => {
+    const aisleSeats = [
+      // Row A: 8 contiguous seats (positionX 0..7) — no fake center aisle
+      ...Array.from({ length: 8 }, (_, idx) => ({
+        seatId: `50000000-0000-4000-8000-${String(101 + idx).padStart(12, '0')}`,
+        seatCode: `A0${idx + 1}`,
+        rowLabel: 'A',
+        seatNumber: idx + 1,
+        positionX: idx,
+        positionY: 0,
+        seatType: 'NORMAL',
+        seatGroupId: null,
+        physicalStatus: 'ACTIVE',
+        status: 'AVAILABLE',
+        priceVnd: 80000,
+      })),
+      // Row B: real aisle gap missing positionX=4 (0,1,2,3 | 5,6,7,8)
+      ...[0, 1, 2, 3, 5, 6, 7, 8].map((posX, idx) => ({
+        seatId: `50000000-0000-4000-8000-${String(201 + idx).padStart(12, '0')}`,
+        seatCode: `B0${idx + 1}`,
+        rowLabel: 'B',
+        seatNumber: idx + 1,
+        positionX: posX,
+        positionY: 1,
+        seatType: 'NORMAL',
+        seatGroupId: null,
+        physicalStatus: 'ACTIVE',
+        status: 'AVAILABLE',
+        priceVnd: 80000,
+      })),
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (url.endsWith(`/showtimes/${SHOWTIME_ID}/seats`)) {
+          return new Response(
+            JSON.stringify({
+              ...seatMapPayload,
+              data: {
+                ...seatMapPayload.data,
+                seatMap: { ...seatMapPayload.data.seatMap, seats: aisleSeats },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderBookingApp(`/showtimes/${SHOWTIME_ID}/seats`);
+    await screen.findByRole('button', { name: /Ghế A01/i });
+
+    for (let i = 1; i <= 8; i += 1) {
+      const btn = screen.getByRole('button', { name: new RegExp(`Ghế A0${i}`, 'i') });
+      expect(btn.parentElement?.getAttribute('data-aisle-break')).toBeNull();
+    }
+
+    for (let i = 1; i <= 8; i += 1) {
+      const btn = screen.getByRole('button', { name: new RegExp(`Ghế B0${i}`, 'i') });
+      expect(btn.parentElement?.getAttribute('data-aisle-break')).toBe(i === 5 ? 'true' : null);
+    }
   });
 });
