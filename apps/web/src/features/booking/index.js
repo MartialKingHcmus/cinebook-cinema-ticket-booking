@@ -1,7 +1,4 @@
-import { BookingLayout } from './booking-context.jsx';
-import { CheckoutPage } from './CheckoutPage.jsx';
-import { SeatMapPage } from './SeatMapPage.jsx';
-
+export { bookingRoutes } from './booking-routes.js';
 export { BookingLayout, BookingProvider } from './booking-context.jsx';
 export { useBooking } from './booking-context.js';
 export { CheckoutPage } from './CheckoutPage.jsx';
@@ -37,13 +34,3 @@ export {
   resolveSafePaymentPath,
   toggleSeatSelection,
 } from './booking.helpers.js';
-
-export const bookingRoutes = [
-  {
-    Component: BookingLayout,
-    children: [
-      { path: 'showtimes/:showtimeId/seats', Component: SeatMapPage },
-      { path: 'checkout', Component: CheckoutPage },
-    ],
-  },
-];

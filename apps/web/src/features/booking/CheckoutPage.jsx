@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button.jsx';
 import { Card } from '../../components/ui/feedback.jsx';
 import { Input } from '../../components/ui/fields.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
+import { authApi, authQueryKeys } from '../auth/index.js';
 import { sandboxPaymentUrl } from '../payment-result/index.js';
 import {
   bookingQueryKeys,
@@ -37,7 +38,7 @@ const guestContactFormSchema = z.object({
 export function CheckoutPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { accessToken } = useAuth();
+  const { accessToken, sessionScope, user } = useAuth();
   const { state, dispatch } = useBooking();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitError, setSubmitError] = useState(null);
@@ -67,6 +68,7 @@ export function CheckoutPage() {
   const combosQuery = useQuery({
     queryKey: bookingQueryKeys.activeCombos(),
     enabled: Boolean(activeHold),
+    staleTime: 30_000,
     retry: 1,
     queryFn: ({ signal }) => fetchActiveCombos({ signal }),
   });
@@ -91,6 +93,14 @@ export function CheckoutPage() {
       : availableProviders[0];
   const [selectedProviderChoice, setSelectedProviderChoice] = useState(null);
 
+  const isAuthenticatedCustomer = Boolean(accessToken);
+  const profileQuery = useQuery({
+    queryKey: authQueryKeys.profile(sessionScope),
+    enabled: Boolean(accessToken && sessionScope && activeHold),
+    staleTime: 60_000,
+    retry: 1,
+    queryFn: ({ signal }) => authApi.getMe(accessToken, { signal }),
+  });
   const combos = useMemo(() => combosQuery.data?.data ?? [], [combosQuery.data?.data]);
   const comboSubtotalVnd = useMemo(
     () => computeComboSubtotal(state.comboQuantities, combos),
@@ -302,7 +312,73 @@ export function CheckoutPage() {
         className="cine-checkout-form grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]"
       >
         <div className="space-y-6">
-          {!accessToken && (
+          {isAuthenticatedCustomer ? (
+            <Card className="space-y-4 p-5" aria-labelledby="customer-contact-heading">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="customer-contact-heading" className="text-base font-bold">
+                  Thông tin nhận vé
+                </h2>
+                {profileQuery.isPending && sessionScope ? (
+                  <span role="status" className="text-xs text-muted-foreground">
+                    Đang tải hồ sơ…
+                  </span>
+                ) : null}
+              </div>
+
+              {(() => {
+                const profile = profileQuery.data;
+                const displayName = profile?.fullName || user?.fullName || 'Chưa cập nhật';
+                const displayEmail = profile?.email || user?.email || 'Chưa cập nhật';
+                const rawPhone = profile?.phone ?? user?.phone;
+                const displayPhone =
+                  typeof rawPhone === 'string' && rawPhone.trim()
+                    ? rawPhone.trim()
+                    : 'Chưa cập nhật';
+                return (
+                  <dl className="grid gap-4 sm:grid-cols-2">
+                    <div className="min-w-0 space-y-1">
+                      <dt className="text-xs font-medium text-muted-foreground">Họ và tên</dt>
+                      <dd className="break-words text-sm font-medium text-foreground">
+                        {displayName}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <dt className="text-xs font-medium text-muted-foreground">Số điện thoại</dt>
+                      <dd className="break-words text-sm font-medium text-foreground">
+                        {displayPhone}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 space-y-1 sm:col-span-2">
+                      <dt className="text-xs font-medium text-muted-foreground">Email</dt>
+                      <dd className="break-all text-sm font-medium text-foreground">
+                        {displayEmail}
+                      </dd>
+                    </div>
+                  </dl>
+                );
+              })()}
+
+              {profileQuery.isError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-elevated px-3 py-2 text-xs text-muted-foreground"
+                >
+                  <span>
+                    Không tải được đầy đủ hồ sơ tài khoản. Bạn vẫn có thể tiếp tục đặt vé bằng thông
+                    tin tài khoản hiện tại.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => profileQuery.refetch()}
+                  >
+                    Thử lại
+                  </Button>
+                </div>
+              ) : null}
+            </Card>
+          ) : (
             <Card className="space-y-4 p-5">
               <h2 className="text-base font-bold">Thông tin nhận vé (Khách)</h2>
 

@@ -1,16 +1,17 @@
-import { Armchair, Check, Diamond, Lock, X } from 'lucide-react';
+import { Check, Diamond, Lock, X } from 'lucide-react';
 import { cn } from '../../lib/utils.js';
+import { SeatGlyph } from './seat-glyph.jsx';
 
 const indicators = {
-  AVAILABLE: [Armchair, 'Còn trống', 'text-seat-available'],
+  AVAILABLE: [null, 'Còn trống', 'text-seat-available'],
   SELECTED: [Check, 'Đã chọn', 'bg-seat-selected text-seat-selected-foreground'],
   CURRENT_HOLD: [Diamond, 'Bạn đang giữ', 'text-seat-current-hold'],
   HELD: [Lock, 'Người khác đang giữ', 'text-seat-held'],
-  BOOKED: [Armchair, 'Đã đặt', 'border-dashed text-seat-booked'],
+  BOOKED: [null, 'Đã đặt', 'border-dashed text-seat-booked'],
   BLOCKED: [X, 'Không khả dụng', 'text-seat-blocked'],
 };
 
-export function SeatIndicator({ state, code }) {
+export function SeatIndicator({ state, code, tier = 'NORMAL' }) {
   const [Icon, label, style] = indicators[state];
   return (
     <span
@@ -19,12 +20,11 @@ export function SeatIndicator({ state, code }) {
         style,
       )}
     >
-      <Icon
-        aria-hidden="true"
-        size={20}
-        strokeWidth={2.5}
-        fill={state === 'BOOKED' ? 'currentColor' : 'none'}
-      />
+      {Icon ? (
+        <Icon aria-hidden="true" size={20} strokeWidth={2.5} fill="none" />
+      ) : (
+        <SeatGlyph type={tier} size={20} filled={state === 'BOOKED'} />
+      )}
       <span>{code}</span>
       <span className="sr-only">{label}</span>
     </span>

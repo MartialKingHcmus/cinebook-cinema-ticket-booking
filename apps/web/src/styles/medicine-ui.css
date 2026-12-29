@@ -57,9 +57,16 @@
   display: flex;
   flex-direction: column;
   min-height: 100svh;
+  overflow-x: clip;
   --font-sans: 'Be Vietnam Pro', system-ui, sans-serif;
   --font-display: 'Playfair Display', Georgia, serif;
   font-family: var(--font-sans);
+}
+.cine-main-area {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 .cine-main {
   flex: 1;
@@ -2390,8 +2397,20 @@
   .cine-sidebar-search {
     display: none;
   }
-  .cine-app-with-sidebar .content-container {
-    width: min(75rem, 100% - 168px);
+  .cine-app-with-sidebar {
+    --cine-sidebar-rail-space: 92px;
+  }
+  .cine-app-with-sidebar .cine-main-area {
+    margin-left: var(--cine-sidebar-rail-space);
+    width: calc(100% - var(--cine-sidebar-rail-space));
+    min-width: 0;
+  }
+  .cine-app-with-sidebar .cine-main-area .content-container {
+    width: min(75rem, calc(100% - 2 * var(--gutter)));
+    margin-inline: auto;
+  }
+  .cine-app-with-sidebar .cine-main-area .content-container:has(> .tv4-seat-map-scope) {
+    width: min(94rem, calc(100% - 2 * var(--gutter)));
   }
   .cine-sidebar {
     left: 16px;

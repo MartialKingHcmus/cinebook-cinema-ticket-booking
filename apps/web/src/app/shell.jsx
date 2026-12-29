@@ -448,77 +448,79 @@ export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRo
           </div>
         </aside>
 
-        <main
-          id="main-content"
-          tabIndex={-1}
-          className={
-            home
-              ? 'cine-main print:m-0 print:p-0'
-              : 'cine-main content-container py-10 sm:py-14 print:m-0 print:max-w-none print:p-0'
-          }
-        >
-          {auth?.status === 'expired' ? (
-            <p
-              className="mb-4 rounded-control border border-border bg-surface p-3 text-sm"
-              role="status"
-            >
-              Phiên đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại để tiếp tục.
-            </p>
-          ) : null}
-          {isBackofficeProp && (
-            <nav aria-label="Đường dẫn" className="mb-4 text-xs text-muted-foreground">
-              <ol className="flex flex-wrap items-center gap-1.5">
-                <li>{BACKOFFICE_AREA_LABELS[backofficeRole] ?? 'Vận hành'}</li>
-                {matches
-                  .map((match) => match.handle?.breadcrumb)
-                  .filter(Boolean)
-                  .map((crumb) => (
-                    <li key={crumb} className="flex items-center gap-1.5">
-                      <span aria-hidden="true">/</span>
-                      <span className="font-medium text-foreground">{crumb}</span>
-                    </li>
-                  ))}
-              </ol>
-            </nav>
-          )}
-          {isBackofficeProp ? (
-            <Outlet />
-          ) : (
-            <PublicOutlet
-              pathname={location.pathname}
-              initializing={auth?.status === 'initializing'}
-            />
-          )}
-        </main>
+        <div className="cine-main-area">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className={
+              home
+                ? 'cine-main print:m-0 print:p-0'
+                : 'cine-main content-container py-10 sm:py-14 print:m-0 print:max-w-none print:p-0'
+            }
+          >
+            {auth?.status === 'expired' ? (
+              <p
+                className="mb-4 rounded-control border border-border bg-surface p-3 text-sm"
+                role="status"
+              >
+                Phiên đã hết hạn hoặc bị thu hồi. Hãy đăng nhập lại để tiếp tục.
+              </p>
+            ) : null}
+            {isBackofficeProp && (
+              <nav aria-label="Đường dẫn" className="mb-4 text-xs text-muted-foreground">
+                <ol className="flex flex-wrap items-center gap-1.5">
+                  <li>{BACKOFFICE_AREA_LABELS[backofficeRole] ?? 'Vận hành'}</li>
+                  {matches
+                    .map((match) => match.handle?.breadcrumb)
+                    .filter(Boolean)
+                    .map((crumb) => (
+                      <li key={crumb} className="flex items-center gap-1.5">
+                        <span aria-hidden="true">/</span>
+                        <span className="font-medium text-foreground">{crumb}</span>
+                      </li>
+                    ))}
+                </ol>
+              </nav>
+            )}
+            {isBackofficeProp ? (
+              <Outlet />
+            ) : (
+              <PublicOutlet
+                pathname={location.pathname}
+                initializing={auth?.status === 'initializing'}
+              />
+            )}
+          </main>
 
-        {!workOnly && (
-          <footer className="cine-footer print:hidden">
-            <div className="content-container cine-footer-grid">
-              <div>
-                <Link className="cine-logo" to="/">
-                  <Brand />
-                </Link>
-                <p>Đặt vé xem phim trực tuyến.</p>
+          {!workOnly && (
+            <footer className="cine-footer print:hidden">
+              <div className="content-container cine-footer-grid">
+                <div>
+                  <Link className="cine-logo" to="/">
+                    <Brand />
+                  </Link>
+                  <p>Đặt vé xem phim trực tuyến.</p>
+                </div>
+                <div>
+                  <h2>Khám phá</h2>
+                  <Link to="/movies">Danh mục phim</Link>
+                  <Link to="/showtimes">Lịch chiếu</Link>
+                </div>
+                <div>
+                  <h2>Vé của bạn</h2>
+                  <Link to="/bookings">Tra cứu đơn đặt</Link>
+                  {history && <Link to="/account/bookings">Vé của tôi</Link>}
+                </div>
               </div>
-              <div>
-                <h2>Khám phá</h2>
-                <Link to="/movies">Danh mục phim</Link>
-                <Link to="/showtimes">Lịch chiếu</Link>
+              <div className="content-container cine-footer-bottom">
+                Cinebook · Đồ án đặt vé xem phim{' '}
+                <span className="cine-credit">
+                  Bầu trời: ESO/S. Brunier, CC BY 4.0 — tài nguyên tham chiếu Medi-Cine.
+                </span>
               </div>
-              <div>
-                <h2>Vé của bạn</h2>
-                <Link to="/bookings">Tra cứu đơn đặt</Link>
-                {history && <Link to="/account/bookings">Vé của tôi</Link>}
-              </div>
-            </div>
-            <div className="content-container cine-footer-bottom">
-              Cinebook · Đồ án đặt vé xem phim{' '}
-              <span className="cine-credit">
-                Bầu trời: ESO/S. Brunier, CC BY 4.0 — tài nguyên tham chiếu Medi-Cine.
-              </span>
-            </div>
-          </footer>
-        )}
+            </footer>
+          )}
+        </div>
       </div>
     </TetMotionContext.Provider>
   );

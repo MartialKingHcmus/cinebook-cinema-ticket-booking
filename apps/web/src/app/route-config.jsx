@@ -7,7 +7,7 @@ import { LoadingState } from '../components/async-state.jsx';
 import { routes as paymentResultRoutes } from '../features/payment-result/index.js';
 import { RequireAuth } from '../features/auth/protected-route.jsx';
 import { PublicBookingBoundary } from './feature-auth-adapters.jsx';
-import { bookingRoutes } from '../features/booking/index.js';
+import { bookingRoutes } from '../features/booking/booking-routes.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 
 const lazyMovieRoutes = [
