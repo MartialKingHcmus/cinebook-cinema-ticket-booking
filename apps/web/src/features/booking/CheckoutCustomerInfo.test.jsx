@@ -239,6 +239,68 @@ describe('CheckoutPage authenticated customer information', () => {
     expect(bookingPayload.acceptedTotalVnd).toBe(150000);
   });
 
+  it('allows submitting checkout even when /users/me stays failing', async () => {
+    let bookingPayload = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (url.includes('/combos')) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: 'c1', name: 'Combo Bắp Nước', priceVnd: 55000, status: 'ACTIVE' }],
+              meta: { requestId: 'req-combos' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('/users/me')) {
+          return new Response(
+            JSON.stringify({
+              error: { code: 'INTERNAL_ERROR', message: 'Profile down', requestId: 'r-down' },
+            }),
+            { status: 500, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('/bookings') && init?.method === 'POST') {
+          bookingPayload = JSON.parse(init.body);
+          return new Response(
+            JSON.stringify({
+              data: {
+                bookingCode: 'CBK9998887',
+                payment: { paymentUrl: '/payment/result?bookingCode=CBK9998887' },
+              },
+              meta: { requestId: 'req-book-down' },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+
+    renderCheckout({
+      accessToken: 'tok-customer-down',
+      sessionScope: 'session-down',
+      user: { fullName: 'Khách Dự Phòng', email: 'fallback@example.com', roles: ['customer'] },
+      state: {
+        activeHold: HOLD_FIXTURE,
+        comboQuantities: { c1: 1 },
+        checkoutIdempotencyKey: null,
+        checkoutRequestFingerprint: null,
+      },
+    });
+
+    expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Thanh toán/i }));
+    await waitFor(() => expect(bookingPayload).not.toBeNull());
+    expect(bookingPayload.contact).toBeUndefined();
+    expect(bookingPayload.guestName).toBeUndefined();
+    expect(bookingPayload.guestEmail).toBeUndefined();
+    expect(bookingPayload.guestPhone).toBeUndefined();
+    expect(bookingPayload.acceptedTotalVnd).toBe(150000);
+  });
+
   it('keeps the guest contact form and avoids /users/me when unauthenticated', async () => {
     const fetchMock = vi.fn(async (input) => {
       const url = String(input);
@@ -302,6 +364,7 @@ describe('CheckoutPage authenticated customer information', () => {
       queryClient: sharedClient,
     });
     expect(await screen.findByText('Khách A')).toBeTruthy();
+    expect(await screen.findByText('0911111111')).toBeTruthy();
     first.unmount();
 
     renderCheckout({
@@ -311,6 +374,7 @@ describe('CheckoutPage authenticated customer information', () => {
       queryClient: sharedClient,
     });
     expect(await screen.findByText('Khách B')).toBeTruthy();
+    expect(await screen.findByText('0911111112')).toBeTruthy();
     expect(screen.queryByText('Khách A')).toBeNull();
     expect(screen.queryByText('0911111111')).toBeNull();
   });

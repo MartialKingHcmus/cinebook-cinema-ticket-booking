@@ -1,7 +1,44 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
+import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
+
+export const INITIAL_JS_BUDGET_BYTES = 250 * 1024;
+export const INITIAL_TOTAL_DECIMAL_BUDGET_BYTES = 250_000;
+
+export function evaluateInitialAssetBudget(measuredAssets) {
+  const jsAssets = measuredAssets.filter((a) => a.kind.startsWith('js-'));
+  const cssAssets = measuredAssets.filter((a) => a.kind === 'css');
+  const totalInitialJsGzipBytes = jsAssets.reduce((acc, a) => acc + a.gzipBytes, 0);
+  const totalInitialCssGzipBytes = cssAssets.reduce((acc, a) => acc + a.gzipBytes, 0);
+  const totalInitialAssetsGzipBytes = totalInitialJsGzipBytes + totalInitialCssGzipBytes;
+  return {
+    assets: measuredAssets,
+    totalInitialJsGzipBytes,
+    totalInitialJsGzipKb: Number((totalInitialJsGzipBytes / 1024).toFixed(2)),
+    totalInitialCssGzipBytes,
+    totalInitialAssetsGzipBytes,
+    totalInitialAssetsGzipKb: Number((totalInitialAssetsGzipBytes / 1024).toFixed(2)),
+    budget250KbLimitBytes: INITIAL_JS_BUDGET_BYTES,
+    budget250DecimalBytes: INITIAL_TOTAL_DECIMAL_BUDGET_BYTES,
+    within250KbBudget: totalInitialJsGzipBytes <= INITIAL_JS_BUDGET_BYTES,
+    withinTotal250KbDecimalBudget: totalInitialAssetsGzipBytes < INITIAL_TOTAL_DECIMAL_BUDGET_BYTES,
+  };
+}
+
+export function assertInitialAssetBudget(budget) {
+  assert.equal(
+    budget.within250KbBudget,
+    true,
+    `Initial JS gzip ${budget.totalInitialJsGzipBytes} B exceeds ${budget.budget250KbLimitBytes} B`,
+  );
+  assert.equal(
+    budget.withinTotal250KbDecimalBudget,
+    true,
+    `Total initial JS+CSS gzip ${budget.totalInitialAssetsGzipBytes} B must be < ${budget.budget250DecimalBytes} B`,
+  );
+}
 
 const WEB_URL = process.env.WEB_BASE_URL || 'http://localhost:5173';
 const CORE_URL = process.env.CORE_BASE_URL || 'http://localhost:3001';
@@ -163,11 +200,7 @@ async function main() {
     });
   }
 
-  const jsAssets = measuredAssets.filter((a) => a.kind.startsWith('js-'));
-  const cssAssets = measuredAssets.filter((a) => a.kind === 'css');
-  const totalInitialJsGzipBytes = jsAssets.reduce((acc, a) => acc + a.gzipBytes, 0);
-  const totalInitialCssGzipBytes = cssAssets.reduce((acc, a) => acc + a.gzipBytes, 0);
-  const totalInitialAssetsGzipBytes = totalInitialJsGzipBytes + totalInitialCssGzipBytes;
+  const initialAssetsFromHtml = evaluateInitialAssetBudget(measuredAssets);
 
   // 2. Select real public movie for CSR (/movies/:id) vs SSR (/share/movies/:id) HTTP comparison
   const movies = await fetchJson(`${CORE_API_BASE}/movies`);
@@ -235,18 +268,7 @@ async function main() {
       coreUrl: CORE_URL,
     },
     movie: { id: movie.id, title: movie.title },
-    initialAssetsFromHtml: {
-      assets: measuredAssets,
-      totalInitialJsGzipBytes,
-      totalInitialJsGzipKb: Number((totalInitialJsGzipBytes / 1024).toFixed(2)),
-      totalInitialCssGzipBytes,
-      totalInitialAssetsGzipBytes,
-      totalInitialAssetsGzipKb: Number((totalInitialAssetsGzipBytes / 1024).toFixed(2)),
-      budget250KbLimitBytes: 250 * 1024,
-      budget250DecimalBytes: 250_000,
-      within250KbBudget: totalInitialJsGzipBytes <= 250 * 1024,
-      withinTotal250KbDecimalBudget: totalInitialAssetsGzipBytes < 250_000,
-    },
+    initialAssetsFromHtml,
     httpErrorStatusChecks: {
       invalidMovieIdStatus: badIdRes.status,
       missingMovieIdStatus: missingIdRes.status,
@@ -257,11 +279,13 @@ async function main() {
       coreJsonMovieDetailApi: apiDetailReport,
     },
   };
-  assert.equal(output.initialAssetsFromHtml.within250KbBudget, true);
+  assertInitialAssetBudget(output.initialAssetsFromHtml);
   console.log(JSON.stringify(output, null, 2));
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}
