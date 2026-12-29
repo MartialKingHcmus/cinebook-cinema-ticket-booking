@@ -1,12 +1,12 @@
 # TV4 — Playwright E2E Readiness & Tiến độ Giai đoạn Hoàn thiện
 
 - **Owner:** TV4 — Trương Lê Vũ Hoàng (`tlvhoang06`)
-- **PR #120 base (`origin/develop` sau PR #119):** `cbe3f99` (`cbe3f999b2555df9ff06d8edcbafac807f5c078c`)
-- **Baseline source dùng cho lượt đo responsive/screenshots/coverage ban đầu:** `5932990` (`593299075cf09e8d29db1f501efcb28139f76871`, sau PR #118)
+- **PR #120 base (`origin/develop` sau PR #125):** `5a1cfd1` (đã gồm fix shared Flow 5 của TV1 từ PR #125)
+- **Baseline lịch sử:** `5932990` (`593299075cf09e8d29db1f501efcb28139f76871`, sau PR #118) và `cbe3f99` (`cbe3f999b2555df9ff06d8edcbafac807f5c078c`, sau PR #119)
 - **Tài liệu đối chiếu:** `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/api-contracts/tv4-ext04-seat-availability-ws.md`, `docs/reports/tv4-evidence-and-flux.md`, `docs/deploy/cloud-cd-runbook.md`
 - **File kịch bản E2E:** `e2e/tv4-booking-checkin.spec.js` (**9 kịch bản**, đã tách riêng `/manager/bookings` và `/admin/bookings`) và `e2e/responsive.spec.js` (**13 kịch bản**)
 
-> **Phân biệt rõ bằng chứng local vs CI:** Toàn bộ lượt chạy `e2e/tv4-booking-checkin.spec.js` (**9/9 PASS** trên stack Compose cô lập sạch `cinebook-tv4-iso` có bật EXT-04 WS), `e2e/responsive.spec.js` (**13/13 PASS**) và 15 ảnh chụp viewport là **bằng chứng độc lập chạy tại local** bởi tác giả — **không** phải bằng chứng GitHub Actions CI chạy standalone spec TV4. Shared **Flow 5** trên `develop` từng **FAIL ở CI run `52441155228`** và **PR #120 không chỉnh sửa shared runner/Flow 5**.
+> **Phân biệt rõ bằng chứng local vs CI:** Toàn bộ lượt chạy `e2e/tv4-booking-checkin.spec.js` (**9/9 PASS** trên stack Compose cô lập sạch `cinebook-tv4-iso` có bật EXT-04 WS), `e2e/responsive.spec.js` (**13/13 PASS**) và 15 ảnh chụp viewport là **bằng chứng độc lập chạy tại local** bởi tác giả — **không** phải bằng chứng GitHub Actions CI chạy standalone spec TV4. Shared **Flow 5** trên `develop` từng **FAIL ở CI run `52441155228`** và đã được **TV1 sửa tại PR #125 (`5a1cfd1`)** — **PR #120 không chỉnh sửa shared runner và không claim ownership của PR #125**.
 
 ---
 
@@ -101,16 +101,19 @@ _\*Ở kịch bản #7, `finally` chỉ gọi cancel/refund khi test dừng trư
   - Hoàn tất MVP (#23, #37, #38, #39, #61–#65), demo seed (#78), SQL benchmark DB-PERF-01 (#82, Q1_seat_map = 0.206 ms SQL), EXT-03/04/05 (#94, #97, #98), E2E harness (#102, #110), Cloud CD pipeline (#115) và hoàn thiện vé PDF/QR/ghế đôi (#117).
   - Xử lý toàn bộ findings TV1 trên PR #120: siết fixture Test 7 (chỉ retry `409 SHOWTIME_OVERLAP`, chọn phim ngắn nhất, kiểm tra buffer `[10m, 60m]` + `chooseSafeNonOrphanSeat`), tách Test 8 (Manager) và Test 9 (Admin có `test.skip`), bổ sung đo coverage V8 local cho cả Core, Payment, Notification và Web, cập nhật chính xác nguồn/SHA/lệnh/output và giới hạn bằng chứng Cloud/Flow 5/SQL benchmark.
 - PR / commit / develop base:
-  - PR #120 base: `origin/develop @ cbe3f99` (sau PR #119).
-  - Baseline responsive/screenshots/core+web coverage ban đầu: `5932990` (sau PR #118).
-  - Branch: `docs/tv4-final-evidence-and-e2e` (`f8c92aa` → `0a9e21b` → HEAD mới).
-- Test thực tế (local standalone, KHÔNG thay thế CI):
+  - PR #120 base: `origin/develop @ 5a1cfd1` (sau PR #125 của TV1 fix shared Flow 5).
+  - Baseline lịch sử: `5932990` (sau PR #118) và `cbe3f99` (sau PR #119).
+  - Branch: `docs/tv4-final-evidence-and-e2e` (`f8c92aa` → `0a9e21b` → `dbe1251` → `214c696` → HEAD cập nhật docs).
+- Coverage & CI chính thức trên HEAD `214c696` (PR merge ref `fc8851938298d43213c4dfa2430ab854eacd64a7`):
+  - CI run [`52466274514`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274514) / artifact [`coverage-reports` (`18120534137`)](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274514/artifacts/18120534137): Core **82.43%** (`85/90`, `5` skipped), Payment **94.52%** (`22/22`), Notification **91.56%** (`18/18`), Web **74.86%** (**`63/63`, `619/619` PASS**) — tất cả vượt ngưỡng `>= 60%` Lines.
+  - Compose run [`52466274532`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274532) / artifact [`18121383541`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274532/artifacts/18121383541): **`ALL_5_FLOWS_PASS`**, `fixtureSource: "dedicated_room"`, `overlapRetries: 0`, `staffCheckIn200: true`, `duplicateCheckInConflict409: true` (nhờ PR #125 của TV1).
+- Test thực tế (local standalone, giữ riêng — KHÔNG thay thế CI):
   - `e2e/tv4-booking-checkin.spec.js` (stack sạch `cinebook-tv4-iso` `5183`/`3011`, EXT-04 WS bật): **9/9 PASS** (`1.1m`, `TV4_ISO_EXIT=0`).
   - `e2e/tv4-booking-checkin.spec.js` (negative check trên DB bẩn cũ `cinebook`): Test 7 fail rõ `[FIXTURE_ISOLATION_FAILURE]` (`24` `SHOWTIME_OVERLAP`, suất `07:00Z` ngoài `[10m, 60m]`).
   - `e2e/responsive.spec.js` (`5932990`): **13/13 PASS** (`25.1s`).
   - 15 ảnh chụp responsive TV4 (`5932990`, lưu ngoài Git): **15/15 PASS**, `0px` overflow.
-  - Coverage V8 local (đối chiếu ngưỡng `>= 60%` Lines mỗi service): Core **82.53%** (`83/90`, `7` skipped ngoài TV4), Payment **94.52%** (`22/22`), Notification **91.56%** (`18/18`), Web **74.83%** (`62/63`, 2 test lazy-route `1000ms` dưới V8; rerun độc lập `public-bootstrap` + `shell-router` **32/32 PASS**).
+  - Coverage V8 local (giữ riêng đối chiếu với CI): Core **82.53%** (`83/90`, `7` skipped ngoài TV4), Payment **94.52%** (`22/22`), Notification **91.56%** (`18/18`), Web **74.83%** (`62/63`, `616/618` dưới V8; rerun độc lập `public-bootstrap` + `shell-router` **32/32 PASS**).
   - Cloud E2E (`e1a5d03`): **22/23 PASS** (case còn lại: `GET /api/v1/auth/google/capabilities` trả `404` do Google OIDC tắt). Brevo SMTP port `2525` ghi nhận `SENT` phía provider cho 3 email MVP (`VERIFY_EMAIL`, `PASSWORD_RESET`, `BOOKING_TICKETS_QR`; chưa xác minh độc lập inbox receipt hay HTTPS adapter PR #112).
-- Lưu ý còn mở: Đối chiếu artifact `coverage-reports` trên CI run xanh của HEAD PR #120; shared Flow 5 từng FAIL tại `52441155228` (PR #120 không sửa shared runner); đồng nhất mô tả §2.10/§2.11 (`tv4-booking-api.md`) và rà soát `403`/`404` (`booking-tickets/service.js:80-85`) tách PR riêng; merge `develop → main` & Environment `cloud-demo` chờ owner repo.
-- Trạng thái: READY FOR RE-REVIEW
+- Lưu ý còn mở: Shared Flow 5 từng FAIL tại `52441155228` đã được TV1 sửa tại PR #125 (`5a1cfd1`, PR #120 không claim ownership); đồng nhất mô tả §2.10/§2.11 (`tv4-booking-api.md`) và rà soát `403`/`404` (`booking-tickets/service.js:80-85`) tách PR riêng; merge `develop → main` & Environment `cloud-demo` chờ owner repo.
+- Trạng thái: READY FOR FINAL APPROVAL
 ```

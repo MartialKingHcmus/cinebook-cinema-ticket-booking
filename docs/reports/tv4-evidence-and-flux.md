@@ -1,9 +1,9 @@
 # TV4 — Bằng chứng Bảo vệ Đồ án & Kiến trúc Luồng Dữ liệu Flux
 
 - **Owner:** TV4 — Trương Lê Vũ Hoàng (`tlvhoang06`)
-- **PR #120 base (`origin/develop` sau PR #119):** `cbe3f99` (`cbe3f999b2555df9ff06d8edcbafac807f5c078c`)
-- **Baseline source dùng cho các lượt đo standalone ban đầu:** `5932990` (`593299075cf09e8d29db1f501efcb28139f76871`, sau PR #118)
-- **Commit PR #120:** `f8c92aa` (cập nhật spec/docs ban đầu) → `0a9e21b` (merge `cbe3f99`) → HEAD mới sửa findings review (Test 7 fixture, tách Test Admin, bổ sung bằng chứng/coverage)
+- **PR #120 base (`origin/develop` sau PR #125):** `5a1cfd1` (đã gồm fix shared Flow 5 của TV1 từ PR #125)
+- **Baseline lịch sử:** `5932990` (`593299075cf09e8d29db1f501efcb28139f76871`, sau PR #118) và `cbe3f99` (`cbe3f999b2555df9ff06d8edcbafac807f5c078c`, sau PR #119)
+- **Chuỗi commit PR #120:** `f8c92aa` → `0a9e21b` → `dbe1251` → `214c696` (merge `5a1cfd1`, CI 4/4 PASS) → commit cập nhật bảng coverage CI & base docs
 - **Tài liệu đối chiếu:** `docs/08_UI_CONTEXT_VA_QUY_TAC_FRONTEND.md`, `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md`, `docs/04_THANH_VIEN_4_BOOKING_SEAT_RESERVATION_TICKET.md`, `docs/deploy/cloud-cd-runbook.md`, `docs/reports/tv4-ext05-http-benchmark.md`
 - **Mục tiêu:** Tập hợp sơ đồ Flux thực tế của luồng đặt vé TV4, bảng phân loại quản lý state theo `docs/08`, sổ cái PR đầy đủ, số liệu coverage/E2E/responsive thực tế (tách bạch rõ bằng chứng **local standalone** và **CI**), bằng chứng triển khai Cloud & CD và danh mục kiểm chứng bảo mật/concurrency phục vụ bảo vệ đồ án.
 
@@ -92,7 +92,7 @@ flowchart TD
 | `e2e/tv4-booking-checkin.spec.js` (kiểm chứng fail-closed trên DB bẩn) | DB `cinebook` cũ (`5173`/`3001`) nơi cả 4 phòng 2D bị chiếm `[03:00Z–05:53Z]` và suất kế tiếp ở `07:00Z`                                                        | `npx playwright test e2e/tv4-booking-checkin.spec.js`                                               | **`7 passed, 1 failed`** (`TV4_EXIT=1`) — Test #7 fail rõ `[FIXTURE_ISOLATION_FAILURE]` sau `24` lần `409 SHOWTIME_OVERLAP` và từ chối các suất `07:00Z` ngoài khung `[10m, 60m]`.             |
 | `e2e/responsive.spec.js`                                               | Baseline `5932990` + spec đồng bộ trên local Compose (`5173`/`3001`)                                                                                            | `npx playwright test e2e/responsive.spec.js`                                                        | **`13 passed (25.1s)`**, `RESP_EXIT=0` — POV 16:9 xoay ngang, biểu đồ báo cáo `360`/`768`, soát vé & danh sách khách `360×640` → `1440×900` không tràn ngang.                                  |
 
-> **Ghi chú về shared Flow 5 trên `develop`:** Kịch bản dùng chung **Flow 5** trong CI runner từng **FAIL tại run `52441155228`**. **PR #120 không chỉnh sửa shared E2E runner hay Flow 5**; do đó kết quả `9/9 PASS` standalone bên trên chỉ là lần chạy PASS độc lập trên stack cô lập mới nhất, **không** tuyên bố đã sửa triệt để độ ổn định của shared Flow 5 trên CI.
+> **Ghi chú về shared Flow 5 trên `develop`:** Kịch bản dùng chung **Flow 5** từng **FAIL tại CI run `52441155228`**. Sau đó **PR #125 (`5a1cfd1`, TV1)** đã sửa shared Flow 5 runner; **PR #120 không chỉnh sửa shared runner và không claim ownership của PR #125**. Kết quả Compose `ALL_5_FLOWS_PASS` trên `214c696` ([run `52466274532`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274532)) đến từ bản fix của PR #125.
 
 ### 3.2 Ảnh chụp Responsive 3 Viewport (15 ảnh — lưu ngoài Git để nộp báo cáo)
 
@@ -109,9 +109,24 @@ Kiểm chứng trên **baseline `5932990`** bằng script standalone `capture-tv
 - **Kết luận:** **15/15 PNG PASS (`overflowPx = 0`)**. Ảnh chụp chứa token QR demo local nên **không commit vào repository**.
 - **Ghi nhận thẩm mỹ khi soi trực quan 5 ảnh mẫu:** Giao diện sáng/tối đồng nhất, mã QR thật quét được, ghế đôi hiển thị nguyên cặp `G01–G02`..`G07–G08`, ảnh phim mờ ở nền vé rõ nét. Trên màn `1440×900` của trang sơ đồ ghế, thanh Floating Hover Sidebar bên trái chạm nhẹ viền ngoài của khung thẻ sơ đồ ghế nhưng không che cột nhãn hàng `A`–`G`.
 
-### 3.3 Test Coverage Local (V8 `coverage-summary.json`, đối chiếu ngưỡng `>= 60%` Lines mỗi service)
+### 3.3 Test Coverage (Tách riêng Local V8 & GitHub Actions CI, đối chiếu ngưỡng `>= 60%` Lines mỗi service)
 
-> **Lưu ý về nguồn số liệu:** Bảng dưới đây là **kết quả đo V8 tại local** trên container PostgreSQL 17 cô lập `cinebook-pg17-tv4-test` (`127.0.0.1:55432`) cho cả 3 backend service (Core trên baseline `5932990`, Payment/Notification trên `0a9e21b` có chứa code PR #119) và Web (`5932990`). **Artifact `coverage-reports` chính thức của CI** cần được đối chiếu trực tiếp trên GitHub Actions run xanh của HEAD PR #120 sau khi push.
+#### A. Bảng Coverage CI chính thức trên HEAD `214c696` (PR merge ref `fc8851938298d43213c4dfa2430ab854eacd64a7`)
+
+- **CI workflow run:** [`52466274514`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274514) (`checks` job `162306932482` — `4m 10s`, `GOV.1` `30s`, `GOV.2` `21s`)
+- **Artifact `coverage-reports`:** [run `52466274514` / artifact `18120534137`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274514/artifacts/18120534137)
+- **Compose 5-Flow CI run:** [`52466274532`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274532) (`job 162306931909` — **`ALL_5_FLOWS_PASS`**, `fixtureSource: "dedicated_room"`, `overlapRetries: 0`, `staffCheckIn200: true`, `duplicateCheckInConflict409: true`, `rateLimit429Count: 0`; artifact [`18121383541`](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/52466274532/artifacts/18121383541))
+
+| Service / Package (CI)               | Files / Tests                                                    |  Stmts | Branches |  Funcs | Lines (`>= 60%`) | Trạng thái |
+| ------------------------------------ | ---------------------------------------------------------------- | -----: | -------: | -----: | ---------------: | :--------: |
+| **`@cinebook/core-service`**         | `85 passed \| 5 skipped (90)` / `791 passed \| 23 skipped (814)` | 81.27% |   70.82% | 88.91% |       **82.43%** |  **PASS**  |
+| **`@cinebook/payment-service`**      | `22 passed (22)` / `167 passed (167)` (`8.10s`)                  | 93.91% |   88.66% | 94.51% |       **94.52%** |  **PASS**  |
+| **`@cinebook/notification-service`** | `18 passed (18)` / `185 passed (185)` (`5.66s`)                  | 90.29% |   86.55% | 89.24% |       **91.56%** |  **PASS**  |
+| **`@cinebook/web`**                  | **`63 passed (63)` / `619 passed (619)`** (`50.93s`)             | 73.01% |   69.96% | 71.91% |       **74.86%** |  **PASS**  |
+
+#### B. Bảng Coverage Local Standalone (V8 `coverage-summary.json`, giữ riêng để đối chiếu với CI)
+
+> **Lưu ý về nguồn số liệu:** Bảng dưới đây là **kết quả đo V8 độc lập tại local** trên container PostgreSQL 17 cô lập `cinebook-pg17-tv4-test` (`127.0.0.1:55432`) cho Core (baseline `5932990`), Payment/Notification (`0a9e21b`) và Web (`5932990`). Giữ riêng hoàn toàn với bảng CI bên trên (ví dụ Web CI `619/619` `74.86%` khác Web local `616/618` `74.83%`).
 
 #### Tổng hợp theo từng service / package (đối chiếu ngưỡng `lines >= 60%`)
 
@@ -183,6 +198,6 @@ _\*Trong `tickets/`, bộ sinh mã QR thật `qr-code.js` đạt **96.27% Lines*
 
 - **Đồng nhất mô tả phân quyền §2.10/§2.11 (`docs/api-contracts/tv4-booking-api.md`) và rà soát mã lỗi `403`/`404` ngoài cụm rạp (`booking-tickets/service.js:80-85`):** Tách PR contract/backend riêng (không sửa business contract trong PR #120).
 - **GOV-D06 PII retention routine:** Đang tắt theo quyết định governance cho tới khi TV1/TV4/TV5 triển khai ở PR governance riêng.
-- **Shared Flow 5 CI fixture:** Từng FAIL tại run `52441155228`; PR #120 không chỉnh sửa shared runner.
+- **Shared Flow 5 CI fixture:** Từng FAIL tại run `52441155228`, đã được TV1 sửa tại **PR #125 (`5a1cfd1`)** và xác nhận `ALL_5_FLOWS_PASS` trên Compose run `52466274532` (PR #120 không claim ownership của PR #125).
 - **Phát hành CD lên `main` & Environment `cloud-demo`:** Chờ owner repo (`MartialKingHcmus`) merge `develop → main` và bật Environment protection nếu muốn giới hạn secret theo environment.
 - **Trusted proxy & rate limiting production:** TV1 đã nhận xử lý theo quyết định phạm vi MVP.
