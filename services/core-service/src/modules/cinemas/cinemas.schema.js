@@ -186,6 +186,7 @@ export function registerAdminCinemaOpenApi(registry) {
   registry.registerPath({
     method: 'get',
     path: '/api/v1/admin/cinema-clusters',
+    security: [{ bearerAuth: [] }],
     operationId: 'listAdminCinemaClusters',
     tags: ['Admin Cinema Clusters'],
     summary: 'List cinema clusters (Admin)',
@@ -213,6 +214,7 @@ export function registerAdminCinemaOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/cinema-clusters',
+    security: [{ bearerAuth: [] }],
     operationId: 'createCinemaCluster',
     tags: ['Admin Cinema Clusters'],
     summary: 'Create cinema cluster (Admin)',
@@ -236,6 +238,7 @@ export function registerAdminCinemaOpenApi(registry) {
   registry.registerPath({
     method: 'get',
     path: '/api/v1/admin/cinema-clusters/{clusterId}',
+    security: [{ bearerAuth: [] }],
     operationId: 'getAdminCinemaCluster',
     tags: ['Admin Cinema Clusters'],
     summary: 'Get cinema cluster details (Admin)',
@@ -255,6 +258,7 @@ export function registerAdminCinemaOpenApi(registry) {
   registry.registerPath({
     method: 'patch',
     path: '/api/v1/admin/cinema-clusters/{clusterId}',
+    security: [{ bearerAuth: [] }],
     operationId: 'updateCinemaCluster',
     tags: ['Admin Cinema Clusters'],
     summary: 'Update or deactivate cinema cluster (Admin)',
@@ -285,6 +289,7 @@ export function registerAdminCinemaOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/cinemas',
+    security: [{ bearerAuth: [] }],
     operationId: 'createCinema',
     tags: ['Admin Cinemas'],
     summary: 'Create cinema (Admin)',
@@ -308,6 +313,7 @@ export function registerAdminCinemaOpenApi(registry) {
   registry.registerPath({
     method: 'patch',
     path: '/api/v1/admin/cinemas/{cinemaId}',
+    security: [{ bearerAuth: [] }],
     operationId: 'updateCinema',
     tags: ['Admin Cinemas'],
     summary: 'Update or deactivate cinema (Admin)',

@@ -133,3 +133,26 @@ describe('Catalog OpenAPI error boundaries', () => {
     expect(JSON.stringify(failure.body)).not.toContain('private_database_failure');
   });
 });
+
+it('documents mounted TV2 admin catalog methods with Bearer authentication', () => {
+  const { paths } = createOpenApi();
+  const expected = {
+    'cinema-clusters': ['get', 'post'],
+    'cinema-clusters/{clusterId}': ['get', 'patch'],
+    cinemas: ['get', 'post'],
+    'cinemas/{cinemaId}': ['patch'],
+    'cinemas/{cinemaId}/rooms': ['post'],
+    'rooms/{roomId}': ['patch'],
+    'rooms/{roomId}/seats': ['put'],
+    'pricing-rules': ['get', 'post'],
+    'pricing-rules/{ruleId}': ['patch'],
+    combos: ['get', 'post'],
+    'combos/{comboId}': ['patch'],
+  };
+  for (const [suffix, methods] of Object.entries(expected)) {
+    const path = '/api/v1/admin/' + suffix;
+    for (const method of methods) {
+      expect(paths[path]?.[method]?.security, method + ' ' + path).toEqual([{ bearerAuth: [] }]);
+    }
+  }
+});
