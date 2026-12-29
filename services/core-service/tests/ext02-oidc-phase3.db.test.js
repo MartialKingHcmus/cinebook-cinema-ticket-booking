@@ -130,7 +130,7 @@ describe.skipIf(!runSuite)(
     let provider;
     let currentNow;
 
-    async function setPolicy({ enabled, linkingEnabled }) {
+    async function setPolicy({ enabled, signupEnabled = false, linkingEnabled }) {
       const cur = await adminDb('oidc_policy_versions')
         .where({ id: 'google_oidc' })
         .first('config_version');
@@ -138,7 +138,7 @@ describe.skipIf(!runSuite)(
         updatePolicyWithExclusiveLock(trx, {
           expectedConfigVersion: Number(cur.config_version),
           enabled,
-          signupEnabled: false,
+          signupEnabled,
           linkingEnabled,
         }),
       );
@@ -283,7 +283,7 @@ describe.skipIf(!runSuite)(
       await adminDb('refresh_tokens').del();
       await adminDb('refresh_token_families').del();
       await adminDb('oidc_browser_epochs').del();
-      await setPolicy({ enabled: true, linkingEnabled: true });
+      await setPolicy({ enabled: true, signupEnabled: false, linkingEnabled: true });
       fixture.setTokenHandler(null);
     });
 
@@ -676,7 +676,7 @@ describe.skipIf(!runSuite)(
       expect(raceTx.claims_ciphertext).toBeNull();
 
       // Re-enable policy -> cancel vs complete test
-      await setPolicy({ enabled: true, linkingEnabled: true });
+      await setPolicy({ enabled: true, signupEnabled: false, linkingEnabled: true });
       const startCancel = await request(app)
         .post('/api/v1/auth/google/start')
         .set('Origin', WEB_ORIGIN)
@@ -719,6 +719,295 @@ describe.skipIf(!runSuite)(
         .set('Cookie', cookieHeader(jarA))
         .send({ confirmationId: prevCancel.body.data.confirmationId, confirm: true });
       expect(afterCancelComplete.status).toBe(409);
+    });
+
+    it('creates a pure customer on first Google login when opt-in signup is enabled, logs in on repeat, and still forbids auto-link on email match or non-authoritative domain', async () => {
+      await setPolicy({ enabled: true, signupEnabled: true, linkingEnabled: true });
+      const app = buildApp({
+        envFlags: { enabled: true, signupEnabled: true, linkingEnabled: true },
+      });
+      const caps = await request(app).get('/api/v1/auth/google/capabilities');
+      expect(caps.status).toBe(200);
+      expect(caps.body.data).toEqual({
+        enabled: true,
+        signupEnabled: true,
+        linkingEnabled: true,
+      });
+
+      const bindRes = await request(app)
+        .post('/api/v1/auth/google/start')
+        .set('Origin', WEB_ORIGIN)
+        .send({ intent: 'BIND' });
+      const jar = { browser: cookiePair(bindRes.headers['set-cookie'], 'cb_oidc_browser') };
+
+      const newSub = `signup-sub-${randomUUID()}`;
+      const newEmail = 'first.time.google@gmail.com';
+      let createdUserId = null;
+
+      try {
+        // 1) First-time authoritative Gmail -> preview CREATE -> complete creates ACTIVE customer + logs in
+        const startSignup = await request(app)
+          .post('/api/v1/auth/google/start')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ intent: 'LOGIN', returnKey: 'MOVIES' });
+        expect(startSignup.status).toBe(200);
+        jar.tx = cookiePair(startSignup.headers['set-cookie'], 'cb_oidc_tx');
+        const signupState = new URL(startSignup.body.data.authorizationUrl).searchParams.get(
+          'state',
+        );
+        await mockValidTokenFor({ state: signupState, sub: newSub, email: newEmail });
+
+        const cbSignup = await request(app)
+          .get(
+            `/api/v1/auth/google/callback?state=${encodeURIComponent(signupState)}&code=CODE_SIGNUP`,
+          )
+          .set('Cookie', cookieHeader(jar));
+        expect(cbSignup.status).toBe(303);
+        jar.finish = cookiePair(cbSignup.headers['set-cookie'], 'cb_oidc_finish');
+
+        const prevSignup = await request(app)
+          .post('/api/v1/auth/google/preview')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({});
+        expect(prevSignup.status).toBe(200);
+        expect(prevSignup.body.data.step).toBe('CREATE');
+        expect(prevSignup.body.data.returnKey).toBe('MOVIES');
+
+        const completeSignup = await request(app)
+          .post('/api/v1/auth/google/complete')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ confirmationId: prevSignup.body.data.confirmationId, confirm: true });
+        expect(completeSignup.status).toBe(200);
+        expect(completeSignup.body.data.tokenType).toBe('Bearer');
+        expect(completeSignup.body.data.user.email).toBe(newEmail);
+        expect(completeSignup.body.data.user.status).toBe('ACTIVE');
+        expect(completeSignup.body.data.user.roles).toEqual(['customer']);
+        expect(rawSetCookie(completeSignup.headers['set-cookie'], 'cb_refresh')).toContain(
+          'HttpOnly',
+        );
+        createdUserId = completeSignup.body.data.user.id;
+
+        const dbUser = await adminDb('users').where({ id: createdUserId }).first('*');
+        expect(dbUser.password_hash).toBeNull();
+        expect(dbUser.email_verified_at).not.toBeNull();
+        const dbIdentities = await adminDb('user_external_identities').where({
+          user_id: createdUserId,
+        });
+        expect(dbIdentities).toHaveLength(1);
+        expect(dbIdentities[0].subject).toBe(newSub);
+
+        const meRes = await request(app)
+          .get('/api/v1/users/me')
+          .set('Authorization', `Bearer ${completeSignup.body.data.accessToken}`);
+        expect(meRes.status).toBe(200);
+        expect(meRes.body.data.email).toBe(newEmail);
+
+        // Logout current browser binding before signing in again with the same Google account
+        const refreshCookie = cookiePair(completeSignup.headers['set-cookie'], 'cb_refresh');
+        const logoutRes = await request(app)
+          .post('/api/v1/auth/logout')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', `${jar.browser}; ${refreshCookie}`);
+        expect(logoutRes.status).toBe(204);
+
+        // 2) Repeat Google login with same subject -> step SIGN_IN -> same userId
+        const startRepeat = await request(app)
+          .post('/api/v1/auth/google/start')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ intent: 'LOGIN', returnKey: 'HOME' });
+        jar.tx = cookiePair(startRepeat.headers['set-cookie'], 'cb_oidc_tx');
+        const repeatState = new URL(startRepeat.body.data.authorizationUrl).searchParams.get(
+          'state',
+        );
+        await mockValidTokenFor({ state: repeatState, sub: newSub, email: newEmail });
+        const cbRepeat = await request(app)
+          .get(
+            `/api/v1/auth/google/callback?state=${encodeURIComponent(repeatState)}&code=CODE_REPEAT`,
+          )
+          .set('Cookie', cookieHeader(jar));
+        jar.finish = cookiePair(cbRepeat.headers['set-cookie'], 'cb_oidc_finish');
+        const prevRepeat = await request(app)
+          .post('/api/v1/auth/google/preview')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({});
+        expect(prevRepeat.status).toBe(200);
+        expect(prevRepeat.body.data.step).toBe('SIGN_IN');
+        const completeRepeat = await request(app)
+          .post('/api/v1/auth/google/complete')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ confirmationId: prevRepeat.body.data.confirmationId, confirm: true });
+        expect(completeRepeat.status).toBe(200);
+        expect(completeRepeat.body.data.user.id).toBe(createdUserId);
+
+        // 3) Existing unlinked local email & non-authoritative domain stay blocked (no account takeover)
+        for (const blockedEmail of [DEMO_USERS.customer.email, 'unverified-domain@other.example']) {
+          const startBlocked = await request(app)
+            .post('/api/v1/auth/google/start')
+            .set('Origin', WEB_ORIGIN)
+            .set('Cookie', cookieHeader(jar))
+            .send({ intent: 'LOGIN', returnKey: 'HOME' });
+          jar.tx = cookiePair(startBlocked.headers['set-cookie'], 'cb_oidc_tx');
+          const blockedState = new URL(startBlocked.body.data.authorizationUrl).searchParams.get(
+            'state',
+          );
+          await mockValidTokenFor({
+            state: blockedState,
+            sub: `blocked-${randomUUID()}`,
+            email: blockedEmail,
+          });
+          const cbBlocked = await request(app)
+            .get(
+              `/api/v1/auth/google/callback?state=${encodeURIComponent(blockedState)}&code=CODE_BLK`,
+            )
+            .set('Cookie', cookieHeader(jar));
+          expect(cbBlocked.status).toBe(303);
+          jar.finish = cookiePair(cbBlocked.headers['set-cookie'], 'cb_oidc_finish');
+          const prevBlocked = await request(app)
+            .post('/api/v1/auth/google/preview')
+            .set('Origin', WEB_ORIGIN)
+            .set('Cookie', cookieHeader(jar))
+            .send({});
+          expect(prevBlocked.status).toBe(403);
+          expect(prevBlocked.body.error.code).toBe('OIDC_NOT_ALLOWED');
+        }
+
+        // 4) Terminal state commit verification at /complete (no rollback on CANCELLED / FAILED)
+        const appEnvOff = buildApp({
+          envFlags: { enabled: true, signupEnabled: false, linkingEnabled: true },
+        });
+        const startPolRace = await request(app)
+          .post('/api/v1/auth/google/start')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ intent: 'LOGIN', returnKey: 'HOME' });
+        jar.tx = cookiePair(startPolRace.headers['set-cookie'], 'cb_oidc_tx');
+        const polRaceState = new URL(startPolRace.body.data.authorizationUrl).searchParams.get(
+          'state',
+        );
+        await mockValidTokenFor({
+          state: polRaceState,
+          sub: `pol-race-${randomUUID()}`,
+          email: 'policy-race@gmail.com',
+        });
+        const cbPolRace = await request(app)
+          .get(
+            `/api/v1/auth/google/callback?state=${encodeURIComponent(polRaceState)}&code=CODE_PRACE`,
+          )
+          .set('Cookie', cookieHeader(jar));
+        expect(cbPolRace.status).toBe(303);
+        jar.finish = cookiePair(cbPolRace.headers['set-cookie'], 'cb_oidc_finish');
+        const prevPolRace = await request(app)
+          .post('/api/v1/auth/google/preview')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({});
+        expect(prevPolRace.status).toBe(200);
+        expect(prevPolRace.body.data.step).toBe('CREATE');
+
+        const compPolOff = await request(appEnvOff)
+          .post('/api/v1/auth/google/complete')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ confirmationId: prevPolRace.body.data.confirmationId, confirm: true });
+        expect(compPolOff.status).toBe(409);
+        const [polRaceTx] = await adminDb('oidc_transactions')
+          .where({ state_hash: sha256Hex(polRaceState) })
+          .select('phase', 'terminal_reason');
+        expect(polRaceTx).toEqual({
+          phase: 'CANCELLED',
+          terminal_reason: 'POLICY_DISABLED_AT_COMPLETE',
+        });
+
+        // Concurrent local registration before /complete commits FAILED (EMAIL_ALREADY_REGISTERED_UNLINKED)
+        const lateRaceEmail = `late-race-${randomUUID().slice(0, 8)}@gmail.com`;
+        const startEmailRace = await request(app)
+          .post('/api/v1/auth/google/start')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({ intent: 'LOGIN', returnKey: 'HOME' });
+        jar.tx = cookiePair(startEmailRace.headers['set-cookie'], 'cb_oidc_tx');
+        const emailRaceState = new URL(startEmailRace.body.data.authorizationUrl).searchParams.get(
+          'state',
+        );
+        await mockValidTokenFor({
+          state: emailRaceState,
+          sub: `email-race-${randomUUID()}`,
+          email: lateRaceEmail,
+        });
+        const cbEmailRace = await request(app)
+          .get(
+            `/api/v1/auth/google/callback?state=${encodeURIComponent(emailRaceState)}&code=CODE_ERACE`,
+          )
+          .set('Cookie', cookieHeader(jar));
+        expect(cbEmailRace.status).toBe(303);
+        jar.finish = cookiePair(cbEmailRace.headers['set-cookie'], 'cb_oidc_finish');
+        const prevEmailRace = await request(app)
+          .post('/api/v1/auth/google/preview')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', cookieHeader(jar))
+          .send({});
+        expect(prevEmailRace.status).toBe(200);
+        expect(prevEmailRace.body.data.step).toBe('CREATE');
+
+        const lateUserId = randomUUID();
+        const [{ id: custRoleId }] = await adminDb('roles')
+          .where({ code: 'customer' })
+          .select('id');
+        try {
+          await adminDb.transaction(async (trx) => {
+            await trx('users').insert({
+              id: lateUserId,
+              email: lateRaceEmail,
+              password_hash: '$2b$10$hash',
+              full_name: 'Late Registered',
+              status: 'ACTIVE',
+              email_verified_at: new Date(),
+            });
+            await trx('user_roles').insert({ user_id: lateUserId, role_id: custRoleId });
+          });
+
+          const compEmailRace = await request(app)
+            .post('/api/v1/auth/google/complete')
+            .set('Origin', WEB_ORIGIN)
+            .set('Cookie', cookieHeader(jar))
+            .send({ confirmationId: prevEmailRace.body.data.confirmationId, confirm: true });
+          expect(compEmailRace.status).toBe(403);
+          expect(compEmailRace.body.error.code).toBe('OIDC_NOT_ALLOWED');
+          const [emailRaceTx] = await adminDb('oidc_transactions')
+            .where({ state_hash: sha256Hex(emailRaceState) })
+            .select('phase', 'terminal_reason');
+          expect(emailRaceTx).toEqual({
+            phase: 'FAILED',
+            terminal_reason: 'EMAIL_ALREADY_REGISTERED_UNLINKED',
+          });
+        } finally {
+          await adminDb.transaction(async (trx) => {
+            await trx('user_roles').where({ user_id: lateUserId }).del();
+            await trx('users').where({ id: lateUserId }).del();
+          });
+        }
+      } finally {
+        if (createdUserId) {
+          await adminDb.transaction(async (trx) => {
+            await trx('refresh_tokens')
+              .whereIn(
+                'family_id',
+                trx('refresh_token_families').where({ user_id: createdUserId }).select('id'),
+              )
+              .del();
+            await trx('refresh_token_families').where({ user_id: createdUserId }).del();
+            await trx('user_external_identities').where({ user_id: createdUserId }).del();
+            await trx('user_roles').where({ user_id: createdUserId }).del();
+            await trx('users').where({ id: createdUserId }).del();
+          });
+        }
+      }
     });
 
     it('rejects expired tx and stale epoch mutations during provider I/O', async () => {

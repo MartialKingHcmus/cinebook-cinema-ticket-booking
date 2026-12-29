@@ -43,7 +43,7 @@ export function createAuthModule({
     ? Object.freeze({
         enabled: true,
         linkingEnabled: Boolean(oidcConfig.linkingEnabled),
-        signupEnabled: false,
+        signupEnabled: Boolean(oidcConfig.signupEnabled),
       })
     : null;
   const effectiveBrowserBindingPolicy =

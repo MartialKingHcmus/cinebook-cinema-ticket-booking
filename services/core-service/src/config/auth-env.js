@@ -213,11 +213,6 @@ export function loadGoogleOidcConfig(
     'GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK',
   );
 
-  if (signupEnabled) {
-    throw new Error(
-      'Core Google OIDC config invalid at GOOGLE_OIDC_SIGNUP_ENABLED: Google-only signup is blocked pending recovery policy approval',
-    );
-  }
   if (allowLocalhostHttpCallback && nodeEnv === 'production') {
     throw new Error(
       'Core Google OIDC config invalid at GOOGLE_OIDC_ALLOW_LOCALHOST_HTTP_CALLBACK: forbidden when NODE_ENV=production',
@@ -332,7 +327,7 @@ export function loadGoogleOidcConfig(
   return Object.freeze({
     enabled: true,
     linkingEnabled,
-    signupEnabled: false,
+    signupEnabled,
     allowLocalhostHttpCallbackForDevOnly: isApprovedDevLocalhost,
     clientId,
     clientSecret,
