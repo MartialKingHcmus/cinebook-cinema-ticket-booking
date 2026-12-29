@@ -3,6 +3,7 @@ import { Calculator, Plus, Search } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
@@ -136,52 +137,54 @@ function RuleFilters({ q, scopeType, format, status, onFilter }) {
 function PricingTable({ rules, catalog, onEdit, onToggle }) {
   const now = Date.now();
   return (
-    <Table label="Danh sách quy tắc giá" className="min-w-[42rem]">
+    <Table label="Danh sách quy tắc giá" role="table" compact className="cine-catalog-rows">
       <TableCaption className="sr-only">Danh sách quy tắc giá vé</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Quy tắc và phạm vi</TableHead>
-          <TableHead>Loại ghế và định dạng</TableHead>
-          <TableHead className="text-right">Giá</TableHead>
-          <TableHead>Hiệu lực</TableHead>
-          <TableHead>Thao tác</TableHead>
+      <TableHeader role="rowgroup">
+        <TableRow role="row">
+          <TableHead role="columnheader">Quy tắc và phạm vi</TableHead>
+          <TableHead role="columnheader">Loại ghế và định dạng</TableHead>
+          <TableHead role="columnheader" className="text-right">
+            Giá
+          </TableHead>
+          <TableHead role="columnheader">Hiệu lực</TableHead>
+          <TableHead role="columnheader">Thao tác</TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody role="rowgroup">
         {rules.map((rule) => {
           const validity = ruleValidity(rule, now);
           return (
-            <TableRow key={rule.id}>
-              <TableCell>
+            <TableRow role="row" key={rule.id}>
+              <TableCell role="cell">
                 <p className="font-semibold wrap-anywhere">{rule.name}</p>
                 <p className="mt-1 text-small text-muted-foreground">
                   {scopeName(rule, catalog.cinemas, catalog.clusters)} · Ưu tiên {rule.priority}
                 </p>
               </TableCell>
-              <TableCell>
+              <TableCell role="cell">
                 <p>{SEAT_LABELS[rule.seatTypeCode]}</p>
                 <p className="mt-1 text-small text-muted-foreground">
                   {rule.format ?? anyFormat.label}
                 </p>
               </TableCell>
-              <TableCell className="text-right font-bold tabular-nums text-primary">
+              <TableCell role="cell" className="text-right font-bold tabular-nums text-primary">
                 {formatRulePrice(rule.priceVnd, rule.seatTypeCode)}
               </TableCell>
-              <TableCell>
+              <TableCell role="cell" className="cine-compact-full">
                 <Badge className={VALIDITY_COLORS[validity.tone]}>{validity.label}</Badge>
-                <p className="mt-1 max-w-64 text-small text-muted-foreground">
+                <p className="mt-1 whitespace-pre-line text-small tabular-nums text-muted-foreground">
                   {validityDescription(rule)}
                 </p>
               </TableCell>
-              <TableCell>
-                <div className="flex flex-wrap items-center gap-1">
+              <TableCell role="cell">
+                <RowActions label={rule.name}>
                   <Button type="button" variant="outline" onClick={() => onEdit(rule)}>
                     Sửa
                   </Button>
                   <Button type="button" variant="ghost" onClick={() => onToggle(rule)}>
                     {rule.status === 'ACTIVE' ? 'Tắt quy tắc' : 'Bật quy tắc'}
                   </Button>
-                </div>
+                </RowActions>
               </TableCell>
             </TableRow>
           );

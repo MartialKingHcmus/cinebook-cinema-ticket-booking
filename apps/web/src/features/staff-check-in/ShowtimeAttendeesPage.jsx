@@ -17,7 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table.jsx';
-import { formatVietnamTime } from '../../lib/format.js';
+import { formatVietnamCompactTime } from '../../lib/format.js';
 import {
   ATTENDEE_STATUS_OPTIONS,
   fetchShowtimeAttendees,
@@ -99,20 +99,20 @@ export function ShowtimeAttendeesPage() {
   const errorInfo = attendeesQuery.isError ? getStaffCheckInErrorInfo(attendeesQuery.error) : null;
 
   return (
-    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8">
-      <header className="flex flex-col gap-2 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 py-5 sm:gap-6 sm:px-4 sm:py-8">
+      <header className="flex flex-col gap-3 border-b border-[var(--border)] pb-4 sm:flex-row sm:items-end sm:justify-between sm:pb-5">
+        <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">
             Vận hành rạp · Danh sách soát vé
           </p>
-          <h1 className="mt-1 font-display text-3xl font-bold leading-[1.35] text-[var(--foreground)]">
+          <h1 className="mt-1 font-display text-2xl font-bold leading-[1.3] text-[var(--foreground)] sm:text-3xl">
             Khách tham dự suất chiếu
           </h1>
-          <p className="mt-1 font-mono text-xs text-[var(--muted-foreground)]">
+          <p className="mt-1 truncate font-mono text-xs text-[var(--muted-foreground)]">
             Suất chiếu: {showtimeId || rawShowtimeId}
           </p>
         </div>
-        <Button asChild variant="primary">
+        <Button asChild variant="primary" className="w-full shrink-0 sm:w-auto">
           <Link
             to={
               showtimeId
@@ -127,7 +127,7 @@ export function ShowtimeAttendeesPage() {
       </header>
 
       {!accessToken ? (
-        <Card className="flex flex-col gap-4 p-6">
+        <Card className="flex flex-col gap-4 p-4 sm:p-6">
           <p className="text-sm text-[var(--foreground)]">
             Vui lòng đăng nhập bằng tài khoản nhân viên rạp để xem danh sách khách tham dự.
           </p>
@@ -141,7 +141,7 @@ export function ShowtimeAttendeesPage() {
         <ErrorState message={parsedShowtimeId.error.issues[0]?.message || 'ID suất chiếu sai.'} />
       ) : (
         <>
-          <Card>
+          <Card className="p-4 sm:p-5">
             <form
               onSubmit={handleSearchSubmit}
               aria-label="Bộ lọc khách tham dự"
@@ -155,10 +155,10 @@ export function ShowtimeAttendeesPage() {
                     value={searchDraft}
                     maxLength={100}
                     onChange={(event) => setSearchDraft(event.target.value)}
-                    placeholder="Ví dụ: CBK9F4K2M8 hoặc C5"
+                    placeholder="VD: CBK9F4K2M8 hoặc C5"
                   />
                 </div>
-                <Button type="submit" variant="outline">
+                <Button type="submit" variant="outline" className="shrink-0">
                   Tìm
                 </Button>
               </div>
@@ -187,50 +187,74 @@ export function ShowtimeAttendeesPage() {
             />
           ) : (
             <div className="flex flex-col gap-4">
-              <Card className="p-4">
-                <Table label="Danh sách khách tham dự suất chiếu" className="min-w-[42rem]">
-                  <TableCaption>
+              <Card className="p-2 sm:p-4">
+                <Table
+                  compact
+                  label="Danh sách khách tham dự suất chiếu"
+                  className="tv4-attendees-table"
+                >
+                  <TableCaption className="px-2 pt-2 sm:px-0 sm:pt-0">
                     Hiển thị {attendeesQuery.data.data.length} /{' '}
                     {attendeesQuery.data.meta.totalItems ?? attendeesQuery.data.data.length} vé
                     thuộc suất chiếu.
                   </TableCaption>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Ghế</TableHead>
-                      <TableHead>Khách hàng</TableHead>
-                      <TableHead>Mã vé</TableHead>
-                      <TableHead>Mã đơn</TableHead>
-                      <TableHead>Trạng thái vé</TableHead>
-                      <TableHead>Giờ check-in</TableHead>
+                  <TableHeader role="rowgroup">
+                    <TableRow role="row">
+                      <TableHead role="columnheader">Ghế</TableHead>
+                      <TableHead role="columnheader">Khách hàng</TableHead>
+                      <TableHead role="columnheader">Mã vé</TableHead>
+                      <TableHead role="columnheader">Mã đơn</TableHead>
+                      <TableHead role="columnheader">Trạng thái vé</TableHead>
+                      <TableHead role="columnheader">Giờ check-in</TableHead>
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody role="rowgroup">
                     {attendeesQuery.data.data.map((item) => {
                       const statusMeta = getTicketStatusMeta(item.ticketStatus);
                       return (
-                        <TableRow key={item.ticketCode}>
-                          <TableCell className="font-bold text-[var(--foreground)]">
+                        <TableRow role="row" key={item.ticketCode}>
+                          <TableCell
+                            role="cell"
+                            className="tv4-attendees-seat font-bold text-[var(--foreground)] tabular-nums"
+                          >
                             {item.seatCode}{' '}
                             <span className="text-xs font-normal text-[var(--muted-foreground)]">
                               ({item.seatType})
                             </span>
                           </TableCell>
-                          <TableCell className="text-[var(--foreground)]">
+                          <TableCell
+                            role="cell"
+                            className="tv4-attendees-name font-semibold text-[var(--foreground)] sm:font-normal"
+                          >
                             {item.customerName}
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-[var(--foreground)]">
+                          <TableCell
+                            role="cell"
+                            className="tv4-attendees-meta font-mono text-xs text-[var(--foreground)]"
+                          >
+                            <span className="cine-compact-only mr-1 font-sans text-[var(--muted-foreground)]">
+                              Mã vé:
+                            </span>
                             {item.ticketCode}
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-[var(--muted-foreground)]">
+                          <TableCell
+                            role="cell"
+                            className="tv4-attendees-meta font-mono text-xs text-[var(--muted-foreground)]"
+                          >
+                            <span className="cine-compact-only mr-1 font-sans">Mã đơn:</span>
                             {item.bookingCode}
                           </TableCell>
-                          <TableCell>
+                          <TableCell role="cell" className="tv4-attendees-status">
                             <Badge className="border bg-transparent" style={statusMeta.style}>
                               {statusMeta.label}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-xs text-[var(--muted-foreground)]">
-                            {item.checkedInAt ? formatVietnamTime(item.checkedInAt) : '—'}
+                          <TableCell
+                            role="cell"
+                            className="tv4-attendees-meta text-xs text-[var(--muted-foreground)] tabular-nums"
+                          >
+                            <span className="cine-compact-only mr-1">Giờ check-in:</span>
+                            {item.checkedInAt ? formatVietnamCompactTime(item.checkedInAt) : '—'}
                           </TableCell>
                         </TableRow>
                       );

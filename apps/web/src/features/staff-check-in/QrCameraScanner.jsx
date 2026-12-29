@@ -2,6 +2,7 @@ import { Camera, CameraOff, ImageUp, ScanLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button.jsx';
 import { decodeAlignedQrImageData } from '../tickets/qr-code.js';
+import { decodeQrFromImageFile } from './qr-image-decode.js';
 
 const CANVAS_FALLBACK_INTERVAL_MS = 350;
 const CANVAS_FALLBACK_MAX_SIZE = 480;
@@ -25,69 +26,72 @@ function extractQrFromVideoFrame(video, canvas) {
   return decodeAlignedQrImageData(imageData);
 }
 
-async function decodeQrFromImageFile(file) {
-  const bitmap =
-    typeof window.createImageBitmap === 'function' ? await window.createImageBitmap(file) : null;
-
-  try {
-    if (bitmap && typeof window.BarcodeDetector === 'function') {
-      try {
-        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-        const codes = await detector.detect(bitmap);
-        const match = codes.find(
-          (code) => typeof code.rawValue === 'string' && code.rawValue.trim(),
-        );
-        if (match) return match.rawValue.trim();
-      } catch {
-        // Fall through to local pure-JS decoder
-      }
-    }
-
-    const canvas = document.createElement('canvas');
-    if (bitmap) {
-      const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return null;
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return decodeAlignedQrImageData(ctx.getImageData(0, 0, canvas.width, canvas.height));
-    }
-
-    // Fallback path for environments without createImageBitmap
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = reject;
-        el.src = url;
-      });
-      const scale = Math.min(1, 900 / Math.max(img.width, img.height));
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return null;
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      return decodeAlignedQrImageData(ctx.getImageData(0, 0, canvas.width, canvas.height));
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  } finally {
-    if (bitmap && typeof bitmap.close === 'function') bitmap.close();
-  }
-}
-
 export function QrCameraScanner({ active, onDetect, onClose }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const intervalRef = useRef(null);
   const fileInputRef = useRef(null);
+  const onDetectRef = useRef(onDetect);
+  const onCloseRef = useRef(onClose);
+  const mountedRef = useRef(true);
+  const activeRef = useRef(active);
+  const fileDecodeIdRef = useRef(0);
   const [cameraError, setCameraError] = useState(null);
   const [fileError, setFileError] = useState(null);
   const [decodingFile, setDecodingFile] = useState(false);
   const [statusText, setStatusText] = useState('Đang khởi động camera…');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fileDecodeIdRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeRef.current = active;
+    if (!active) {
+      fileDecodeIdRef.current += 1;
+      setDecodingFile(false);
+      setFileError(null);
+    }
+  }, [active]);
+
+  useEffect(() => {
+    onDetectRef.current = onDetect;
+  }, [onDetect]);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current?.();
+      }
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const isNarrow =
+      typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches;
+    if (isNarrow) {
+      document.body.style.overflow = 'hidden';
+    }
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (isNarrow) {
+        document.body.style.overflow = previousOverflow;
+      }
+    };
+  }, [active]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -103,7 +107,7 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
 
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraError(
-          'Trình duyệt không hỗ trợ truy cập camera trên kết nối này. Bạn vẫn có thể tải ảnh mã QR lên hoặc dán mã vào ô bên dưới.',
+          'Trình duyệt không hỗ trợ truy cập camera trên kết nối này. Bạn vẫn có thể chọn ảnh mã QR hoặc nhập tay.',
         );
         return;
       }
@@ -132,7 +136,7 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
         }
 
         if (detector) {
-          setStatusText('Đưa mã QR vé vào khung hình để tự động nhận diện…');
+          setStatusText('Đưa mã QR vé vào khung hình để tự động nhận diện.');
 
           const scanFrame = async () => {
             if (cancelled) return;
@@ -144,7 +148,7 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
                   (code) => typeof code.rawValue === 'string' && code.rawValue.trim(),
                 );
                 if (matched) {
-                  onDetect(matched.rawValue.trim());
+                  onDetectRef.current?.(matched.rawValue.trim());
                   return;
                 }
               } catch {
@@ -158,23 +162,21 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
           return;
         }
 
-        setStatusText(
-          'Đang dùng bộ giải mã QR cục bộ (giữ thẳng mã QR trong khung) hoặc bấm "Quét từ ảnh QR".',
-        );
+        setStatusText('Giữ thẳng mã QR trong khung hoặc chọn ảnh QR.');
 
         intervalRef.current = window.setInterval(() => {
           if (cancelled) return;
           const decoded = extractQrFromVideoFrame(videoRef.current, fallbackCanvas);
           if (decoded) {
-            onDetect(decoded);
+            onDetectRef.current?.(decoded);
           }
         }, CANVAS_FALLBACK_INTERVAL_MS);
       } catch (err) {
         if (!cancelled) {
           setCameraError(
             err?.name === 'NotAllowedError'
-              ? 'Quyền camera bị từ chối. Cấp quyền camera cho trình duyệt, tải ảnh QR lên hoặc dán mã QR thủ công.'
-              : 'Không thể mở camera trên thiết bị này. Bạn vẫn có thể tải ảnh QR lên hoặc nhập mã QR thủ công.',
+              ? 'Quyền camera bị từ chối. Cấp quyền camera cho trình duyệt, chọn ảnh QR hoặc dán mã thủ công.'
+              : 'Không thể mở camera trên thiết bị này. Bạn vẫn có thể chọn ảnh QR hoặc nhập mã thủ công.',
           );
         }
       }
@@ -197,41 +199,55 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
         streamRef.current = null;
       }
     };
-  }, [active, onDetect]);
+  }, [active]);
 
   async function handleFileSelected(event) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
 
+    const decodeId = fileDecodeIdRef.current + 1;
+    fileDecodeIdRef.current = decodeId;
     setFileError(null);
     setDecodingFile(true);
     try {
       const decoded = await decodeQrFromImageFile(file);
+      if (!mountedRef.current || !activeRef.current || fileDecodeIdRef.current !== decodeId) {
+        return;
+      }
       if (decoded) {
-        onDetect(decoded);
+        onDetectRef.current?.(decoded);
       } else {
         setFileError(
-          'Không nhận diện được mã QR từ ảnh này. Hãy chọn ảnh PNG rõ nét hoặc ảnh chụp thẳng màn hình vé.',
+          'Không nhận diện được mã QR từ ảnh này. Hãy chọn ảnh rõ nét hoặc chụp thẳng màn hình vé.',
         );
       }
     } catch {
+      if (!mountedRef.current || !activeRef.current || fileDecodeIdRef.current !== decodeId) {
+        return;
+      }
       setFileError('Không thể đọc file ảnh đã chọn.');
     } finally {
-      setDecodingFile(false);
+      if (mountedRef.current && fileDecodeIdRef.current === decodeId) {
+        setDecodingFile(false);
+      }
     }
   }
 
   if (!active) return null;
 
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--background)]/70 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
-          <Camera className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
-          Quét mã QR bằng camera
+    <div
+      role="region"
+      aria-label="Quét mã QR bằng camera"
+      className="tv4-qr-scanner-panel rounded-xl border border-[var(--border)] bg-[var(--background)]/70 p-3 sm:p-4"
+    >
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 items-center gap-2 text-sm font-semibold text-inherit">
+          <Camera className="h-4 w-4 shrink-0 text-[var(--primary)]" aria-hidden="true" />
+          <span className="truncate">Quét mã QR</span>
         </span>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -245,30 +261,61 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
             variant="outline"
             disabled={decodingFile}
             onClick={() => fileInputRef.current?.click()}
+            className="min-h-10 px-3 text-xs sm:text-sm max-md:border-white/30 max-md:bg-white/10 max-md:text-white max-md:hover:bg-white/20"
           >
-            <ImageUp className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            <ImageUp className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
             {decodingFile ? 'Đang giải mã…' : 'Quét từ ảnh QR'}
           </Button>
-          <Button type="button" variant="outline" onClick={onClose}>
-            <CameraOff className="mr-1.5 h-4 w-4" aria-hidden="true" />
-            Tắt camera
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            className="min-h-10 px-3 text-xs sm:text-sm max-md:border-white/30 max-md:bg-white/10 max-md:text-white max-md:hover:bg-white/20"
+          >
+            <CameraOff className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            Đóng
           </Button>
         </div>
       </div>
 
       {fileError && (
-        <p role="alert" className="mb-3 text-xs font-medium text-[var(--destructive)]">
+        <p
+          role="alert"
+          className="mb-3 rounded-lg border border-[var(--destructive)]/50 bg-[var(--destructive)]/15 px-3 py-2 text-xs font-medium text-[var(--destructive)] max-md:text-rose-200"
+        >
           {fileError}
         </p>
       )}
 
       {cameraError ? (
-        <p role="alert" className="text-sm text-[var(--destructive)]">
-          {cameraError}
-        </p>
+        <div
+          role="alert"
+          className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-[var(--border)]/60 bg-[var(--surface)]/10 p-5 text-center text-sm text-[var(--destructive)] max-md:text-rose-200"
+        >
+          <p>{cameraError}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button
+              type="button"
+              variant="primary"
+              disabled={decodingFile}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <ImageUp className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              Chọn ảnh QR
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              className="max-md:border-white/30 max-md:bg-white/10 max-md:text-white"
+            >
+              Nhập tay
+            </Button>
+          </div>
+        </div>
       ) : (
-        <div className="space-y-2.5">
-          <div className="relative mx-auto aspect-video max-h-60 w-full overflow-hidden rounded-lg border border-[var(--border)] bg-black">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+          <div className="tv4-qr-viewport relative mx-auto aspect-video max-h-64 w-full overflow-hidden rounded-xl border border-[var(--border)] bg-black">
             <video
               ref={videoRef}
               muted
@@ -278,14 +325,14 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center justify-center"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
             >
-              <div className="h-36 w-36 rounded-xl border-2 border-[var(--primary)] shadow-[0_0_0_9999px_rgba(0,0,0,0.42)]" />
+              <div className="tv4-qr-reticle rounded-2xl border-2 border-[var(--primary)] shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
             </div>
           </div>
-          <p className="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
+          <p className="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] max-md:text-white/80">
             <ScanLine className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]" aria-hidden="true" />
-            {statusText}
+            <span>{statusText}</span>
           </p>
         </div>
       )}

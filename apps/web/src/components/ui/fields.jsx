@@ -4,7 +4,6 @@ import {
   Fragment,
   isValidElement,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -139,7 +138,6 @@ export function Select({
   const listboxRef = useRef(null);
   const [activeOptionIndex, setActiveOptionIndex] = useState(-1);
   const [open, setOpen] = useState(false);
-  const [openUpward, setOpenUpward] = useState(false);
 
   const parsedOptions = useMemo(() => parseSelectOptions(options, children), [options, children]);
 
@@ -168,39 +166,82 @@ export function Select({
     }
   }, [isControlled, parsedOptions, uncontrolledValue]);
 
-  useEffect(() => {
-    if (!open) return;
-    function handleOutside(event) {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-    };
-  }, [open]);
-
   const currentValue = isControlled ? String(value ?? '') : uncontrolledValue;
   const selectedOption =
     parsedOptions.find((opt) => opt.value === currentValue) ?? parsedOptions[0] ?? null;
-
   const valueLabel = selectedOption ? selectedOption.label : 'Chọn một mục…';
   const fieldName = ariaLabel || (typeof label === 'string' ? label : '');
   const labelledBy = !fieldName && label ? labelId : undefined;
 
   useLayoutEffect(() => {
-    const listbox = listboxRef.current;
-    if (!open || disabled || !listbox) return;
-    const selected = listbox.querySelector('[role="option"][aria-selected="true"]:not(:disabled)');
-    const first = listbox.querySelector('[role="option"]:not(:disabled)');
-    (selected ?? first ?? listbox).focus();
+    const popup = listboxRef.current;
+    const trigger = triggerRef.current;
+    if (!open || disabled || !popup || !trigger) return;
+
+    const topLayer = typeof popup.showPopover === 'function';
+    if (topLayer) {
+      popup.setAttribute('popover', 'manual');
+      popup.showPopover();
+    }
+
+    function placePopup() {
+      if (!topLayer) return;
+      const rect = trigger.getBoundingClientRect();
+      const visual = window.visualViewport;
+      const viewportTop = visual?.offsetTop ?? 0;
+      const viewportBottom = viewportTop + (visual?.height ?? window.innerHeight);
+      const viewportLeft = visual?.offsetLeft ?? 0;
+      const viewportWidth = visual?.width ?? window.innerWidth;
+      const width = Math.min(rect.width, viewportWidth - 16);
+      const below = viewportBottom - rect.bottom - 12;
+      const above = rect.top - viewportTop - 12;
+      const upward = below < 200 && above > below;
+      Object.assign(popup.style, {
+        position: 'fixed',
+        inset: 'auto',
+        margin: '0',
+        left:
+          Math.max(
+            viewportLeft + 8,
+            Math.min(rect.left, viewportLeft + viewportWidth - width - 8),
+          ) + 'px',
+        top: upward ? 'auto' : rect.bottom + 6 + 'px',
+        bottom: upward ? window.innerHeight - rect.top + 6 + 'px' : 'auto',
+        width: width + 'px',
+        maxHeight: Math.max(0, Math.min(256, upward ? above : below)) + 'px',
+      });
+    }
+
+    placePopup();
+    const selected = popup.querySelector('[role="option"][aria-selected="true"]:not(:disabled)');
+    const first = popup.querySelector('[role="option"]:not(:disabled)');
+    const focusTarget = selected ?? first ?? popup;
+    focusTarget.focus({ preventScroll: true });
+    if (focusTarget !== popup) {
+      popup.scrollTop =
+        focusTarget.offsetTop - popup.clientHeight / 2 + focusTarget.offsetHeight / 2;
+    }
+
+    function handleOutside(event) {
+      if (!wrapperRef.current?.contains(event.target)) setOpen(false);
+    }
+
+    document.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('resize', placePopup);
+    window.addEventListener('scroll', placePopup, true);
+    window.visualViewport?.addEventListener('resize', placePopup);
+    window.visualViewport?.addEventListener('scroll', placePopup);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('resize', placePopup);
+      window.removeEventListener('scroll', placePopup, true);
+      window.visualViewport?.removeEventListener('resize', placePopup);
+      window.visualViewport?.removeEventListener('scroll', placePopup);
+      if (topLayer && popup.matches(':popover-open')) popup.hidePopover();
+    };
   }, [open, disabled, currentValue]);
 
   function openMenu() {
-    const rect = triggerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    setOpenUpward(spaceBelow < 240 && rect.top > spaceBelow);
     setOpen(true);
   }
 
@@ -216,6 +257,11 @@ export function Select({
     if (event.key === 'Tab' && event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
+      closeMenuAndFocusTrigger();
+      return;
+    }
+
+    if (event.key === 'Tab') {
       closeMenuAndFocusTrigger();
       return;
     }
@@ -385,10 +431,7 @@ export function Select({
           aria-label={fieldName || (!labelledBy ? 'Danh sách lựa chọn' : undefined)}
           aria-labelledby={labelledBy}
           onKeyDown={handleListboxKeyDown}
-          className={cn(
-            'absolute left-0 right-0 z-50 max-h-64 overflow-y-auto rounded-xl border border-border-interactive bg-surface p-1.5 shadow-2xl',
-            openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
-          )}
+          className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-64 overflow-y-auto overscroll-contain rounded-xl border border-border-interactive bg-surface p-1.5 text-foreground shadow-2xl"
           style={{ backgroundColor: 'var(--surface)' }}
         >
           {parsedOptions.length === 0 ? (
@@ -413,7 +456,7 @@ export function Select({
                       : 'text-foreground/90 hover:bg-primary/10 hover:text-foreground',
                   )}
                 >
-                  <span className="truncate">{opt.label}</span>
+                  <span className="min-w-0 wrap-anywhere">{opt.label}</span>
                   {isSelected && (
                     <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   )}

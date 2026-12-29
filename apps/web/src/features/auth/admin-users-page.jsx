@@ -309,25 +309,25 @@ export function AdminUsersPage() {
             <EmptyState title="Không có người dùng" description="Thử đổi từ khóa hoặc bộ lọc." />
           ) : null}
           {users.length > 0 ? (
-            <Table label="Danh sách người dùng" className="min-w-[42rem]">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Người dùng</TableHead>
-                  <TableHead>Trạng thái</TableHead>
-                  <TableHead>Vai trò</TableHead>
-                  <TableHead>Chi tiết</TableHead>
+            <Table compact label="Danh sách người dùng">
+              <TableHeader role="rowgroup">
+                <TableRow role="row">
+                  <TableHead role="columnheader">Người dùng</TableHead>
+                  <TableHead role="columnheader">Trạng thái</TableHead>
+                  <TableHead role="columnheader">Vai trò</TableHead>
+                  <TableHead role="columnheader">Chi tiết</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody role="rowgroup">
                 {users.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell>
+                  <TableRow role="row" key={user.id}>
+                    <TableCell role="cell">
                       <span className="block font-semibold">{user.fullName}</span>
                       <span>{user.email}</span>
                     </TableCell>
-                    <TableCell>{user.status}</TableCell>
-                    <TableCell>{user.roles.join(', ')}</TableCell>
-                    <TableCell>
+                    <TableCell role="cell">{user.status}</TableCell>
+                    <TableCell role="cell">{user.roles.join(', ')}</TableCell>
+                    <TableCell role="cell">
                       <Button
                         type="button"
                         variant="outline"

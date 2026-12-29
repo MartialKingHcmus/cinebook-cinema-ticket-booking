@@ -768,6 +768,11 @@ export function SeatLayoutEditorPage({
             </p>
           )}
 
+          {totalRows > 0 && totalCols > 0 && (
+            <p className="text-xs text-muted-foreground lg:hidden">
+              Cuộn trong sơ đồ để xem các hàng và cột còn lại.
+            </p>
+          )}
           {totalRows === 0 || totalCols === 0 ? (
             <EmptyState
               title="Phòng chưa có ghế"

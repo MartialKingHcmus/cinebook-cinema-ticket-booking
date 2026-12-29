@@ -1,16 +1,24 @@
 import { cn } from '../../lib/utils.js';
 
-export function Table({ label, className, children, ...props }) {
+export function Table({ label, className, children, compact, ...props }) {
   return (
     <div
       role="region"
       aria-label={label}
       tabIndex={0}
-      className="max-w-full overflow-x-auto rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      className={cn(
+        'max-w-full overflow-x-auto rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+        compact && 'cine-admin-table-region',
+      )}
     >
       <table
         {...props}
-        className={cn('w-full border-collapse text-left text-sm text-foreground', className)}
+        role={compact ? 'table' : props.role}
+        className={cn(
+          'w-full border-collapse text-left text-sm text-foreground',
+          compact && 'cine-admin-compact-table',
+          className,
+        )}
       >
         {children}
       </table>

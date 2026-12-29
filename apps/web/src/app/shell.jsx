@@ -390,6 +390,12 @@ export function Shell({ backoffice: isBackofficeProp = false, role: backofficeRo
             </form>
           )}
 
+          {!workOnly && (
+            <Link to="/#bap-nuoc" className="cine-sidebar-snacks" onClick={closeMobileMenu}>
+              <Popcorn size={19} aria-hidden="true" /> Bắp nước
+            </Link>
+          )}
+
           <SidebarLinks
             links={links}
             operations={operations}

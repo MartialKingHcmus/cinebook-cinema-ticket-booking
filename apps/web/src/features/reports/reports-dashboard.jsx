@@ -281,8 +281,8 @@ function RevenuePiePanel({ byMovie, byCinema, cashflowSummary }) {
           Chưa có số liệu dương để vẽ biểu đồ tròn trong kỳ này.
         </p>
       ) : (
-        <div className="grid items-center gap-4 sm:grid-cols-[1fr_1fr]">
-          <div className="h-52 w-full" aria-hidden="true">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-center gap-4 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
+          <div className="h-52 w-full min-w-0" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -311,7 +311,7 @@ function RevenuePiePanel({ byMovie, byCinema, cashflowSummary }) {
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <ul className="space-y-2 text-xs">
+          <ul className="min-w-0 space-y-2 text-xs">
             {slices.map((slice, idx) => {
               const pct = totalSlice > 0 ? Math.round((slice.value / totalSlice) * 100) : 0;
               return (
@@ -322,7 +322,7 @@ function RevenuePiePanel({ byMovie, byCinema, cashflowSummary }) {
                       style={{ backgroundColor: PIE_PALETTE[idx % PIE_PALETTE.length] }}
                       aria-hidden="true"
                     />
-                    <span className="truncate font-medium text-foreground">{slice.name}</span>
+                    <span className="wrap-anywhere font-medium text-foreground">{slice.name}</span>
                   </span>
                   <span className="shrink-0 tabular-nums text-muted-foreground">{pct}%</span>
                 </li>

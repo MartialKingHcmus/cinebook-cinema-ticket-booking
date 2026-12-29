@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import { Plus, Pencil } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EmptyState, ErrorState, LoadingState } from '../../components/async-state.jsx';
+import { RowActions } from '../../components/ui/row-actions.jsx';
 import { Button } from '../../components/ui/button.jsx';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog.jsx';
 import { Badge, Card } from '../../components/ui/feedback.jsx';
@@ -47,46 +48,50 @@ async function allPages(fetchPage) {
 function DirectoryTable({ rows, cluster, clusterNames, onEdit, onToggle }) {
   return (
     <Table
+      compact
       label={cluster ? 'Danh sách cụm rạp' : 'Danh sách rạp chiếu'}
-      className="table-fixed [overflow-wrap:anywhere]"
+      className="cine-catalog-rows table-fixed [overflow-wrap:anywhere]"
     >
-      <TableHeader>
-        <TableRow>
-          <TableHead>{cluster ? 'Cụm rạp' : 'Rạp chiếu'}</TableHead>
-          <TableHead className="hidden lg:table-cell">Địa chỉ</TableHead>
-          <TableHead className="w-44">Trạng thái</TableHead>
-          <TableHead className="w-36 text-right xl:w-56">Thao tác</TableHead>
+      <TableHeader role="rowgroup">
+        <TableRow role="row">
+          <TableHead role="columnheader">{cluster ? 'Cụm rạp' : 'Rạp chiếu'}</TableHead>
+          <TableHead role="columnheader">Địa chỉ</TableHead>
+          <TableHead role="columnheader" className="w-44">
+            Trạng thái
+          </TableHead>
+          <TableHead role="columnheader" className="w-36 text-right xl:w-56">
+            Thao tác
+          </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody role="rowgroup">
         {rows.map((row) => {
           const active = row.status === 'ACTIVE';
           return (
-            <TableRow key={row.id}>
-              <TableCell className="align-middle">
+            <TableRow role="row" key={row.id}>
+              <TableCell role="cell" className="align-middle">
                 <div className="font-bold">{row.name}</div>
                 <div className="text-small text-muted-foreground">
                   {cluster ? '(' + row.code + ')' : (clusterNames.get(row.clusterId) ?? '—')}
                 </div>
-                <div className="lg:hidden">{row.address}</div>
                 {row.phone && <div className="text-small text-muted-foreground">{row.phone}</div>}
               </TableCell>
-              <TableCell className="hidden align-middle lg:table-cell">
+              <TableCell role="cell" className="cine-compact-full align-middle">
                 {row.address || '—'}
               </TableCell>
-              <TableCell className="align-middle">
+              <TableCell role="cell" className="align-middle">
                 <Badge
                   className={
                     active
-                      ? 'border border-success-foreground bg-surface text-success-foreground'
-                      : 'border border-border bg-surface text-muted-foreground'
+                      ? 'w-fit border border-success-foreground bg-surface text-success-foreground'
+                      : 'w-fit border border-border bg-surface text-muted-foreground'
                   }
                 >
                   {active ? 'Đang hoạt động' : 'Ngừng hoạt động'}
                 </Badge>
               </TableCell>
-              <TableCell className="align-middle">
-                <div className="flex flex-wrap justify-end gap-1">
+              <TableCell role="cell" className="align-middle">
+                <RowActions label={row.name}>
                   <Button
                     variant="ghost"
                     className="gap-1 px-3"
@@ -103,7 +108,7 @@ function DirectoryTable({ rows, cluster, clusterNames, onEdit, onToggle }) {
                   >
                     {active ? 'Vô hiệu hóa' : 'Kích hoạt'}
                   </Button>
-                </div>
+                </RowActions>
               </TableCell>
             </TableRow>
           );

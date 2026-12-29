@@ -16,6 +16,8 @@ function Modal({
   drawer,
   returnFocusRef,
   wide = false,
+  className,
+  contentClassName,
   fullScreen = false,
   hideHeader = false,
   formPanel = false,
@@ -73,6 +75,7 @@ function Modal({
         fullScreen && 'inset-0 m-0 h-dvh max-h-none w-full max-w-none rounded-none',
         formPanel &&
           'max-h-[94dvh] w-[calc(100%-1rem)] max-w-[62rem] overflow-hidden border border-border backdrop:bg-black/70 sm:max-h-[90dvh] sm:w-[calc(100%-3rem)]',
+        className,
       )}
     >
       {hideHeader ? (
@@ -119,6 +122,7 @@ function Modal({
           'overflow-y-auto overscroll-contain p-4 wrap-anywhere',
           fullScreen && 'min-h-0 flex-1 p-0',
           formPanel && 'min-h-0 px-4 py-5 sm:px-6',
+          contentClassName,
         )}
       >
         {children}

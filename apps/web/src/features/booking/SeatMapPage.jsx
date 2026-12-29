@@ -1124,14 +1124,23 @@ export function SeatMapPage() {
               </ul>
             )}
 
-            <dl className="space-y-2 border-t border-border pt-3 text-sm">
-              <div className="flex items-center justify-between">
-                <dt className="text-muted-foreground">Tạm tính vé</dt>
-                <dd className="font-bold text-foreground">{formatVnd(seatSubtotalVnd)}</dd>
-              </div>
-            </dl>
-
-            <div className="space-y-2">
+            <div className="tv4-seat-actions md:space-y-3">
+              <dl className="min-w-0 text-sm md:border-t md:border-border md:pt-3">
+                <div className="md:flex md:items-center md:justify-between">
+                  <dt className="text-xs text-muted-foreground md:text-sm">
+                    <span className="md:hidden">{selectedSeats.length} ghế · </span>Tạm tính vé
+                  </dt>
+                  <dd className="break-words font-bold text-foreground">
+                    {formatVnd(seatSubtotalVnd)}
+                  </dd>
+                </div>
+                {activeHold && !countdown.expired && (
+                  <div className="mt-0.5 text-xs text-seat-current-hold md:hidden">
+                    <dt className="inline">Còn </dt>
+                    <dd className="inline tabular-nums">{countdown.label}</dd>
+                  </div>
+                )}
+              </dl>
               {selectionMatchesHold ? (
                 <Button
                   type="button"
@@ -1163,25 +1172,25 @@ export function SeatMapPage() {
                       : 'Giữ ghế (7 phút)'}
                 </Button>
               )}
-
-              {activeHold && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-h-11 w-full"
-                  disabled={releaseMutation.isPending}
-                  onClick={() =>
-                    releaseMutation.mutate({
-                      targetShowtimeId: showtimeId,
-                      targetHoldId: activeHold.holdId,
-                      targetHoldToken: activeHold.holdToken,
-                    })
-                  }
-                >
-                  {releaseMutation.isPending ? 'Đang hủy giữ…' : 'Hủy giữ ghế'}
-                </Button>
-              )}
             </div>
+
+            {activeHold && (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 w-full"
+                disabled={releaseMutation.isPending}
+                onClick={() =>
+                  releaseMutation.mutate({
+                    targetShowtimeId: showtimeId,
+                    targetHoldId: activeHold.holdId,
+                    targetHoldToken: activeHold.holdToken,
+                  })
+                }
+              >
+                {releaseMutation.isPending ? 'Đang hủy giữ…' : 'Hủy giữ ghế'}
+              </Button>
+            )}
           </Card>
         </aside>
       </div>

@@ -1,5 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useState } from 'react';
 
+import { Select } from '../components/ui/fields.jsx';
+
 const ThemeContext = createContext(null);
 
 export function ThemeProvider({ router, children }) {
@@ -61,18 +63,11 @@ export function useTheme() {
 export function ThemeControl() {
   const { preference, choose } = useContext(ThemeContext);
   return (
-    <label className="flex max-w-full flex-wrap items-center gap-2 text-sm">
-      Giao diện
-      <select
-        className="min-h-11 max-w-full rounded-lg border border-border-interactive bg-surface px-1 text-foreground"
-        value={preference}
-        onChange={(event) => choose(event.target.value)}
-      >
-        <option value="">Mặc định (Default)</option>
-        <option value="dark">Tối (Dark)</option>
-        <option value="light">Sáng (Light)</option>
-        <option value="system">Hệ thống (System)</option>
-      </select>
-    </label>
+    <Select label="Giao diện" value={preference} onChange={(event) => choose(event.target.value)}>
+      <option value="">Mặc định (Default)</option>
+      <option value="dark">Tối (Dark)</option>
+      <option value="light">Sáng (Light)</option>
+      <option value="system">Hệ thống (System)</option>
+    </Select>
   );
 }

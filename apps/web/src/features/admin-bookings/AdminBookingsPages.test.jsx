@@ -170,6 +170,7 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(screen.getByText('E5, E6')).toBeTruthy();
     });
     expect(screen.getByText(/Combo Đôi/i)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Thu gọn', exact: true })).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }), {
       target: { value: 'CUSTOMER_REQUEST' },

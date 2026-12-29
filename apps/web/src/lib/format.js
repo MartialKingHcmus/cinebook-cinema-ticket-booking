@@ -50,3 +50,8 @@ export function formatVietnamTime(value) {
   const date = validDate(value);
   return date ? vietnamClock.format(date) + ' ' + vietnamDate.format(date) : '—';
 }
+
+export function formatVietnamCompactTime(value) {
+  const date = validDate(value);
+  return date ? vietnamClock.format(date) + ' · ' + vietnamDate.format(date) : '—';
+}

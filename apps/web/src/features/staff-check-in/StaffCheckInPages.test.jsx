@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../app/auth-context.js';
 import { QrCameraScanner } from './QrCameraScanner.jsx';
 import { ShowtimeAttendeesPage } from './ShowtimeAttendeesPage.jsx';
+import { ShowtimePickerDialog } from './ShowtimePickerDialog.jsx';
 import { StaffCheckInPage } from './StaffCheckInPage.jsx';
 
 const SHOWTIME_ID = '22222222-2222-4222-8222-222222222222';
@@ -117,7 +118,7 @@ describe('TV4 staff check-in & attendees UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Hợp lệ, chờ xác nhận/i)).toBeTruthy();
+      expect(screen.getByText(/Vé hợp lệ/i)).toBeTruthy();
     });
     expect(screen.getByText('Nguyễn Văn A')).toBeTruthy();
 
@@ -127,6 +128,7 @@ describe('TV4 staff check-in & attendees UI', () => {
       expect(screen.getByText(/Check-in thành công/i)).toBeTruthy();
     });
     expect(qrInput.value).toBe('');
+    expect(screen.getByText(/Vừa cho vào rạp \(1\)/i)).toBeTruthy();
 
     const [verifyUrl, verifyOpts] = fetchSpy.mock.calls[0];
     expect(verifyUrl).toMatch(/\/staff\/check-ins\/verify$/);
@@ -367,11 +369,11 @@ describe('TV4 staff check-in & attendees UI', () => {
     // All mutation-affecting inputs and launchers must be disabled while pending.
     expect(showtimeInput.disabled).toBe(true);
     expect(qrInput.disabled).toBe(true);
-    for (const pickerButton of screen.getAllByRole('button', { name: /Đổi suất chiếu/i })) {
+    for (const pickerButton of screen.getAllByRole('button', { name: /Đổi suất/i })) {
       expect(pickerButton.disabled).toBe(true);
       fireEvent.click(pickerButton);
     }
-    const cameraButton = screen.getByRole('button', { name: /Quét QR bằng camera/i });
+    const cameraButton = screen.getByRole('button', { name: /Quét mã QR/i });
     expect(cameraButton.disabled).toBe(true);
     fireEvent.click(cameraButton);
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -386,7 +388,7 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(qrInput.value).toBe('qr_confirmed_ticket');
     expect(showtimeInput.value).toBe(SHOWTIME_ID);
     expect(screen.queryByText(/Check-in thành công/i)).toBeNull();
-    expect(screen.getByText(/Hợp lệ, chờ xác nhận/i)).toBeTruthy();
+    expect(screen.getByText(/Vé hợp lệ/i)).toBeTruthy();
 
     await act(async () => {
       pendingCheckIn.resolve(
@@ -481,7 +483,7 @@ describe('TV4 staff check-in & attendees UI', () => {
       await waitFor(() => expect(verifyRequests).toHaveLength(1));
 
       if (inputChange === 'picker') {
-        fireEvent.click(screen.getAllByRole('button', { name: 'Đổi suất chiếu' })[0]);
+        fireEvent.click(screen.getAllByRole('button', { name: 'Đổi suất' })[0]);
         const picker = await screen.findByRole('dialog');
         const item = await within(picker).findByRole('option', { name: /Phim movie-2/i });
         fireEvent.click(item);
@@ -499,7 +501,7 @@ describe('TV4 staff check-in & attendees UI', () => {
             }
           },
         );
-        fireEvent.click(screen.getByRole('button', { name: 'Quét QR bằng camera' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Quét mã QR' }));
         const file = new File(['png-bytes'], 'ticket.png', { type: 'image/png' });
         fireEvent.change(screen.getByLabelText(/Chọn ảnh chứa mã QR vé/i), {
           target: { files: [file] },
@@ -570,6 +572,24 @@ describe('TV4 staff check-in & attendees UI', () => {
       .mockResolvedValueOnce(
         apiResponse(
           {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TKTGT11111',
+              bookingCode: 'CBKTGT1111',
+              seatCode: 'E2',
+              customerName: 'Khách Đúng Suất',
+              showtimeId: TARGET_SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T15:00:00.000Z',
+              showtimeEndAt: '2026-12-26T17:00:00.000Z',
+            },
+          },
+          200,
+        ),
+      )
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
             error: { code: 'BOOKING_NOT_CONFIRMED', message: 'Not confirmed' },
           },
           409,
@@ -587,19 +607,300 @@ describe('TV4 staff check-in & attendees UI', () => {
       expect(screen.getByText(/Vé không thuộc suất chiếu này/i)).toBeTruthy();
     });
 
-    // Redirect staff directly to the ticket's valid showtime
+    // Redirect staff directly to the ticket's valid showtime — must keep re-verify result visible!
     fireEvent.click(screen.getByRole('button', { name: /Chuyển sang suất chiếu hợp lệ/i }));
     await waitFor(() => {
       expect(screen.getByLabelText(/ID suất chiếu/i).value).toBe(TARGET_SHOWTIME_ID);
     });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('button', { name: /Xác nhận vào rạp/i })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText(/Vé hợp lệ/i)).toBeTruthy();
+      expect(screen.getByText('Khách Đúng Suất')).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_unconfirmed' } });
     fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
     await waitFor(() => {
       expect(screen.getByText(/Đơn đặt vé chưa được xác nhận/i)).toBeTruthy();
     });
+  });
+
+  it('invalidates verified ticket immediately when qrToken or showtimeId changes and ignores stale verify responses', async () => {
+    const OTHER_SHOWTIME_ID = '77777777-7777-4777-8777-777777777777';
+    let resolveSlowVerify;
+    const slowVerifyPromise = new Promise((resolve) => {
+      resolveSlowVerify = resolve;
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TKOLD0001',
+              bookingCode: 'CBKOLD0001',
+              seatCode: 'A1',
+              customerName: 'Khách Vé Cũ',
+              showtimeId: SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T12:30:00.000Z',
+              showtimeEndAt: '2026-12-26T14:30:00.000Z',
+            },
+          },
+          200,
+        ),
+      )
+      .mockImplementationOnce(() => slowVerifyPromise)
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TKNEW0002',
+              bookingCode: 'CBKNEW0002',
+              seatCode: 'B2',
+              customerName: 'Khách Vé Mới',
+              showtimeId: OTHER_SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T12:30:00.000Z',
+              showtimeEndAt: '2026-12-26T14:30:00.000Z',
+            },
+          },
+          200,
+        ),
+      );
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    const qrInput = screen.getByLabelText(/Mã QR vé/i);
+    const showtimeInput = screen.getByLabelText(/ID suất chiếu/i);
+
+    fireEvent.change(qrInput, { target: { value: 'qr_old_ticket' } });
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Xác nhận vào rạp/i })).toBeTruthy();
+    });
+
+    // Changing QR must immediately hide confirm button for the old ticket
+    fireEvent.change(qrInput, { target: { value: 'qr_modified_ticket' } });
+    expect(screen.queryByRole('button', { name: /Xác nhận vào rạp/i })).toBeNull();
+    expect(screen.queryByText('Khách Vé Cũ')).toBeNull();
+
+    // Start slow verify for modified QR, then change showtimeId before it settles
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    fireEvent.change(showtimeInput, { target: { value: OTHER_SHOWTIME_ID } });
+
+    resolveSlowVerify(
+      apiResponse(
+        {
+          data: {
+            eligible: true,
+            status: 'PENDING_CONFIRMATION',
+            ticketCode: 'TKSLOW999',
+            bookingCode: 'CBKSLOW999',
+            seatCode: 'C9',
+            customerName: 'Phản Hồi Chậm Cũ',
+            showtimeId: SHOWTIME_ID,
+            showtimeStartAt: '2026-12-26T12:30:00.000Z',
+            showtimeEndAt: '2026-12-26T14:30:00.000Z',
+          },
+        },
+        200,
+      ),
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText('Phản Hồi Chậm Cũ')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Xác nhận vào rạp/i })).toBeNull();
+
+    // Verify new ticket under new showtime works normally
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Khách Vé Mới')).toBeTruthy();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('prevents duplicate POST submissions when double-clicking Xác nhận vào rạp', async () => {
+    let resolveAdmit;
+    const admitPromise = new Promise((resolve) => {
+      resolveAdmit = resolve;
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        apiResponse(
+          {
+            data: {
+              eligible: true,
+              status: 'PENDING_CONFIRMATION',
+              ticketCode: 'TKDBL0001',
+              bookingCode: 'CBKDBL0001',
+              seatCode: 'F5',
+              customerName: 'Khách Double Click',
+              showtimeId: SHOWTIME_ID,
+              showtimeStartAt: '2026-12-26T12:30:00.000Z',
+              showtimeEndAt: '2026-12-26T14:30:00.000Z',
+            },
+          },
+          200,
+        ),
+      )
+      .mockImplementationOnce(() => admitPromise);
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_double' } });
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    const confirmBtn = await screen.findByRole('button', { name: /Xác nhận vào rạp/i });
+
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      const checkInCalls = fetchSpy.mock.calls.filter(([url]) =>
+        String(url).endsWith('/staff/check-ins'),
+      );
+      expect(checkInCalls).toHaveLength(1);
+    });
+
+    resolveAdmit(
+      apiResponse(
+        {
+          data: {
+            ticketCode: 'TKDBL0001',
+            bookingCode: 'CBKDBL0001',
+            seatCode: 'F5',
+            customerName: 'Khách Double Click',
+            status: 'CHECKED_IN',
+            checkedInAt: '2026-12-26T12:15:00.000Z',
+          },
+        },
+        200,
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Check-in thành công/i)).toBeTruthy();
+    });
+    expect(
+      fetchSpy.mock.calls.filter(([url]) => String(url).endsWith('/staff/check-ins')),
+    ).toHaveLength(1);
+  });
+
+  it('distinguishes cancelled ticket error state and supports ShowtimePickerDialog collapsible filters', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      if (String(url).includes('/showtimes?')) {
+        return Promise.resolve(
+          apiResponse({
+            data: [
+              {
+                id: SHOWTIME_ID,
+                movieId: 'movie-1',
+                cinemaId: 'cinema-1',
+                roomId: 'room-1',
+                format: 'IMAX',
+                startAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+                endAt: new Date(Date.now() + 140 * 60_000).toISOString(),
+                status: 'on_sale',
+              },
+            ],
+          }),
+        );
+      }
+      if (String(url).includes('/movies?')) {
+        return Promise.resolve(
+          apiResponse({
+            data: [{ id: 'movie-1', title: 'Wildwood', posterUrl: null, ageRating: 'T13' }],
+          }),
+        );
+      }
+      if (String(url).includes('/cinemas')) {
+        return Promise.resolve(
+          apiResponse({
+            data: [{ id: 'cinema-1', name: 'Cinebook Central' }],
+          }),
+        );
+      }
+      if (String(url).endsWith('/rooms')) {
+        return Promise.resolve(apiResponse({ data: [{ id: 'room-1', name: 'Phòng 03' }] }));
+      }
+      return Promise.resolve(
+        apiResponse({ error: { code: 'TICKET_CANCELLED', message: 'Ticket cancelled' } }, 409),
+      );
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ShowtimePickerDialog open selectedShowtimeId="" onSelect={vi.fn()} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByLabelText(/Ngày chiếu/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Bộ lọc/i }));
+    expect(screen.getByLabelText(/Ngày chiếu/i)).toBeTruthy();
+    expect(screen.getByLabelText(/Định dạng/i, { selector: 'select' })).toBeTruthy();
+
+    cleanup();
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    fireEvent.change(screen.getByLabelText(/Mã QR vé/i), { target: { value: 'qr_cancelled' } });
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra vé/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Vé đã bị hủy/i)).toBeTruthy();
+    });
+    expect(screen.getByText('Bị hủy')).toBeTruthy();
+  });
+
+  it('shows clear fallback message when camera permission is denied and when image decode fails', async () => {
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    const originalMediaDevices = navigator.mediaDevices;
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi
+          .fn()
+          .mockRejectedValue(Object.assign(new Error('Denied'), { name: 'NotAllowedError' })),
+      },
+    });
+    window.createImageBitmap = vi.fn().mockRejectedValue(new Error('Corrupt image'));
+    window.BarcodeDetector = undefined;
+
+    try {
+      render(<QrCameraScanner active onDetect={onDetect} onClose={onClose} />);
+      await waitFor(() => {
+        expect(screen.getByText(/Quyền camera bị từ chối/i)).toBeTruthy();
+      });
+
+      const fileInput = screen.getByLabelText(/Chọn ảnh chứa mã QR vé/i);
+      const badFile = new File(['bad'], 'broken.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [badFile] } });
+      await waitFor(() => {
+        expect(screen.getByText(/Không thể đọc file ảnh đã chọn/i)).toBeTruthy();
+      });
+      expect(onDetect).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+    }
   });
 
   it('syncs search input on ShowtimeAttendeesPage during Back/Forward navigation', async () => {
@@ -770,6 +1071,136 @@ describe('TV4 staff check-in & attendees UI', () => {
         expect(onDetect).toHaveBeenCalledWith('CBK.ScannedFromImageToken_0123456789abcdef');
       });
       expect(mockBitmap.close).toHaveBeenCalled();
+    } finally {
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+    }
+  });
+
+  it('ignores stale QR image decode results and errors after QR edit, showtime change, or unmount', async () => {
+    const OTHER_SHOWTIME_ID = '66666666-6666-4666-8666-666666666666';
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+    const mockBitmap = { width: 100, height: 100, close: vi.fn() };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    let resolveDecodeA;
+    let rejectDecodeB;
+    let resolveDecodeC;
+    let decodeCall = 0;
+
+    window.createImageBitmap = vi.fn().mockResolvedValue(mockBitmap);
+    window.BarcodeDetector = class DeferredBarcodeDetector {
+      detect() {
+        decodeCall += 1;
+        if (decodeCall === 1) {
+          return new Promise((resolve) => {
+            resolveDecodeA = resolve;
+          });
+        }
+        if (decodeCall === 2) {
+          return new Promise((_resolve, reject) => {
+            rejectDecodeB = reject;
+          });
+        }
+        return new Promise((resolve) => {
+          resolveDecodeC = resolve;
+        });
+      }
+    };
+
+    try {
+      // Case 1: User uploads image A, then edits QR to B before A finishes decoding
+      const view = renderWithProviders(
+        [{ path: '/staff/check-ins', Component: StaffCheckInPage }],
+        { initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}` },
+      );
+
+      const quickInput = screen.getByLabelText(/Chọn ảnh QR từ thiết bị/i);
+      const qrInput = screen.getByLabelText(/Mã QR vé/i);
+      const showtimeInput = screen.getByLabelText(/ID suất chiếu/i);
+
+      fireEvent.change(quickInput, {
+        target: { files: [new File(['img-a'], 'a.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(resolveDecodeA).toBeTypeOf('function'));
+
+      fireEvent.change(qrInput, { target: { value: 'qr_manual_B' } });
+      resolveDecodeA([{ rawValue: 'qr_stale_A' }]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(qrInput.value).toBe('qr_manual_B');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Case 2: User uploads image B, then changes showtime before B rejects
+      fireEvent.change(quickInput, {
+        target: { files: [new File(['img-b'], 'b.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(rejectDecodeB).toBeTypeOf('function'));
+
+      fireEvent.change(showtimeInput, { target: { value: OTHER_SHOWTIME_ID } });
+      rejectDecodeB(new Error('decode failed'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Case 3: Component unmounts before image C resolves
+      fireEvent.change(quickInput, {
+        target: { files: [new File(['img-c'], 'c.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(resolveDecodeC).toBeTypeOf('function'));
+
+      view.unmount();
+      resolveDecodeC([{ rawValue: 'qr_after_unmount' }]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      window.createImageBitmap = originalCreateImageBitmap;
+      window.BarcodeDetector = originalBarcodeDetector;
+    }
+  });
+
+  it('ignores stale file decode inside QrCameraScanner after camera closes', async () => {
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    const originalCreateImageBitmap = window.createImageBitmap;
+    const originalBarcodeDetector = window.BarcodeDetector;
+    const originalMediaDevices = navigator.mediaDevices;
+    const mockBitmap = { width: 100, height: 100, close: vi.fn() };
+    let resolveDecode;
+
+    window.createImageBitmap = vi.fn().mockResolvedValue(mockBitmap);
+    window.BarcodeDetector = class DeferredCameraFileDetector {
+      detect() {
+        return new Promise((resolve) => {
+          resolveDecode = resolve;
+        });
+      }
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      const { rerender } = render(<QrCameraScanner active onDetect={onDetect} onClose={onClose} />);
+      const fileInput = screen.getByLabelText(/Chọn ảnh chứa mã QR vé/i);
+      fireEvent.change(fileInput, {
+        target: { files: [new File(['img'], 'cam.png', { type: 'image/png' })] },
+      });
+      await waitFor(() => expect(resolveDecode).toBeTypeOf('function'));
+
+      rerender(<QrCameraScanner active={false} onDetect={onDetect} onClose={onClose} />);
+      resolveDecode([{ rawValue: 'qr_stale_camera_file' }]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(onDetect).not.toHaveBeenCalled();
     } finally {
       window.createImageBitmap = originalCreateImageBitmap;
       window.BarcodeDetector = originalBarcodeDetector;

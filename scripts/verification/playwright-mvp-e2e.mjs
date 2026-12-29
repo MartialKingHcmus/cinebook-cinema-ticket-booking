@@ -1112,14 +1112,19 @@ async function run() {
       // Step 5: Create Genre and public now_showing Movie linked to genreId
       currentStage = 'b43-genre-movie';
       await navigateAdminSidebar(page, 'Thể loại', '/admin/genres');
+      await page.getByRole('button', { name: 'Thêm thể loại', exact: true }).click();
+      const createGenreDialog = page.getByRole('dialog', {
+        name: 'Thêm thể loại mới',
+        exact: true,
+      });
       // Set the explicit slug before the name field's blur handler can generate one.
-      await page.getByLabel('Slug').fill(b43Ids.genreSlug);
-      await page.getByLabel('Tên thể loại').fill(b43Ids.genreName);
+      await createGenreDialog.getByLabel('Slug', { exact: true }).fill(b43Ids.genreSlug);
+      await createGenreDialog.getByLabel('Tên thể loại', { exact: true }).fill(b43Ids.genreName);
       const [genreRes] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().method() === 'POST' && r.url().includes('/admin/genres'),
         ),
-        page.getByRole('button', { name: 'Tạo thể loại', exact: true }).click(),
+        createGenreDialog.getByRole('button', { name: 'Tạo thể loại', exact: true }).click(),
       ]);
       assert.equal(genreRes.status(), 201, 'Create genre must return HTTP 201');
       const genrePayload = await genreRes.json();
@@ -1319,46 +1324,94 @@ async function run() {
       200,
       `GET manager rooms failed: HTTP ${flow5RoomsRes.status}`,
     );
-    const flow5Room = (flow5RoomsRes.payload.data || []).find(
+    const flow5Rooms = (flow5RoomsRes.payload.data || []).filter(
       (r) =>
         r.status === 'ACTIVE' &&
         Array.isArray(r.supportedFormats) &&
         r.supportedFormats.includes('2D'),
     );
-    assert.ok(flow5Room, 'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture');
-    const soonStartAt = new Date(
-      Math.ceil((Date.now() + 35 * 60_000) / 300_000) * 300_000,
-    ).toISOString();
-    const createFlow5Showtime = async (startAt) => {
-      const created = await apiJson('/manager/showtimes', {
-        method: 'POST',
-        token: managerToken,
-        body: {
-          movieId: selectedMovieForFlow5.id,
-          cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
-          roomId: flow5Room.id,
-          format: '2D',
-          startAt,
-        },
-      });
-      assert.equal(
-        created.status,
-        201,
-        `Create Flow 5 check-in showtime failed: ${JSON.stringify(created.payload)}`,
+    assert.ok(
+      flow5Rooms.length > 0,
+      'No active 2D room under seeded HCM-CENTRAL for Flow 5 check-in fixture',
+    );
+    const createFlow5Showtime = async () => {
+      // Reuse any seeded bookable showtime in HCM-CENTRAL already inside the 60-minute check-in window
+      // so Flow 5 does not fail with 409 SHOWTIME_OVERLAP when seed 08 fills the current slot (e.g., 10:00 UTC+7).
+      const existingRes = await apiJson(
+        `/showtimes?cinemaId=${encodeURIComponent(HCM_CENTRAL_CINEMA_ID_FOR_FLOW5)}&status=on_sale&page=1&pageSize=100`,
       );
-      const pub = await apiJson(`/manager/showtimes/${created.payload.data.id}/publish`, {
-        method: 'POST',
-        token: managerToken,
-        body: {},
-      });
-      assert.equal(
-        pub.status,
-        200,
-        `Publish Flow 5 check-in showtime failed: ${JSON.stringify(pub.payload)}`,
+      if (existingRes.status === 200 && Array.isArray(existingRes.payload?.data)) {
+        const nowMs = Date.now();
+        for (const st of existingRes.payload.data) {
+          const startMs = Date.parse(st.startAt);
+          if (
+            st.isBookable !== false &&
+            Number.isFinite(startMs) &&
+            startMs - nowMs >= 5 * 60_000 &&
+            startMs - nowMs <= 55 * 60_000
+          ) {
+            const seatsRes = await apiJson(`/showtimes/${st.id}/seats`);
+            const seats = seatsRes.payload?.data?.seatMap?.seats || [];
+            if (
+              seatsRes.status === 200 &&
+              seats.some(
+                (s) =>
+                  s.physicalStatus === 'ACTIVE' &&
+                  s.status === 'AVAILABLE' &&
+                  s.seatType !== 'COUPLE',
+              )
+            ) {
+              return st;
+            }
+          }
+        }
+      }
+
+      const offsetsMin = [35, 45, 25, 50, 20, 15];
+      let lastError = null;
+      for (const candidateRoom of flow5Rooms) {
+        for (const offsetMin of offsetsMin) {
+          const startAt = new Date(
+            Math.ceil((Date.now() + offsetMin * 60_000) / 300_000) * 300_000,
+          ).toISOString();
+          const created = await apiJson('/manager/showtimes', {
+            method: 'POST',
+            token: managerToken,
+            body: {
+              movieId: selectedMovieForFlow5.id,
+              cinemaId: HCM_CENTRAL_CINEMA_ID_FOR_FLOW5,
+              roomId: candidateRoom.id,
+              format: '2D',
+              startAt,
+            },
+          });
+          if (created.status === 409) {
+            lastError = created.payload;
+            continue;
+          }
+          assert.equal(
+            created.status,
+            201,
+            `Create Flow 5 check-in showtime failed: ${JSON.stringify(created.payload)}`,
+          );
+          const pub = await apiJson(`/manager/showtimes/${created.payload.data.id}/publish`, {
+            method: 'POST',
+            token: managerToken,
+            body: {},
+          });
+          assert.equal(
+            pub.status,
+            200,
+            `Publish Flow 5 check-in showtime failed: ${JSON.stringify(pub.payload)}`,
+          );
+          return created.payload.data;
+        }
+      }
+      assert.fail(
+        `Create Flow 5 check-in showtime overlapped across all active 2D rooms: ${JSON.stringify(lastError)}`,
       );
-      return created.payload.data;
     };
-    const showtimeCheckIn = await createFlow5Showtime(soonStartAt);
+    const showtimeCheckIn = await createFlow5Showtime();
 
     // -------------------------------------------------------------------------
     // FLOW 3: Customer Hold -> Checkout -> Mock Payment SUCCEEDED -> Ticket QR -> Mailpit -> Cancel & Refund
@@ -1723,15 +1776,16 @@ async function run() {
       const staffTracked = await openTrackedContext();
       const { page: staffPage, events: staffEvents, pageErrors: staffErrors } = staffTracked;
       await uiLogin(staffPage, 'staff@example.test', DEMO_PASSWORD);
-      await staffPage.goto(`${BASE_URL}/staff/check-ins`, { waitUntil: 'networkidle' });
-      await staffPage.fill('[name="showtimeId"]', showtimeCheckIn.id);
+      await staffPage.goto(
+        `${BASE_URL}/staff/check-ins?showtimeId=${encodeURIComponent(showtimeCheckIn.id)}`,
+        { waitUntil: 'networkidle' },
+      );
       await staffPage.fill('[name="qrToken"]', checkInQr);
       await staffPage.getByRole('button', { name: 'Kiểm tra vé', exact: true }).click();
       await staffPage.getByRole('button', { name: 'Xác nhận vào rạp', exact: true }).click();
       await staffPage.getByText('Check-in thành công', { exact: true }).first().waitFor();
 
       // Duplicate check-in must return HTTP 409 conflict
-      await staffPage.fill('[name="showtimeId"]', showtimeCheckIn.id);
       await staffPage.fill('[name="qrToken"]', checkInQr);
       const [dupRes] = await Promise.all([
         staffPage.waitForResponse(
