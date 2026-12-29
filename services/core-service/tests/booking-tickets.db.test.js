@@ -465,6 +465,7 @@ function createTestApp(db, fixtures) {
     // Intentionally omit clusterIds here so DB fallback queries user_cluster_assignments!
     ['staff-a', { id: fixtures.staffAId, roles: ['staff'] }],
     ['manager-a', { id: fixtures.managerAId, roles: ['manager'] }],
+    ['admin-1', { id: randomUUID(), roles: ['admin'] }],
   ]);
 
   const authenticate = (req, res, next) => {
@@ -620,11 +621,29 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
     it('enforces staff cluster scope via user_cluster_assignments and atomic double check-in guard', async () => {
       await withFixtures(async ({ app, db, fixtures }) => {
-        // Out-of-cluster showtime rejected with 403 FORBIDDEN on both attendees and check-ins.
+        // Out-of-cluster showtime rejected with 404 SHOWTIME_NOT_FOUND (anti-IDOR) on attendees, verify, and check-ins.
+        const missingShowtimeId = randomUUID();
         const crossAttendees = await request(app)
           .get(`/api/v1/staff/showtimes/${fixtures.showtimeOtherClusterId}/attendees`)
           .set('Authorization', 'Bearer staff-a');
-        expect(crossAttendees.status).toBe(403);
+        expect(crossAttendees.status).toBe(404);
+        expect(crossAttendees.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+        const missingAttendees = await request(app)
+          .get(`/api/v1/staff/showtimes/${missingShowtimeId}/attendees`)
+          .set('Authorization', 'Bearer staff-a');
+        expect(missingAttendees.status).toBe(404);
+        expect(missingAttendees.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+        const crossVerify = await request(app)
+          .post('/api/v1/staff/check-ins/verify')
+          .set('Authorization', 'Bearer staff-a')
+          .send({
+            showtimeId: fixtures.showtimeOtherClusterId,
+            qrToken: fixtures.ticketCustQr,
+          });
+        expect(crossVerify.status).toBe(404);
+        expect(crossVerify.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
         const crossCheckIn = await request(app)
           .post('/api/v1/staff/check-ins')
@@ -633,7 +652,21 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
             showtimeId: fixtures.showtimeOtherClusterId,
             qrToken: fixtures.ticketCustQr,
           });
-        expect(crossCheckIn.status).toBe(403);
+        expect(crossCheckIn.status).toBe(404);
+        expect(crossCheckIn.body.error.code).toBe('SHOWTIME_NOT_FOUND');
+
+        // Customer gets 403 FORBIDDEN even for missing showtimes.
+        const custDenied = await request(app)
+          .get(`/api/v1/staff/showtimes/${missingShowtimeId}/attendees`)
+          .set('Authorization', 'Bearer customer-1');
+        expect(custDenied.status).toBe(403);
+        expect(custDenied.body.error.code).toBe('FORBIDDEN');
+
+        // Admin has global read access across clusters.
+        const adminOtherCluster = await request(app)
+          .get(`/api/v1/staff/showtimes/${fixtures.showtimeOtherClusterId}/attendees`)
+          .set('Authorization', 'Bearer admin-1');
+        expect(adminOtherCluster.status).toBe(200);
 
         // Staff attendees excludes PENDING_PAYMENT/EXPIRED and omits qrToken.
         const okAttendees = await request(app)
@@ -653,7 +686,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         const managerAttendeesDenied = await request(app)
           .get(`/api/v1/staff/showtimes/${fixtures.showtimeOtherClusterId}/attendees`)
           .set('Authorization', 'Bearer manager-a');
-        expect(managerAttendeesDenied.status).toBe(403);
+        expect(managerAttendeesDenied.status).toBe(404);
+        expect(managerAttendeesDenied.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
         // Future showtime (> 60m before startAt) rejected with 422 CHECKIN_WINDOW_CLOSED.
         const earlyCheckIn = await request(app)
@@ -777,7 +811,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         expect(lookupShort.status).toBe(200);
         expect(lookupShort.body.data.contactMasked.email).toBe('***@example.com');
 
-        // R37-F03: revoke staff & manager assignments in DB -> 403 FORBIDDEN on BOTH reads AND check-in mutation
+        // R37-F03: revoke staff & manager assignments in DB -> 404 SHOWTIME_NOT_FOUND (anti-IDOR) on BOTH reads AND check-in mutation
         await db('user_cluster_assignments')
           .whereIn('user_id', [fixtures.staffAId, fixtures.managerAId])
           .update({ active: false });
@@ -785,22 +819,22 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         const staleStaffRes = await request(app)
           .get(`/api/v1/staff/showtimes/${fixtures.showtimeCheckInId}/attendees`)
           .set('Authorization', 'Bearer staff-a');
-        expect(staleStaffRes.status).toBe(403);
-        expect(staleStaffRes.body.error.code).toBe('FORBIDDEN');
+        expect(staleStaffRes.status).toBe(404);
+        expect(staleStaffRes.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
         const revokedCheckIn = await request(app)
           .post('/api/v1/staff/check-ins')
           .set('Authorization', 'Bearer staff-a')
           .send({ showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr });
-        expect(revokedCheckIn.status).toBe(403);
-        expect(revokedCheckIn.body.error.code).toBe('FORBIDDEN');
+        expect(revokedCheckIn.status).toBe(404);
+        expect(revokedCheckIn.body.error.code).toBe('SHOWTIME_NOT_FOUND');
 
         await expect(
           service.checkInStaffTicket(
             { id: fixtures.managerAId, roles: ['MANAGER'], clusterIds: [fixtures.clusterAId] },
             { showtimeId: fixtures.showtimeCheckInId, qrToken: fixtures.ticketCustQr },
           ),
-        ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+        ).rejects.toMatchObject({ status: 404, code: 'SHOWTIME_NOT_FOUND' });
 
         // Restore staff assignment to verify lock-wait exceeding check-in window closes cleanly without mutating ticket
         await db('user_cluster_assignments')

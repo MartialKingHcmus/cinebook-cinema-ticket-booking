@@ -198,11 +198,11 @@ describe('TV4 staff check-in & attendees UI', () => {
     expect(url).toContain('q=D4');
   });
 
-  it('handles 403 cluster scope denial clearly on attendees page', async () => {
+  it('handles 403 role denial clearly on attendees page', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       apiResponse(
         {
-          error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+          error: { code: 'FORBIDDEN', message: 'Staff, manager, or admin role required' },
         },
         403,
       ),
@@ -214,7 +214,51 @@ describe('TV4 staff check-in & attendees UI', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
+      expect(screen.getByText(/Không có quyền thực hiện thao tác/i)).toBeTruthy();
+    });
+  });
+
+  it('handles 404 SHOWTIME_NOT_FOUND uniformly for out-of-cluster or missing showtimes on attendees page', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      apiResponse(
+        {
+          error: { code: 'SHOWTIME_NOT_FOUND', message: 'Showtime not found' },
+        },
+        404,
+      ),
+    );
+
+    renderWithProviders(
+      [{ path: '/staff/showtimes/:showtimeId/attendees', Component: ShowtimeAttendeesPage }],
+      { initialEntry: `/staff/showtimes/${SHOWTIME_ID}/attendees` },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Không tìm thấy suất chiếu/i)).toBeTruthy();
+    });
+  });
+
+  it('handles 404 SHOWTIME_NOT_FOUND uniformly when verifying a ticket for an out-of-cluster showtime', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      apiResponse(
+        {
+          error: { code: 'SHOWTIME_NOT_FOUND', message: 'Showtime not found' },
+        },
+        404,
+      ),
+    );
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+
+    fireEvent.change(screen.getByLabelText(/Mã QR vé/i), {
+      target: { value: 'CBK.ValidFormatToken_0123456789abcdef' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra vé' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Không tìm thấy suất chiếu/i)).toBeTruthy();
     });
   });
 
@@ -1021,13 +1065,13 @@ describe('TV4 staff check-in & attendees UI', () => {
     resolveStaffB(
       apiResponse(
         {
-          error: { code: 'FORBIDDEN', message: 'Outside assigned cluster' },
+          error: { code: 'SHOWTIME_NOT_FOUND', message: 'Showtime not found' },
         },
-        403,
+        404,
       ),
     );
 
-    expect(await screen.findByText(/Không có quyền truy cập cụm rạp/i)).toBeTruthy();
+    expect(await screen.findByText(/Không tìm thấy suất chiếu/i)).toBeTruthy();
     expect(screen.queryByText('Trần Thị B')).toBeNull();
 
     const serializedKeys = JSON.stringify(

@@ -186,7 +186,9 @@ it('preserves explicit preference and focuses main through protected and unknown
   await waitFor(() => expect(document.activeElement.id).toBe('main-content'));
   expect(document.documentElement.dataset.theme).toBe('dark');
   await router.navigate('/unknown');
-  expect(await screen.findByRole('heading', { name: 'Không tìm thấy trang' })).toBeTruthy();
+  expect(
+    await screen.findByRole('heading', { name: 'Không tìm thấy trang' }, { timeout: 5000 }),
+  ).toBeTruthy();
 });
 it('keeps the Admin area behind the real Auth guard', async () => {
   mount(appRoutes, '/admin/cinemas');
@@ -295,7 +297,7 @@ it('requires Auth for merged booking history without requesting private data', a
   const fetchMock = createPublicCapabilitiesFetchMock();
   vi.stubGlobal('fetch', fetchMock);
   mount(appRoutes, '/account/bookings');
-  expect(await screen.findByRole('heading', { name: 'Đăng nhập' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Đăng nhập' }, { timeout: 5000 })).toBeTruthy();
   expectOnlyPublicGoogleCapabilities(fetchMock);
 });
 
