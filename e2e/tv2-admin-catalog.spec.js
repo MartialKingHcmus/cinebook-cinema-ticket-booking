@@ -44,7 +44,7 @@ const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || '';
 // Deterministic demo fixture values from 02_tv2_cinema_room_seat.js
 const DEMO_CINEMA_ID = '30000000-0000-4000-8000-000000000001';
 const DEMO_USED_ROOM_ID = '40000000-0000-4000-8000-000000000001';
-const DEMO_USED_ROOM_NAME = 'Phòng IMAX 01';
+const DEMO_USED_ROOM_NAME = 'Phòng 01 - IMAX';
 
 function uniqueTag() {
   return `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;

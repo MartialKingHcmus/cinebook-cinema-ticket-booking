@@ -1,0 +1,31 @@
+{
+  "benchmark": "LIGHTHOUSE_DESKTOP_HOMEPAGE",
+  "targetUrl": "https://cinebook-web.cinebook-hoang.workers.dev/",
+  "preset": "desktop",
+  "measuredAtUtc": "2026-12-29T16:54:06.105Z",
+  "gitRef": "origin/develop@4c04ddf",
+  "scores": {
+    "performance": 100,
+    "accessibility": 100,
+    "bestPractices": 96,
+    "seo": 83
+  },
+  "coreWebVitals": {
+    "firstContentfulPaint": "0.3 s",
+    "largestContentfulPaint": "0.7 s",
+    "totalBlockingTime": "0 ms",
+    "cumulativeLayoutShift": 0.029,
+    "speedIndex": "0.9 s"
+  },
+  "thresholds": {
+    "minDesktopPerformance": 80,
+    "passed": true
+  },
+  "spaBuildGzipBytes": {
+    "initialEntryJsKb": 174.85,
+    "homeLazyChunkJsKb": 6.63,
+    "mainCssKb": 31.56,
+    "maxInitialJsBudgetKb": 250,
+    "passed": true
+  }
+}
