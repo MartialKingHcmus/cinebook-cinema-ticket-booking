@@ -2372,7 +2372,36 @@
   font: 400 1rem/1.5 var(--font-sans);
 }
 .cine-password-strength {
-  height: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.375rem;
+  height: 0.4375rem;
+  width: 100%;
+}
+.cine-password-strength-segment {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--border-interactive) 28%, var(--surface-elevated));
+  transition: background-color 180ms ease;
+}
+.cine-password-strength-segment:first-child {
+  border-radius: 9999px 2px 2px 9999px;
+}
+.cine-password-strength-segment:last-child {
+  border-radius: 2px 9999px 9999px 2px;
+}
+.cine-password-strength[data-level='1'] .cine-password-strength-segment[data-active='true'] {
+  background: var(--destructive);
+}
+.cine-password-strength[data-level='2'] .cine-password-strength-segment[data-active='true'] {
+  background: var(--warning-foreground);
+}
+.cine-password-strength[data-level='3'] .cine-password-strength-segment[data-active='true'] {
+  background: var(--success-foreground);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cine-password-strength-segment {
+    transition: none;
+  }
 }
 .cine-showtime-temporal {
   color-scheme: light;

@@ -328,6 +328,8 @@ export function SeatPovPreview({
   selectedSeats = [],
   movieTitle = '',
   movieImageUrl = null,
+  isLockedToSelection = false,
+  onSelectSeat = null,
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [lookOffset, setLookOffset] = useState({ x: 0, y: 0 });
@@ -469,6 +471,14 @@ export function SeatPovPreview({
             >
               {metrics.seatCode}
             </span>
+            {isLockedToSelection && seat ? (
+              <span
+                data-testid="pov-lock-badge"
+                className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary"
+              >
+                Đang ghim
+              </span>
+            ) : null}
             <span className="truncate text-xs font-medium text-muted-foreground">
               {seat
                 ? `${seatTypeLabel} · ${formatVnd(resolveSeatDisplayPrice(seat))}${seat.seatType === 'COUPLE' ? ' / cặp' : ''}`
@@ -523,9 +533,35 @@ export function SeatPovPreview({
         className="tv4-pov-dialog"
         contentClassName="tv4-pov-dialog-body"
         footer={
-          <Button type="button" variant="outline" onClick={() => setLookOffset({ x: 0, y: 0 })}>
-            Đặt lại góc nhìn
-          </Button>
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            {selectedSeats.length > 1 && typeof onSelectSeat === 'function' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedSeats.map((item) => {
+                  const isActive = seat?.seatId === item.seatId;
+                  return (
+                    <button
+                      key={item.seatId}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => onSelectSeat(item.seatId)}
+                      className={`rounded-full border px-2.5 py-1 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                        isActive
+                          ? 'border-primary bg-primary/20 text-primary ring-1 ring-primary'
+                          : 'border-border bg-surface-elevated text-foreground hover:border-border-interactive'
+                      }`}
+                    >
+                      {item.seatCode}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span />
+            )}
+            <Button type="button" variant="outline" onClick={() => setLookOffset({ x: 0, y: 0 })}>
+              Đặt lại góc nhìn
+            </Button>
+          </div>
         }
       >
         <div

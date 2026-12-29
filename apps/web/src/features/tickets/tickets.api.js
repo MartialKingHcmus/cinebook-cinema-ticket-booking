@@ -234,7 +234,7 @@ export function getTicketErrorMessage(error) {
     case 429:
       return 'Bạn thao tác quá nhanh. Vui lòng đợi một lát rồi thử lại.';
     default:
-      return error.message || 'Đã xảy ra lỗi khi tải thông tin.';
+      return 'Đã xảy ra lỗi khi tải thông tin. Vui lòng thử lại sau.';
   }
 }
 
