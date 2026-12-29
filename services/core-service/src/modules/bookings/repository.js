@@ -776,9 +776,18 @@ export function createPostgresBookingStore(db) {
             recipientEmail: snapshot.recipientEmail,
             recipientName: snapshot.recipientName,
             movieTitle: snapshot.movieTitle,
+            ...(typeof snapshot.posterUrl === 'string' && snapshot.posterUrl.trim()
+              ? { posterUrl: snapshot.posterUrl.trim() }
+              : {}),
+            ...(typeof snapshot.backdropUrl === 'string' && snapshot.backdropUrl.trim()
+              ? { backdropUrl: snapshot.backdropUrl.trim() }
+              : {}),
             cinemaName: snapshot.cinemaName,
             roomName: snapshot.roomName,
             showtimeStartIso: snapshot.showtimeStartIso,
+            ...(typeof snapshot.showtimeEndIso === 'string' && snapshot.showtimeEndIso.trim()
+              ? { showtimeEndIso: snapshot.showtimeEndIso.trim() }
+              : {}),
             seats: snapshot.seats,
             combos: snapshot.combos,
             totalVnd: snapshot.totalVnd,
@@ -862,8 +871,11 @@ export function createPostgresBookingStore(db) {
             'u.email as userEmail',
             'u.full_name as userName',
             'b.showtime_start_at as showtimeStartAt',
+            'b.showtime_end_at as showtimeEndAt',
             'b.total_vnd as totalVnd',
             'm.title as movieTitle',
+            'm.poster_url as posterUrl',
+            'm.backdrop_url as backdropUrl',
             'c.name as cinemaName',
             'r.name as roomName',
           )
@@ -893,9 +905,16 @@ export function createPostgresBookingStore(db) {
           recipientEmail: row.userEmail ?? row.guestEmail,
           recipientName: row.userName ?? row.guestName,
           movieTitle: row.movieTitle,
+          posterUrl:
+            typeof row.posterUrl === 'string' && row.posterUrl.trim() ? row.posterUrl.trim() : null,
+          backdropUrl:
+            typeof row.backdropUrl === 'string' && row.backdropUrl.trim()
+              ? row.backdropUrl.trim()
+              : null,
           cinemaName: row.cinemaName,
           roomName: row.roomName,
           showtimeStartIso: toIso(row.showtimeStartAt),
+          showtimeEndIso: toIso(row.showtimeEndAt),
           seats: [...seatRows.map((s) => s.seatCode)].sort(),
           combos: comboRows.map((c) => ({ name: c.name, quantity: c.quantity })),
           totalVnd: row.totalVnd,

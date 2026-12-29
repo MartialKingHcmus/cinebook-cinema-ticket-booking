@@ -9,7 +9,9 @@ import { createBookingTicketsService } from './service.js';
 
 export { AppError, formatZodValidationDetails } from './errors.js';
 export {
+  deriveEmailQrSignature,
   deriveQrToken,
+  EMAIL_QR_SIGNATURE_REGEX,
   escapeLikeLiteral,
   hashQrToken,
   isValidQrTokenFormat,
@@ -17,6 +19,7 @@ export {
   maskName,
   maskPhone,
   resolveQrSecret,
+  verifyEmailQrSignature,
 } from './crypto.js';
 export { createPostgresBookingTicketsRepository } from './repository.js';
 export {

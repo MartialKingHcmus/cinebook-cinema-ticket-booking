@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import QRCode from 'qrcode';
 import {
   deriveQrToken,
   hashQrToken,
@@ -7,6 +8,7 @@ import {
   maskName,
   maskPhone,
   resolveQrSecret,
+  verifyEmailQrSignature,
 } from './crypto.js';
 import { AppError } from './errors.js';
 
@@ -167,6 +169,61 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
         throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
       }
       return buildTicketDetailDto(ticket, qrSecrets);
+    },
+
+    async getEmailQrPngBuffer(ticketId, signature) {
+      if (typeof repository.findTicketForEmailQr !== 'function') {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      const ticket = await repository.findTicketForEmailQr(ticketId);
+      if (!ticket) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      const serverNowMs = new Date(ticket.serverNow).getTime();
+      const showtimeEndMs = new Date(ticket.showtimeEndAt).getTime();
+      if (
+        ticket.bookingStatus !== 'CONFIRMED' ||
+        ticket.ticketStatus !== 'VALID' ||
+        !['NONE', 'FAILED'].includes(ticket.refundStatus) ||
+        !Number.isFinite(showtimeEndMs) ||
+        !Number.isFinite(serverNowMs) ||
+        showtimeEndMs <= serverNowMs
+      ) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+
+      let secret;
+      try {
+        secret = resolveQrSecret(qrSecrets, ticket.qrKeyVersion);
+      } catch {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      if (
+        !verifyEmailQrSignature(
+          signature,
+          ticket.id,
+          ticket.showtimeEndAt,
+          ticket.qrKeyVersion,
+          secret,
+        )
+      ) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+      const qrToken = deriveQrToken(ticket.id, ticket.qrKeyVersion, secret);
+      if (!ticket.qrTokenHash || hashQrToken(qrToken) !== ticket.qrTokenHash) {
+        throw new AppError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+      }
+
+      return QRCode.toBuffer(qrToken, {
+        type: 'png',
+        margin: 4,
+        width: 280,
+        errorCorrectionLevel: 'M',
+        color: {
+          dark: '#000000',
+          light: '#FFFFFF',
+        },
+      });
     },
 
     async listStaffShowtimeAttendees(actor, showtimeId, query) {

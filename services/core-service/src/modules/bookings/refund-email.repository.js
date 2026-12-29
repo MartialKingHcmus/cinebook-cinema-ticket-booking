@@ -7,10 +7,17 @@ export async function recordRefundEmail(trx, booking, templateCode, refundedAt, 
     .join('cinemas as c', 'c.id', 'st.cinema_id')
     .join('rooms as r', 'r.id', 'st.room_id')
     .where('st.id', booking.showtime_id)
-    .first('m.title as movieTitle', 'c.name as cinemaName', 'r.name as roomName');
+    .first(
+      'm.title as movieTitle',
+      'm.poster_url as posterUrl',
+      'c.name as cinemaName',
+      'r.name as roomName',
+    );
   const contact = booking.user_id
     ? await trx('users').where('id', booking.user_id).first('email', 'full_name')
     : { email: booking.guest_email, full_name: booking.guest_name };
+  const posterUrl =
+    typeof row?.posterUrl === 'string' && row.posterUrl.trim() ? row.posterUrl.trim() : null;
   const message =
     row && contact?.email && contact.full_name
       ? {
@@ -18,7 +25,10 @@ export async function recordRefundEmail(trx, booking, templateCode, refundedAt, 
           recipientEmail: contact.email,
           recipientName: contact.full_name,
           payload: {
-            ...row,
+            movieTitle: row.movieTitle,
+            ...(posterUrl ? { posterUrl } : {}),
+            cinemaName: row.cinemaName,
+            roomName: row.roomName,
             bookingCode: booking.booking_code,
             showtimeStartIso: booking.showtime_start_at.toISOString(),
             refundedAt: refundedAt ?? now.toISOString(),
