@@ -4,6 +4,7 @@
 - **Task / Nguồn yêu cầu:** `T3-04` (`docs/implementation-backlog.md`), `DB-PERF-01` (`docs/implementation-backlog.md`), `docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md` §4–§5
 - **Baseline nhánh `develop`:** `f5641ea` (sau PR #68, #69, #70, #72)
 - **Trạng thái số liệu:** **Verified on PostgreSQL 17.12 (GitHub Actions CI)** — chạy trên commit `ec475f5`, CI run [#51901415939](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/actions/runs/51901415939) (job `checks` `160465518164`, `GOV.1` PASS, `GOV.2` PASS).
+- **Cập nhật áp dụng production (`develop @ 5932990`):** Cả **6 candidate index** đánh giá trong báo cáo này đã được TV1 nghiệm thu và merge chính thức vào Core DB qua migration `202612280001_tv1_db_perf_01_catalog_showtime_indexes.js` (PR #109), cùng tối ưu `findOverlappingShowtime` dùng `tstzrange &&` (PR #76) và cột `movies.backdrop_url` (PR #114).
 - **Bộ đo tái lập:** `services/core-service/tests/tv3-performance-benchmark.db.test.js`
 - **Ranh giới phạm vi PR:** PR này **chỉ** bổ sung bộ đo tái lập trên schema cách ly và báo cáo phân tích `DB-PERF-01`. Không sửa các migration đã merge (`C09`–`C11`), không tự thêm migration production khi chưa có TV1 và các owner liên quan review theo bước 5 của `DB-PERF-01`.
 
