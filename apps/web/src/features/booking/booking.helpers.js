@@ -867,6 +867,8 @@ export function getBookingErrorMessage(error) {
     case 'PRICING_UNAVAILABLE':
       return 'Tạm thời chưa thể lấy giá vé. Vui lòng thử lại sau ít phút.';
     case 'PAYMENT_UNAVAILABLE':
+    case 'PAYMENT_PROVIDER_UNAVAILABLE':
+      return 'Phương thức thanh toán đã chọn hiện không khả dụng. Vui lòng chọn phương thức khác.';
     case 'PAYMENT_INITIATION_UNAVAILABLE':
       return 'Cổng thanh toán đang tạm gián đoạn. Bạn có thể bấm thử lại mà không bị tạo đơn trùng.';
     default:

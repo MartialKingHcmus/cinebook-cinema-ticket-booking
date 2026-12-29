@@ -38,6 +38,13 @@ const guestContactSchema = z
   })
   .strict();
 
+export const paymentProviderSchema = z.enum(['MOCK', 'VNPAY']);
+
+export const paymentOptionsDtoSchema = z.object({
+  providers: z.array(paymentProviderSchema),
+  defaultProvider: paymentProviderSchema.nullable(),
+});
+
 export const createBookingBodySchema = z
   .object({
     holdId: z.uuid('holdId must be a valid UUID'),
@@ -55,6 +62,7 @@ export const createBookingBodySchema = z
         'comboItems must not contain duplicate comboId entries',
       ),
     contact: guestContactSchema.optional(),
+    paymentProvider: paymentProviderSchema.optional(),
   })
   .strict();
 
@@ -230,6 +238,27 @@ export function registerBookingsOpenApi(registry) {
     name: 'X-Webhook-Signature',
     description:
       'HMAC-SHA256 signature over timestamp.rawBody verified with PAYMENT_WEBHOOK_SECRET',
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/bookings/payment-options',
+    operationId: 'getBookingPaymentOptions',
+    tags: ['Bookings'],
+    summary: 'List enabled payment providers for booking checkout',
+    security: [],
+    responses: {
+      200: {
+        description: 'Available checkout payment providers and default choice',
+        content: {
+          'application/json': { schema: createSuccessResponseSchema(paymentOptionsDtoSchema) },
+        },
+      },
+      429: {
+        description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+    },
   });
 
   registry.registerPath({

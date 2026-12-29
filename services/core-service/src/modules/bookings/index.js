@@ -35,6 +35,7 @@ export function createBookingsModule({
   pricingProvider,
   pricingService,
   enableVnpay = false,
+  enableMockPayment = !enableVnpay,
   paymentClient,
   notificationClient,
   optionalAuthenticate,
@@ -71,6 +72,7 @@ export function createBookingsModule({
       : null;
   const checkoutService = createCheckoutService({
     enableVnpay,
+    enableMockPayment,
     store,
     pricingProvider: resolvedPricingProvider,
     paymentClient,

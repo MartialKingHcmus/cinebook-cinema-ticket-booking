@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { formatSafeEnvValidationError } from '../../../../infra/postgres/governance/credential-config.js';
+import {
+  isVnpaySandboxAllowed,
+  resolveDeploymentProfile,
+} from '../../../../infra/postgres/governance/deployment-profile.js';
 
 const sandboxes = [
   'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
@@ -14,8 +18,11 @@ const credentials = z.object({
 
 export function loadVnpayConfig(env = process.env) {
   if (!['true', '1'].includes(env.ENABLE_PAYMENT_VNPAY?.trim().toLowerCase())) return undefined;
-  if (!['development', 'test'].includes(env.NODE_ENV)) {
-    throw new Error('VNPAY Sandbox requires a development or test environment');
+  const deploymentProfile = resolveDeploymentProfile(env);
+  if (!isVnpaySandboxAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile })) {
+    throw new Error(
+      'VNPAY Sandbox requires a development/test environment or explicit cloud-demo profile',
+    );
   }
   const result = credentials.safeParse({
     ...env,
