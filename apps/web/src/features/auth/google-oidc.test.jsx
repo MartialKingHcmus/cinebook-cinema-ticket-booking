@@ -222,4 +222,33 @@ describe('EXT-02 Frontend Google OIDC functional integration (mocked, lightweigh
     expect(msg).toBe('Đăng nhập Google hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
     expect(msg).not.toMatch(/client_secret|secret_should_not_leak/);
   });
+
+  it('shows linking helper note under Google button and renders OIDC_NOT_ALLOWED with high-contrast text-destructive alert', async () => {
+    vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValue({
+      enabled: true,
+      signupEnabled: false,
+      linkingEnabled: true,
+    });
+    const rBtn = renderWithProviders(<GoogleSignInButton />);
+    expect(
+      await screen.findByText('Áp dụng cho tài khoản khách hàng đã liên kết Google trong Hồ sơ.'),
+    ).toBeTruthy();
+    rBtn.unmount();
+
+    vi.spyOn(googleOidcApi, 'preview').mockRejectedValue(
+      Object.assign(new Error('not allowed'), { status: 403, code: 'OIDC_NOT_ALLOWED' }),
+    );
+    renderWithProviders(
+      <Routes>
+        <Route path="/auth/google/complete" element={<GoogleCompletePage />} />
+      </Routes>,
+      { initialEntries: ['/auth/google/complete'] },
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Không thể đăng nhập bằng Google với tài khoản này. Nếu chưa liên kết, vui lòng đăng nhập bằng email & mật khẩu rồi vào mục Hồ sơ để liên kết tài khoản Google.',
+    );
+    expect(alert.className).toContain('text-destructive');
+    expect(alert.className).not.toContain('text-destructive-foreground');
+  });
 });

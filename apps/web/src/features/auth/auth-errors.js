@@ -5,6 +5,8 @@ const AUTH_MESSAGES = {
   EMAIL_ALREADY_REGISTERED: 'Email này đã được đăng ký.',
   NOTIFICATION_UNAVAILABLE: 'Email chưa thể được gửi lúc này. Tài khoản chưa được xác thực.',
   OIDC_UNAVAILABLE: 'Đăng nhập Google hiện tạm thời không khả dụng. Vui lòng thử lại sau.',
+  OIDC_NOT_ALLOWED:
+    'Không thể đăng nhập bằng Google với tài khoản này. Nếu chưa liên kết, vui lòng đăng nhập bằng email & mật khẩu rồi vào mục Hồ sơ để liên kết tài khoản Google.',
   UNAUTHENTICATED: 'Phiên đăng nhập không còn hợp lệ. Hãy đăng nhập lại.',
   INVALID_TOKEN: 'Liên kết không hợp lệ hoặc đã được sử dụng.',
   TOKEN_EXPIRED: 'Liên kết đã hết hạn. Hãy yêu cầu gửi liên kết mới.',
