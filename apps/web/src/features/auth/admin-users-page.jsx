@@ -28,7 +28,7 @@ function InlineMessage({ message, error = false }) {
   if (!message) return null;
   return (
     <p
-      className={error ? 'text-sm text-destructive-foreground' : 'text-sm text-foreground'}
+      className={error ? 'text-sm font-bold text-destructive' : 'text-sm text-foreground'}
       role={error ? 'alert' : 'status'}
       aria-live="polite"
     >
@@ -614,7 +614,7 @@ export function AdminUsersPage() {
             Tài khoản <strong>{lockTarget?.label}</strong> sẽ không thể đăng nhập. Các phiên hiện
             tại có thể bị thu hồi.
             {lockError && (
-              <span className="mt-2 block text-sm text-destructive-foreground" role="alert">
+              <span className="mt-2 block text-sm font-bold text-destructive" role="alert">
                 {lockError}
               </span>
             )}

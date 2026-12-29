@@ -878,6 +878,6 @@ export function getBookingErrorMessage(error) {
       if (error?.status === 503) {
         return 'Dịch vụ tạm thời chưa sẵn sàng. Bạn có thể bấm thử lại an toàn.';
       }
-      return error?.message || 'Đã có lỗi xảy ra. Vui lòng thử lại.';
+      return 'Đã có lỗi xảy ra. Vui lòng thử lại.';
   }
 }

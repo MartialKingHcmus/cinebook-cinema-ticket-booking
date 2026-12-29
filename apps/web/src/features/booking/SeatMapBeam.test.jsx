@@ -286,4 +286,32 @@ describe('SeatMapPage beam input-mode arbitration and unified icons', () => {
     fireEvent.click(coupleBtn);
     expect(coupleBtn.getAttribute('aria-pressed')).toBe('false');
   });
+
+  it('pins 3D POV to selected seat across hover until user switches via selected chip', async () => {
+    renderSeatMap();
+    const scrollEl = await screen.findByRole('region', { name: 'Bản đồ ghế có thể cuộn ngang' });
+    const { seatA, seatB, seatC } = setupRects(scrollEl);
+
+    fireEvent.click(seatA);
+    expect(seatA.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
+    expect(screen.getByTestId('pov-lock-badge').textContent).toBe('Đang ghim');
+
+    // Sweeping mouse across A02 and A03 toward the 3D panel must NOT hijack the pinned POV
+    fireEvent.pointerMove(seatB, { clientX: 380, clientY: 220, pointerType: 'mouse' });
+    fireEvent.pointerMove(seatC, { clientX: 580, clientY: 220, pointerType: 'mouse' });
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
+
+    // Leaving the stage keeps POV pinned on A01
+    fireEvent.pointerLeave(scrollEl.firstElementChild);
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
+
+    // Selecting A02 moves pin to A02; clicking chip A01 switches POV cleanly back to A01
+    fireEvent.click(seatB);
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A02');
+
+    const chipA01 = screen.getByRole('button', { name: 'A01' });
+    fireEvent.click(chipA01);
+    expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
+  });
 });

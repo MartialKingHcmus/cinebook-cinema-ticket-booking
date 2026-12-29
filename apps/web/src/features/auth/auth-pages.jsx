@@ -32,11 +32,13 @@ import {
 
 function AuthCard({ title, intro, children }) {
   return (
-    <section className="mx-auto w-full max-w-xl rounded-card border border-border bg-surface p-6 shadow-card sm:p-8">
-      <h1 className="text-2xl font-bold text-foreground">{title}</h1>
-      {intro ? <p className="mt-2 text-muted-foreground">{intro}</p> : null}
-      <div className="mt-6">{children}</div>
-    </section>
+    <div className="flex min-h-[calc(100dvh-14rem)] w-full items-center justify-center py-6">
+      <section className="mx-auto w-full max-w-xl rounded-card border border-border bg-surface p-6 shadow-card sm:p-8">
+        <h1 className="text-2xl font-bold text-foreground">{title}</h1>
+        {intro ? <p className="mt-2 text-muted-foreground">{intro}</p> : null}
+        <div className="mt-6">{children}</div>
+      </section>
+    </div>
   );
 }
 
@@ -57,7 +59,7 @@ function Field({ id, label, error, ...inputProps }) {
         className="cine-form-input min-w-0 w-full max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       />
       {error ? (
-        <p id={errorId} className="text-sm text-destructive-foreground" role="alert">
+        <p id={errorId} className="text-sm font-bold text-destructive" role="alert">
           {error}
         </p>
       ) : null}
@@ -67,7 +69,7 @@ function Field({ id, label, error, ...inputProps }) {
 
 function FormError({ error }) {
   return error ? (
-    <p className="text-sm text-destructive-foreground" role="alert">
+    <p className="text-sm font-bold text-destructive" role="alert">
       {error}
     </p>
   ) : null;
@@ -206,20 +208,47 @@ function PasswordStrength({ password = '' }) {
       : 1
     : 0;
   const labels = ['Chưa nhập', 'Yếu', 'Trung bình', 'Mạnh'];
+  const filledCounts = [0, 1, 3, 5];
+  const toneClasses = [
+    'text-muted-foreground',
+    'text-destructive',
+    'text-[var(--warning-foreground)]',
+    'text-[var(--success-foreground)]',
+  ];
+  const filledSegments = filledCounts[value];
   return (
-    <div id="register-password-strength" className="grid gap-1 text-xs text-muted-foreground">
-      <meter
-        className="cine-password-strength w-full"
-        min={0}
-        max={3}
-        value={value}
-        low={1.5}
-        high={2.5}
-        optimum={3}
+    <div id="register-password-strength" className="grid gap-1.5 text-xs text-muted-foreground">
+      <div
+        role="meter"
+        className="cine-password-strength"
+        aria-valuemin={0}
+        aria-valuemax={3}
+        aria-valuenow={value}
         aria-label="Độ mạnh mật khẩu"
         aria-valuetext={labels[value]}
-      />
-      <span>Độ mạnh: {labels[value]} · Tối thiểu 12 ký tự</span>
+        data-level={value}
+      >
+        {[0, 1, 2, 3, 4].map((index) => (
+          <span
+            key={index}
+            aria-hidden="true"
+            className="cine-password-strength-segment"
+            data-active={index < filledSegments ? 'true' : 'false'}
+          />
+        ))}
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span>
+          Độ mạnh: <strong className={toneClasses[value]}>{labels[value]}</strong>
+        </span>
+        <span
+          className={
+            meetsLength ? 'font-medium text-[var(--success-foreground)]' : 'text-muted-foreground'
+          }
+        >
+          Tối thiểu 12 ký tự
+        </span>
+      </div>
     </div>
   );
 }
@@ -460,7 +489,7 @@ export function VerifyEmailPage() {
       ) : (
         <>
           <p
-            className={status === 'error' ? 'text-destructive-foreground' : 'text-foreground'}
+            className={status === 'error' ? 'font-bold text-destructive' : 'text-foreground'}
             role={status === 'error' ? 'alert' : 'status'}
           >
             {message}

@@ -125,7 +125,11 @@ it('explains the recovery path when registration did not queue verification emai
     target: { value: 'Mật khẩu không khớp' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
-  expect(await screen.findByText('Mật khẩu xác nhận không khớp.')).toBeTruthy();
+  const mismatchAlert = await screen.findByText('Mật khẩu xác nhận không khớp.');
+  expect(mismatchAlert).toBeTruthy();
+  expect(mismatchAlert.className).toContain('font-bold');
+  expect(mismatchAlert.className).toContain('text-destructive');
+  expect(mismatchAlert.className).not.toContain('text-destructive-foreground');
   expect(fetchMock).not.toHaveBeenCalled();
 
   fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
@@ -209,4 +213,42 @@ it('shows a logout-first message on LoginPage when bound cross-owner login retur
   fireEvent.submit(document.querySelector('form'));
   await screen.findByText(/đăng xuất tài khoản hiện tại trước khi đăng nhập tài khoản mới/i);
   expect(login).toHaveBeenCalledTimes(1);
+});
+
+it('updates the 5-segment password strength meter for weak, medium, and strong passwords', () => {
+  const router = createMemoryRouter(
+    [
+      { path: '/register', element: <RegisterPage /> },
+      { path: '/login', element: <p>login</p> },
+    ],
+    { initialEntries: ['/register'] },
+  );
+  render(
+    <AuthRuntimeContext.Provider value={{}}>
+      <RouterProvider router={router} />
+    </AuthRuntimeContext.Provider>,
+  );
+
+  const meter = screen.getByRole('meter', { name: 'Độ mạnh mật khẩu' });
+  const passwordInput = screen.getByLabelText('Mật khẩu');
+  const activeCount = () => meter.querySelectorAll('[data-active="true"]').length;
+
+  expect(meter.getAttribute('aria-valuenow')).toBe('0');
+  expect(activeCount()).toBe(0);
+  expect(screen.getByText('Chưa nhập')).toBeTruthy();
+
+  fireEvent.change(passwordInput, { target: { value: '1234567' } });
+  expect(meter.getAttribute('aria-valuenow')).toBe('1');
+  expect(activeCount()).toBe(1);
+  expect(screen.getByText('Yếu')).toBeTruthy();
+
+  fireEvent.change(passwordInput, { target: { value: 'abcdefghijkl' } });
+  expect(meter.getAttribute('aria-valuenow')).toBe('2');
+  expect(activeCount()).toBe(3);
+  expect(screen.getByText('Trung bình')).toBeTruthy();
+
+  fireEvent.change(passwordInput, { target: { value: 'StrongPass123!@#' } });
+  expect(meter.getAttribute('aria-valuenow')).toBe('3');
+  expect(activeCount()).toBe(5);
+  expect(screen.getByText('Mạnh')).toBeTruthy();
 });

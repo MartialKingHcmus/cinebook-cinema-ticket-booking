@@ -198,11 +198,11 @@ export function getAdminBookingsErrorMessage(error) {
     case 404:
       return 'Không tìm thấy đơn đặt vé hoặc bộ lọc rạp/suất chiếu nằm ngoài phạm vi cụm rạp phụ trách.';
     case 409:
-      return error.message || 'Xung đột trạng thái đơn đặt vé. Đã làm mới dữ liệu mới nhất.';
+      return 'Xung đột trạng thái đơn đặt vé. Đã làm mới dữ liệu mới nhất.';
     case 422:
       return 'Lý do hủy đơn không hợp lệ.';
     default:
-      return error.message || 'Đã xảy ra lỗi khi kết nối máy chủ.';
+      return 'Đã xảy ra lỗi khi kết nối máy chủ. Vui lòng thử lại sau.';
   }
 }
 
