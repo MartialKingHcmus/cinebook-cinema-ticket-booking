@@ -17,7 +17,7 @@ if (window.location.pathname === '/' && isCompactHomeViewport()) {
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <ThemeProvider router={router}>
+    <ThemeProvider>
       <AppProviders initialQueryClient={initialQueryClient}>
         <RouterProvider router={router} />
       </AppProviders>

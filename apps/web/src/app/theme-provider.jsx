@@ -4,7 +4,7 @@ import { Select } from '../components/ui/fields.jsx';
 
 const ThemeContext = createContext(null);
 
-export function ThemeProvider({ router, children }) {
+export function ThemeProvider({ children }) {
   const theme = window.cinebookTheme;
   const [preference, setPreference] = useState(theme.read);
   const [isDark, setIsDark] = useState(() => document.documentElement.dataset.theme !== 'light');
@@ -27,17 +27,15 @@ export function ThemeProvider({ router, children }) {
   useLayoutEffect(() => {
     const media = preference === 'system' ? theme.systemLight() : null;
     const update = () => {
-      theme.apply(router.state.location.pathname, preference, media);
+      theme.apply(preference, media);
       setIsDark(document.documentElement.dataset.theme !== 'light');
     };
     update();
-    const unsubscribe = preference ? null : router.subscribe(update);
     media?.addEventListener('change', update);
     return () => {
-      unsubscribe?.();
       media?.removeEventListener('change', update);
     };
-  }, [router, theme, preference]);
+  }, [theme, preference]);
 
   function choose(value) {
     const next = theme.validate(value);

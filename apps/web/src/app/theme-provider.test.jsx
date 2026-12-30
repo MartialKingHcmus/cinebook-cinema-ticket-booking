@@ -18,7 +18,7 @@ function mount(path = '/') {
   });
   render(
     <StrictMode>
-      <ThemeProvider router={router}>
+      <ThemeProvider>
         <RouterProvider router={router} />
       </ThemeProvider>
     </StrictMode>,
@@ -40,10 +40,12 @@ afterEach(() => {
 it.each([
   ['/', null, 'dark'],
   ['/administrator', null, 'dark'],
-  ['/admin', 'invalid', 'light'],
-  ['/manager/reports', null, 'light'],
-  ['/staff/check-ins', null, 'light'],
+  ['/admin', 'invalid', 'dark'],
+  ['/manager/reports', null, 'dark'],
+  ['/staff/check-ins', null, 'dark'],
+  ['/admin/bookings', null, 'dark'],
   ['/admin', 'dark', 'dark'],
+  ['/manager/bookings', 'light', 'light'],
   ['/', 'light', 'light'],
   ['/', 'system', 'light'],
 ])('resolves %s / %s', (path, pref, expected) => {
@@ -51,10 +53,10 @@ it.each([
   mount(path);
   expect(current()).toBe(expected);
 });
-it('tracks area only until explicitly overridden, reset removes preference', async () => {
+it('keeps the same theme across public and backoffice routes and resets to dark', async () => {
   const router = mount();
-  await act(() => router.navigate('/admin'));
-  expect(current()).toBe('light');
+  await act(() => router.navigate('/admin/bookings'));
+  expect(current()).toBe('dark');
   select('light');
   await act(() => router.navigate('/'));
   expect(current()).toBe('light');
@@ -121,5 +123,5 @@ it('keeps changes in memory when storage rejects reads, writes and reset', async
   select('dark');
   expect(current()).toBe('dark');
   select('');
-  expect(current()).toBe('light');
+  expect(current()).toBe('dark');
 });
