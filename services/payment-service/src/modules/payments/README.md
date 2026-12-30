@@ -6,7 +6,9 @@ Module xử lý giao dịch thanh toán (`payment_transactions`), hoàn tiền (
 
 - Khi giữ khóa dòng, hệ thống dùng đồng hồ PostgreSQL và chỉ ghi kết quả cho giao dịch `PENDING` còn hạn. Gửi lại cùng kết quả trả `REPLAY`, khác kết quả trả `CONFLICT`. Số tiền luôn lấy từ bản ghi giao dịch. Thay đổi trạng thái, event và lịch gửi webhook cùng commit hoặc rollback trên `payment_db`.
 - Sổ cái hỗ trợ tạo giao dịch, tra cứu, hoàn toàn phần và đọc biến động theo lô (`POST /internal/payments/facts/batch`). Một khoản thu đã hoàn vẫn trả đủ hai biến động (`CAPTURE` và `REFUND`). Mã tham chiếu chưa có giao dịch trả `facts: null` để báo cáo phát hiện trạng thái chưa đối soát.
-- Route đối soát `GET/POST /internal/payments/{paymentId}/refund-review` thực thi fail-closed, trả `409` nếu gọi `MANUAL_SIMULATED` trên attempt `AUTO` đã gửi sang cổng (`provider_requested_at IS NOT NULL`).
+- Dùng `GET /internal/payments/{paymentId}/refund-review` để đọc trạng thái. Khi chưa rõ kết quả, đọc lại trạng thái thay vì gửi lại lệnh hoàn.
+- Với `POST /internal/payments/{paymentId}/refund-review`, [reviewRefund](ledger.service.js) trả `409` cho quyết định mới `APPROVE` hoặc `REJECT` ở cả `MANUAL` và `MANUAL_SIMULATED` nếu lần hoàn đang `PENDING` đã có `provider_requested_at`. Mốc này ghi nhận bắt đầu gửi, chưa chứng minh VNPAY đã nhận hoặc xử lý lệnh.
+- Phê duyệt mô phỏng chỉ tạo bút toán demo. Xem [cấu hình Payment](../../../README.md) và [cách đọc doanh thu](../../../../core-service/src/modules/reports/README.md).
 
 ## Mock Payment qua Core proxy
 

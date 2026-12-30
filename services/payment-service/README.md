@@ -16,15 +16,23 @@ Yêu cầu **Node.js 22+** và **PostgreSQL 17**. Chạy từ **thư mục gốc
 
 ## Cấu hình và chế độ hoạt động
 
-- **`CINEBOOK_DEPLOYMENT_PROFILE=cloud-demo`:** cho phép chạy Mock Payment có kiểm soát ngay cả khi `NODE_ENV=production` (vẫn giữ TLS `verify-full`, secret validation, demo grant TTL, rate limit và khóa không bật chung VNPAY).
-- **VNPAY Sandbox (`EXT-01`):** bật qua cờ riêng, xem [ADR-0002](../../docs/adr/0002-vnpay-sandbox.md), [ADR-0004](../../docs/adr/0004-vnpay-sandbox-refund.md) và [hướng dẫn local](../../docs/testing/vnpay-sandbox-local.md).
-- **3 chế độ đối soát hoàn tiền (`PAYMENT_VNPAY_REFUND_MODE`, [ADR-0005](../../docs/adr/0005-manual-refund.md)):**
+Trong môi trường `development`, `test` hoặc profile `cloud-demo`, Mock Payment và VNPAY Sandbox có thể cùng hoạt động khi từng phương thức có đủ cờ và khóa hợp lệ. Profile không tự bật các phương thức. Xem [kiểm thử lựa chọn phương thức của Core](../core-service/tests/runtime-integration.test.js).
 
-| Chế độ             | Hành vi                                                                                                                                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AUTO`             | Tự động gọi VNPAY Refund API và QueryDr (cần `PAYMENT_VNPAY_REFUND_SERVER_IP`).                                                                                                                                                              |
-| `MANUAL`           | Chuyển thẳng sang đối soát thủ công; Admin ghi nhận chứng từ (`evidence`, `refundedAt` UTC, `note`).                                                                                                                                         |
-| `MANUAL_SIMULATED` | Chỉ dùng với Sandbox trên `development`, `test` hoặc `cloud-demo`; xác nhận mô phỏng (`acknowledgeSimulation: true`), gắn nhãn Sandbox. **Fail-closed trả `409`** nếu attempt `AUTO` đã gửi sang cổng (`provider_requested_at IS NOT NULL`). |
+- **Mock Payment:** bật proxy Core và chế độ demo Payment theo [hướng dẫn gốc](../../README.md). Vẫn kiểm tra khóa, thời hạn demo grant và giới hạn tần suất.
+- **VNPAY Sandbox:** Payment cần `ENABLE_PAYMENT_VNPAY=true` và cấu hình merchant Sandbox hợp lệ. Core dùng `ENABLE_CORE_VNPAY_CHECKOUT` để mở checkout. Xem [ADR-0002](../../docs/adr/0002-vnpay-sandbox.md), [ADR-0004](../../docs/adr/0004-vnpay-sandbox-refund.md) và [hướng dẫn local](../../docs/testing/vnpay-sandbox-local.md).
+
+### Chọn chế độ hoàn tiền VNPAY
+
+[loadVnpayConfig](src/config/vnpay-env.js) ưu tiên `PAYMENT_VNPAY_REFUND_MODE` nếu được đặt. Khi VNPAY tắt, đặt bất kỳ chế độ nào cũng khiến Payment từ chối khởi động. [ADR-0005](../../docs/adr/0005-manual-refund.md) đang ở trạng thái **Pending**.
+
+| Giá trị             | Hành vi khi bật VNPAY Sandbox                                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Để trống (mặc định) | Dùng cờ cũ `ENABLE_PAYMENT_VNPAY_REFUND`. Mặc định `false` nên tắt hoàn tự động. Nếu bật cờ, phải cấu hình IP như với `AUTO`. |
+| `AUTO`              | Cho phép gọi Refund API và QueryDr. `PAYMENT_VNPAY_REFUND_SERVER_IP` phải là địa chỉ IP hợp lệ.                               |
+| `MANUAL`            | Admin đối soát thủ công. Khi phê duyệt, cung cấp chứng từ, thời điểm hoàn và ghi chú.                                         |
+| `MANUAL_SIMULATED`  | Phê duyệt với `acknowledgeSimulation: true` chỉ ghi bút toán demo. Không xác nhận VNPAY đã chuyển tiền.                       |
+
+Đối soát không gửi lại lệnh hoàn. Nếu lần hoàn đang `PENDING` đã có `provider_requested_at`, cả hai chế độ thủ công đều từ chối `APPROVE` và `REJECT` với HTTP `409`. Mốc này chỉ ghi nhận hệ thống bắt đầu gửi, chưa chứng minh cổng đã nhận lệnh. Xem [quy tắc đối soát](src/modules/payments/README.md).
 
 ## Danh mục API
 
@@ -41,12 +49,13 @@ Chi tiết luồng giao dịch xem [src/modules/payments/README.md](src/modules/
 
 ## Cơ sở dữ liệu (`7` migrations)
 
-Thư mục [src/db/migrations](src/db/migrations) gồm **4 bảng** qua 7 migration (`202612130001..0003`, `202612260001`, `202612270001`, `202612290002`, `202612300001`):
+Thư mục [src/db/migrations](src/db/migrations) gồm **5 bảng nghiệp vụ** qua 7 migration (`202612130001..0003`, `202612260001`, `202612270001`, `202612290002`, `202612300001`):
 
 - `payment_transactions` — sổ cái giao dịch theo `bookingReference` và `payment_provider`.
 - `payment_refunds` — bản ghi hoàn tiền, theo dõi Refund API / đối soát thủ công.
 - `payment_events` — sự kiện bất biến phục vụ kiểm toán và tạo webhook.
 - `webhook_deliveries` — hàng đợi chuyển webhook HMAC sang Core (có chỉ mục đến hạn).
+- `refund_review_audit` — [P07](src/db/migrations/202612300001_manual_refund.js) lưu quyết định, người xử lý, phương thức, chứng từ và thời điểm đối soát. `refund_id` vừa là khóa chính vừa tham chiếu `payment_refunds.id`. [Quyền runtime](../../infra/postgres/governance/acl-policy.js) chỉ cho phép `SELECT` và `INSERT`, không cấp `UPDATE` hay `DELETE`.
 
 ## Kiểm thử
 

@@ -26,7 +26,8 @@ Module báo cáo được gắn vào Core runtime qua [runtime-assembly.js](../.
 
 - Core đọc danh sách booking và suất chiếu trong cùng một transaction PostgreSQL `REPEATABLE READ, READ ONLY`. `metadata.coreReadAt` ghi nhận thời điểm lấy mẫu; dữ liệu thanh toán được đối soát theo từng batch qua Payment Service (nhất quán sau cùng).
 - Ngày tính theo múi giờ **`Asia/Ho_Chi_Minh`**, từ `00:00` ngày đầu đến trước `00:00` ngày sau ngày cuối.
-- **`revenueVnd`:** tính theo `occurredAt` (`CAPTURE` trừ `REFUND`). Thu trước kỳ nhưng hoàn trong kỳ cho doanh thu âm.
+- **`revenueVnd`** tính theo `occurredAt` trong kỳ, bằng tổng `CAPTURE` trừ tổng `REFUND`. Thu trước kỳ nhưng hoàn trong kỳ có thể làm doanh thu âm.
+- **Hoàn mô phỏng:** [Reports](reports.service.js) trừ cả `REFUND` có `simulated: true` khỏi doanh thu demo. Khi tổng hoàn mô phỏng lớn hơn 0, `metadata.simulatedRefundVnd` cho biết số tiền đã trừ, không trừ lần nữa. Ví dụ, thu 150.000 đồng và hoàn mô phỏng 50.000 đồng trong cùng kỳ cho doanh thu 100.000 đồng. KPI này không xác nhận VNPAY đã chuyển tiền.
 - **Vé và tỷ lệ lấp đầy:** tính theo ngày chiếu `startAt` từ trạng thái vé tại thời điểm đọc (`VALID` và `CHECKED_IN`, loại `CANCELLED`). Mẫu số là tổng sức chứa lịch sử của suất đã công bố; trả `null` nếu chia cho `0`, thiếu sức chứa hoặc vượt sức chứa.
 - `daily` gồm các ngày có suất chiếu hoặc biến động tiền; `byMovie` và `byCinema` sắp xếp theo ID, ngày tăng dần.
 
