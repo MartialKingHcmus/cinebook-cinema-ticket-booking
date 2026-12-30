@@ -250,12 +250,13 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
       width = layer.clientWidth;
       height = layer.clientHeight;
       const scale = Math.min(window.devicePixelRatio || 1, 2);
+      if (login || (ambient && mouth && card)) {
+        inBeam = measureBeam(host, layer, mouth, card);
+      }
       layer.width = Math.round(width * scale);
       layer.height = Math.round(height * scale);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      if (login || (ambient && mouth && card)) {
-        inBeam = measureBeam(host, layer, mouth, card);
-      } else if (!ambient) {
+      if (!login && !ambient) {
         const count = width < 640 ? 8 : 15;
         lanterns = Array.from({ length: count }, () => createLantern(true));
       }
@@ -313,7 +314,7 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
       sync();
     });
     visibility.observe(layer);
-    resize();
+    // ResizeObserver supplies the initial dimensions after layout.
     sync();
     window.addEventListener('pointermove', move, { passive: true });
     document.addEventListener('visibilitychange', sync);

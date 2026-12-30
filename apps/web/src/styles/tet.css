@@ -1,4 +1,12 @@
 /* Original Tết illustrations generated for Cinebook with ImageGen. */
+.cine-app {
+  --tet-town-art: url('/tet-town.webp');
+}
+@media (width < 768px) {
+  .cine-app {
+    --tet-town-art: url('/tet-town-mobile.webp');
+  }
+}
 .cine-app[data-season] {
   --tet-gold: #ffca69;
   --tet-red: #ab1b24;
@@ -36,7 +44,7 @@
       color-mix(in srgb, var(--background) 85%, transparent),
       color-mix(in srgb, var(--background) 94%, transparent)
     ),
-    url('/tet-town.webp') center bottom / cover;
+    var(--tet-town-art) center bottom / cover;
 }
 .tet-global-effects {
   position: fixed;
@@ -226,7 +234,7 @@
   position: absolute;
   inset: auto 0 0;
   height: clamp(110px, 15vw, 206px);
-  background: url('/tet-town.webp') center bottom / 100% auto no-repeat;
+  background: var(--tet-town-art) center bottom / 100% auto no-repeat;
   opacity: 0.72;
   mask-image: linear-gradient(
     to bottom,
@@ -288,7 +296,7 @@
   background:
     radial-gradient(circle at 28% 42%, rgb(255 152 64 / 0.14), transparent 48%),
     linear-gradient(#120a1c66, #1b0e2144 65%, var(--background)),
-    var(--tet-night) url('/tet-town.webp') center bottom / auto 100%;
+    var(--tet-night) var(--tet-town-art) center bottom / auto 100%;
 }
 .tet-night .login-card {
   position: relative;

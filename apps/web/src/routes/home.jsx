@@ -1,3 +1,4 @@
+import { tmdbPosterSrcSet } from '../features/movies/movie-poster.js';
 import { formatVietnamClock, formatVietnamDate } from '../lib/format.js';
 import { CinemaSectionDivider } from '../components/cinema-section-divider.jsx';
 import { useEffect, useRef, useState } from 'react';
@@ -44,6 +45,8 @@ function PosterPicture({ movie, className = '', eager = false }) {
     <img
       className={className}
       src={movie.posterUrl}
+      srcSet={tmdbPosterSrcSet(movie.posterUrl)}
+      sizes="(max-width: 767px) 45vw, 300px"
       alt={movie.title}
       loading={eager ? 'eager' : 'lazy'}
       onError={() => setFailed(true)}
@@ -162,14 +165,17 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
           {movie ? (
             <MovieBackdrop movie={movie} className="cine-hero-backdrop hero-settle" />
           ) : (
-            <img
-              className="cine-hero-backdrop"
-              src="/tet-town.webp"
-              alt=""
-              width={1920}
-              height={640}
-              fetchPriority="high"
-            />
+            <picture>
+              <source media="(width < 768px)" srcSet="/tet-town-mobile.webp" />
+              <img
+                className="cine-hero-backdrop"
+                src="/tet-town.webp"
+                alt=""
+                width={1920}
+                height={640}
+                fetchPriority="high"
+              />
+            </picture>
           )}
           <div className={'cine-source-shade ' + (movie ? 'hero-shade' : 'hero-shade-hot')} />
         </div>
@@ -343,17 +349,25 @@ function MovieRail({ id, title, status, query, drift }) {
   useEffect(() => {
     const el = list.current;
     if (!el) return;
-    const measure = () =>
-      setEdges({
-        start: el.scrollLeft <= 1,
-        end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1,
+    let frame = 0;
+    function scheduleMeasure() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const start = el.scrollLeft <= 1;
+        const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+        setEdges((previous) =>
+          previous.start === start && previous.end === end ? previous : { start, end },
+        );
       });
-    measure();
-    el.addEventListener('scroll', measure, { passive: true });
-    const obs = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    }
+    scheduleMeasure();
+    el.addEventListener('scroll', scheduleMeasure, { passive: true });
+    const obs = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleMeasure) : null;
     obs?.observe(el);
     return () => {
-      el.removeEventListener('scroll', measure);
+      cancelAnimationFrame(frame);
+      el.removeEventListener('scroll', scheduleMeasure);
       obs?.disconnect();
     };
   }, [movies.length]);
@@ -361,13 +375,9 @@ function MovieRail({ id, title, status, query, drift }) {
     if (!drift || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
     const timer = window.setInterval(() => {
       const el = list.current;
-      if (
-        !el ||
-        engaged.current ||
-        el.getBoundingClientRect().top > innerHeight ||
-        el.getBoundingClientRect().bottom < 0
-      )
-        return;
+      if (!el || engaged.current) return;
+      const bounds = el.getBoundingClientRect();
+      if (bounds.top > innerHeight || bounds.bottom < 0) return;
       const item = el.querySelector('li');
       if (item)
         el.scrollBy({

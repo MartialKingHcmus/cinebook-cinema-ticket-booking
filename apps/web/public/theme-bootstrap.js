@@ -1,5 +1,20 @@
 // Parser-blocking same-origin script. React reuses this exact resolver.
 (() => {
+  if (location.pathname === '/' && new URLSearchParams(location.search).get('season') !== 'off') {
+    const mobile = window.matchMedia?.('(width < 768px)')?.matches;
+    const image = document.createElement('link');
+    image.rel = 'preload';
+    image.as = 'image';
+    image.href = mobile ? '/tet-town-mobile.webp' : '/tet-town.webp';
+    image.setAttribute('fetchpriority', 'high');
+    document.head.append(image);
+
+    const posters = document.createElement('link');
+    posters.rel = 'preconnect';
+    posters.href = 'https://image.tmdb.org';
+    document.head.append(posters);
+  }
+
   const key = 'cinebook-theme';
   const validate = (value) => (['dark', 'light', 'system'].includes(value) ? value : '');
   function read() {

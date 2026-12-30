@@ -27,5 +27,17 @@ function inlineThemeBootstrap() {
 }
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/\/node_modules\/(?:react|react-dom|scheduler|react-router)\//.test(id)) {
+            return 'react-runtime';
+          }
+          if (id.includes('/node_modules/@tanstack/')) return 'query-runtime';
+        },
+      },
+    },
+  },
   plugins: [react(), tailwindcss(), inlineThemeBootstrap()],
 });

@@ -1,3 +1,4 @@
+import { tmdbPosterSrcSet } from './movie-poster.js';
 import { formatVietnamDate } from '../../lib/format.js';
 import { MovieStatusBadge } from './MovieStatusBadge.jsx';
 import { useState } from 'react';
@@ -15,6 +16,8 @@ export function MovieCard({ movie, onSelectMovie, to, showStatus = false }) {
         {showPoster ? (
           <img
             src={movie.posterUrl}
+            srcSet={tmdbPosterSrcSet(movie.posterUrl)}
+            sizes="(max-width: 767px) 45vw, 300px"
             alt={'Poster phim ' + movie.title}
             width={320}
             height={480}

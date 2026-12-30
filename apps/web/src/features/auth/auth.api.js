@@ -1,5 +1,4 @@
 import { apiRequest } from '../../lib/api-client.js';
-import { authResponseSchema, registerResponseSchema } from './auth.schemas.js';
 
 function dataOf(response) {
   if (!response || typeof response !== 'object' || !('data' in response)) {
@@ -28,11 +27,9 @@ function request(path, method = 'GET', { body, accessToken, signal, query } = {}
 
 export const authApi = {
   async register(body, options) {
-    return parseResponse(
-      registerResponseSchema,
-      dataOf(await request('/auth/register', 'POST', { body, ...options })),
-      '/auth/register',
-    );
+    const response = await request('/auth/register', 'POST', { body, ...options });
+    const { registerResponseSchema } = await import('./auth.schemas.js');
+    return parseResponse(registerResponseSchema, dataOf(response), '/auth/register');
   },
   async verifyEmail(body, options) {
     return dataOf(await request('/auth/verify-email', 'POST', { body, ...options }));
@@ -41,18 +38,14 @@ export const authApi = {
     return dataOf(await request('/auth/resend-verification', 'POST', { body, ...options }));
   },
   async login(body, options) {
-    return parseResponse(
-      authResponseSchema,
-      dataOf(await request('/auth/login', 'POST', { body, ...options })),
-      '/auth/login',
-    );
+    const response = await request('/auth/login', 'POST', { body, ...options });
+    const { authResponseSchema } = await import('./auth.schemas.js');
+    return parseResponse(authResponseSchema, dataOf(response), '/auth/login');
   },
   async refresh(options) {
-    return parseResponse(
-      authResponseSchema,
-      dataOf(await request('/auth/refresh', 'POST', { ...options })),
-      '/auth/refresh',
-    );
+    const response = await request('/auth/refresh', 'POST', { ...options });
+    const { authResponseSchema } = await import('./auth.schemas.js');
+    return parseResponse(authResponseSchema, dataOf(response), '/auth/refresh');
   },
   async logout(options) {
     await request('/auth/logout', 'POST', { ...options });

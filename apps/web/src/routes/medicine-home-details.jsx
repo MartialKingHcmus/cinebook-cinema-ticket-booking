@@ -1,3 +1,4 @@
+import { tmdbPosterSrcSet } from '../features/movies/movie-poster.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Film } from 'lucide-react';
@@ -88,7 +89,13 @@ export function RankedMovies({ movies }) {
                 </svg>
                 <div className="rank-poster">
                   {movie.posterUrl ? (
-                    <img src={movie.posterUrl} alt="" loading="lazy" />
+                    <img
+                      src={movie.posterUrl}
+                      srcSet={tmdbPosterSrcSet(movie.posterUrl)}
+                      sizes="(max-width: 767px) 45vw, 300px"
+                      alt=""
+                      loading="lazy"
+                    />
                   ) : (
                     <Film aria-hidden="true" />
                   )}
@@ -112,6 +119,15 @@ export function RankedMovies({ movies }) {
     </section>
   );
 }
+function ServiceImage({ image }) {
+  return (
+    <picture>
+      <source media="(width < 768px)" srcSet={ART + image.replace('.webp', '-700.webp')} />
+      <img src={ART + image} alt="" width={1400} height={1000} loading="lazy" />
+    </picture>
+  );
+}
+
 export function ReferenceServices() {
   const [roomy, setRoomy] = useState(() =>
     Boolean(
@@ -152,7 +168,7 @@ export function ReferenceServices() {
     const ask = () => {
       frame ||= requestAnimationFrame(read);
     };
-    read();
+    ask();
     window.addEventListener('scroll', ask, { passive: true });
     window.addEventListener('resize', ask);
     return () => {
@@ -168,7 +184,7 @@ export function ReferenceServices() {
         <ul>
           {SERVICES.map((service) => (
             <li key={service.id} id={service.id}>
-              <img src={ART + service.image} alt="" width={1400} height={1000} loading="lazy" />
+              <ServiceImage image={service.image} />
               <h3>{service.title}</h3>
               <p>{service.text}</p>
               <Link className="cine-inline-link" to={service.to}>
@@ -229,7 +245,7 @@ export function ReferenceServices() {
         <div className="cine-service-pictures">
           {SERVICES.map((service, i) => (
             <div key={service.id} className="service-picture" data-on={i === active || undefined}>
-              <img src={ART + service.image} alt="" width={1400} height={1000} loading="lazy" />
+              <ServiceImage image={service.image} />
             </div>
           ))}
         </div>
