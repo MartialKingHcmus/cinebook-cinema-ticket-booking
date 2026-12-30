@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Ticket } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { navigationFor } from '../app/navigation.js';
+import { authErrorMessage } from '../features/auth/auth-errors.js';
 import { useAuthRuntime } from '../features/auth/auth-runtime-context.jsx';
 import { GoogleSignInButton } from '../features/auth/google-oidc-pages.jsx';
 import { Button } from '../components/ui/button.jsx';
@@ -37,7 +38,7 @@ export function LoginPage() {
           'Trình duyệt này đang gắn với phiên đăng nhập của tài khoản khác. Vui lòng đăng xuất tài khoản hiện tại trước khi đăng nhập tài khoản mới.',
         );
       } else {
-        setError(reason?.message || 'Không thể đăng nhập.');
+        setError(authErrorMessage(reason));
       }
     } finally {
       setBusy(false);
