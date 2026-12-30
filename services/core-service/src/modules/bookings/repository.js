@@ -764,6 +764,19 @@ export function createPostgresBookingStore(db) {
         return mapBookingRow(updated, seatRows, comboRows);
       },
 
+      async incrementBookingNotificationResendCount({ bookingId, expectedCount, now }) {
+        const [updated] = await trx('bookings')
+          .where({ id: bookingId, notification_resend_count: expectedCount })
+          .update({
+            notification_resend_count: expectedCount + 1,
+            updated_at: now,
+          })
+          .returning('*');
+        if (!updated) return null;
+        const { seatRows, comboRows } = await loadBookingLines(trx, bookingId);
+        return mapBookingRow(updated, seatRows, comboRows);
+      },
+
       async expirePendingBookingAndHoldCas({ bookingId, holdId, showtimeId, seatIds, now }) {
         await trx('bookings')
           .where({ id: bookingId, status: 'PENDING_PAYMENT' })

@@ -73,6 +73,18 @@ export const cancelBookingBodySchema = z
   .strict()
   .default({});
 
+export const resendBookingEmailBodySchema = z
+  .object({
+    email: z.string().trim().email().max(255).optional(),
+  })
+  .strict()
+  .default({});
+
+export const resendBookingEmailResultDtoSchema = z.object({
+  bookingCode: z.string(),
+  notificationStatus: z.literal('QUEUED'),
+});
+
 export const mockPaymentBodySchema = z
   .object({
     status: z.enum(['SUCCEEDED', 'FAILED']),
@@ -374,6 +386,58 @@ export function registerBookingsOpenApi(registry) {
       },
       429: {
         description: 'Rate limit exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/bookings/{bookingCode}/resend-email',
+    operationId: 'resendBookingTicketsEmail',
+    tags: ['Bookings'],
+    summary: 'Resend QR ticket email for a confirmed booking',
+    security: [{}, { bearerAuth: [] }],
+    request: {
+      params: bookingCodeParamSchema,
+      body: {
+        required: false,
+        content: {
+          'application/json': { schema: resendBookingEmailBodySchema },
+        },
+      },
+    },
+    responses: {
+      202: {
+        description: 'Ticket email queued for resend',
+        content: {
+          'application/json': {
+            schema: createSuccessResponseSchema(resendBookingEmailResultDtoSchema),
+          },
+        },
+      },
+      400: {
+        description: 'Invalid bookingCode parameter',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      404: {
+        description: 'Booking not found or ownership mismatch',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      409: {
+        description: 'Booking is not confirmed or PII has been redacted',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      422: {
+        description: 'Invalid request body',
+        content: { 'application/json': { schema: validationErrorResponseSchema } },
+      },
+      429: {
+        description: 'Rate limit or maximum resend count exceeded',
+        content: { 'application/json': { schema: errorResponseSchema } },
+      },
+      503: {
+        description: 'Notification service temporarily unavailable',
         content: { 'application/json': { schema: errorResponseSchema } },
       },
     },

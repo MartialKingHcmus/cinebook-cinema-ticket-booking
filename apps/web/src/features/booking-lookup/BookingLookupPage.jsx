@@ -19,6 +19,7 @@ import {
   cancelBookingRequest,
   fetchPublicBooking,
   getSafePaymentContinuation,
+  resendBookingEmailRequest,
 } from './booking-lookup.api.js';
 
 const STATUS_META = {
@@ -96,6 +97,7 @@ function getCancelErrorMessage(error) {
 function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal, checkIn }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
+  const [showResendForm, setShowResendForm] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [pendingCancelPayload, setPendingCancelPayload] = useState(null);
   const [cancelFeedback, setCancelFeedback] = useState(null);
@@ -112,6 +114,10 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
   }, [normalizedCode]);
 
   const cancelForm = useForm({
+    resolver: zodResolver(cancelEmailSchema),
+    defaultValues: { email: '' },
+  });
+  const resendForm = useForm({
     resolver: zodResolver(cancelEmailSchema),
     defaultValues: { email: '' },
   });
@@ -176,6 +182,34 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
       setCancelFeedback({
         kind: 'error',
         message: getCancelErrorMessage(error),
+      });
+    },
+  });
+
+  const resendMutation = useMutation({
+    mutationFn: ({ targetCode, email }) =>
+      resendBookingEmailRequest(targetCode, { accessToken, email }),
+    onSuccess: (_response, variables) => {
+      if (!mountedRef.current || activeCodeRef.current !== variables.targetCode) return;
+      setShowResendForm(false);
+      resendForm.reset({ email: '' });
+      setCancelFeedback({
+        kind: 'success',
+        message: 'Đã đưa email vé điện tử vào hàng đợi gửi lại.',
+      });
+    },
+    onError: (error, variables) => {
+      if (!mountedRef.current || activeCodeRef.current !== variables.targetCode) return;
+      setCancelFeedback({
+        kind: 'error',
+        message:
+          error?.status === 404
+            ? 'Không tìm thấy đơn hoặc email xác minh không khớp.'
+            : error?.status === 429
+              ? 'Bạn đã gửi lại tối đa số lần cho phép hoặc thao tác quá nhanh.'
+              : error?.code === 'BOOKING_PII_REDACTED'
+                ? 'Thông tin liên hệ của đơn đã được ẩn danh theo chính sách lưu trữ.'
+                : 'Không thể gửi lại email vé lúc này. Vui lòng thử lại sau.',
       });
     },
   });
@@ -371,12 +405,31 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
           </Button>
         )}
 
+        {!workOnly && booking.status === 'CONFIRMED' && !showResendForm && !showCancelForm && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={resendMutation.isPending}
+            onClick={() => {
+              setCancelFeedback(null);
+              if (accessToken) {
+                resendMutation.mutate({ targetCode: normalizedCode });
+              } else {
+                setShowResendForm(true);
+              }
+            }}
+          >
+            {resendMutation.isPending ? 'Đang gửi lại…' : 'Gửi lại email vé'}
+          </Button>
+        )}
+
         {!workOnly && booking.canCancel && !showCancelForm && (
           <Button
             type="button"
             variant="destructive"
             onClick={() => {
               setCancelFeedback(null);
+              setShowResendForm(false);
               if (accessToken) {
                 setPendingCancelPayload({ targetCode: normalizedCode });
                 setConfirmCancelOpen(true);
@@ -389,6 +442,40 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
           </Button>
         )}
       </div>
+
+      {showResendForm && !accessToken && (
+        <section
+          aria-label="Xác minh gửi lại email vé"
+          className="space-y-3 rounded-lg border border-border bg-surface-elevated p-4"
+        >
+          <h3 className="text-sm font-bold text-foreground">
+            Xác minh email để gửi lại vé {booking.bookingCode}
+          </h3>
+          <form
+            onSubmit={resendForm.handleSubmit((values) => {
+              resendMutation.mutate({ targetCode: normalizedCode, email: values.email });
+            })}
+            className="space-y-3"
+          >
+            <Input
+              id="resendEmail"
+              type="email"
+              label="Email đã dùng khi đặt vé"
+              autoComplete="email"
+              error={resendForm.formState.errors.email?.message}
+              {...resendForm.register('email')}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={resendMutation.isPending}>
+                {resendMutation.isPending ? 'Đang gửi lại…' : 'Xác nhận gửi lại'}
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setShowResendForm(false)}>
+                Đóng
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {showCancelForm && !accessToken && (
         <section

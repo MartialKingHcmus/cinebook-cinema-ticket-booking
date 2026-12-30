@@ -36,6 +36,21 @@ export function cancelBookingRequest(bookingCode, { accessToken, email } = {}) {
   });
 }
 
+export function resendBookingEmailRequest(bookingCode, { accessToken, email } = {}) {
+  const body = accessToken
+    ? {}
+    : {
+        email: String(email ?? '')
+          .trim()
+          .toLowerCase(),
+      };
+  return apiRequest(`/bookings/${encodeURIComponent(bookingCode)}/resend-email`, {
+    method: 'POST',
+    accessToken,
+    body,
+  });
+}
+
 export function getSafePaymentContinuation(paymentUrl, bookingCode) {
   const sandboxUrl = sandboxPaymentUrl(paymentUrl, bookingCode);
   if (sandboxUrl) return sandboxUrl;
