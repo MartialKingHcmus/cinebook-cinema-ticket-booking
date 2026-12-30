@@ -182,15 +182,17 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
     await expect(trx.transaction((tx) => tx(table).insert(row))).rejects.toMatchObject({ code });
   }
 
-  it('seeds exactly five active templates and preserves every row on replay', async () => {
+  it('seeds exactly seven active templates and preserves every row on replay', async () => {
     const read = () => trx('notification_templates').orderBy('code');
     await seed(trx);
     const rows = await read();
     expect(rows.map((row) => row.code)).toEqual([
       'BOOKING_CANCELLED',
       'BOOKING_TICKETS_QR',
+      'CANCELLATION_RECEIVED',
       'LATE_PAYMENT_REFUNDED',
       'PASSWORD_RESET',
+      'REFUND_REJECTED',
       'VERIFY_EMAIL',
     ]);
     for (const row of rows) {
@@ -220,7 +222,27 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
                 'refundedAt',
                 'refundedAmountVnd',
               ]
-            : ['actionUrl', 'expiresAt'];
+            : row.code === 'REFUND_REJECTED'
+              ? [
+                  'bookingCode',
+                  'movieTitle',
+                  'cinemaName',
+                  'roomName',
+                  'showtimeStartIso',
+                  'rejectedAt',
+                  'amountVnd',
+                ]
+              : row.code === 'CANCELLATION_RECEIVED'
+                ? [
+                    'bookingCode',
+                    'movieTitle',
+                    'cinemaName',
+                    'roomName',
+                    'showtimeStartIso',
+                    'requestedAt',
+                    'amountVnd',
+                  ]
+                : ['actionUrl', 'expiresAt'];
       for (const field of fields) expect(row.body_template).toContain(`{{${field}}}`);
       expect(row.body_template).not.toContain('qrToken');
     }

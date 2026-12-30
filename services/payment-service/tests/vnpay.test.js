@@ -7,7 +7,12 @@ import { createSafeHttpSerializers } from '@cinebook/contracts/request-context';
 import { createApp } from '../src/app.js';
 import { loadVnpayConfig } from '../src/config/vnpay-env.js';
 import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway.service.js';
-import { paymentFacts, refundPayment } from '../src/modules/payments/ledger.service.js';
+import {
+  paymentFacts,
+  refundPayment,
+  reviewRefund,
+} from '../src/modules/payments/ledger.service.js';
+import { settleProviderRefund } from '../src/modules/payments/ledger.repository.js';
 import { buildVnpayCheckoutUrl, vnpayDate } from '../src/modules/payments/vnpay.js';
 import {
   createPaymentInternalRouter,
@@ -741,6 +746,114 @@ describePaymentDatabase(
           amountVnd: body.amountVnd,
         }),
       ]);
+    }, 15000);
+
+    it('blocks MANUAL and MANUAL_SIMULATED terminal decisions on AUTO timeout and preserves late REFUNDED settlement', async () => {
+      const db = getDb();
+      const api = buildApp(db);
+      const body = payload();
+      const {
+        body: { data },
+      } = await create(api, body).expect(201);
+      const ipnRes = await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl))).expect(200);
+      expect(ipnRes.body.RspCode).toBe('00');
+
+      const refundKey = 'refund:booking:' + body.bookingId + ':attempt-1';
+      const autoRes = await refundPayment(
+        db,
+        {
+          paymentId: data.paymentId,
+          bookingReference: body.bookingReference,
+          amountVnd: body.amountVnd,
+          reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+        },
+        refundKey,
+        {
+          vnpay: { ...config, refundIp: '192.0.2.5' },
+          fetchImpl: async () => {
+            throw new Error('simulated timeout');
+          },
+        },
+      );
+      expect(autoRes).toEqual({ status: 503, code: 'REFUND_IN_PROGRESS' });
+
+      const pendingRow = await db('payment_refunds')
+        .where({ payment_id: data.paymentId, idempotency_key: refundKey })
+        .first();
+      expect(pendingRow.status).toBe('PENDING');
+      expect(pendingRow.provider_requested_at).toBeTruthy();
+
+      const actorId = randomUUID();
+      for (const refundMode of ['MANUAL', 'MANUAL_SIMULATED']) {
+        const snapshot = await reviewRefund(db, data.paymentId, refundKey, null, { refundMode });
+        expect(snapshot.status).toBe(200);
+        expect(snapshot.data).toMatchObject({
+          status: 'PENDING',
+          refundId: pendingRow.id,
+          sentToProvider: true,
+          method: 'AUTO',
+          enabled: false,
+        });
+
+        const rejectRes = await reviewRefund(
+          db,
+          data.paymentId,
+          refundKey,
+          {
+            decision: 'REJECT',
+            attempt: 1,
+            actorId,
+            bookingReference: body.bookingReference,
+            amountVnd: body.amountVnd,
+            note: 'Attempt reject while AUTO pending',
+            ...(refundMode === 'MANUAL' ? { evidence: 'BANK-CHECK-01' } : {}),
+          },
+          { refundMode },
+        );
+        expect(rejectRes).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+
+        const approveRes = await reviewRefund(
+          db,
+          data.paymentId,
+          refundKey,
+          {
+            decision: 'APPROVE',
+            attempt: 1,
+            actorId,
+            bookingReference: body.bookingReference,
+            amountVnd: body.amountVnd,
+            note: 'Attempt approve while AUTO pending',
+            ...(refundMode === 'MANUAL_SIMULATED'
+              ? { acknowledgeSimulation: true }
+              : { evidence: '15499988', refundedAt: new Date().toISOString() }),
+          },
+          { refundMode },
+        );
+        expect(approveRes).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+      }
+
+      expect(await db('refund_review_audit').where({ refund_id: pendingRow.id })).toHaveLength(0);
+
+      const settledAt = new Date(Math.max(Date.now(), pendingRow.provider_requested_at.getTime()));
+      await settleProviderRefund(db, data.paymentId, pendingRow.id, {
+        status: 'REFUNDED',
+        reference: '15499988',
+        refundedAt: settledAt,
+      });
+
+      const finalSnapshot = await reviewRefund(db, data.paymentId, refundKey, null, {
+        refundMode: 'MANUAL',
+      });
+      expect(finalSnapshot.status).toBe(200);
+      expect(finalSnapshot.data).toMatchObject({
+        status: 'REFUNDED',
+        refundId: pendingRow.id,
+        sentToProvider: true,
+        method: 'AUTO',
+      });
+      expect((await db('payment_transactions').where({ id: data.paymentId }).first()).status).toBe(
+        'REFUNDED',
+      );
     }, 15000);
   },
   { concurrentConnections: true },

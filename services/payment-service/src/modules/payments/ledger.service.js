@@ -231,9 +231,11 @@ export async function reviewRefund(db, paymentId, key, input, vnpay) {
       return conflict;
     if (input && audit?.request_hash !== hash) {
       if (!requestedMode || audit || (row && row.status !== 'PENDING')) return conflict;
+      // Fail closed: never allow manual terminal decisions (APPROVE/REJECT, MANUAL or
+      // MANUAL_SIMULATED) on an attempt already sent to the provider while outcome is pending.
+      if (row?.provider_requested_at) return conflict;
       const approve = input.decision === 'APPROVE';
       const simulated = method === 'MANUAL_SIMULATED';
-      if (simulated && row?.provider_requested_at) return conflict;
       const ref = input.evidence;
       if (approve && simulated && (input.acknowledgeSimulation !== true || ref || input.refundedAt))
         return invalidReview;
@@ -310,16 +312,15 @@ export async function reviewRefund(db, paymentId, key, input, vnpay) {
         method:
           row?.status && row.status !== 'PENDING'
             ? (row.resolution_method ?? 'AUTO')
-            : row?.provider_requested_at && method === 'MANUAL_SIMULATED'
-              ? 'MANUAL'
+            : row?.provider_requested_at
+              ? 'AUTO'
               : method,
         status: row?.status ?? 'PENDING',
         refundId: row?.id ?? null,
         refundedAt: row?.refunded_at?.toISOString() ?? null,
         manualReference: row?.manual_reference ?? null,
         resolvedBy: row?.resolved_by ?? null,
-        enabled:
-          Boolean(requestedMode) && !(row?.provider_requested_at && method === 'MANUAL_SIMULATED'),
+        enabled: Boolean(requestedMode) && !row?.provider_requested_at,
       },
     };
   });

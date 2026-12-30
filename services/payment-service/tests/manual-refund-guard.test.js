@@ -98,56 +98,60 @@ function makeFakeDb({ providerRequestedAt = new Date('2026-12-30T04:00:00.000Z')
 }
 
 describe('reviewRefund fail-closed guard on AUTO in-flight attempts', () => {
-  it('blocks MANUAL_SIMULATED approve and reject when provider_requested_at is set', async () => {
-    const { db, updateSpy, auditRows } = makeFakeDb();
+  it.each(['MANUAL_SIMULATED', 'MANUAL'])(
+    'blocks %s approve and reject when provider_requested_at is set',
+    async (refundMode) => {
+      const { db, updateSpy, auditRows } = makeFakeDb();
 
-    const snapshot = await reviewRefund(db, PAYMENT_ID, KEY, null, {
-      refundMode: 'MANUAL_SIMULATED',
-    });
-    expect(snapshot.status).toBe(200);
-    expect(snapshot.data.sentToProvider).toBe(true);
-    expect(snapshot.data.method).toBe('MANUAL');
-    expect(snapshot.data.enabled).toBe(false);
+      const snapshot = await reviewRefund(db, PAYMENT_ID, KEY, null, { refundMode });
+      expect(snapshot.status).toBe(200);
+      expect(snapshot.data.sentToProvider).toBe(true);
+      expect(snapshot.data.method).toBe('AUTO');
+      expect(snapshot.data.enabled).toBe(false);
 
-    const approve = await reviewRefund(
-      db,
-      PAYMENT_ID,
-      KEY,
-      {
-        decision: 'APPROVE',
-        attempt: 1,
-        actorId: ACTOR_ID,
-        bookingReference: BOOKING_REF,
-        amountVnd: 80000,
-        note: 'Simulated attempt',
-        acknowledgeSimulation: true,
-      },
-      { refundMode: 'MANUAL_SIMULATED' },
-    );
-    expect(approve).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+      const approve = await reviewRefund(
+        db,
+        PAYMENT_ID,
+        KEY,
+        {
+          decision: 'APPROVE',
+          attempt: 1,
+          actorId: ACTOR_ID,
+          bookingReference: BOOKING_REF,
+          amountVnd: 80000,
+          note: 'Attempt while AUTO pending',
+          ...(refundMode === 'MANUAL_SIMULATED'
+            ? { acknowledgeSimulation: true }
+            : { evidence: '15499988', refundedAt: '2026-12-30T04:10:00.000Z' }),
+        },
+        { refundMode },
+      );
+      expect(approve).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
 
-    const reject = await reviewRefund(
-      db,
-      PAYMENT_ID,
-      KEY,
-      {
-        decision: 'REJECT',
-        attempt: 1,
-        actorId: ACTOR_ID,
-        bookingReference: BOOKING_REF,
-        amountVnd: 80000,
-        note: 'Simulated reject',
-      },
-      { refundMode: 'MANUAL_SIMULATED' },
-    );
-    expect(reject).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+      const reject = await reviewRefund(
+        db,
+        PAYMENT_ID,
+        KEY,
+        {
+          decision: 'REJECT',
+          attempt: 1,
+          actorId: ACTOR_ID,
+          bookingReference: BOOKING_REF,
+          amountVnd: 80000,
+          note: 'Reject while AUTO pending',
+          ...(refundMode === 'MANUAL' ? { evidence: 'BANK-CHECK-01' } : {}),
+        },
+        { refundMode },
+      );
+      expect(reject).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
 
-    expect(updateSpy).not.toHaveBeenCalled();
-    expect(auditRows).toHaveLength(0);
-  });
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(auditRows).toHaveLength(0);
+    },
+  );
 
-  it('still allows MANUAL resolution with verified provider reference and timestamp', async () => {
-    const { db, updateSpy, auditRows } = makeFakeDb();
+  it('still allows MANUAL resolution when provider_requested_at is null', async () => {
+    const { db, updateSpy, auditRows } = makeFakeDb({ providerRequestedAt: null });
 
     const res = await reviewRefund(
       db,
