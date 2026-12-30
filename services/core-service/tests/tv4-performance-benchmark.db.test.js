@@ -1,3 +1,4 @@
+import * as manualRefund from '../src/db/migrations/202612300002_tv4_manual_refund.js';
 import knex from 'knex';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openIsolatedTestDatabase } from './support/postgres-test-database.js';
@@ -998,6 +999,7 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         mC14,
         mC15,
         mC16,
+        manualRefund,
       ]) {
         await migration.up(db);
       }

@@ -199,6 +199,22 @@ describe('HTML email redesign (all 5 templates)', () => {
       expect(sent.attachments).toEqual([]);
       expect(sent.html).toContain('225.000');
       expect(sent.html).not.toContain('email-qr');
+      if (code === 'BOOKING_CANCELLED') {
+        await sendTemplateEmail({
+          transport,
+          from: 'no-reply@cinebook.test',
+          webOrigin: WEB_ORIGIN,
+          template: templates[code],
+          message: {
+            ...message,
+            payload: { ...message.payload, refundMethod: 'MANUAL_SIMULATED' },
+          },
+        });
+        const [demo] = transport.sendMail.mock.calls[1];
+        expect(demo.subject).toContain('Sandbox');
+        for (const content of [demo.html, demo.text])
+          expect(content).toContain('Không có chuyển tiền thực tế');
+      }
       if (code === 'LATE_PAYMENT_REFUNDED') {
         expect(sent.html).toContain('chưa phát hành vé');
       } else {

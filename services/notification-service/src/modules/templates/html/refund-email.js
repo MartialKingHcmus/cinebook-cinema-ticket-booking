@@ -18,6 +18,7 @@ export function renderRefundEmailHtml({
   webOrigin,
   logoUrl,
 }) {
+  const simulated = payload.refundMethod === 'MANUAL_SIMULATED';
   const isCancelled = templateCode === 'BOOKING_CANCELLED';
   const safeWebOrigin = normalizeSafeOrigin(webOrigin);
   const posterUrl = normalizeEmailArtworkUrl(payload.posterUrl, { webOrigin: safeWebOrigin });
@@ -28,7 +29,9 @@ export function renderRefundEmailHtml({
   const badgeHtml = isCancelled
     ? renderStatusBadge({
         symbol: '✓',
-        label: 'Hủy vé và hoàn tiền thành công',
+        label: simulated
+          ? 'Sandbox · Hủy vé và hoàn tiền mô phỏng'
+          : 'Hủy vé và hoàn tiền thành công',
         color: BRAND.success,
         bgColor: BRAND.successBg,
       })
@@ -39,9 +42,11 @@ export function renderRefundEmailHtml({
         bgColor: BRAND.warningBg,
       });
 
-  const leadText = isCancelled
-    ? 'Cinebook đã hủy đơn và hoàn lại toàn bộ số tiền bạn đã thanh toán.'
-    : 'Khi Cinebook nhận được xác nhận thanh toán, ghế của bạn không còn được giữ. Cinebook chưa phát hành vé cho đơn này và đã hoàn lại toàn bộ số tiền bạn đã thanh toán.';
+  const leadText = simulated
+    ? 'Cinebook đã hủy vé. Đây là giao dịch mô phỏng trên Sandbox. Không có chuyển tiền thực tế.'
+    : isCancelled
+      ? 'Cinebook đã hủy đơn và hoàn lại toàn bộ số tiền bạn đã thanh toán.'
+      : 'Khi Cinebook nhận được xác nhận thanh toán, ghế của bạn không còn được giữ. Cinebook chưa phát hành vé cho đơn này và đã hoàn lại toàn bộ số tiền bạn đã thanh toán.';
 
   const noticeText = isCancelled
     ? 'Tất cả vé và mã QR của đơn này đã hết hiệu lực.'
@@ -80,7 +85,7 @@ export function renderRefundEmailHtml({
   <tr>
     <td align="center" style="padding:18px 16px;text-align:center;">
       <p style="margin:0 0 6px 0;font-family:${BRAND.fontFamily};font-size:11px;font-weight:bold;letter-spacing:1px;color:${isCancelled ? BRAND.success : BRAND.warning};text-transform:uppercase;">
-        Số tiền đã hoàn
+        ${simulated ? 'Số tiền mô phỏng' : 'Số tiền đã hoàn'}
       </p>
       <p style="margin:0 0 6px 0;font-family:${BRAND.fontFamily};font-size:26px;line-height:32px;font-weight:bold;color:${BRAND.wine};">
         ${escapeHtml(refundedAmountLabel)} ₫
@@ -115,8 +120,14 @@ ${
 </p>`;
 
   return renderEmailLayout({
-    title: isCancelled ? 'Hủy vé và hoàn tiền thành công' : 'Hoàn tiền do đặt vé hết hạn',
-    preheader: `${isCancelled ? 'Đã hủy vé và hoàn' : 'Đã hoàn tiền'} ${refundedAmountLabel} ₫ — ${payload.bookingCode}`,
+    title: isCancelled
+      ? simulated
+        ? 'Sandbox · Hủy vé và hoàn tiền mô phỏng'
+        : 'Hủy vé và hoàn tiền thành công'
+      : 'Hoàn tiền do đặt vé hết hạn',
+    preheader: simulated
+      ? 'Hoàn tiền mô phỏng trên Sandbox. Không có chuyển tiền thực tế.'
+      : `${isCancelled ? 'Đã hủy vé và hoàn' : 'Đã hoàn tiền'} ${refundedAmountLabel} ₫ — ${payload.bookingCode}`,
     bodyHtml,
     webOrigin: safeWebOrigin,
     logoUrl,

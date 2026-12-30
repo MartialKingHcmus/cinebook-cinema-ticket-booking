@@ -47,3 +47,22 @@ Xem [hướng dẫn chạy VNPAY Sandbox trên máy khác](../testing/vnpay-sand
 - Chỉ xác nhận thành công khi phản hồi có chữ ký hợp lệ, đúng merchant, giao dịch, số tiền và loại hoàn toàn phần, với trạng thái hoàn tất. Nếu QueryDr chỉ trả giao dịch thanh toán gốc, giao dịch hoàn chưa được xác nhận. Các đơn đã vào `MANUAL_REVIEW` cần đối chiếu trên cổng merchant.
 
 Nguồn kỹ thuật [VNPAY Payment API 2.1.0](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html), [VNPAY FAQ](https://sandbox.vnpayment.vn/apis/docs/faqs/), [QueryDr và Refund](https://sandbox.vnpayment.vn/apis/docs/truy-van-hoan-tien/querydr%26refund.html).
+
+## Đối soát hủy đơn thủ công
+
+`PAYMENT_VNPAY_REFUND_MODE` được cấu hình ở Payment sau khi chạy migration mới của Payment và Core. Khi bỏ trống, hệ thống dùng quy tắc của `ENABLE_PAYMENT_VNPAY_REFUND`.
+
+| Giá trị            | Xử lý đơn hủy đủ điều kiện                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTO`             | Tự gọi Refund API và QueryDr. Cần `PAYMENT_VNPAY_REFUND_SERVER_IP`.                                                              |
+| `MANUAL`           | Chuyển thẳng sang đối soát. Admin ghi nhận mã và thời điểm hoàn theo chứng từ VNPAY.                                             |
+| `MANUAL_SIMULATED` | Chuyển thẳng sang đối soát. Admin xác nhận mô phỏng trong Cinebook. Chỉ dùng với Sandbox trên development, test hoặc cloud-demo. |
+
+Trong Quản lý đơn, lọc **Chờ đối soát** và mở chi tiết. Hệ thống chỉ xử lý đơn đã xác nhận, chưa soát vé và từng yêu cầu hủy đúng hạn. Yêu cầu chờ đối soát giữ ghế và tạm ngưng soát vé. Lần xác nhận hoặc từ chối được gắn với số lần yêu cầu, người thực hiện và lý do. Nếu giao dịch đã được gửi đi, cần chứng từ xác minh chưa hoàn trước khi từ chối. Chế độ mô phỏng giữ dấu vết lần gửi cũ và gắn nhãn Sandbox trên UI, email, báo cáo.
+
+- `GET /api/v1/admin/bookings/{bookingId}/refund-review` trả trạng thái và khả năng xử lý hiện tại.
+- `POST /api/v1/admin/bookings/{bookingId}/refund-review` nhận `decision` và `attempt`. `APPROVE` và `REJECT` cần `note`. Xác nhận theo chứng từ dùng `evidence` và `refundedAt` (UTC). Xác nhận mô phỏng cần `acknowledgeSimulation: true`. `SYNC` đọc kết quả đã lưu.
+- Core gọi `GET` hoặc `POST /internal/payments/{paymentId}/refund-review` bằng API key và khóa của lần hoàn gốc. Lỗi mất kết nối được đồng bộ từ Payment bằng truy vấn chỉ đọc.
+- Sau khi Payment ghi nhận thành công, Core hủy vé, mở ghế và tạo email outbox. Phản hồi `409 REFUND_STATE_CONFLICT` yêu cầu tải lại trạng thái, `422 VALIDATION_ERROR` yêu cầu kiểm tra dữ liệu đối soát. Xem [ví dụ request/response](examples/vnpay-manual-refund.json).
+
+Để demo, chọn `MANUAL_SIMULATED` ở Payment và dùng đơn thử nghiệm VNPAY đủ điều kiện. Đơn mới chuyển thẳng sang đối soát, bỏ qua Refund API. Khi bật lại `AUTO`, những yêu cầu đang đối soát có thể đồng bộ kết quả đã lưu. Giải quyết hàng đợi thủ công trước khi đổi chế độ.

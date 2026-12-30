@@ -55,6 +55,7 @@ export const refundPayloadSchema = z.strictObject({
   cinemaName: nonEmptyTextSchema,
   roomName: nonEmptyTextSchema,
   showtimeStartIso: isoUtcSchema,
+  refundMethod: z.enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED']).optional(),
   refundedAt: isoUtcSchema,
   refundedAmountVnd: z.int().min(1).max(MAX_PG_INT),
 });
@@ -256,6 +257,23 @@ export function renderPlainTextEmail({ template, recipientName, payload }) {
   const validTemplate = templateDefinitionSchema.parse(template);
   const variables = buildVariables(validTemplate.code, recipientName, payload);
 
+  if (validTemplate.code === 'BOOKING_CANCELLED' && payload.refundMethod === 'MANUAL_SIMULATED') {
+    return {
+      subject: '[Sandbox] Đã hủy vé và hoàn tiền mô phỏng',
+      text: [
+        'Cinebook đã hủy vé và vô hiệu hóa mã QR.',
+        'Đây là giao dịch mô phỏng trên Sandbox. Không có chuyển tiền thực tế.',
+        variables.bookingCode,
+        variables.movieTitle,
+        variables.cinemaName,
+        variables.showtimeStartIso,
+        variables.refundedAmountVnd + ' VND',
+        variables.refundedAt,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    };
+  }
   const subjectParts = parseTemplate(validTemplate.subject_template, variables, true);
   const bodyParts = parseTemplate(validTemplate.body_template, variables);
 

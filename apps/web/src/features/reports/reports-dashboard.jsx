@@ -763,6 +763,12 @@ function ReportContent({
     coreReadAt.success && Number.isFinite(Date.parse(coreReadAt.data)) ? coreReadAt.data : null;
   return (
     <>
+      {report.data.metadata?.simulatedRefundVnd > 0 && (
+        <p className="text-warning-foreground">
+          Doanh thu đã trừ {formatVnd(report.data.metadata.simulatedRefundVnd)} hoàn tiền mô phỏng
+          trên Sandbox.
+        </p>
+      )}
       {readTime && (
         <p className="text-sm text-muted-foreground">
           Core đọc dữ liệu lúc <time dateTime={readTime}>{formatVietnamTime(readTime)}</time> (giờ

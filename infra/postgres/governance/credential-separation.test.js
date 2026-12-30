@@ -929,7 +929,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
     return true;
   }
 
-  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17 + EXT-02 M1-M4 + DB-PERF-01 + refund outbox, Payment P01-P06, and Notification N01-N06', async (t) => {
+  it('migrates, rolls back, reapplies, and checks ownership for Core C01-C17 + EXT-02 M1-M4 + DB-PERF-01 + refund outbox, Payment P01-P07, and Notification N01-N06', async (t) => {
     if (!requireCluster(t)) return;
 
     const dbPerf01Indexes = [
@@ -950,8 +950,8 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       });
 
     const specs = [
-      ['core', coreDb, 35, 9, 24],
-      ['payment', paymentDb, 4, 0, 6],
+      ['core', coreDb, 35, 9, 25],
+      ['payment', paymentDb, 5, 0, 7],
       ['notification', notificationDb, 3, 0, 6],
     ];
 
@@ -1331,6 +1331,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
         'payment_transactions',
         'payment_events',
         'payment_refunds',
+        'refund_review_audit',
         'webhook_deliveries',
       ]) {
         await c.query(`ALTER TABLE public.${tbl} OWNER TO cb_payment_owner`);
@@ -1342,7 +1343,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
         capability: legacyCap,
         confirmExplicitTransfer: true,
       });
-      assert.equal(xfer.preservedMigrationCount, 6);
+      assert.equal(xfer.preservedMigrationCount, 7);
       assert.equal(xfer.ownerRole, 'cb_payment_owner');
 
       // Dual/re-transfer rejected.
@@ -2732,7 +2733,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       const { rows } = await c.query(
         'SELECT COUNT(*)::int AS cnt FROM migration_meta.knex_migrations',
       );
-      assert.equal(rows[0].cnt, 6);
+      assert.equal(rows[0].cnt, 7);
     });
   });
 

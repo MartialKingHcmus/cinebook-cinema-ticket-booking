@@ -106,7 +106,48 @@ export function readFacts(db, refs) {
       'p.amount_vnd',
       'p.captured_at',
       'r.id as refund_id',
+      'r.resolution_method',
       'r.refunded_at',
       'r.amount_vnd as refunded_vnd',
     );
+}
+
+export async function withRefundReview(db, paymentId, key, decide) {
+  try {
+    return await db.transaction(async (trx) => {
+      const payment = await trx('payment_transactions')
+        .where({ id: paymentId })
+        .forUpdate()
+        .first();
+      const row = await trx('payment_refunds').where({ idempotency_key: key }).forUpdate().first();
+      const other = await trx('payment_refunds')
+        .where({ payment_id: paymentId })
+        .whereNot({ idempotency_key: key })
+        .whereIn('status', ['PENDING', 'REFUNDED'])
+        .first();
+      const audit = row && (await trx('refund_review_audit').where({ refund_id: row.id }).first());
+      return decide({
+        payment,
+        row,
+        other,
+        audit,
+        async save(base, fields, event) {
+          const [saved] = await (
+            row
+              ? trx('payment_refunds').where({ id: row.id }).update(fields)
+              : trx('payment_refunds').insert({ ...base, ...fields })
+          ).returning('*');
+          await trx('refund_review_audit').insert({ ...event, refund_id: saved.id });
+          if (saved.status === 'REFUNDED')
+            await trx('payment_transactions')
+              .where({ id: paymentId })
+              .update({ status: 'REFUNDED', updated_at: fields.updated_at });
+          return saved;
+        },
+      });
+    });
+  } catch (err) {
+    if (err.code === '23505') return { status: 409, code: 'IDEMPOTENCY_CONFLICT' };
+    throw err;
+  }
 }

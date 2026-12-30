@@ -102,6 +102,108 @@ function signedRefundResponse(command, fields, overrides = {}) {
 describePaymentDatabase(
   'VNPAY refund recovery',
   (getDb) => {
+    it('does not enable manual decisions when AUTO is explicitly configured', async () => {
+      const db = getDb(),
+        api = buildApp(db, { ...config, refundMode: 'AUTO', refundIp: '192.0.2.5' }),
+        booking = payload();
+      const {
+        body: { data },
+      } = await create(api, booking).expect(201);
+      expect((await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl)))).body.RspCode).toBe('00');
+      const url = '/internal/payments/' + data.paymentId + '/refund-review';
+      const call = (req) =>
+        auth(req).set('Idempotency-Key', 'refund:booking:' + booking.bookingId + ':attempt-1');
+      expect((await call(api.get(url)).expect(200)).body.data.enabled).toBe(false);
+      await call(api.post(url))
+        .send({
+          bookingReference: booking.bookingReference,
+          amountVnd: booking.amountVnd,
+          actorId: randomUUID(),
+          attempt: 1,
+          note: 'test',
+          decision: 'APPROVE',
+          evidence: '55551111',
+          refundedAt: new Date().toISOString(),
+        })
+        .expect(409);
+      expect(await db('payment_refunds').where({ payment_id: data.paymentId })).toHaveLength(0);
+    });
+    it('requires valid evidence for legacy manual review without an existing row', async () => {
+      const db = getDb(),
+        api = buildApp(db, { ...config, refundMode: 'MANUAL' }),
+        b = payload();
+      const {
+        body: { data },
+      } = await create(api, b).expect(201);
+      expect((await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl)))).body.RspCode).toBe('00');
+      const path = '/internal/payments/' + data.paymentId + '/refund-review';
+      const input = {
+        bookingReference: b.bookingReference,
+        amountVnd: b.amountVnd,
+        actorId: randomUUID(),
+        attempt: 1,
+        note: 'confirmed by operator',
+        decision: 'APPROVE',
+      };
+      const submit = (extra) =>
+        auth(api.post(path))
+          .set('Idempotency-Key', 'refund:booking:' + b.bookingId + ':attempt-1')
+          .send({ ...input, ...extra });
+      await submit({}).expect(422);
+      await submit({ attempt: 2 }).expect(409);
+      const result = await submit({
+        evidence: '1234123412',
+        refundedAt: new Date().toISOString(),
+      }).expect(200);
+      expect(result.body.data).toMatchObject({
+        status: 'REFUNDED',
+        method: 'MANUAL',
+        manualReference: '1234123412',
+      });
+    });
+    it.each(['APPROVE', 'REJECT'])('manual Sandbox decision %s is atomic', async (decision) => {
+      const db = getDb(),
+        api = buildApp(db, { ...config, refundMode: 'MANUAL_SIMULATED' }),
+        b = payload();
+      const {
+        body: { data },
+      } = await create(api, b).expect(201);
+      expect((await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl)))).body.RspCode).toBe('00');
+      const url = '/internal/payments/' + data.paymentId + '/refund';
+      const call = (req) =>
+        auth(req).set('Idempotency-Key', 'refund:booking:' + b.bookingId + ':attempt-1');
+      const info = { bookingReference: b.bookingReference, amountVnd: b.amountVnd };
+      await call(api.post(url))
+        .send({ ...info, reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' })
+        .expect(409);
+      const review = url + '-review';
+      await api.get(review).expect(401);
+      const current = await call(api.get(review)).expect(200);
+      expect(current.body.data).toMatchObject({
+        status: 'PENDING',
+        sentToProvider: false,
+        method: 'MANUAL_SIMULATED',
+      });
+      const input = {
+        ...info,
+        actorId: randomUUID(),
+        attempt: 1,
+        note: 'demo',
+        decision,
+        ...(decision === 'APPROVE' && { acknowledgeSimulation: true }),
+      };
+      const submit = () => call(api.post(review)).send(input);
+      const [first, second] = await Promise.all([submit(), submit()]);
+      expect(first.status).toBe(200);
+      expect(first.body.data.status).toBe(decision === 'APPROVE' ? 'REFUNDED' : 'FAILED');
+      expect(second.body.data).toEqual(first.body.data);
+      await call(api.post(review))
+        .send({ ...input, actorId: randomUUID() })
+        .expect(409);
+      expect(
+        await db('refund_review_audit').where({ refund_id: first.body.data.refundId }),
+      ).toHaveLength(1);
+    });
     it.each([
       'timeout',
       'invalid signature',
@@ -213,6 +315,21 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_TMN_CODE: config.tmnCode,
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
+    expect(
+      loadVnpayConfig({
+        ...env,
+        ENABLE_PAYMENT_VNPAY_REFUND: 'true',
+        PAYMENT_VNPAY_REFUND_MODE: 'MANUAL_SIMULATED',
+      }),
+    ).toEqual({ ...config, refundMode: 'MANUAL_SIMULATED' });
+    expect(() =>
+      loadVnpayConfig({
+        ...env,
+        PAYMENT_VNPAY_REFUND_MODE: 'MANUAL_SIMULATED',
+        NODE_ENV: 'production',
+      }),
+    ).toThrow();
+    expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_REFUND_MODE: 'AUTO' })).toThrow();
     expect(loadVnpayConfig(env)).toEqual(config);
     expect(
       loadVnpayConfig({

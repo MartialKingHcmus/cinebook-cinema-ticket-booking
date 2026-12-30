@@ -358,6 +358,9 @@ export function createPostgresBookingStore(db) {
         return mapBookingRow(updated, seatRows, comboRows);
       },
 
+      async scheduleRefundSync(id, at) {
+        await trx('bookings').where({ id }).update({ refund_sync_at: at });
+      },
       async insertBookingEvent({ bookingId, ticketId, eventType, payload, createdAt }) {
         await trx('booking_events').insert({
           booking_id: bookingId,
@@ -613,6 +616,7 @@ export function createPostgresBookingStore(db) {
       },
 
       async completeConfirmedBookingRefund({
+        method,
         bookingId,
         showtimeId,
         seatIds,
@@ -625,6 +629,7 @@ export function createPostgresBookingStore(db) {
           .where({ id: bookingId })
           .update({
             status: 'CANCELLED',
+            ...(method && { refund_method: method }),
             refund_status: 'SUCCEEDED',
             refund_next_retry_at: null,
             refund_id: refundId,
@@ -945,6 +950,23 @@ export function createPostgresBookingStore(db) {
       return rows.map((r) => r.id);
     },
 
+    async claimReviewSync(limit) {
+      return db.transaction(async (trx) => {
+        const ids = await trx('bookings')
+          .where({ refund_status: 'MANUAL_REVIEW' })
+          .where('refund_sync_at', '<=', trx.fn.now())
+          .orderBy('refund_sync_at')
+          .limit(limit)
+          .forUpdate()
+          .skipLocked()
+          .pluck('id');
+        if (ids.length)
+          await trx('bookings')
+            .whereIn('id', ids)
+            .update({ refund_sync_at: trx.raw("clock_timestamp() + interval '60 seconds'") });
+        return ids;
+      });
+    },
     async findRefundRetryCandidateIds(limit) {
       const rows = await db('bookings')
         .select('id')

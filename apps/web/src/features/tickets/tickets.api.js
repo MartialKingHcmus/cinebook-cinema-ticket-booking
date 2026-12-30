@@ -170,7 +170,9 @@ export function getBookingStatusMeta(status) {
   }
 }
 
-export function getRefundStatusLabel(refundStatus) {
+export function getRefundStatusLabel(refundStatus, method) {
+  if (method === 'MANUAL_SIMULATED') return 'Đã hủy vé và hoàn tiền mô phỏng';
+  if (method === 'MANUAL') return 'Đã hủy vé và ghi nhận hoàn tiền';
   switch (refundStatus) {
     case 'PENDING':
       return 'Đang hoàn tiền';
@@ -179,7 +181,7 @@ export function getRefundStatusLabel(refundStatus) {
     case 'FAILED':
       return 'Hoàn tiền thất bại';
     case 'MANUAL_REVIEW':
-      return 'Đang đối soát hoàn tiền';
+      return 'Đang chờ quản trị viên xác nhận hoàn tiền';
     case 'NONE':
     default:
       return null;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 const metadata = z.strictObject({
   coreReadAt: z.iso.datetime(),
+  simulatedRefundVnd: z.int().positive().optional(),
   paymentConsistency: z.literal('eventual'),
   timeZone: z.literal('Asia/Ho_Chi_Minh'),
   revenueTime: z.literal('occurredAt'),

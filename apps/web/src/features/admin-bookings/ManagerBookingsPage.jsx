@@ -1,3 +1,4 @@
+import { RefundReview } from './RefundReview.jsx';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -159,6 +160,8 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
     queryFn: ({ signal }) => fetchManagerBookingDetail(bookingId, { accessToken, signal }),
     enabled: Boolean(accessToken) && Boolean(bookingId) && sessionId > 0,
     staleTime: 5_000,
+    refetchInterval: (q) =>
+      ['MANUAL_REVIEW', 'PENDING'].includes(q.state.data?.refundStatus) ? 15000 : false,
   });
 
   const refreshAuthoritativeState = () => {
@@ -203,7 +206,9 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
 
   const selectedDetail = detailQuery.data;
   const statusMeta = selectedDetail ? getBookingStatusMeta(selectedDetail.status) : null;
-  const refundMeta = selectedDetail ? getRefundStatusMeta(selectedDetail.refundStatus) : null;
+  const refundMeta = selectedDetail
+    ? getRefundStatusMeta(selectedDetail.refundStatus, selectedDetail.refundMethod)
+    : null;
 
   return (
     <div
@@ -337,74 +342,88 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
               </div>
             )}
 
-            {cancelFeedback?.kind === 'pending' && (
-              <div
-                role="status"
-                className="flex flex-col gap-1 rounded-lg border p-3 text-xs"
-                style={{ borderColor: 'var(--warning-foreground)' }}
-              >
-                <p
-                  className="flex items-center gap-1.5 font-bold"
-                  style={{ color: 'var(--warning-foreground)' }}
+            {cancelFeedback?.kind === 'pending' &&
+              !['SUCCEEDED', 'FAILED'].includes(selectedDetail.refundStatus) && (
+                <div
+                  role="status"
+                  className="flex flex-col gap-1 rounded-lg border p-3 text-xs"
+                  style={{ borderColor: 'var(--warning-foreground)' }}
                 >
-                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                  {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                    ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
-                    : 'Đang chờ xử lý hoàn tiền (202)'}
-                </p>
-                <p>
-                  {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                    ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động.'
-                    : 'Yêu cầu hoàn tiền đã được tiếp nhận và đang chờ hệ thống xử lý.'}
-                </p>
-              </div>
-            )}
+                  <p
+                    className="flex items-center gap-1.5 font-bold"
+                    style={{ color: 'var(--warning-foreground)' }}
+                  >
+                    <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                    {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
+                      ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
+                      : 'Đang chờ xử lý hoàn tiền (202)'}
+                  </p>
+                  <p>
+                    {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
+                      ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động.'
+                      : 'Yêu cầu hoàn tiền đã được tiếp nhận và đang chờ hệ thống xử lý.'}
+                  </p>
+                </div>
+              )}
 
             {cancelFeedback?.kind === 'error' && (
               <ErrorState message={getAdminBookingsErrorMessage(cancelFeedback.error)} />
             )}
 
-            {canAttemptAdminCancel && selectedDetail.status === 'CONFIRMED' && (
-              <div className="flex flex-wrap items-end gap-3 border-t border-dashed border-[var(--border)] pt-3.5">
-                <div className="min-w-[14rem] flex-1">
-                  <Select
-                    label="Lý do hủy đơn"
-                    aria-label="Lý do hủy đơn"
-                    value={cancelReason}
-                    onChange={(event) => setCancelReason(event.target.value)}
-                    options={ADMIN_CANCEL_REASON_OPTIONS}
+            {canAttemptAdminCancel &&
+              selectedDetail.status === 'CONFIRMED' &&
+              selectedDetail.refundStatus === 'MANUAL_REVIEW' && (
+                <RefundReview
+                  key={bookingId}
+                  booking={selectedDetail}
+                  sessionId={sessionId}
+                  accessToken={accessToken}
+                  refresh={refreshAuthoritativeState}
+                />
+              )}
+            {canAttemptAdminCancel &&
+              selectedDetail.status === 'CONFIRMED' &&
+              ['NONE', 'FAILED'].includes(selectedDetail.refundStatus) && (
+                <div className="flex flex-wrap items-end gap-3 border-t border-dashed border-[var(--border)] pt-3.5">
+                  <div className="min-w-[14rem] flex-1">
+                    <Select
+                      label="Lý do hủy đơn"
+                      aria-label="Lý do hủy đơn"
+                      value={cancelReason}
+                      onChange={(event) => setCancelReason(event.target.value)}
+                      options={ADMIN_CANCEL_REASON_OPTIONS}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setConfirmingCancel(true);
+                      setCancelFeedback(null);
+                    }}
+                  >
+                    Hủy đơn vận hành (Admin)
+                  </Button>
+                  <ConfirmDialog
+                    open={confirmingCancel}
+                    loading={cancelMutation.isPending}
+                    variant="destructive"
+                    title={`Xác nhận hủy đơn ${selectedDetail.bookingCode}`}
+                    description={`Đơn sẽ được gửi hủy vận hành và khởi tạo hoàn tiền toàn phần với lý do: ${
+                      ADMIN_CANCEL_REASON_OPTIONS.find((opt) => opt.value === cancelReason)
+                        ?.label ?? cancelReason
+                    }.`}
+                    confirmLabel="Xác nhận hủy đơn"
+                    cancelLabel="Quay lại"
+                    onClose={() => {
+                      if (!cancelMutation.isPending) {
+                        setConfirmingCancel(false);
+                      }
+                    }}
+                    onConfirm={handleConfirmCancel}
                   />
                 </div>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => {
-                    setConfirmingCancel(true);
-                    setCancelFeedback(null);
-                  }}
-                >
-                  Hủy đơn vận hành (Admin)
-                </Button>
-                <ConfirmDialog
-                  open={confirmingCancel}
-                  loading={cancelMutation.isPending}
-                  variant="destructive"
-                  title={`Xác nhận hủy đơn ${selectedDetail.bookingCode}`}
-                  description={`Đơn sẽ được gửi hủy vận hành và khởi tạo hoàn tiền toàn phần với lý do: ${
-                    ADMIN_CANCEL_REASON_OPTIONS.find((opt) => opt.value === cancelReason)?.label ??
-                    cancelReason
-                  }.`}
-                  confirmLabel="Xác nhận hủy đơn"
-                  cancelLabel="Quay lại"
-                  onClose={() => {
-                    if (!cancelMutation.isPending) {
-                      setConfirmingCancel(false);
-                    }
-                  }}
-                  onConfirm={handleConfirmCancel}
-                />
-              </div>
-            )}
+              )}
           </div>
 
           {/* Right Perforated Ticket Stub */}
@@ -507,6 +526,7 @@ export function ManagerBookingsPage() {
     page,
     pageSize,
     status: status || undefined,
+    refundStatus: searchParams.get('refundStatus') || undefined,
     bookingCode: bookingCode || undefined,
     cinemaId: cinemaId || undefined,
     showtimeId: showtimeId || undefined,
@@ -596,7 +616,7 @@ export function ManagerBookingsPage() {
     const byStatus = { CONFIRMED: 0, PENDING_PAYMENT: 0, CANCELLED: 0 };
     for (const row of rows) {
       totalVnd += Number(row.totalVnd ?? 0);
-      if (row.refundStatus === 'MANUAL_REVIEW' || row.refundStatus === 'REQUESTED') {
+      if (row.refundStatus === 'MANUAL_REVIEW' || row.refundStatus === 'PENDING') {
         refundAttentionCount += 1;
       }
       if (Object.hasOwn(byStatus, row.status)) {
@@ -767,7 +787,7 @@ export function ManagerBookingsPage() {
               aria-label="Bộ lọc đơn đặt vé vận hành"
               className="space-y-3"
             >
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_auto_auto]">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_auto_auto]">
                 <Input
                   label="Mã đơn"
                   type="text"
@@ -788,6 +808,18 @@ export function ManagerBookingsPage() {
                   options={OPS_BOOKING_STATUS_OPTIONS}
                 />
 
+                <Select
+                  label="Trạng thái hoàn tiền"
+                  value={searchParams.get('refundStatus') || ''}
+                  onChange={(e) => updateSearchParams({ refundStatus: e.target.value, page: 1 })}
+                  options={[
+                    { value: '', label: 'Tất cả' },
+                    { value: 'PENDING', label: 'Đang xử lý' },
+                    { value: 'MANUAL_REVIEW', label: 'Chờ đối soát' },
+                    { value: 'SUCCEEDED', label: 'Đã hoàn tiền' },
+                    { value: 'FAILED', label: 'Hoàn tiền thất bại' },
+                  ]}
+                />
                 <div className="flex items-end gap-2">
                   <Button type="submit" variant="primary">
                     Áp dụng bộ lọc
@@ -1057,7 +1089,7 @@ export function ManagerBookingsPage() {
                   <ul className="flex flex-col gap-2.5" aria-label="Danh sách đơn đặt vé vận hành">
                     {rows.map((row) => {
                       const statusMeta = getBookingStatusMeta(row.status);
-                      const refundMeta = getRefundStatusMeta(row.refundStatus);
+                      const refundMeta = getRefundStatusMeta(row.refundStatus, row.refundMethod);
                       const isSelected = selectedBookingId === row.id;
                       const edgeColor = getEdgeColor(row.status, row.refundStatus);
 

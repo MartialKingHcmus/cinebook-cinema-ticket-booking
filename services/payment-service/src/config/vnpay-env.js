@@ -18,6 +18,12 @@ const credentials = z.object({
 });
 
 export function loadVnpayConfig(env = process.env) {
+  const mode = z
+    .enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED'])
+    .optional()
+    .parse(env.PAYMENT_VNPAY_REFUND_MODE?.trim() || undefined);
+  if (mode && !['true', '1'].includes(env.ENABLE_PAYMENT_VNPAY?.trim().toLowerCase()))
+    throw new Error('Refund mode requires VNPAY Sandbox');
   if (!['true', '1'].includes(env.ENABLE_PAYMENT_VNPAY?.trim().toLowerCase())) return undefined;
   const deploymentProfile = resolveDeploymentProfile(env);
   if (!isVnpaySandboxAllowed({ nodeEnv: env.NODE_ENV, deploymentProfile })) {
@@ -32,9 +38,9 @@ export function loadVnpayConfig(env = process.env) {
   if (!result.success) throw new Error(formatSafeEnvValidationError('VNPAY', result.error));
   const { PAYMENT_VNPAY_TMN_CODE: tmnCode, PAYMENT_VNPAY_HASH_SECRET: hashSecret } = result.data;
   const sandboxUrl = result.data.PAYMENT_VNPAY_SANDBOX_URL;
-  const refundEnabled = ['true', '1'].includes(
-    env.ENABLE_PAYMENT_VNPAY_REFUND?.trim().toLowerCase(),
-  );
+  const refundEnabled = mode
+    ? mode === 'AUTO'
+    : ['true', '1'].includes(env.ENABLE_PAYMENT_VNPAY_REFUND?.trim().toLowerCase());
   const refundIp = env.PAYMENT_VNPAY_REFUND_SERVER_IP?.trim();
   if (refundEnabled && (!refundIp || !isIP(refundIp))) {
     throw new Error(
@@ -42,6 +48,7 @@ export function loadVnpayConfig(env = process.env) {
     );
   }
   return Object.freeze({
+    ...(mode && { refundMode: mode }),
     tmnCode,
     hashSecret,
     ...(sandboxUrl ? { sandboxUrl } : {}),

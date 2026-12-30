@@ -18,6 +18,7 @@ const allDiscoveredMigrations = new Map(
     import.meta.glob(
       [
         '../src/db/migrations/2026121400[0-9][0-9]_*.js',
+        '../src/db/migrations/*_manual_refund.js',
         '../src/db/migrations/*_refund_email_outbox.js',
       ],
       { eager: true },

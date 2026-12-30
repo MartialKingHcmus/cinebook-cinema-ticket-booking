@@ -48,8 +48,8 @@ describe('Payment OpenAPI 3.1 contract', () => {
     expect(response.body).toEqual(JSON.parse(JSON.stringify(doc)));
   });
 
-  it('registers all ten runtime operations with expected security schemes and headers', () => {
-    expect(operations).toHaveLength(10);
+  it('registers all twelve runtime operations with expected security schemes and headers', () => {
+    expect(operations).toHaveLength(12);
     const byId = Object.fromEntries(operations.map((op) => [op.operation.operationId, op]));
     expect(Object.keys(byId).sort()).toEqual(
       [
@@ -62,6 +62,8 @@ describe('Payment OpenAPI 3.1 contract', () => {
         'lookupPaymentById',
         'notifyVnpayPayment',
         'refundPayment',
+        'getPaymentRefundReview',
+        'postPaymentRefundReview',
         'submitDemoPaymentResult',
       ].sort(),
     );
@@ -96,6 +98,8 @@ describe('Payment OpenAPI 3.1 contract', () => {
       'lookupPaymentByBookingReference',
       'lookupPaymentById',
       'refundPayment',
+      'getPaymentRefundReview',
+      'postPaymentRefundReview',
       'batchPaymentFacts',
       'issuePaymentDemoGrant',
       'submitDemoPaymentResult',
@@ -104,7 +108,11 @@ describe('Payment OpenAPI 3.1 contract', () => {
       expect(headers).toContainEqual(
         expect.objectContaining({ name: 'X-Request-Id', required: true }),
       );
-      if (opId === 'createPayment' || opId === 'refundPayment') {
+      if (
+        opId === 'createPayment' ||
+        opId === 'refundPayment' ||
+        opId.endsWith('PaymentRefundReview')
+      ) {
         expect(headers).toContainEqual(
           expect.objectContaining({ name: 'Idempotency-Key', required: true }),
         );

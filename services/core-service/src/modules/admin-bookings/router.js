@@ -1,3 +1,4 @@
+import { reviewDecision } from '@cinebook/contracts';
 import express from 'express';
 import {
   DomainError,
@@ -95,6 +96,31 @@ export function createAdminBookingsRouter({ service, authenticate, authorize } =
   const router = express.Router();
   const guards = [authenticate, requireVerifiedActor, authorize('ADMIN')];
 
+  for (const method of ['get', 'post']) {
+    router[method](
+      '/admin/bookings/:bookingId/refund-review',
+      ...guards,
+      async (req, res, next) => {
+        try {
+          const { bookingId } = parseOrThrow(
+            bookingIdParamSchema,
+            req.params,
+            400,
+            'INVALID_REQUEST',
+            'Invalid booking',
+          );
+          const input =
+            method === 'post'
+              ? parseOrThrow(reviewDecision, req.body, 422, 'VALIDATION_ERROR', 'Invalid review')
+              : null;
+          const data = await service.reviewRefund(req.user, bookingId, input, req.id);
+          return sendSuccessResponse(res, req, data, { status: 200, noStore: true });
+        } catch (error) {
+          return handleRouterError(error, res, req, next);
+        }
+      },
+    );
+  }
   router.post('/admin/bookings/:bookingId/cancel', ...guards, async (req, res, next) => {
     try {
       const { bookingId } = parseOrThrow(

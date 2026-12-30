@@ -129,6 +129,16 @@ export function createBookingSweeper({
   }
 
   async function processRefundRetries() {
+    if (store.claimReviewSync && refundService.reviewCancellation) {
+      for (const id of await store.claimReviewSync(Math.min(batchLimit, 5))) {
+        try {
+          await refundService.reviewCancellation(id, { decision: 'SYNC' });
+        } catch {
+          // The durable claim expires. Never send another provider refund on a lost response.
+          continue;
+        }
+      }
+    }
     const candidateIds = await store.findRefundRetryCandidateIds(batchLimit);
     let processedCount = 0;
 
