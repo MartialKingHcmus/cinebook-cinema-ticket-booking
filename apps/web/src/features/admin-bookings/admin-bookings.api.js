@@ -126,7 +126,7 @@ export function getBookingStatusMeta(status) {
   }
 }
 
-export function getRefundStatusMeta(refundStatus) {
+export function getRefundStatusMeta(refundStatus, method) {
   switch (refundStatus) {
     case 'PENDING':
       return {
@@ -135,7 +135,7 @@ export function getRefundStatusMeta(refundStatus) {
       };
     case 'SUCCEEDED':
       return {
-        label: 'Đã hoàn tiền',
+        label: method === 'MANUAL_SIMULATED' ? 'Đã hoàn tiền mô phỏng' : 'Đã hoàn tiền',
         style: { color: 'var(--success-foreground)', borderColor: 'var(--success-foreground)' },
       };
     case 'FAILED':
