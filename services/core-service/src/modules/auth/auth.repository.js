@@ -47,6 +47,38 @@ function formatUserProfile(row, roles) {
   };
 }
 
+const profileColumns = [
+  'id',
+  'email',
+  'full_name',
+  'phone',
+  'status',
+  'email_verified_at',
+  'created_at',
+  'updated_at',
+];
+
+// Project only booleans for the owner. Never load the hash or provider subject into the DTO.
+function selfProfileColumns(db) {
+  return [
+    ...profileColumns,
+    db.raw('users.password_hash IS NOT NULL AS has_password'),
+    db.raw(
+      'EXISTS (SELECT 1 FROM user_external_identities WHERE user_id = users.id AND provider = ?) AS google_linked',
+      ['google'],
+    ),
+  ];
+}
+
+async function formatSelfProfile(db, row) {
+  if (!row) return null;
+  return {
+    ...formatUserProfile(row, await readUserRoles(db, row.id)),
+    hasPassword: row.has_password,
+    googleLinked: row.google_linked,
+  };
+}
+
 function normalizeOptionalBindingHash(value) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string' || !HEX64_REGEX.test(value)) {
@@ -1031,19 +1063,8 @@ export function createAuthRepository(database) {
     async getUserProfile(userId) {
       const row = await database('users')
         .where({ id: userId })
-        .first(
-          'id',
-          'email',
-          'full_name',
-          'phone',
-          'status',
-          'email_verified_at',
-          'created_at',
-          'updated_at',
-        );
-      if (!row) return null;
-      const roles = await readUserRoles(database, userId);
-      return formatUserProfile(row, roles);
+        .first(...selfProfileColumns(database));
+      return formatSelfProfile(database, row);
     },
 
     async updateUserProfile(userId, { fullName, phone, now = new Date() }) {
@@ -1054,19 +1075,8 @@ export function createAuthRepository(database) {
         const [updated] = await trx('users')
           .where({ id: userId })
           .update(patch)
-          .returning([
-            'id',
-            'email',
-            'full_name',
-            'phone',
-            'status',
-            'email_verified_at',
-            'created_at',
-            'updated_at',
-          ]);
-        if (!updated) return null;
-        const roles = await readUserRoles(trx, userId);
-        return formatUserProfile(updated, roles);
+          .returning(selfProfileColumns(trx));
+        return formatSelfProfile(trx, updated);
       });
     },
 
@@ -1119,8 +1129,11 @@ export function createAuthRepository(database) {
     },
 
     async getAdminUserDetail(userId) {
-      const profile = await this.getUserProfile(userId);
-      if (!profile) return null;
+      const row = await database('users')
+        .where({ id: userId })
+        .first(...profileColumns);
+      if (!row) return null;
+      const profile = formatUserProfile(row, await readUserRoles(database, userId));
       const assignments = await database('user_cluster_assignments')
         .where({ user_id: userId })
         .select('cluster_id', 'assignment_role', 'active')
