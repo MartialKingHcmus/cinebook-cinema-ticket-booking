@@ -16,6 +16,7 @@ export function matchesKey(code, key) {
         BOOKING_CANCELLED: 'booking-cancelled',
         LATE_PAYMENT_REFUNDED: 'late-refund',
         REFUND_REJECTED: 'refund-rejected',
+        CANCELLATION_RECEIVED: 'cancellation-received',
       }[code]
   );
 }

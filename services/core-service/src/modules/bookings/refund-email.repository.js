@@ -62,12 +62,18 @@ export async function recordRefundEmail(
                   rejectedAt: eventAt ?? now.toISOString(),
                   amountVnd: amountVnd ?? booking.total_vnd,
                 }
-              : {
-                  ...basePayload,
-                  ...(booking.refund_method && { refundMethod: booking.refund_method }),
-                  refundedAt: eventAt ?? now.toISOString(),
-                  refundedAmountVnd: booking.refund_amount_vnd,
-                },
+              : templateCode === 'CANCELLATION_RECEIVED'
+                ? {
+                    ...basePayload,
+                    requestedAt: eventAt ?? now.toISOString(),
+                    amountVnd: amountVnd ?? booking.total_vnd,
+                  }
+                : {
+                    ...basePayload,
+                    ...(booking.refund_method && { refundMethod: booking.refund_method }),
+                    refundedAt: eventAt ?? now.toISOString(),
+                    refundedAmountVnd: booking.refund_amount_vnd,
+                  },
         }
       : null;
   await trx(table)

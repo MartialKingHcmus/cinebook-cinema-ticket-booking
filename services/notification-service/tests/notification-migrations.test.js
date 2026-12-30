@@ -9,6 +9,7 @@ import * as attempts from '../src/db/migrations/202612140003_create_notification
 import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
 import * as refundTemplates from '../src/db/migrations/202612290001_refund_templates.js';
 import * as refundRejectedTemplate from '../src/db/migrations/202612300001_refund_rejected_template.js';
+import * as cancellationReceivedTemplate from '../src/db/migrations/202612300002_cancellation_received_template.js';
 import * as dueIndex from '../src/db/migrations/202612260002_index_notification_messages_due.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { httpCases } from './notification-http.js';
@@ -25,6 +26,7 @@ const migrations = [
   dueIndex,
   refundTemplates,
   refundRejectedTemplate,
+  cancellationReceivedTemplate,
 ];
 
 function validateConnectionUrl(value) {

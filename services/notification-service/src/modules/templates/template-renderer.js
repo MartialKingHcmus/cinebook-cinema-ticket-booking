@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { renderAuthEmailHtml } from './html/auth-email.js';
 import { renderBookingEmailHtml } from './html/booking-email.js';
-import { renderRefundEmailHtml, renderRefundRejectedEmailHtml } from './html/refund-email.js';
+import {
+  renderCancellationReceivedEmailHtml,
+  renderRefundEmailHtml,
+  renderRefundRejectedEmailHtml,
+} from './html/refund-email.js';
 
 const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 const PLACEHOLDER_PATTERN = /\{\{([a-zA-Z0-9_]+)\}\}/g;
@@ -45,6 +49,7 @@ export const templateCodes = [
   'BOOKING_CANCELLED',
   'LATE_PAYMENT_REFUNDED',
   'REFUND_REJECTED',
+  'CANCELLATION_RECEIVED',
 ];
 export const isAuthTemplate = (code) => code === 'VERIFY_EMAIL' || code === 'PASSWORD_RESET';
 const artworkUrlFieldSchema = z.string().trim().min(1).max(2048).nullable().optional();
@@ -71,6 +76,18 @@ export const refundRejectedPayloadSchema = z.strictObject({
   roomName: nonEmptyTextSchema,
   showtimeStartIso: isoUtcSchema,
   rejectedAt: isoUtcSchema,
+  amountVnd: z.int().min(1).max(MAX_PG_INT),
+  reasonLabel: reasonLabelFieldSchema,
+});
+
+export const cancellationReceivedPayloadSchema = z.strictObject({
+  bookingCode: nonEmptyTextSchema,
+  movieTitle: nonEmptyTextSchema,
+  posterUrl: artworkUrlFieldSchema,
+  cinemaName: nonEmptyTextSchema,
+  roomName: nonEmptyTextSchema,
+  showtimeStartIso: isoUtcSchema,
+  requestedAt: isoUtcSchema,
   amountVnd: z.int().min(1).max(MAX_PG_INT),
   reasonLabel: reasonLabelFieldSchema,
 });
@@ -130,7 +147,11 @@ export function isValidEmailStructure({ templateCode, recipientName, payload }) 
   if (!templateCodes.includes(templateCode)) return false;
   if (!isAuthTemplate(templateCode) && templateCode !== 'BOOKING_TICKETS_QR') {
     const schema =
-      templateCode === 'REFUND_REJECTED' ? refundRejectedPayloadSchema : refundPayloadSchema;
+      templateCode === 'REFUND_REJECTED'
+        ? refundRejectedPayloadSchema
+        : templateCode === 'CANCELLATION_RECEIVED'
+          ? cancellationReceivedPayloadSchema
+          : refundPayloadSchema;
     return (
       recipientNameSchema.safeParse(recipientName).success && schema.safeParse(payload).success
     );
@@ -242,6 +263,19 @@ function buildVariables(code, recipientName, payload) {
     };
   }
 
+  if (code === 'CANCELLATION_RECEIVED') {
+    const data = cancellationReceivedPayloadSchema.parse(payload);
+    return {
+      recipientName: cleanRecipientName,
+      bookingCode: sanitizeInlineText(data.bookingCode),
+      movieTitle: sanitizeInlineText(data.movieTitle),
+      cinemaName: sanitizeInlineText(data.cinemaName),
+      roomName: sanitizeInlineText(data.roomName),
+      showtimeStartIso: formatVietnamDateTime(data.showtimeStartIso),
+      requestedAt: formatVietnamDateTime(data.requestedAt),
+      amountVnd: formatVndAmount(data.amountVnd),
+    };
+  }
   if (code === 'REFUND_REJECTED') {
     const data = refundRejectedPayloadSchema.parse(payload);
     return {
@@ -310,7 +344,7 @@ export function renderPlainTextEmail({ template, recipientName, payload }) {
   const bodyParts = parseTemplate(validTemplate.body_template, variables);
   const baseText = interpolateTemplate(bodyParts, variables);
   const reasonPrefix =
-    validTemplate.code === 'BOOKING_CANCELLED'
+    validTemplate.code === 'BOOKING_CANCELLED' || validTemplate.code === 'CANCELLATION_RECEIVED'
       ? 'Lý do hủy'
       : validTemplate.code === 'REFUND_REJECTED'
         ? 'Lý do từ chối'
@@ -372,6 +406,19 @@ export function renderHtmlEmail({
   if (templateCode === 'REFUND_REJECTED') {
     const parsed = refundRejectedPayloadSchema.parse(payload);
     return renderRefundRejectedEmailHtml({
+      recipientName: cleanRecipientName,
+      payload: {
+        ...parsed,
+        ...(parsed.reasonLabel ? { reasonLabel: sanitizeInlineText(parsed.reasonLabel) } : {}),
+      },
+      amountLabel: formatVndAmount(parsed.amountVnd),
+      webOrigin,
+      logoUrl,
+    });
+  }
+  if (templateCode === 'CANCELLATION_RECEIVED') {
+    const parsed = cancellationReceivedPayloadSchema.parse(payload);
+    return renderCancellationReceivedEmailHtml({
       recipientName: cleanRecipientName,
       payload: {
         ...parsed,

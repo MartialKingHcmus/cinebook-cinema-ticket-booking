@@ -10,6 +10,7 @@ import {
   templateCodes,
   refundPayloadSchema,
   refundRejectedPayloadSchema,
+  cancellationReceivedPayloadSchema,
   qrTokenSchema,
   actionUrlSchema,
   hasSafeActionUrl,
@@ -32,9 +33,9 @@ export const idempotencyKeySchema = z
   .string()
   .refine((key) => templateCodes.some((code) => matchesKey(code, key)))
   .openapi({
-    pattern: `^notify:(?:(?:verify-email|password-reset|booking-confirmed|booking-cancelled|late-refund|refund-rejected):${uuidPattern}|booking-resend:${uuidPattern}:[1-9][0-9]*)$`,
+    pattern: `^notify:(?:(?:verify-email|password-reset|booking-confirmed|booking-cancelled|late-refund|refund-rejected|cancellation-received):${uuidPattern}|booking-resend:${uuidPattern}:[1-9][0-9]*)$`,
     description:
-      'A valid UUID is required. Match verify-email to VERIFY_EMAIL, password-reset to PASSWORD_RESET and booking-confirmed or booking-resend to BOOKING_TICKETS_QR. Use booking-cancelled, late-refund or refund-rejected with the refund UUID for the respective refund templates. Only resend includes a positive sequence without leading zeros.',
+      'A valid UUID is required. Match verify-email to VERIFY_EMAIL, password-reset to PASSWORD_RESET and booking-confirmed or booking-resend to BOOKING_TICKETS_QR. Use booking-cancelled, late-refund, refund-rejected or cancellation-received with the refund UUID for the respective refund templates. Only resend includes a positive sequence without leading zeros.',
   });
 
 export const authPayloadSchema = z.strictObject({
@@ -93,6 +94,12 @@ export const enqueueEmailRequestSchema = z.discriminatedUnion('templateCode', [
     recipientEmail: z.email(),
     recipientName: nonEmptyTextSchema,
     payload: refundRejectedPayloadSchema,
+  }),
+  z.strictObject({
+    templateCode: z.literal('CANCELLATION_RECEIVED'),
+    recipientEmail: z.email(),
+    recipientName: nonEmptyTextSchema,
+    payload: cancellationReceivedPayloadSchema,
   }),
   z.strictObject({
     templateCode: z.literal('VERIFY_EMAIL'),

@@ -289,4 +289,29 @@ describe('Horizontal PDF ticket generation', () => {
     expect(html).not.toContain('email-qr');
     expect(html).not.toContain('MÃ VÉ');
   });
+
+  it('renders CANCELLATION_RECEIVED email without QR or PDF', () => {
+    const html = renderHtmlEmail({
+      templateCode: 'CANCELLATION_RECEIVED',
+      recipientName: 'Nguyễn Minh Khôi',
+      payload: {
+        bookingCode: 'CBKRECV01',
+        movieTitle: 'Chuyến tàu cuối cùng',
+        posterUrl: 'https://cdn.moveek.com/storage/media/cache/short/poster.jpg',
+        cinemaName: 'Cinebook Nguyễn Du',
+        roomName: 'Phòng 01',
+        showtimeStartIso: '2026-12-30T11:00:00.000Z',
+        requestedAt: '2026-12-30T05:00:00.000Z',
+        amountVnd: 80000,
+        reasonLabel: 'Yêu cầu hủy từ khách hàng',
+      },
+      webOrigin: 'https://cinebook.example.test',
+    });
+    expect(html).toContain('Đã tiếp nhận yêu cầu hủy');
+    expect(html).toContain('Lý do hủy');
+    expect(html).toContain('Yêu cầu hủy từ khách hàng');
+    expect(html).toContain('80.000 ₫');
+    expect(html).toContain('https://cinebook.example.test/bookings/CBKRECV01');
+    expect(html).not.toContain('email-qr');
+  });
 });

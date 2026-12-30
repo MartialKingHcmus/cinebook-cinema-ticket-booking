@@ -63,6 +63,29 @@ Trân trọng,
 Đội ngũ Cinebook`,
   },
   {
+    id: '50000000-0000-4000-8000-000000000007',
+    code: 'CANCELLATION_RECEIVED',
+    version: 1,
+    subject_template: '[Cinebook] Đã tiếp nhận yêu cầu hủy vé',
+    body_template: `Chào {{recipientName}},
+
+Cinebook đã tiếp nhận yêu cầu hủy vé và hoàn tiền của bạn.
+Yêu cầu hiện đang chờ quản trị viên đối soát giao dịch. Chúng tôi sẽ gửi email thông báo ngay khi có kết quả.
+
+Mã đặt vé: {{bookingCode}}
+Phim: {{movieTitle}}
+Rạp: {{cinemaName}} · {{roomName}}
+Suất chiếu: {{showtimeStartIso}}
+
+Số tiền dự kiến hoàn: {{amountVnd}} VND
+Thời điểm tiếp nhận: {{requestedAt}}
+
+Nếu cần hỗ trợ, vui lòng cung cấp mã đặt vé khi liên hệ với rạp.
+
+Trân trọng,
+Đội ngũ Cinebook`,
+  },
+  {
     id: '50000000-0000-4000-8000-000000000001',
     code: 'VERIFY_EMAIL',
     version: 1,

@@ -704,6 +704,22 @@ export function createPostgresBookingStore(db) {
         });
       },
 
+      async recordCancellationReceivedEmail({
+        bookingId,
+        refundId,
+        reasonLabel = null,
+        requestedAt,
+        now,
+      }) {
+        const booking = await trx('bookings').where({ id: bookingId }).first('*');
+        if (!booking || !refundId) return;
+        await recordRefundEmail(trx, booking, 'CANCELLATION_RECEIVED', requestedAt, now, {
+          refundId,
+          reasonLabel,
+          amountVnd: booking.total_vnd,
+        });
+      },
+
       async completeNonConfirmedBookingRefund({
         bookingId,
         refundId,

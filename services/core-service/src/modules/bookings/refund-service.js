@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { reviewSnapshot } from '@cinebook/contracts';
 import { DomainError } from './errors.js';
+import { ADMIN_CANCEL_REASON_LABELS } from './refund-email.repository.js';
 
-function deterministicRejectionEmailId(bookingId, attempt) {
+function deterministicEmailOutboxId(prefix, bookingId, attempt) {
   const bytes = createHash('sha256')
-    .update(`refund-rejected-email:${bookingId}:attempt-${attempt}`)
+    .update(`${prefix}:${bookingId}:attempt-${attempt}`)
     .digest()
     .subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -199,7 +200,11 @@ export function createRefundService({
           nextRetryAt: null,
           now,
         });
-        const emailRefundId = deterministicRejectionEmailId(booking.id, attempt);
+        const emailRefundId = deterministicEmailOutboxId(
+          'refund-rejected-email',
+          booking.id,
+          attempt,
+        );
         await tx.recordRefundRejectedEmail?.({
           bookingId: booking.id,
           refundId: emailRefundId,
@@ -551,6 +556,27 @@ export function createRefundService({
     }
 
     if (result.booking?.refundStatus === 'MANUAL_REVIEW') {
+      const receivedEmailId = deterministicEmailOutboxId(
+        'cancellation-received-email',
+        claim.booking.id,
+        claim.booking.refundAttempt,
+      );
+      const reasonLabel =
+        (adminReason && ADMIN_CANCEL_REASON_LABELS[adminReason]) ||
+        ADMIN_CANCEL_REASON_LABELS.CUSTOMER_REQUEST;
+      await store.withTransaction(async (tx) => {
+        const now = await tx.getClock();
+        await tx.recordCancellationReceivedEmail?.({
+          bookingId: claim.booking.id,
+          refundId: receivedEmailId,
+          reasonLabel,
+          requestedAt: result.booking.refundRequestedAt ?? now.toISOString(),
+          now,
+        });
+      });
+      if (dispatchRefundEmail) {
+        void dispatchRefundEmail({ refundId: receivedEmailId }).catch(() => {});
+      }
       return {
         statusCode: 202,
         data: {
