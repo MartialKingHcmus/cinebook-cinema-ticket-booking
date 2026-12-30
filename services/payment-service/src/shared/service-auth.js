@@ -16,6 +16,8 @@ export const PAYMENT_ENDPOINT_ALLOWLIST = Object.freeze({
     { method: 'POST', pattern: /^\/(?:internal\/)?payments\/?$/ },
     { method: 'GET', pattern: /^\/(?:internal\/)?payments\/?$/ },
     { method: 'GET', pattern: /^\/(?:internal\/)?payments\/(?!facts(?:\/|$))[^/]+\/?$/ },
+    { method: 'POST', pattern: /^\/(?:internal\/)?payments\/[^/]+\/refund-review\/?$/ },
+    { method: 'GET', pattern: /^\/(?:internal\/)?payments\/[^/]+\/refund-review\/?$/ },
     { method: 'POST', pattern: /^\/(?:internal\/)?payments\/[^/]+\/refund\/?$/ },
   ]),
   TOKEN: Object.freeze([

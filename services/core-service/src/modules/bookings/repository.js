@@ -1,4 +1,4 @@
-﻿import { recordRefundEmail } from './refund-email.repository.js';
+﻿import { ADMIN_CANCEL_REASON_LABELS, recordRefundEmail } from './refund-email.repository.js';
 import { DomainError } from './errors.js';
 
 function toIso(value) {
@@ -358,6 +358,9 @@ export function createPostgresBookingStore(db) {
         return mapBookingRow(updated, seatRows, comboRows);
       },
 
+      async scheduleRefundSync(id, at) {
+        await trx('bookings').where({ id }).update({ refund_sync_at: at });
+      },
       async insertBookingEvent({ bookingId, ticketId, eventType, payload, createdAt }) {
         await trx('booking_events').insert({
           booking_id: bookingId,
@@ -613,18 +616,21 @@ export function createPostgresBookingStore(db) {
       },
 
       async completeConfirmedBookingRefund({
+        method,
         bookingId,
         showtimeId,
         seatIds,
         refundId,
         refundedAmountVnd,
         refundedAt,
+        cancelReasonLabel = null,
         now,
       }) {
         const [updated] = await trx('bookings')
           .where({ id: bookingId })
           .update({
             status: 'CANCELLED',
+            ...(method && { refund_method: method }),
             refund_status: 'SUCCEEDED',
             refund_next_retry_at: null,
             refund_id: refundId,
@@ -646,7 +652,29 @@ export function createPostgresBookingStore(db) {
             });
         }
 
-        await recordRefundEmail(trx, updated, 'BOOKING_CANCELLED', refundedAt, now);
+        let resolvedReasonLabel = cancelReasonLabel;
+        if (!resolvedReasonLabel) {
+          const reqEvent = await trx('booking_events')
+            .where({ booking_id: bookingId, event_type: 'REFUND_REQUESTED' })
+            .orderBy('created_at', 'desc')
+            .first('payload');
+          const parsed =
+            typeof reqEvent?.payload === 'string'
+              ? JSON.parse(reqEvent.payload)
+              : reqEvent?.payload;
+          if (parsed?.adminReason && ADMIN_CANCEL_REASON_LABELS[parsed.adminReason]) {
+            resolvedReasonLabel = ADMIN_CANCEL_REASON_LABELS[parsed.adminReason];
+          } else if (
+            parsed?.refundReason === 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' ||
+            updated.refund_reason === 'CUSTOMER_CANCELLED_BEFORE_CUTOFF'
+          ) {
+            resolvedReasonLabel = ADMIN_CANCEL_REASON_LABELS.CUSTOMER_REQUEST;
+          }
+        }
+
+        await recordRefundEmail(trx, updated, 'BOOKING_CANCELLED', refundedAt, now, {
+          reasonLabel: resolvedReasonLabel,
+        });
         await trx('tickets').where({ booking_id: bookingId }).update({ status: 'CANCELLED' });
         await trx('booking_events').insert({
           booking_id: bookingId,
@@ -658,6 +686,38 @@ export function createPostgresBookingStore(db) {
 
         const { seatRows, comboRows } = await loadBookingLines(trx, bookingId);
         return mapBookingRow(updated, seatRows, comboRows);
+      },
+
+      async recordRefundRejectedEmail({
+        bookingId,
+        refundId,
+        reasonLabel = null,
+        rejectedAt,
+        now,
+      }) {
+        const booking = await trx('bookings').where({ id: bookingId }).first('*');
+        if (!booking || !refundId) return;
+        await recordRefundEmail(trx, booking, 'REFUND_REJECTED', rejectedAt, now, {
+          refundId,
+          reasonLabel,
+          amountVnd: booking.total_vnd,
+        });
+      },
+
+      async recordCancellationReceivedEmail({
+        bookingId,
+        refundId,
+        reasonLabel = null,
+        requestedAt,
+        now,
+      }) {
+        const booking = await trx('bookings').where({ id: bookingId }).first('*');
+        if (!booking || !refundId) return;
+        await recordRefundEmail(trx, booking, 'CANCELLATION_RECEIVED', requestedAt, now, {
+          refundId,
+          reasonLabel,
+          amountVnd: booking.total_vnd,
+        });
       },
 
       async completeNonConfirmedBookingRefund({
@@ -716,6 +776,19 @@ export function createPostgresBookingStore(db) {
             updated_at: now,
           })
           .returning('*');
+        const { seatRows, comboRows } = await loadBookingLines(trx, bookingId);
+        return mapBookingRow(updated, seatRows, comboRows);
+      },
+
+      async incrementBookingNotificationResendCount({ bookingId, expectedCount, now }) {
+        const [updated] = await trx('bookings')
+          .where({ id: bookingId, notification_resend_count: expectedCount })
+          .update({
+            notification_resend_count: expectedCount + 1,
+            updated_at: now,
+          })
+          .returning('*');
+        if (!updated) return null;
         const { seatRows, comboRows } = await loadBookingLines(trx, bookingId);
         return mapBookingRow(updated, seatRows, comboRows);
       },
@@ -945,6 +1018,23 @@ export function createPostgresBookingStore(db) {
       return rows.map((r) => r.id);
     },
 
+    async claimReviewSync(limit) {
+      return db.transaction(async (trx) => {
+        const ids = await trx('bookings')
+          .where({ refund_status: 'MANUAL_REVIEW' })
+          .where('refund_sync_at', '<=', trx.fn.now())
+          .orderBy('refund_sync_at')
+          .limit(limit)
+          .forUpdate()
+          .skipLocked()
+          .pluck('id');
+        if (ids.length)
+          await trx('bookings')
+            .whereIn('id', ids)
+            .update({ refund_sync_at: trx.raw("clock_timestamp() + interval '60 seconds'") });
+        return ids;
+      });
+    },
     async findRefundRetryCandidateIds(limit) {
       const rows = await db('bookings')
         .select('id')

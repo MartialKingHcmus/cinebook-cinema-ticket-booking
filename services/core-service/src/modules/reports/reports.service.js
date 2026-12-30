@@ -101,6 +101,7 @@ export async function buildReport({ repository, readFacts, limits }, resolvedSco
   const movies = new Map(),
     cinemas = new Map(),
     days = new Map();
+  let simulatedRefundVnd = 0;
   const totals = { sold: 0, capacity: 0, revenueVnd: 0 };
   const groups = (row) => [
     totals,
@@ -139,6 +140,7 @@ export async function buildReport({ repository, readFacts, limits }, resolvedSco
         seen.set(id, row.reference);
         const time = new Date(fact.occurredAt);
         if (time < from || time >= to) continue;
+        if (fact.kind === 'REFUND' && fact.simulated) simulatedRefundVnd += fact.amountVnd;
         const day = dateFormat.format(time);
         for (const item of [...groups(row), bucket(days, day, day)]) {
           item.revenueVnd += fact.kind === 'CAPTURE' ? fact.amountVnd : -fact.amountVnd;
@@ -153,6 +155,7 @@ export async function buildReport({ repository, readFacts, limits }, resolvedSco
   return {
     metadata: {
       coreReadAt,
+      ...(simulatedRefundVnd && { simulatedRefundVnd }),
       paymentConsistency: 'eventual',
       timeZone: 'Asia/Ho_Chi_Minh',
       revenueTime: 'occurredAt',

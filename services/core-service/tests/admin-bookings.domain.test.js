@@ -63,7 +63,7 @@ describe('admin-bookings schemas and OpenAPI registration', () => {
     ).toBe(false);
   });
 
-  it('registers all 3 T4-05 operations in OpenAPI 3.1 cleanly', () => {
+  it('registers all 5 T4-05 operations in OpenAPI 3.1 cleanly', () => {
     const registry = new OpenAPIRegistry();
     registry.registerComponent('securitySchemes', 'bearerAuth', {
       type: 'http',
@@ -81,6 +81,7 @@ describe('admin-bookings schemas and OpenAPI registration', () => {
     expect(Object.keys(doc.paths)).toEqual([
       '/api/v1/manager/bookings',
       '/api/v1/manager/bookings/{bookingId}',
+      '/api/v1/admin/bookings/{bookingId}/refund-review',
       '/api/v1/admin/bookings/{bookingId}/cancel',
     ]);
     const cancelResponses = doc.paths['/api/v1/admin/bookings/{bookingId}/cancel'].post.responses;

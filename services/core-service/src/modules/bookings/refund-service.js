@@ -1,4 +1,18 @@
+import { createHash } from 'node:crypto';
+import { reviewSnapshot } from '@cinebook/contracts';
 import { DomainError } from './errors.js';
+import { ADMIN_CANCEL_REASON_LABELS } from './refund-email.repository.js';
+
+function deterministicEmailOutboxId(prefix, bookingId, attempt) {
+  const bytes = createHash('sha256')
+    .update(`${prefix}:${bookingId}:attempt-${attempt}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 const CANCEL_CUTOFF_MS = 2 * 60 * 60 * 1000;
 const PENDING_RETRY_MIN_AGE_MS = 15 * 1000;
@@ -70,7 +84,13 @@ export function createRefundService({
     return { status: 'RESOLVED', paymentId: persisted.paymentId };
   }
 
-  async function applyRefundSuccess({ bookingId, attempt, refundResponse }) {
+  async function applyRefundSuccess({
+    bookingId,
+    attempt,
+    refundResponse,
+    review = false,
+    cancelReasonLabel = null,
+  }) {
     const result = await store.withTransaction(async (tx) => {
       const unlocked = await tx.readBookingSummaryUnlocked(bookingId);
       if (!unlocked) return { applied: false, alreadySucceeded: false, booking: null };
@@ -79,7 +99,7 @@ export function createRefundService({
         const seatIds = [...unlocked.seatIds].sort();
         await tx.lockShowtimeSeats(unlocked.showtimeId, seatIds);
         const booking = await tx.lockBookingForUpdate(bookingId);
-        await tx.lockTicketsByBookingForUpdate(bookingId);
+        const tickets = await tx.lockTicketsByBookingForUpdate(bookingId);
 
         if (!booking) {
           return { applied: false, alreadySucceeded: false, booking: null };
@@ -87,18 +107,28 @@ export function createRefundService({
         if (booking.status === 'CANCELLED' && booking.refundStatus === 'SUCCEEDED') {
           return { applied: false, alreadySucceeded: true, booking };
         }
-        if (booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
+        if (
+          booking.refundAttempt !== attempt ||
+          booking.refundStatus !== (review ? 'MANUAL_REVIEW' : 'PENDING') ||
+          (review &&
+            (booking.status !== 'CONFIRMED' ||
+              !tickets.length ||
+              tickets.some((t) => t.status !== 'VALID') ||
+              !matches(booking, refundResponse)))
+        ) {
           return { applied: false, alreadySucceeded: false, booking };
         }
-
+        if (review) await finishReview(tx, booking, refundResponse);
         const now = await tx.getClock();
         const completed = await tx.completeConfirmedBookingRefund({
+          method: refundResponse.method,
           bookingId: booking.id,
           showtimeId: booking.showtimeId,
           seatIds,
           refundId: refundResponse.refundId,
           refundedAmountVnd: refundResponse.amountVnd,
           refundedAt: refundResponse.refundedAt,
+          cancelReasonLabel,
           now,
         });
         return {
@@ -156,10 +186,10 @@ export function createRefundService({
   }
 
   async function applyDefiniteRejection({ bookingId, attempt, reasonCode }) {
-    return store.withTransaction(async (tx) => {
+    const result = await store.withTransaction(async (tx) => {
       const booking = await tx.lockBookingForUpdate(bookingId);
       if (!booking || booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
-        return { applied: false, booking };
+        return { applied: false, booking, emailRefundId: null };
       }
       const now = await tx.getClock();
       if (booking.status === 'CONFIRMED') {
@@ -170,7 +200,19 @@ export function createRefundService({
           nextRetryAt: null,
           now,
         });
-        return { applied: true, booking: failed };
+        const emailRefundId = deterministicEmailOutboxId(
+          'refund-rejected-email',
+          booking.id,
+          attempt,
+        );
+        await tx.recordRefundRejectedEmail?.({
+          bookingId: booking.id,
+          refundId: emailRefundId,
+          reasonLabel: 'Yêu cầu hoàn tiền không thể thực hiện tự động',
+          rejectedAt: now.toISOString(),
+          now,
+        });
+        return { applied: true, booking: failed, emailRefundId };
       }
       if (booking.refundAttempt >= maxLateRefundAttempts) {
         const manual = await tx.markBookingRefundManualReview({
@@ -178,7 +220,7 @@ export function createRefundService({
           errorCode: reasonCode,
           now,
         });
-        return { applied: true, booking: manual };
+        return { applied: true, booking: manual, emailRefundId: null };
       }
       const failed = await tx.markBookingRefundFailed({
         bookingId: booking.id,
@@ -186,8 +228,13 @@ export function createRefundService({
         nextRetryAt: new Date(now.getTime() + REFUND_RETRY_DELAY_MS),
         now,
       });
-      return { applied: true, booking: failed };
+      return { applied: true, booking: failed, emailRefundId: null };
     });
+
+    if (result.applied && result.emailRefundId && dispatchRefundEmail) {
+      void dispatchRefundEmail({ refundId: result.emailRefundId }).catch(() => {});
+    }
+    return { applied: result.applied, booking: result.booking };
   }
 
   async function applyAmbiguousOrConflict({ bookingId, attempt, forceManualReview, errorCode }) {
@@ -509,6 +556,38 @@ export function createRefundService({
     }
 
     if (result.booking?.refundStatus === 'MANUAL_REVIEW') {
+      const receivedEmailId = deterministicEmailOutboxId(
+        'cancellation-received-email',
+        claim.booking.id,
+        claim.booking.refundAttempt,
+      );
+      const reasonLabel =
+        (adminReason && ADMIN_CANCEL_REASON_LABELS[adminReason]) ||
+        ADMIN_CANCEL_REASON_LABELS.CUSTOMER_REQUEST;
+      let shouldDispatch = false;
+      await store.withTransaction(async (tx) => {
+        const current = await tx.lockBookingForUpdate(claim.booking.id);
+        if (
+          !current ||
+          current.status !== 'CONFIRMED' ||
+          current.refundStatus !== 'MANUAL_REVIEW' ||
+          current.refundAttempt !== claim.booking.refundAttempt
+        ) {
+          return;
+        }
+        const now = await tx.getClock();
+        await tx.recordCancellationReceivedEmail?.({
+          bookingId: claim.booking.id,
+          refundId: receivedEmailId,
+          reasonLabel,
+          requestedAt: current.refundRequestedAt ?? now.toISOString(),
+          now,
+        });
+        shouldDispatch = true;
+      });
+      if (shouldDispatch && dispatchRefundEmail) {
+        void dispatchRefundEmail({ refundId: receivedEmailId }).catch(() => {});
+      }
       return {
         statusCode: 202,
         data: {
@@ -542,8 +621,127 @@ export function createRefundService({
     );
   }
 
+  function matches(booking, data) {
+    return (
+      booking.paymentId === data.paymentId &&
+      booking.bookingCode === data.bookingReference &&
+      booking.totalVnd === data.amountVnd &&
+      booking.refundAttempt === data.attempt
+    );
+  }
+  function conflict() {
+    throw new DomainError(409, 'REFUND_STATE_CONFLICT', 'Refresh the refund review');
+  }
+  async function finishReview(tx, booking, data) {
+    await tx.scheduleRefundSync(booking.id, null);
+    await tx.insertBookingEvent({
+      bookingId: booking.id,
+      eventType: 'REFUND_REVIEW_COMPLETED',
+      payload: {
+        attempt: data.attempt,
+        status: data.status,
+        method: data.method,
+        actorId: data.resolvedBy,
+        refundId: data.refundId,
+      },
+      createdAt: await tx.getClock(),
+    });
+  }
+  async function reviewCancellation(bookingId, decision, actorId, requestId) {
+    const writing = decision && decision.decision !== 'SYNC';
+    const booking = await store.withTransaction(async (tx) => {
+      const row = await tx.lockBookingForUpdate(bookingId);
+      if (!row) throw new DomainError(404, 'RESOURCE_NOT_FOUND', 'Booking not found');
+      if (
+        row.status !== 'CONFIRMED' ||
+        row.refundStatus !== 'MANUAL_REVIEW' ||
+        row.refundReason !== 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' ||
+        !row.paymentId ||
+        !row.refundAttempt ||
+        !row.refundRequestedAt ||
+        Date.parse(row.showtimeStartAt) - Date.parse(row.refundRequestedAt) < CANCEL_CUTOFF_MS ||
+        (decision?.attempt && decision.attempt !== row.refundAttempt)
+      )
+        conflict();
+      const tickets = await tx.lockTicketsByBookingForUpdate(bookingId);
+      if (!tickets.length || tickets.some((t) => t.status !== 'VALID')) conflict();
+      if (writing) {
+        const now = await tx.getClock();
+        await tx.scheduleRefundSync(bookingId, new Date(now.getTime() + 30000));
+        await tx.insertBookingEvent({
+          bookingId,
+          eventType: 'REFUND_REVIEW_REQUESTED',
+          payload: { actorId, attempt: decision.attempt, decision: decision.decision },
+          createdAt: now,
+        });
+      }
+      return row;
+    });
+    const key = 'refund:booking:' + bookingId + ':attempt-' + booking.refundAttempt;
+    const input = writing
+      ? { ...decision, actorId, bookingReference: booking.bookingCode, amountVnd: booking.totalVnd }
+      : null;
+    let data;
+    try {
+      data = reviewSnapshot.parse(
+        await paymentClient.reviewRefund(booking.paymentId, key, input, requestId),
+      );
+    } catch (error) {
+      if (error.status === 422) throw new DomainError(422, 'VALIDATION_ERROR', 'Invalid evidence');
+      if ([404, 409].includes(error.status)) conflict();
+      throw new DomainError(503, 'SERVICE_UNAVAILABLE', 'Review unavailable');
+    }
+    if (!matches(booking, data)) conflict();
+    if (writing && data.status !== (decision.decision === 'APPROVE' ? 'REFUNDED' : 'FAILED'))
+      conflict();
+    if (decision && data.status !== 'PENDING') {
+      if (!data.refundId) conflict();
+      if (data.status === 'REFUNDED') {
+        if (!data.refundedAt) conflict();
+        const done = await applyRefundSuccess({
+          bookingId,
+          attempt: data.attempt,
+          refundResponse: data,
+          review: true,
+          cancelReasonLabel: writing ? decision.note : null,
+        });
+        if (!done.applied && !done.alreadySucceeded) conflict();
+      } else {
+        await store.withTransaction(async (tx) => {
+          const current = await tx.lockBookingForUpdate(bookingId);
+          if (
+            !current ||
+            !matches(current, data) ||
+            current.status !== 'CONFIRMED' ||
+            current.refundStatus !== 'MANUAL_REVIEW'
+          )
+            conflict();
+          const now = await tx.getClock();
+          await finishReview(tx, current, data);
+          await tx.markBookingRefundFailed({
+            bookingId,
+            errorCode: 'REFUND_REJECTED',
+            nextRetryAt: null,
+            now,
+          });
+          await tx.recordRefundRejectedEmail?.({
+            bookingId,
+            refundId: data.refundId,
+            reasonLabel: writing ? decision.note : null,
+            rejectedAt: now.toISOString(),
+            now,
+          });
+        });
+        if (dispatchRefundEmail) {
+          void dispatchRefundEmail({ refundId: data.refundId }).catch(() => {});
+        }
+      }
+    }
+    return { ...data, requestedAt: booking.refundRequestedAt };
+  }
   return {
     requestCancellation,
+    reviewCancellation,
     executeRefundAttempt,
   };
 }

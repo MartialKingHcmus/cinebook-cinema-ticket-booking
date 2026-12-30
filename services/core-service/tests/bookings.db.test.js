@@ -23,6 +23,7 @@ const allDiscoveredMigrations = new Map(
       [
         '../src/db/migrations/2026121400[0-9][0-9]_*.js',
         '../src/db/migrations/202612280002_add_movie_backdrops.js',
+        '../src/db/migrations/*_manual_refund.js',
         '../src/db/migrations/*_refund_email_outbox.js',
       ],
       { eager: true },

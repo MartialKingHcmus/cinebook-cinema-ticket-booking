@@ -1,3 +1,4 @@
+import { RefundReview } from './RefundReview.jsx';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -6,11 +7,14 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Info,
   Popcorn,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
   Ticket,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -138,7 +142,59 @@ function getEdgeColor(status, refundStatus) {
 
 const TICKET_BAR_PATTERN = [2, 1, 3, 1, 2, 2, 1, 3, 1, 2, 1, 1, 3, 2, 1, 2, 1, 3, 1, 2];
 
-function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdminCancel }) {
+function RefundFeedbackToast({ toast, onDismiss }) {
+  if (!toast) return null;
+  const styles = {
+    success: {
+      Icon: CheckCircle2,
+      className: 'border-success/50 bg-surface text-foreground',
+      iconStyle: { color: 'var(--success-foreground)' },
+    },
+    info: {
+      Icon: Info,
+      className: 'border-border bg-surface text-foreground',
+      iconStyle: { color: 'var(--primary)' },
+    },
+    warning: {
+      Icon: AlertTriangle,
+      className: 'border-warning/60 bg-surface text-foreground',
+      iconStyle: { color: 'var(--warning-foreground, #f5b74a)' },
+    },
+    error: {
+      Icon: XCircle,
+      className: 'border-destructive/50 bg-surface text-foreground',
+      iconStyle: { color: 'var(--destructive)' },
+    },
+  };
+  const cfg = styles[toast.kind] ?? styles.info;
+  const { Icon } = cfg;
+  return (
+    <div
+      role={toast.kind === 'error' || toast.kind === 'warning' ? 'alert' : 'status'}
+      aria-live="polite"
+      className={`fixed bottom-4 right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] items-start gap-2.5 rounded-xl border p-3.5 text-sm shadow-xl ${cfg.className}`}
+    >
+      <Icon className="mt-0.5 h-4 w-4 shrink-0" style={cfg.iconStyle} aria-hidden="true" />
+      <p className="min-w-0 flex-1 leading-snug">{toast.message}</p>
+      <button
+        type="button"
+        aria-label="Đóng thông báo"
+        onClick={onDismiss}
+        className="rounded-md p-0.5 text-muted-foreground hover:text-foreground"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function BookingTicketPanel({
+  bookingId,
+  sessionId,
+  accessToken,
+  canAttemptAdminCancel,
+  onFeedback,
+}) {
   const queryClient = useQueryClient();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
@@ -159,6 +215,8 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
     queryFn: ({ signal }) => fetchManagerBookingDetail(bookingId, { accessToken, signal }),
     enabled: Boolean(accessToken) && Boolean(bookingId) && sessionId > 0,
     staleTime: 5_000,
+    refetchInterval: (q) =>
+      ['MANUAL_REVIEW', 'PENDING'].includes(q.state.data?.refundStatus) ? 15000 : false,
   });
 
   const refreshAuthoritativeState = () => {
@@ -170,6 +228,14 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
       adminCancelBooking(targetBookingId, { reason }, { accessToken }),
     onSuccess: (data, variables) => {
       refreshAuthoritativeState();
+      if (data?.status === 'CANCELLED') {
+        onFeedback?.({ kind: 'success', message: 'Đã hủy đơn và ghi nhận hoàn tiền.' });
+      } else {
+        onFeedback?.({
+          kind: 'info',
+          message: 'Yêu cầu hoàn tiền đang được xử lý. Vui lòng chờ kết quả.',
+        });
+      }
       if (!mountedRef.current || activeBookingIdRef.current !== variables.bookingId) {
         return;
       }
@@ -182,6 +248,17 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
     onError: (error, variables) => {
       if (shouldRefreshOnCancelError(error)) {
         refreshAuthoritativeState();
+      }
+      if (error?.status === 409) {
+        onFeedback?.({
+          kind: 'warning',
+          message: 'Yêu cầu đã được xử lý. Trạng thái đơn đã được cập nhật.',
+        });
+      } else if (error?.status === 503 || error?.status === 0 || !error?.status) {
+        onFeedback?.({
+          kind: 'warning',
+          message: 'Chưa xác định được kết quả. Vui lòng đồng bộ trạng thái trước khi tiếp tục.',
+        });
       }
       if (!mountedRef.current || activeBookingIdRef.current !== variables.bookingId) {
         return;
@@ -203,7 +280,9 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
 
   const selectedDetail = detailQuery.data;
   const statusMeta = selectedDetail ? getBookingStatusMeta(selectedDetail.status) : null;
-  const refundMeta = selectedDetail ? getRefundStatusMeta(selectedDetail.refundStatus) : null;
+  const refundMeta = selectedDetail
+    ? getRefundStatusMeta(selectedDetail.refundStatus, selectedDetail.refundMethod)
+    : null;
 
   return (
     <div
@@ -337,74 +416,125 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
               </div>
             )}
 
-            {cancelFeedback?.kind === 'pending' && (
-              <div
-                role="status"
-                className="flex flex-col gap-1 rounded-lg border p-3 text-xs"
-                style={{ borderColor: 'var(--warning-foreground)' }}
-              >
-                <p
-                  className="flex items-center gap-1.5 font-bold"
-                  style={{ color: 'var(--warning-foreground)' }}
+            {cancelFeedback?.kind === 'pending' &&
+              ['NONE', 'PENDING'].includes(selectedDetail.refundStatus) && (
+                <div
+                  role="status"
+                  className="flex flex-col gap-1 rounded-lg border p-3 text-xs"
+                  style={{ borderColor: 'var(--warning-foreground)' }}
                 >
-                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                  {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                    ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
-                    : 'Đang chờ xử lý hoàn tiền (202)'}
-                </p>
-                <p>
-                  {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                    ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động. Kiểm tra giao dịch với bộ phận thanh toán trước khi xử lý tiếp.'
-                    : 'Yêu cầu hoàn tiền đã được tiếp nhận và đang chờ hệ thống xử lý.'}
-                </p>
-              </div>
-            )}
+                  <p
+                    className="flex items-center gap-1.5 font-bold"
+                    style={{ color: 'var(--warning-foreground)' }}
+                  >
+                    <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                    {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
+                      ? 'Yêu cầu hoàn tiền cần đối soát thủ công (202)'
+                      : 'Đang chờ xử lý hoàn tiền (202)'}
+                  </p>
+                  <p>
+                    {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
+                      ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động. Kiểm tra giao dịch với bộ phận thanh toán trước khi xử lý tiếp.'
+                      : 'Yêu cầu hoàn tiền đã được tiếp nhận và đang chờ hệ thống xử lý.'}
+                  </p>
+                </div>
+              )}
 
             {cancelFeedback?.kind === 'error' && (
               <ErrorState message={getAdminBookingsErrorMessage(cancelFeedback.error)} />
             )}
 
-            {canAttemptAdminCancel && selectedDetail.status === 'CONFIRMED' && (
-              <div className="flex flex-wrap items-end gap-3 border-t border-dashed border-[var(--border)] pt-3.5">
-                <div className="min-w-[14rem] flex-1">
-                  <Select
-                    label="Lý do hủy đơn"
-                    aria-label="Lý do hủy đơn"
-                    value={cancelReason}
-                    onChange={(event) => setCancelReason(event.target.value)}
-                    options={ADMIN_CANCEL_REASON_OPTIONS}
+            {selectedDetail.refundStatus === 'SUCCEEDED' && (
+              <p
+                role="status"
+                className="flex items-start gap-2 border-t border-dashed border-[var(--border)] pt-3.5 text-xs text-[var(--muted-foreground)]"
+              >
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success-foreground)]"
+                  aria-hidden="true"
+                />
+                <span>Đơn này đã được hoàn tiền. Không thể hoàn tiền lần nữa.</span>
+              </p>
+            )}
+
+            {selectedDetail.refundStatus === 'PENDING' && (
+              <p
+                role="status"
+                className="flex items-start gap-2 border-t border-dashed border-[var(--border)] pt-3.5 text-xs text-[var(--muted-foreground)]"
+              >
+                <Clock
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning-foreground,#f5b74a)]"
+                  aria-hidden="true"
+                />
+                <span>Yêu cầu hoàn tiền đang được xử lý. Vui lòng chờ kết quả.</span>
+              </p>
+            )}
+
+            {selectedDetail.refundStatus === 'FAILED' && (
+              <p
+                role="status"
+                className="flex items-start gap-2 border-t border-dashed border-[var(--border)] pt-3.5 text-xs text-[var(--destructive)]"
+              >
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Hoàn tiền không thành công. Vui lòng kiểm tra lại giao dịch.</span>
+              </p>
+            )}
+
+            {canAttemptAdminCancel &&
+              selectedDetail.status === 'CONFIRMED' &&
+              selectedDetail.refundStatus === 'MANUAL_REVIEW' && (
+                <RefundReview
+                  key={bookingId}
+                  booking={selectedDetail}
+                  sessionId={sessionId}
+                  accessToken={accessToken}
+                  refresh={refreshAuthoritativeState}
+                  onFeedback={onFeedback}
+                />
+              )}
+            {canAttemptAdminCancel &&
+              selectedDetail.status === 'CONFIRMED' &&
+              ['NONE', 'FAILED'].includes(selectedDetail.refundStatus) && (
+                <div className="flex flex-wrap items-end gap-3 border-t border-dashed border-[var(--border)] pt-3.5">
+                  <div className="min-w-[14rem] flex-1">
+                    <Select
+                      label="Lý do hủy đơn"
+                      aria-label="Lý do hủy đơn"
+                      value={cancelReason}
+                      onChange={(event) => setCancelReason(event.target.value)}
+                      options={ADMIN_CANCEL_REASON_OPTIONS}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setConfirmingCancel(true);
+                      setCancelFeedback(null);
+                    }}
+                  >
+                    Hủy đơn vận hành (Admin)
+                  </Button>
+                  <ConfirmDialog
+                    open={confirmingCancel}
+                    loading={cancelMutation.isPending}
+                    variant="destructive"
+                    title={`Xác nhận hủy đơn ${selectedDetail.bookingCode}`}
+                    description={`Đơn sẽ được gửi hủy vận hành và khởi tạo hoàn tiền toàn phần với lý do: ${
+                      ADMIN_CANCEL_REASON_OPTIONS.find((opt) => opt.value === cancelReason)
+                        ?.label ?? cancelReason
+                    }.`}
+                    confirmLabel="Xác nhận hủy đơn"
+                    cancelLabel="Quay lại"
+                    onClose={() => {
+                      if (!cancelMutation.isPending) {
+                        setConfirmingCancel(false);
+                      }
+                    }}
+                    onConfirm={handleConfirmCancel}
                   />
                 </div>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => {
-                    setConfirmingCancel(true);
-                    setCancelFeedback(null);
-                  }}
-                >
-                  Hủy đơn vận hành (Admin)
-                </Button>
-                <ConfirmDialog
-                  open={confirmingCancel}
-                  loading={cancelMutation.isPending}
-                  variant="destructive"
-                  title={`Xác nhận hủy đơn ${selectedDetail.bookingCode}`}
-                  description={`Đơn sẽ được gửi hủy vận hành và khởi tạo hoàn tiền toàn phần với lý do: ${
-                    ADMIN_CANCEL_REASON_OPTIONS.find((opt) => opt.value === cancelReason)?.label ??
-                    cancelReason
-                  }.`}
-                  confirmLabel="Xác nhận hủy đơn"
-                  cancelLabel="Quay lại"
-                  onClose={() => {
-                    if (!cancelMutation.isPending) {
-                      setConfirmingCancel(false);
-                    }
-                  }}
-                  onConfirm={handleConfirmCancel}
-                />
-              </div>
-            )}
+              )}
           </div>
 
           {/* Right Perforated Ticket Stub */}
@@ -464,7 +594,22 @@ export function ManagerBookingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
   const sessionId = resolveAdminBookingsSessionId(accessToken, user);
+
+  const showToast = (next) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(next);
+    toastTimerRef.current = setTimeout(() => setToast(null), 6000);
+  };
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     setSelectedBookingId(null);
@@ -507,6 +652,7 @@ export function ManagerBookingsPage() {
     page,
     pageSize,
     status: status || undefined,
+    refundStatus: searchParams.get('refundStatus') || undefined,
     bookingCode: bookingCode || undefined,
     cinemaId: cinemaId || undefined,
     showtimeId: showtimeId || undefined,
@@ -521,6 +667,12 @@ export function ManagerBookingsPage() {
     queryFn: ({ signal }) => fetchManagerBookings(queryParams, { accessToken, signal }),
     enabled: Boolean(accessToken) && sessionId > 0,
     staleTime: 10_000,
+    refetchInterval: (q) =>
+      (q.state.data?.data ?? []).some((row) =>
+        ['MANUAL_REVIEW', 'PENDING'].includes(row.refundStatus),
+      )
+        ? 15000
+        : false,
   });
 
   const enableFilterLookups =
@@ -596,7 +748,7 @@ export function ManagerBookingsPage() {
     const byStatus = { CONFIRMED: 0, PENDING_PAYMENT: 0, CANCELLED: 0 };
     for (const row of rows) {
       totalVnd += Number(row.totalVnd ?? 0);
-      if (row.refundStatus === 'MANUAL_REVIEW' || row.refundStatus === 'REQUESTED') {
+      if (row.refundStatus === 'MANUAL_REVIEW' || row.refundStatus === 'PENDING') {
         refundAttentionCount += 1;
       }
       if (Object.hasOwn(byStatus, row.status)) {
@@ -767,7 +919,7 @@ export function ManagerBookingsPage() {
               aria-label="Bộ lọc đơn đặt vé vận hành"
               className="space-y-3"
             >
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_auto_auto]">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_auto_auto]">
                 <Input
                   label="Mã đơn"
                   type="text"
@@ -788,6 +940,18 @@ export function ManagerBookingsPage() {
                   options={OPS_BOOKING_STATUS_OPTIONS}
                 />
 
+                <Select
+                  label="Trạng thái hoàn tiền"
+                  value={searchParams.get('refundStatus') || ''}
+                  onChange={(e) => updateSearchParams({ refundStatus: e.target.value, page: 1 })}
+                  options={[
+                    { value: '', label: 'Tất cả' },
+                    { value: 'PENDING', label: 'Đang xử lý' },
+                    { value: 'MANUAL_REVIEW', label: 'Chờ đối soát' },
+                    { value: 'SUCCEEDED', label: 'Đã hoàn tiền' },
+                    { value: 'FAILED', label: 'Hoàn tiền thất bại' },
+                  ]}
+                />
                 <div className="flex items-end gap-2">
                   <Button type="submit" variant="primary">
                     Áp dụng bộ lọc
@@ -827,11 +991,11 @@ export function ManagerBookingsPage() {
               <div
                 className={
                   showAdvancedFilters || hasAdvancedActive
-                    ? 'grid gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-2'
+                    ? 'grid grid-cols-1 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-2'
                     : 'sr-only'
                 }
               >
-                <div className="space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
+                <div className="min-w-0 space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
                   {enableFilterLookups && (
                     <Select
                       label="Chọn nhanh rạp"
@@ -850,7 +1014,7 @@ export function ManagerBookingsPage() {
                         }));
                       }}
                     >
-                      <option value="">Tất cả rạp (hoặc nhập ID bên dưới)</option>
+                      <option value="">Tất cả rạp</option>
                       {managerCinemas.map((cinema) => (
                         <option key={cinema.id} value={cinema.id}>
                           {cinema.name}
@@ -861,7 +1025,7 @@ export function ManagerBookingsPage() {
                   <Input
                     label="ID rạp (cinemaId)"
                     type="text"
-                    placeholder="Nhập hoặc dán UUID rạp thủ công"
+                    placeholder="Nhập hoặc dán ID rạp"
                     value={filterDraft.cinemaId}
                     onChange={(event) =>
                       setFilterDraft((prev) => ({ ...prev, cinemaId: event.target.value }))
@@ -870,7 +1034,7 @@ export function ManagerBookingsPage() {
                   />
                 </div>
 
-                <div className="space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
+                <div className="min-w-0 space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
                   {enableFilterLookups && (
                     <Select
                       label={
@@ -891,7 +1055,7 @@ export function ManagerBookingsPage() {
                       <option value="">
                         {managerShowtimes.length === 0
                           ? 'Không có suất chiếu trong rạp này'
-                          : `Chọn từ ${managerShowtimes.length} suất chiếu (hoặc nhập ID)`}
+                          : `Chọn từ ${managerShowtimes.length} suất chiếu`}
                       </option>
                       {managerShowtimes.map((st) => {
                         const title = filterMovieTitleById.get(st.movieId) || 'Suất chiếu';
@@ -906,7 +1070,7 @@ export function ManagerBookingsPage() {
                   <Input
                     label="ID suất chiếu (showtimeId)"
                     type="text"
-                    placeholder="Nhập hoặc dán UUID suất chiếu thủ công"
+                    placeholder="Nhập hoặc dán ID suất chiếu"
                     value={filterDraft.showtimeId}
                     onChange={(event) =>
                       setFilterDraft((prev) => ({ ...prev, showtimeId: event.target.value }))
@@ -915,7 +1079,7 @@ export function ManagerBookingsPage() {
                   />
                 </div>
 
-                <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
+                <div className="min-w-0 space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
                       <CalendarClock
@@ -967,11 +1131,12 @@ export function ManagerBookingsPage() {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Input
                         label="Chọn từ thời điểm"
                         type="datetime-local"
+                        className="min-w-0 max-w-full"
                         value={utcIsoToVnLocalInput(filterDraft.createdFrom)}
                         onChange={(event) => {
                           const iso = vnLocalInputToUtcIso(event.target.value);
@@ -994,6 +1159,7 @@ export function ManagerBookingsPage() {
                       <Input
                         label="Chọn đến thời điểm"
                         type="datetime-local"
+                        className="min-w-0 max-w-full"
                         value={utcIsoToVnLocalInput(filterDraft.createdTo)}
                         onChange={(event) => {
                           const iso = vnLocalInputToUtcIso(event.target.value);
@@ -1057,7 +1223,7 @@ export function ManagerBookingsPage() {
                   <ul className="flex flex-col gap-2.5" aria-label="Danh sách đơn đặt vé vận hành">
                     {rows.map((row) => {
                       const statusMeta = getBookingStatusMeta(row.status);
-                      const refundMeta = getRefundStatusMeta(row.refundStatus);
+                      const refundMeta = getRefundStatusMeta(row.refundStatus, row.refundMethod);
                       const isSelected = selectedBookingId === row.id;
                       const edgeColor = getEdgeColor(row.status, row.refundStatus);
 
@@ -1072,12 +1238,21 @@ export function ManagerBookingsPage() {
                         >
                           <span
                             aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-1.5 rounded-l-xl"
+                            className="pointer-events-none absolute inset-y-0 left-0 w-1.5 rounded-l-xl"
                             style={{ backgroundColor: edgeColor }}
                           />
-                          <div className="flex flex-wrap items-center justify-between gap-4 py-3.5 pl-5 pr-4">
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-4 rounded-xl py-3.5 pl-5 pr-4 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            aria-expanded={isSelected}
+                            aria-labelledby={`toggle-${row.id}`}
+                            aria-describedby={`summary-${row.id} amount-${row.id}`}
+                            onClick={() =>
+                              setSelectedBookingId((prev) => (prev === row.id ? null : row.id))
+                            }
+                          >
+                            <span id={`summary-${row.id}`} className="min-w-0 space-y-1.5">
+                              <span className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono text-base font-extrabold tracking-wide text-[var(--foreground)]">
                                   {row.bookingCode}
                                 </span>
@@ -1087,43 +1262,39 @@ export function ManagerBookingsPage() {
                                 >
                                   {statusMeta.label}
                                 </Badge>
-                                <Badge
-                                  className="border bg-transparent text-[11px]"
-                                  style={refundMeta.style}
-                                >
-                                  {refundMeta.label}
-                                </Badge>
-                              </div>
-                              <p className="inline-flex items-center gap-1.5 text-xs tabular-nums text-[var(--muted-foreground)]">
+                                {refundMeta && (
+                                  <Badge
+                                    className="border bg-transparent text-[11px]"
+                                    style={refundMeta.style}
+                                  >
+                                    {refundMeta.label}
+                                  </Badge>
+                                )}
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-[var(--muted-foreground)]">
                                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                                 Suất chiếu: {formatVietnamTime(row.startAt)}
-                              </p>
-                            </div>
+                              </span>
+                            </span>
 
-                            <div className="flex items-center gap-4">
-                              <div className="text-right">
-                                <p className="text-lg font-extrabold tabular-nums text-[var(--foreground)]">
-                                  {formatVnd(row.totalVnd)}
-                                </p>
-                              </div>
-                              <Button
-                                type="button"
-                                variant={isSelected ? 'primary' : 'outline'}
-                                aria-expanded={isSelected}
-                                onClick={() =>
-                                  setSelectedBookingId((prev) => (prev === row.id ? null : row.id))
-                                }
+                            <span className="flex items-center gap-4">
+                              <span
+                                id={`amount-${row.id}`}
+                                className="text-right text-lg font-extrabold tabular-nums text-[var(--foreground)]"
                               >
-                                {isSelected ? 'Thu gọn' : 'Chi tiết'}
-                                <ChevronDown
-                                  className={`ml-1 h-4 w-4 transition-transform duration-150 ${
-                                    isSelected ? 'rotate-180' : ''
-                                  }`}
-                                  aria-hidden="true"
-                                />
+                                {formatVnd(row.totalVnd)}
+                              </span>
+                              <Button asChild variant={isSelected ? 'primary' : 'outline'}>
+                                <span id={`toggle-${row.id}`}>
+                                  {isSelected ? 'Thu gọn' : 'Chi tiết'}
+                                  <ChevronDown
+                                    className={`ml-1 h-4 w-4 transition-transform duration-150 ${isSelected ? 'rotate-180' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                </span>
                               </Button>
-                            </div>
-                          </div>
+                            </span>
+                          </button>
 
                           {isSelected && (
                             <BookingTicketPanel
@@ -1132,6 +1303,7 @@ export function ManagerBookingsPage() {
                               sessionId={sessionId}
                               accessToken={accessToken}
                               canAttemptAdminCancel={canAttemptAdminCancel}
+                              onFeedback={showToast}
                             />
                           )}
                         </li>
@@ -1154,6 +1326,7 @@ export function ManagerBookingsPage() {
           </div>
         </>
       )}
+      <RefundFeedbackToast toast={toast} onDismiss={() => setToast(null)} />
     </section>
   );
 }

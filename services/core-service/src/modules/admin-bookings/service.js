@@ -71,6 +71,7 @@ export function createAdminBookingsService({ repository, refundService }) {
         pageSize: query.pageSize,
         cinemaId: query.cinemaId,
         showtimeId: query.showtimeId,
+        refundStatus: query.refundStatus,
         status: query.status,
         bookingCode: query.bookingCode,
         createdFrom: query.createdFrom,
@@ -93,6 +94,11 @@ export function createAdminBookingsService({ repository, refundService }) {
       return record.detail;
     },
 
+    async reviewRefund(actor, bookingId, body, requestId) {
+      if (!extractNormalizedRoles(actor).has('ADMIN'))
+        throw new DomainError(403, 'FORBIDDEN', 'Admin required');
+      return refundService.reviewCancellation(bookingId, body, actor.id, requestId);
+    },
     async cancelBookingAsAdmin(actor, bookingId, { reason }) {
       const roles = extractNormalizedRoles(actor);
       if (!roles.has('ADMIN')) {

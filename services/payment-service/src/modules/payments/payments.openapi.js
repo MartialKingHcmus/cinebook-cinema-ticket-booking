@@ -1,3 +1,4 @@
+import { reviewInput, reviewSnapshot } from '@cinebook/contracts';
 import { z } from 'zod';
 import { isValidRequestId } from '@cinebook/contracts/request-context';
 import {
@@ -57,11 +58,13 @@ export const refundSnapshotSchema = paymentSnapshotSchema
   .pick({ paymentId: true, bookingReference: true, amountVnd: true })
   .extend({
     refundId: z.uuid(),
+    method: z.enum(['MANUAL', 'MANUAL_SIMULATED']).optional(),
     status: z.literal('REFUNDED'),
     refundedAt: z.iso.datetime(),
   });
 
 export const paymentFactSchema = z.strictObject({
+  simulated: z.boolean().optional(),
   kind: z.enum(['CAPTURE', 'REFUND']),
   factId: z
     .uuid()
@@ -246,6 +249,37 @@ export function registerPaymentsOpenApi(registry, { error } = {}) {
     },
   });
 
+  for (const method of ['get', 'post']) {
+    registry.registerPath({
+      method,
+      path: '/internal/payments/{paymentId}/refund-review',
+      operationId: method + 'PaymentRefundReview',
+      tags: ['Payments'],
+      summary: 'Inspect or resolve a VNPAY refund attempt',
+      security: [{ coreApiKey: [] }],
+      request: {
+        headers: z.object({
+          'Idempotency-Key': refundIdempotencyKeySchema,
+          'X-Request-Id': traceIdSchema,
+        }),
+        params: paymentIdParamsSchema,
+        ...(method === 'post' && { body: { required: true, content: json(reviewInput) } }),
+      },
+      responses: {
+        200: { description: 'Review state', content: json(okEnvelope(reviewSnapshot)) },
+        400: validationFailure('Invalid key'),
+        403: failure('Forbidden'),
+        429: failure('Rate limit exceeded'),
+        500: failure('Internal server error'),
+        ...(method === 'post' && { 413: failure('Payload too large') }),
+        401: failure('Invalid API key'),
+        404: failure('Missing payment'),
+        409: failure('Attempt conflict'),
+        422: validationFailure('Invalid decision'),
+        503: failure('Unavailable'),
+      },
+    });
+  }
   registry.registerPath({
     method: 'post',
     path: '/internal/payments/{paymentId}/refund',

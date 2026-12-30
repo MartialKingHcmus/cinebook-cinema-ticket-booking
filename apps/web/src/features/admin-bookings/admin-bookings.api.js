@@ -126,7 +126,7 @@ export function getBookingStatusMeta(status) {
   }
 }
 
-export function getRefundStatusMeta(refundStatus) {
+export function getRefundStatusMeta(refundStatus, method) {
   switch (refundStatus) {
     case 'PENDING':
       return {
@@ -135,7 +135,7 @@ export function getRefundStatusMeta(refundStatus) {
       };
     case 'SUCCEEDED':
       return {
-        label: 'Đã hoàn tiền',
+        label: method === 'MANUAL_SIMULATED' ? 'Đã hoàn tiền mô phỏng' : 'Đã hoàn tiền',
         style: { color: 'var(--success-foreground)', borderColor: 'var(--success-foreground)' },
       };
     case 'FAILED':
@@ -150,10 +150,7 @@ export function getRefundStatusMeta(refundStatus) {
       };
     case 'NONE':
     default:
-      return {
-        label: 'Không có',
-        style: { color: 'var(--muted-foreground)', borderColor: 'var(--border)' },
-      };
+      return null;
   }
 }
 
@@ -212,6 +209,7 @@ export async function fetchManagerBookings(params, { accessToken, signal } = {})
   query.set('pageSize', String(params.pageSize ?? 20));
   if (params.cinemaId) query.set('cinemaId', params.cinemaId);
   if (params.showtimeId) query.set('showtimeId', params.showtimeId);
+  if (params.refundStatus) query.set('refundStatus', params.refundStatus);
   if (params.status) query.set('status', params.status);
   if (params.bookingCode) query.set('bookingCode', params.bookingCode.toUpperCase());
   const createdFrom = normalizeUtcIso(params.createdFrom);
@@ -250,4 +248,12 @@ export async function adminCancelBooking(bookingId, { reason }, { accessToken, s
     signal,
   });
   return payload?.data ?? null;
+}
+
+export async function reviewRefund(bookingId, accessToken, body, signal) {
+  const response = await apiRequest(
+    '/admin/bookings/' + encodeURIComponent(bookingId) + '/refund-review',
+    { accessToken, signal, ...(body && { method: 'POST', body }) },
+  );
+  return response.data;
 }

@@ -18,7 +18,13 @@ export function createRefundEmailDispatcher(repository, client) {
         continue;
       }
       const kind =
-        job.message.templateCode === 'BOOKING_CANCELLED' ? 'booking-cancelled' : 'late-refund';
+        job.message.templateCode === 'BOOKING_CANCELLED'
+          ? 'booking-cancelled'
+          : job.message.templateCode === 'REFUND_REJECTED'
+            ? 'refund-rejected'
+            : job.message.templateCode === 'CANCELLATION_RECEIVED'
+              ? 'cancellation-received'
+              : 'late-refund';
       const idempotencyKey = 'notify:' + kind + ':' + job.refund_id;
       let notificationId;
       try {

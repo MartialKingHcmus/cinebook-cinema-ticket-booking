@@ -32,6 +32,7 @@ const bookingSchema = z.object({
   paymentUrl: z.string().nullish(),
   expiresAt: z.iso.datetime().nullish(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
+  refundMethod: z.enum(['MANUAL', 'MANUAL_SIMULATED', 'AUTO']).optional(),
   refundStatus: z.enum(['NONE', 'PENDING', 'FAILED', 'SUCCEEDED', 'MANUAL_REVIEW']),
   totalVnd: z.int().positive(),
   seats: z.array(z.object({ seatCode: z.string() })),
@@ -125,11 +126,13 @@ export function PaymentResult() {
     refetchOnReconnect: false,
     queryFn: ({ signal }) => readBooking(code, signal),
     refetchInterval: ({ state }) =>
-      state.status === 'success' &&
-      state.dataUpdateCount < maxChecks &&
-      (state.data?.status === 'PENDING_PAYMENT' || state.data?.refundStatus === 'PENDING')
-        ? 5000
-        : false,
+      state.data?.refundStatus === 'MANUAL_REVIEW'
+        ? 15000
+        : state.status === 'success' &&
+            state.dataUpdateCount < maxChecks &&
+            (state.data?.status === 'PENDING_PAYMENT' || state.data?.refundStatus === 'PENDING')
+          ? 5000
+          : false,
   });
   if (!code || query.isError)
     return (
@@ -179,7 +182,15 @@ export function PaymentResult() {
           {title}
         </h1>
         <p className="text-muted-foreground">{hint}</p>
-        {refunds[refundStatus] && <p className="font-semibold">{refunds[refundStatus]}</p>}
+        {refunds[refundStatus] && (
+          <p className="font-semibold">
+            {query.data.refundMethod === 'MANUAL_SIMULATED'
+              ? 'Đã hủy vé và hoàn tiền mô phỏng'
+              : query.data.refundMethod === 'MANUAL'
+                ? 'Đã hủy vé và ghi nhận hoàn tiền'
+                : refunds[refundStatus]}
+          </p>
+        )}
       </div>
       <div className="space-y-4 border-y border-dashed border-border bg-background p-5 md:px-8">
         <h2 className="break-words text-xl font-semibold">{showtime.movieTitle}</h2>

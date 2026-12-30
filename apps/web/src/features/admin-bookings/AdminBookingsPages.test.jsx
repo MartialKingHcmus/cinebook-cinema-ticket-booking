@@ -164,12 +164,18 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết' }));
+    expect(screen.queryByText('Không có')).toBeNull();
+    fireEvent.click(screen.getByText('CBK9F4K2M8'));
+    expect(screen.getByRole('button', { name: 'Thu gọn', expanded: true })).toBeTruthy();
+    fireEvent.click(screen.getByText(/Suất chiếu:/i));
+    expect(screen.queryByRole('region', { name: 'Chi tiết đơn đặt vé' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết', expanded: false }));
 
     await waitFor(() => {
       expect(screen.getByText('E5, E6')).toBeTruthy();
     });
-    expect(screen.getByText(/Combo Đôi/i)).toBeTruthy();
+    expect(screen.queryByText('Không có')).toBeNull();
+    fireEvent.click(screen.getByText(/Combo Đôi/i));
     expect(screen.getAllByRole('button', { name: 'Thu gọn', exact: true })).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }), {
@@ -192,6 +198,76 @@ describe('TV4 manager/admin bookings UI', () => {
     expect(JSON.parse(cancelCall[1].body)).toEqual({ reason: 'CUSTOMER_REQUEST' });
   });
 
+  it('requires explicit Sandbox consent and sends only the decision for the displayed attempt', async () => {
+    const row = {
+      id: BOOKING_ID,
+      bookingCode: 'CBK9F4K2M8',
+      cinemaId: CINEMA_ID,
+      showtimeId: SHOWTIME_ID,
+      startAt: '2026-12-27T13:00:00.000Z',
+      status: 'CONFIRMED',
+      refundStatus: 'MANUAL_REVIEW',
+      totalVnd: 250000,
+      createdAt: '2026-12-25T09:00:00.000Z',
+      seatCodes: ['E5'],
+      combos: [],
+    };
+    let decision;
+    mockApiFetch(async (url, options) => {
+      if (url.includes('/refund-review')) {
+        if (options.method === 'POST') decision = JSON.parse(options.body);
+        return apiResponse({
+          data: {
+            method: 'MANUAL_SIMULATED',
+            attempt: 2,
+            enabled: true,
+            status: 'PENDING',
+            sentToProvider: true,
+            amountVnd: 250000,
+            requestedAt: row.createdAt,
+          },
+        });
+      }
+      return url.includes(BOOKING_ID)
+        ? apiResponse({ data: row })
+        : apiResponse({
+            data: [row],
+            meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+          });
+    });
+    renderPage({ initialEntry: '/admin/bookings', user: { roles: ['ADMIN'] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Chi tiết' }));
+    const review = await screen.findByRole('button', { name: 'Đối soát hoàn tiền' });
+    expect(screen.getAllByText('Cần đối soát thủ công')).toHaveLength(2);
+    const reviewDialog = screen.getByText('Giao dịch gốc').closest('dialog');
+    expect(reviewDialog.open).toBe(false);
+    fireEvent.click(review);
+    expect(reviewDialog.open).toBe(true);
+    expect(screen.queryByRole('button', { name: /Hủy đơn vận hành/i })).toBeNull();
+    const submit = screen.getByRole('button', { name: 'Xác nhận hoàn tiền' });
+    expect(screen.queryByLabelText('Lý do khác')).toBeNull();
+    fireEvent.click(screen.getByRole('combobox', { name: /^Lý do hoàn tiền/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Khác' }));
+    fireEvent.click(submit);
+    await screen.findByText(/Hãy nhập lý do hoàn tiền/);
+    fireEvent.change(screen.getByLabelText('Lý do khác'), {
+      target: { value: 'Sandbox test' },
+    });
+    fireEvent.click(submit);
+    await screen.findByText('Vui lòng xác nhận trước khi tiếp tục');
+    expect(decision).toBeUndefined();
+    expect(screen.getByText(/Không chuyển tiền qua VNPAY/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Tôi xác nhận hủy vé/ }));
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(decision).toEqual({
+        decision: 'APPROVE',
+        attempt: 2,
+        note: 'Sandbox test',
+        acknowledgeSimulation: true,
+      }),
+    );
+  });
   it('refreshes authoritative state without replaying cancel on 409 REFUND_STATE_CONFLICT', async () => {
     let cancelCalls = 0;
     let listCalls = 0;
@@ -221,7 +297,7 @@ describe('TV4 manager/admin bookings UI', () => {
               showtimeId: SHOWTIME_ID,
               startAt: '2026-12-27T13:00:00.000Z',
               status: 'CONFIRMED',
-              refundStatus: 'PENDING',
+              refundStatus: cancelCalls ? 'PENDING' : 'NONE',
               totalVnd: 250000,
               createdAt: '2026-12-25T09:00:00.000Z',
               seatCodes: ['E5'],

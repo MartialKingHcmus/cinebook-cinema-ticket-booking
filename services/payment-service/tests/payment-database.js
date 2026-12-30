@@ -1,3 +1,4 @@
+import * as manualRefund from '../src/db/migrations/202612300001_manual_refund.js';
 import { randomUUID } from 'node:crypto';
 import knex from 'knex';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
@@ -13,7 +14,15 @@ const ENV_NAME = 'PAYMENT_TEST_DATABASE_URL';
 const EXPECTED_DATABASE = 'cinebook_payment_test';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const connection = process.env[ENV_NAME];
-const migrations = [transactions, eventsAndRefunds, deliveries, dueIndex, provider, refundTracking];
+const migrations = [
+  transactions,
+  eventsAndRefunds,
+  deliveries,
+  dueIndex,
+  provider,
+  refundTracking,
+  manualRefund,
+];
 
 function validateConnectionUrl(value) {
   if (!value) {

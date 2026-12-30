@@ -16,6 +16,7 @@ const rows = z.array(z.object({ id: z.uuid(), label: z.string(), ...metrics }));
 const overview = z.object({
   metadata: z.object({
     coreReadAt: z.iso.datetime(),
+    simulatedRefundVnd: z.int().positive().optional(),
     paymentConsistency: z.literal('eventual'),
     timeZone: z.literal('Asia/Ho_Chi_Minh'),
     revenueTime: z.literal('occurredAt'),

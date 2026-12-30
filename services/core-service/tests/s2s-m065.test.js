@@ -258,6 +258,35 @@ describe('M06.5 S2S Transport, Core Signer, Webhook Auth & Domain Adapters', () 
     }
   });
 
+  it('reads and posts the same refund attempt through the authenticated adapter', async () => {
+    const id = randomUUID(),
+      key = 'refund:booking:' + randomUUID() + ':attempt-1',
+      apiKey = 'p'.repeat(32),
+      seen = [];
+    const srv = await startLoopbackServer((req, res) => {
+      seen.push([req.method, req.url, req.headers['x-api-key'], req.headers['idempotency-key']]);
+      const requestId = req.headers['x-request-id'];
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Request-Id': requestId });
+      res.end(JSON.stringify({ data: { status: 'PENDING' }, meta: { requestId } }));
+    });
+    try {
+      const client = createHttpPaymentClient({ baseUrl: srv.baseUrl, apiKey });
+      for (const input of [null, { decision: 'APPROVE' }])
+        expect(await client.reviewRefund(id, key, input, randomUUID())).toEqual({
+          status: 'PENDING',
+        });
+      expect(seen).toEqual(
+        ['GET', 'POST'].map((verb) => [
+          verb,
+          '/internal/payments/' + id + '/refund-review',
+          apiKey,
+          key,
+        ]),
+      );
+    } finally {
+      await srv.close();
+    }
+  });
   it('executes strictly 1 transport attempt on 429/503, parses Retry-After and maps allowlisted errors', async () => {
     let attempts = 0;
     const upstreamReqId = randomUUID();

@@ -15,6 +15,7 @@ const RUNTIME_ONLY_REQUIRED_PRIVS = Object.freeze({
       'payment_transactions',
       'payment_events',
       'webhook_deliveries',
+      'refund_review_audit',
       'payment_refunds',
     ],
     allowedSelects: ['payment_transactions', 'payment_refunds'],

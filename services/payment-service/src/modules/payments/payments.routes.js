@@ -1,3 +1,5 @@
+import { reviewInput } from '@cinebook/contracts';
+import { reviewRefund } from './ledger.service.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { sendErrorResponse } from '@cinebook/contracts/http-errors';
@@ -130,6 +132,24 @@ export function paymentRoutes({
     }),
   );
 
+  for (const verb of ['get', 'post']) {
+    router[verb](
+      '/:paymentId/refund-review',
+      handle(keyAuth, (req) => {
+        const key = readSingleHeader(req, 'idempotency-key');
+        if (!attemptKey.safeParse(key).success)
+          return badRequest('headers.idempotency-key', 'Invalid refund key');
+        const { paymentId } = paymentIdParamSchema.parse(req.params);
+        return reviewRefund(
+          db,
+          paymentId,
+          key,
+          verb === 'post' ? reviewInput.parse(req.body) : null,
+          vnpay,
+        );
+      }),
+    );
+  }
   router.post(
     '/:paymentId/refund',
     handle(keyAuth, (req) => {

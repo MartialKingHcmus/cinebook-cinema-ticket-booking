@@ -84,6 +84,7 @@ export const staffCheckInBodySchema = z
 export const publicBookingSummaryDtoSchema = z.object({
   bookingCode: bookingCodeSchema,
   status: z.enum(BOOKING_STATUS_VALUES),
+  refundMethod: z.enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED']).optional(),
   refundStatus: z.enum(REFUND_STATUS_VALUES),
   paymentUrl: z.string().nullable(),
   showtime: z.object({
@@ -130,6 +131,7 @@ export const customerBookingHistoryItemSchema = z.object({
   bookingId: z.uuid(),
   bookingCode: bookingCodeSchema,
   status: z.enum(BOOKING_STATUS_VALUES),
+  refundMethod: z.enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED']).optional(),
   refundStatus: z.enum(REFUND_STATUS_VALUES),
   paymentUrl: z.string().nullable(),
   movieTitle: z.string(),
@@ -147,6 +149,8 @@ export const ticketDetailDtoSchema = z.object({
   status: z.enum(TICKET_STATUS_VALUES),
   seatCode: z.string(),
   seatType: z.enum(['NORMAL', 'VIP', 'COUPLE']),
+  refundStatus: z.enum(REFUND_STATUS_VALUES).optional(),
+  refundMethod: z.enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED']).optional(),
   qrToken: z.string().nullable(),
   showtime: z.object({
     movieTitle: z.string(),
