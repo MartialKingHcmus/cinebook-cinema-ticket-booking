@@ -1,15 +1,24 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Dialog } from '../../components/ui/overlay.jsx';
 import { Button } from '../../components/ui/button.jsx';
-import { Input } from '../../components/ui/fields.jsx';
+import { Input, Select } from '../../components/ui/fields.jsx';
 import { formatVietnamTime, formatVnd } from '../../lib/format.js';
-import { reviewRefund, adminBookingsQueryKeys } from './admin-bookings.api.js';
+import {
+  ADMIN_CANCEL_REASON_OPTIONS,
+  reviewRefund,
+  adminBookingsQueryKeys,
+} from './admin-bookings.api.js';
+
+const refundReasons = [...ADMIN_CANCEL_REASON_OPTIONS, { value: 'OTHER', label: 'Khác' }];
 
 export function RefundReview({ booking, accessToken, sessionId, refresh }) {
+  const methodId = useId();
+  const [decision, setDecision] = useState('APPROVE');
+  const [reason, setReason] = useState(refundReasons[0].value);
   const [action, setAction] = useState(null);
   const query = useQuery({
     queryKey: [...adminBookingsQueryKeys.all, 'review', sessionId, booking.id],
@@ -21,6 +30,7 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
   const data = query.data;
   const simulated = data?.method === 'MANUAL_SIMULATED';
   const approve = action === 'APPROVE';
+  const preset = approve && ADMIN_CANCEL_REASON_OPTIONS.find((option) => option.value === reason);
   const needsProof = approve ? !simulated : data?.sentToProvider;
   const mutation = useMutation({
     mutationFn: (body) => reviewRefund(booking.id, accessToken, body),
@@ -37,7 +47,13 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
     },
   });
   const schema = z.object({
-    note: z.string().trim().min(1, 'Hãy nhập lý do xử lý').max(500),
+    ...(!preset && {
+      note: z
+        .string()
+        .trim()
+        .min(1, approve ? 'Hãy nhập lý do hoàn tiền' : 'Hãy nhập lý do từ chối')
+        .max(500),
+    }),
     ...(needsProof && {
       evidence: approve
         ? z.string().regex(/^[0-9]{1,15}$/, 'Nhập mã hoàn tiền gồm 1–15 chữ số')
@@ -54,7 +70,7 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
       }),
     ...(approve &&
       simulated && {
-        acknowledgeSimulation: z.boolean().refine((v) => v, 'Cần xác nhận mô phỏng'),
+        acknowledgeSimulation: z.boolean().refine((v) => v, 'Vui lòng xác nhận trước khi tiếp tục'),
       }),
   });
   const {
@@ -66,12 +82,14 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
   function open(next) {
     mutation.reset();
     reset();
+    setReason(refundReasons[0].value);
     setAction(next);
   }
   function submit({ time, ...values }) {
     if (!mutation.isPending)
       mutation.mutate({
         ...values,
+        ...(preset && { note: preset.label }),
         decision: action,
         attempt: data.attempt,
         ...(time && { refundedAt: new Date(time + ':00+07:00').toISOString() }),
@@ -87,7 +105,7 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
         </Button>
       </div>
     );
-  const label = simulated ? 'Xác nhận hoàn mô phỏng' : 'Xác nhận đã hoàn tiền';
+  const label = 'Xác nhận hoàn tiền';
   const error = mutation.isError && (
     <p role="alert" className="text-destructive">
       {mutation.error.status === 422
@@ -96,21 +114,7 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
     </p>
   );
   return (
-    <section className="min-w-0 space-y-3 rounded-xl border border-border p-4">
-      <h3 className="font-bold">Đối soát hoàn tiền VNPAY Sandbox</h3>
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
-        {[
-          ['Mã đặt vé', booking.bookingCode],
-          ['Giao dịch gốc', data.originalReference || 'Chưa có'],
-          ['Số tiền hoàn', formatVnd(data.amountVnd)],
-          ['Thời gian yêu cầu', formatVietnamTime(data.requestedAt)],
-        ].map(([name, value]) => (
-          <div key={name}>
-            <dt className="text-muted-foreground">{name}</dt>
-            <dd className="font-semibold break-all">{value}</dd>
-          </div>
-        ))}
-      </dl>
+    <div className="border-t border-dashed border-[var(--border)] pt-3.5">
       {!action && error}
       {data.status !== 'PENDING' ? (
         <Button
@@ -123,22 +127,21 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
         <p>Máy chủ chưa bật đối soát.</p>
       ) : (
         <>
-          {data.sentToProvider && (
-            <p className="text-warning-foreground">
-              Chưa xác định kết quả hoàn tiền từ VNPAY. Kiểm tra chứng từ trước khi xử lý.
-            </p>
-          )}
-          {simulated && (
-            <p className="text-warning-foreground">
-              Chỉ mô phỏng trong Cinebook. Không chuyển tiền thực tế.
-            </p>
-          )}
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
-            <Button variant="outline" onClick={() => open('REJECT')}>
-              Từ chối
-            </Button>
-            <Button variant="primary" onClick={() => open('APPROVE')}>
-              {label}
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[min(14rem,100%)] flex-1">
+              <Select
+                label="Hướng xử lý"
+                aria-label="Hướng xử lý"
+                value={decision}
+                onChange={(event) => setDecision(event.target.value)}
+                options={[
+                  { value: 'APPROVE', label: 'Hoàn tiền và hủy đơn' },
+                  { value: 'REJECT', label: 'Từ chối yêu cầu hoàn tiền' },
+                ]}
+              />
+            </div>
+            <Button type="button" variant="destructive" onClick={() => open(decision)}>
+              Đối soát hoàn tiền
             </Button>
           </div>
           <Dialog
@@ -151,9 +154,32 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
             }}
           >
             <form onSubmit={handleSubmit(submit)} className="space-y-4">
-              <p>
-                {booking.bookingCode} · {formatVnd(data.amountVnd)}
-              </p>
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                {[
+                  ['Mã đặt vé', booking.bookingCode],
+                  ['Giao dịch gốc', data.originalReference || 'Chưa có'],
+                  ['Số tiền hoàn', formatVnd(data.amountVnd)],
+                  ['Thời gian yêu cầu', formatVietnamTime(data.requestedAt)],
+                ].map(([name, value]) => (
+                  <div key={name}>
+                    <dt className="text-muted-foreground">{name}</dt>
+                    <dd className="font-semibold break-words">{value}</dd>
+                  </div>
+                ))}
+                {approve && simulated && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-muted-foreground">Phương thức xử lý</dt>
+                    <dd id={methodId} className="font-semibold">
+                      Ghi nhận nội bộ tại Cinebook · Không chuyển tiền qua VNPAY
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              {data.sentToProvider && (
+                <p className="text-warning-foreground">
+                  Chưa xác định kết quả hoàn tiền từ VNPAY. Kiểm tra chứng từ trước khi xử lý.
+                </p>
+              )}
               <p>
                 {approve
                   ? 'Vé sẽ bị hủy, mã QR mất hiệu lực và ghế được mở lại.'
@@ -174,17 +200,33 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
                   error={errors.time?.message}
                 />
               )}
-              <Input
-                label={approve ? 'Ghi chú đối soát' : 'Lý do từ chối'}
-                {...register('note')}
-                maxLength={500}
-                error={errors.note?.message}
-              />
+              {approve && (
+                <Select
+                  label="Lý do hoàn tiền"
+                  value={reason}
+                  options={refundReasons}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              )}
+              {!preset && (
+                <Input
+                  label={approve ? 'Lý do khác' : 'Lý do từ chối'}
+                  placeholder={approve ? 'Nhập lý do hoàn tiền' : undefined}
+                  {...register('note')}
+                  maxLength={500}
+                  error={errors.note?.message}
+                />
+              )}
               {approve && simulated && (
                 <>
-                  <label className="flex gap-3">
-                    <input type="checkbox" {...register('acknowledgeSimulation')} />
-                    Tôi xác nhận chỉ mô phỏng trên Sandbox, không chuyển tiền thực tế.
+                  <label className="flex cursor-pointer items-start gap-3 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4 shrink-0 accent-primary"
+                      aria-describedby={methodId}
+                      {...register('acknowledgeSimulation')}
+                    />
+                    Tôi xác nhận hủy vé, mở lại ghế và ghi nhận khoản hoàn theo phương thức trên.
                   </label>
                   {errors.acknowledgeSimulation && (
                     <p role="alert">{errors.acknowledgeSimulation.message}</p>
@@ -209,6 +251,6 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
           </Dialog>
         </>
       )}
-    </section>
+    </div>
   );
 }

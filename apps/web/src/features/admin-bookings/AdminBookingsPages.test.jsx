@@ -164,12 +164,18 @@ describe('TV4 manager/admin bookings UI', () => {
       expect(screen.getByText('CBK9F4K2M8')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết' }));
+    expect(screen.queryByText('Không có')).toBeNull();
+    fireEvent.click(screen.getByText('CBK9F4K2M8'));
+    expect(screen.getByRole('button', { name: 'Thu gọn', expanded: true })).toBeTruthy();
+    fireEvent.click(screen.getByText(/Suất chiếu:/i));
+    expect(screen.queryByRole('region', { name: 'Chi tiết đơn đặt vé' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết', expanded: false }));
 
     await waitFor(() => {
       expect(screen.getByText('E5, E6')).toBeTruthy();
     });
-    expect(screen.getByText(/Combo Đôi/i)).toBeTruthy();
+    expect(screen.queryByText('Không có')).toBeNull();
+    fireEvent.click(screen.getByText(/Combo Đôi/i));
     expect(screen.getAllByRole('button', { name: 'Thu gọn', exact: true })).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText(/Lý do hủy đơn/i, { selector: 'select' }), {
@@ -229,16 +235,27 @@ describe('TV4 manager/admin bookings UI', () => {
     });
     renderPage({ initialEntry: '/admin/bookings', user: { roles: ['ADMIN'] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Chi tiết' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hoàn mô phỏng' }));
+    const review = await screen.findByRole('button', { name: 'Đối soát hoàn tiền' });
+    expect(screen.getAllByText('Cần đối soát thủ công')).toHaveLength(2);
+    const reviewDialog = screen.getByText('Giao dịch gốc').closest('dialog');
+    expect(reviewDialog.open).toBe(false);
+    fireEvent.click(review);
+    expect(reviewDialog.open).toBe(true);
     expect(screen.queryByRole('button', { name: /Hủy đơn vận hành/i })).toBeNull();
-    fireEvent.change(await screen.findByLabelText('Ghi chú đối soát'), {
+    const submit = screen.getByRole('button', { name: 'Xác nhận hoàn tiền' });
+    expect(screen.queryByLabelText('Lý do khác')).toBeNull();
+    fireEvent.click(screen.getByRole('combobox', { name: /^Lý do hoàn tiền/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Khác' }));
+    fireEvent.click(submit);
+    await screen.findByText(/Hãy nhập lý do hoàn tiền/);
+    fireEvent.change(screen.getByLabelText('Lý do khác'), {
       target: { value: 'Sandbox test' },
     });
-    const submit = screen.getAllByRole('button', { name: 'Xác nhận hoàn mô phỏng' }).at(-1);
     fireEvent.click(submit);
-    await screen.findByText('Cần xác nhận mô phỏng');
+    await screen.findByText('Vui lòng xác nhận trước khi tiếp tục');
     expect(decision).toBeUndefined();
-    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByText(/Không chuyển tiền qua VNPAY/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Tôi xác nhận hủy vé/ }));
     fireEvent.click(submit);
     await waitFor(() =>
       expect(decision).toEqual({

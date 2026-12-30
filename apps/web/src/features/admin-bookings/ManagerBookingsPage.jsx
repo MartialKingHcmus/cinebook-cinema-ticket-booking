@@ -343,7 +343,7 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
             )}
 
             {cancelFeedback?.kind === 'pending' &&
-              !['SUCCEEDED', 'FAILED'].includes(selectedDetail.refundStatus) && (
+              ['NONE', 'PENDING'].includes(selectedDetail.refundStatus) && (
                 <div
                   role="status"
                   className="flex flex-col gap-1 rounded-lg border p-3 text-xs"
@@ -787,7 +787,7 @@ export function ManagerBookingsPage() {
               aria-label="Bộ lọc đơn đặt vé vận hành"
               className="space-y-3"
             >
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_auto_auto]">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_auto_auto]">
                 <Input
                   label="Mã đơn"
                   type="text"
@@ -859,11 +859,11 @@ export function ManagerBookingsPage() {
               <div
                 className={
                   showAdvancedFilters || hasAdvancedActive
-                    ? 'grid gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-2'
+                    ? 'grid grid-cols-1 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-2'
                     : 'sr-only'
                 }
               >
-                <div className="space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
+                <div className="min-w-0 space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
                   {enableFilterLookups && (
                     <Select
                       label="Chọn nhanh rạp"
@@ -882,7 +882,7 @@ export function ManagerBookingsPage() {
                         }));
                       }}
                     >
-                      <option value="">Tất cả rạp (hoặc nhập ID bên dưới)</option>
+                      <option value="">Tất cả rạp</option>
                       {managerCinemas.map((cinema) => (
                         <option key={cinema.id} value={cinema.id}>
                           {cinema.name}
@@ -893,7 +893,7 @@ export function ManagerBookingsPage() {
                   <Input
                     label="ID rạp (cinemaId)"
                     type="text"
-                    placeholder="Nhập hoặc dán UUID rạp thủ công"
+                    placeholder="Nhập hoặc dán ID rạp"
                     value={filterDraft.cinemaId}
                     onChange={(event) =>
                       setFilterDraft((prev) => ({ ...prev, cinemaId: event.target.value }))
@@ -902,7 +902,7 @@ export function ManagerBookingsPage() {
                   />
                 </div>
 
-                <div className="space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
+                <div className="min-w-0 space-y-2 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3">
                   {enableFilterLookups && (
                     <Select
                       label={
@@ -923,7 +923,7 @@ export function ManagerBookingsPage() {
                       <option value="">
                         {managerShowtimes.length === 0
                           ? 'Không có suất chiếu trong rạp này'
-                          : `Chọn từ ${managerShowtimes.length} suất chiếu (hoặc nhập ID)`}
+                          : `Chọn từ ${managerShowtimes.length} suất chiếu`}
                       </option>
                       {managerShowtimes.map((st) => {
                         const title = filterMovieTitleById.get(st.movieId) || 'Suất chiếu';
@@ -938,7 +938,7 @@ export function ManagerBookingsPage() {
                   <Input
                     label="ID suất chiếu (showtimeId)"
                     type="text"
-                    placeholder="Nhập hoặc dán UUID suất chiếu thủ công"
+                    placeholder="Nhập hoặc dán ID suất chiếu"
                     value={filterDraft.showtimeId}
                     onChange={(event) =>
                       setFilterDraft((prev) => ({ ...prev, showtimeId: event.target.value }))
@@ -947,7 +947,7 @@ export function ManagerBookingsPage() {
                   />
                 </div>
 
-                <div className="space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
+                <div className="min-w-0 space-y-3 rounded-xl border border-[var(--border)]/70 bg-[var(--background)]/35 p-3 sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-bold text-[var(--foreground)]">
                       <CalendarClock
@@ -999,11 +999,12 @@ export function ManagerBookingsPage() {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Input
                         label="Chọn từ thời điểm"
                         type="datetime-local"
+                        className="min-w-0 max-w-full"
                         value={utcIsoToVnLocalInput(filterDraft.createdFrom)}
                         onChange={(event) => {
                           const iso = vnLocalInputToUtcIso(event.target.value);
@@ -1026,6 +1027,7 @@ export function ManagerBookingsPage() {
                       <Input
                         label="Chọn đến thời điểm"
                         type="datetime-local"
+                        className="min-w-0 max-w-full"
                         value={utcIsoToVnLocalInput(filterDraft.createdTo)}
                         onChange={(event) => {
                           const iso = vnLocalInputToUtcIso(event.target.value);
@@ -1104,12 +1106,21 @@ export function ManagerBookingsPage() {
                         >
                           <span
                             aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-1.5 rounded-l-xl"
+                            className="pointer-events-none absolute inset-y-0 left-0 w-1.5 rounded-l-xl"
                             style={{ backgroundColor: edgeColor }}
                           />
-                          <div className="flex flex-wrap items-center justify-between gap-4 py-3.5 pl-5 pr-4">
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-4 rounded-xl py-3.5 pl-5 pr-4 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            aria-expanded={isSelected}
+                            aria-labelledby={`toggle-${row.id}`}
+                            aria-describedby={`summary-${row.id} amount-${row.id}`}
+                            onClick={() =>
+                              setSelectedBookingId((prev) => (prev === row.id ? null : row.id))
+                            }
+                          >
+                            <span id={`summary-${row.id}`} className="min-w-0 space-y-1.5">
+                              <span className="flex flex-wrap items-center gap-2">
                                 <span className="font-mono text-base font-extrabold tracking-wide text-[var(--foreground)]">
                                   {row.bookingCode}
                                 </span>
@@ -1119,43 +1130,39 @@ export function ManagerBookingsPage() {
                                 >
                                   {statusMeta.label}
                                 </Badge>
-                                <Badge
-                                  className="border bg-transparent text-[11px]"
-                                  style={refundMeta.style}
-                                >
-                                  {refundMeta.label}
-                                </Badge>
-                              </div>
-                              <p className="inline-flex items-center gap-1.5 text-xs tabular-nums text-[var(--muted-foreground)]">
+                                {refundMeta && (
+                                  <Badge
+                                    className="border bg-transparent text-[11px]"
+                                    style={refundMeta.style}
+                                  >
+                                    {refundMeta.label}
+                                  </Badge>
+                                )}
+                              </span>
+                              <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-[var(--muted-foreground)]">
                                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                                 Suất chiếu: {formatVietnamTime(row.startAt)}
-                              </p>
-                            </div>
+                              </span>
+                            </span>
 
-                            <div className="flex items-center gap-4">
-                              <div className="text-right">
-                                <p className="text-lg font-extrabold tabular-nums text-[var(--foreground)]">
-                                  {formatVnd(row.totalVnd)}
-                                </p>
-                              </div>
-                              <Button
-                                type="button"
-                                variant={isSelected ? 'primary' : 'outline'}
-                                aria-expanded={isSelected}
-                                onClick={() =>
-                                  setSelectedBookingId((prev) => (prev === row.id ? null : row.id))
-                                }
+                            <span className="flex items-center gap-4">
+                              <span
+                                id={`amount-${row.id}`}
+                                className="text-right text-lg font-extrabold tabular-nums text-[var(--foreground)]"
                               >
-                                {isSelected ? 'Thu gọn' : 'Chi tiết'}
-                                <ChevronDown
-                                  className={`ml-1 h-4 w-4 transition-transform duration-150 ${
-                                    isSelected ? 'rotate-180' : ''
-                                  }`}
-                                  aria-hidden="true"
-                                />
+                                {formatVnd(row.totalVnd)}
+                              </span>
+                              <Button asChild variant={isSelected ? 'primary' : 'outline'}>
+                                <span id={`toggle-${row.id}`}>
+                                  {isSelected ? 'Thu gọn' : 'Chi tiết'}
+                                  <ChevronDown
+                                    className={`ml-1 h-4 w-4 transition-transform duration-150 ${isSelected ? 'rotate-180' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                </span>
                               </Button>
-                            </div>
-                          </div>
+                            </span>
+                          </button>
 
                           {isSelected && (
                             <BookingTicketPanel
