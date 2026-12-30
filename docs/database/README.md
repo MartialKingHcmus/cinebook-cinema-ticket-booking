@@ -17,7 +17,7 @@ Ba cơ sở dữ liệu **PostgreSQL 17** hoàn toàn độc lập: `core_db` (*
 ## Migration và seed
 
 - Mỗi owner tạo migration timestamp cho bảng của mình trong `src/db/migrations` của đúng service; mỗi migration có `up` và `down`. FK tới bảng của module khác đặt sau migration tạo bảng đích. Không sửa migration đã merge.
-- Dùng UUID cho entity trao đổi qua API; DB snake_case, UTC `timestamptz`, tiền VND integer. Đặt `NOT NULL`, unique, FK và check constraint cho bất biến có thể đảm bảo tại DB. Baseline chỉ yêu cầu index bảo đảm correctness. Index truy vấn đánh giá theo [DB-PERF-01](../implementation-backlog.md#database-performance-optimization-db-perf-01).
+- Dùng UUID cho entity trao đổi qua API; DB snake_case, UTC `timestamptz`, tiền VND integer. Đặt `NOT NULL`, unique, FK, check và GiST exclusion constraint cho bất biến dữ liệu, kết hợp các index hiệu năng truy vấn (`DB-PERF-01`).
 - Dùng transaction cho thay đổi nhiều bảng trong một database; không giữ transaction qua HTTP giữa service. Sự kiện/idempotency cần unique constraint tương ứng.
 - Seed demo phải cố định, không dùng dữ liệu cá nhân thật và có thể chạy từ database trống sau migration. Owner viết seed theo thứ tự của baseline và kiểm chứng trên database thử.
 
@@ -31,7 +31,7 @@ docker compose exec payment-service npm run migrate:latest -w @cinebook/payment-
 docker compose exec notification-service npm run migrate:latest -w @cinebook/notification-service
 ```
 
-Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>` sau khi owner thêm seed. Compose hiện tại tự chạy migration khi khởi động, chỉ dùng cho môi trường local cách ly. Môi trường dùng chung cần runner riêng và test quyền theo policy trước khi cấp quyền truy cập. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ. Thay đổi schema qua migration mới, cập nhật ERD/contract/test và yêu cầu owner liên quan review.
+Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>`. Compose hiện tại tự chạy migration khi khởi động cho môi trường local cách ly. Môi trường dùng chung sử dụng governed migration runner và credential tách biệt. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ.
 
 ## Test database infrastructure
 
@@ -58,7 +58,7 @@ psql --dbname=cinebook_core_test --set=ON_ERROR_STOP=1 --file=infra/postgres/cor
 
 TV3 xác nhận `pg_extension` có `btree_gist` và schema extension nằm trong search path của migration trước khi thêm GiST exclusion. Extension do DBA provision, rollback C11 chỉ gỡ đối tượng của C11. TV4 nối migration sau C11 theo ERD. [PostgreSQL 17 btree_gist](https://www.postgresql.org/docs/17/btree-gist.html)
 
-**Database đã migrate.** Knex áp dụng các slot TV1 còn thiếu trong một batch mới khi C04/C06–C10 đã chạy, giữ nguyên ledger cũ. C05 vẫn có C04 làm bảng đích. Khi cần rollback sau này, rollback C11 và các migration phụ thuộc trước. Nếu đã chạy migration Auth thử từ nhánh Foundation cũ, kiểm schema và ledger để có phương án chuyển đổi đã review trước khi áp batch mới. Các migration này được test với schema sạch và trạng thái TV2/TV3 đã migrate.
+**Database đã migrate.** Knex áp dụng các slot còn thiếu trong một batch mới khi các migration trước đã chạy, giữ nguyên ledger cũ. C05 vẫn có C04 làm bảng đích. Khi cần rollback, rollback C11 và các migration phụ thuộc trước. Các migration này đã được kiểm thử cả trên schema sạch lẫn database đã migrate.
 
 **Kiểm thử PostgreSQL.** CORE_TEST_DATABASE_URL phải trỏ PostgreSQL 17 qua loopback, database cinebook_core_test và schema public không có bảng. CI provision btree_gist trên Core test DB trước preflight. TV1/TV2/TV3 tạo schema riêng có prefix ngẫu nhiên, chạy migration/seed trong schema đó rồi cleanup. Máy không dùng Docker có thể dùng PostgreSQL 17 local; không dùng URL runtime làm fallback. Hướng dẫn đầy đủ nằm trong [test-infrastructure.md](test-infrastructure.md).
 
@@ -70,4 +70,4 @@ npm run test -w @cinebook/core-service -- tests/tv1-auth-db.test.js
 
 Sau N03, `202612230001_add_notification_retention_metadata.js` bổ sung bốn cột và trigger bảo vệ metadata trên `notification_messages`, không thêm bảng hoặc cấp quyền. Xem [thiết kế](tv5-payment-notification-erd.md) và [ADR-0001](../adr/0001-notification-pii-retention.md).
 
-Dừng enqueue và worker trước khi đổi schema. Cả hai chiều khóa bảng trong transaction và yêu cầu bảng message trống. Nếu có dòng cũ, dừng để TV1 và TV5 đối soát fingerprint và mốc terminal theo ADR. Không xóa dữ liệu để vượt kiểm tra. Khi rollback, chờ xử lý xong attempt, dùng runtime tương thích và cần kế hoạch bảo toàn dữ liệu được TV1 duyệt nếu bảng có dữ liệu. Rollback không khôi phục PII đã che.
+Dừng enqueue và worker trước khi đổi schema. Cả hai chiều khóa bảng trong transaction và yêu cầu bảng message trống. Nếu có dòng cũ, đối soát fingerprint và mốc terminal theo [ADR-0001](../adr/0001-notification-pii-retention.md) trước khi thao tác; không xóa dữ liệu để vượt kiểm tra. Khi rollback, chờ xử lý xong attempt và dùng runtime tương thích. Rollback không khôi phục PII đã che.

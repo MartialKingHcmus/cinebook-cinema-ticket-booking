@@ -1,6 +1,6 @@
 # Auth và Users trong Core
 
-Đọc cùng [README Core](../../../README.md) và [contract TV1](../../../../../docs/api-contracts/tv1-auth-api.md). Khi xử lý một request, bắt đầu từ [app.js](../../app.js) để kiểm tra mount, sau đó theo [index.js](index.js) đến router, service và repository. `src/modules/users` chưa có router riêng.
+Đọc cùng [README Core](../../../README.md) và [contract TV1](../../../../../docs/api-contracts/tv1-auth-api.md). Khi xử lý một request, bắt đầu từ [app.js](../../app.js) để kiểm tra mount, sau đó theo [index.js](index.js) đến router, service và repository. Các thao tác người dùng nằm trong [users.router.js](users.router.js).
 
 ## Kiến trúc và phạm vi xác nhận
 

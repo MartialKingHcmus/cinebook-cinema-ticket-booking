@@ -17,7 +17,7 @@ apps/web/src/
 └── styles/         # 40 semantic design tokens (98 cặp tương phản WCAG AA) & stylesheet
 ```
 
-_(Thư mục đặt vé là `src/features/booking/`; mỗi feature giữ ranh giới riêng và được TV1 tích hợp vào `src/app/route-config.jsx`.)_
+_(Thư mục đặt vé là `src/features/booking/`; mỗi feature giữ ranh giới riêng và được đăng ký tại `src/app/route-config.jsx`.)_
 
 ## Cây route chính (`src/app/route-config.jsx`)
 
@@ -56,7 +56,7 @@ Chạy từ **thư mục gốc repository**:
 npm run dev:web                         # Chạy Vite dev server (localhost:5173)
 npm test -w @cinebook/web               # Chạy bộ test Vitest + React Testing Library
 npm run test:coverage -w @cinebook/web  # Kiểm tra độ bao phủ (ngưỡng >= 60% lines)
-npm run build -w @cinebook/web          # Đồng bộ docs bundle & build production
+npm run build -w @cinebook/web          # Build production SPA
 ```
 
 ## Tài liệu liên quan

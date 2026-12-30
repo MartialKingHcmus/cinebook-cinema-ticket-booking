@@ -6,14 +6,14 @@ Quản lý toàn bộ vòng đời đặt vé sau khi giữ ghế: tùy chọn t
 
 ## Endpoints
 
-| Method | Path                                         | Quyền                                     | Trạng thái tích hợp (`RC.6`)                                                        |
-| ------ | -------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------- |
-| `GET`  | `/api/v1/bookings/payment-options`           | Public                                    | Đã mount qua `runtime-assembly.js` khi bật `ENABLE_TV4_BOOKINGS`                    |
-| `POST` | `/api/v1/bookings`                           | Hold owner (`userId` hoặc `X-Hold-Token`) | Đã mount qua `runtime-assembly.js` khi bật `ENABLE_TV4_BOOKINGS`                    |
-| `POST` | `/api/v1/bookings/:bookingCode/cancel`       | Chủ đơn (`userId` hoặc guest `email`)     | Đã mount (kèm rate limiter mặc định 30 req/60s)                                     |
-| `POST` | `/api/v1/bookings/:bookingCode/resend-email` | Chủ đơn (`userId` hoặc guest `email`)     | Đã mount (chống spam qua rate limiter, dùng outbox/Notification)                    |
-| `POST` | `/api/v1/bookings/:bookingCode/mock-payment` | Chủ đơn (`userId` hoặc guest `email`)     | Đã mount có điều kiện (`ENABLE_CORE_MOCK_PAYMENT_PROXY`, chỉ dev/test/`cloud-demo`) |
-| `POST` | `/internal/payment-events`                   | Payment Service (HMAC raw body `±300s`)   | Đã mount dưới `/internal` (`express.raw`, giới hạn `1mb`)                           |
+| Method | Path                                         | Quyền                                     | Cơ chế & ghi chú                                                               |
+| ------ | -------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------ |
+| `GET`  | `/api/v1/bookings/payment-options`           | Public                                    | Mount qua `runtime-assembly.js` khi bật `ENABLE_TV4_BOOKINGS`                  |
+| `POST` | `/api/v1/bookings`                           | Hold owner (`userId` hoặc `X-Hold-Token`) | Mount qua `runtime-assembly.js` khi bật `ENABLE_TV4_BOOKINGS`                  |
+| `POST` | `/api/v1/bookings/:bookingCode/cancel`       | Chủ đơn (`userId` hoặc guest `email`)     | Kèm rate limiter mặc định 30 req/60s                                           |
+| `POST` | `/api/v1/bookings/:bookingCode/resend-email` | Chủ đơn (`userId` hoặc guest `email`)     | Chống spam qua rate limiter, dùng outbox/Notification                          |
+| `POST` | `/api/v1/bookings/:bookingCode/mock-payment` | Chủ đơn (`userId` hoặc guest `email`)     | Bật có điều kiện (`ENABLE_CORE_MOCK_PAYMENT_PROXY`, chỉ dev/test/`cloud-demo`) |
+| `POST` | `/internal/payment-events`                   | Payment Service (HMAC raw body `±300s`)   | Mount dưới `/internal` (`express.raw`, giới hạn `1mb`)                         |
 
 `createRefundService` + `createPostgresBookingStore` được tái sử dụng trực tiếp trong `runtime-assembly.js` cho module `admin-bookings` (`ENABLE_TV4_ADMIN_BOOKINGS`). Migration `202612290001_tv4_refund_email_outbox.js` bổ sung bảng `refund_email_outbox` tách biệt trạng thái gửi email hoàn tiền khỏi kết quả tài chính.
 
@@ -31,7 +31,7 @@ Protocol khóa tuân thủ chiều tăng dần toàn cục để tránh deadlock
   - `expirePendingBookings()`: khóa ghế → hold → booking, kiểm lại `clock` trước khi chuyển `PENDING_PAYMENT -> EXPIRED`.
   - `expireActiveSeatHolds()`: khóa ghế → hold, kiểm lại `clock` trước khi nhả hold quá hạn.
   - `processRefundRetries()`: bỏ qua `CONFIRMED + FAILED`, chuyển `MANUAL_REVIEW` nếu vượt `refundSlaMs` (mặc định 5 phút) hoặc giới hạn `maxLateRefundAttempts` (mặc định 5).
-  - Notification retry dùng `notification-payload.js` và `findNotificationRetryCandidateIds(limit)`; hiện lưu ý blocker `M065-D09-01` về lịch backoff/deadline cứng `confirmed_at + 15m` theo GOV-D09 đang chờ đồng bộ ở `runtime-assembly.js`.
+  - Notification retry dùng `notification-payload.js` và `findNotificationRetryCandidateIds(limit)`.
 
 ## Mã lỗi miền chính
 
