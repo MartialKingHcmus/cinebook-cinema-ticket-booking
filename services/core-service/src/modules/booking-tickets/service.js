@@ -21,7 +21,10 @@ function extractNormalizedRoles(actor) {
 }
 
 function buildTicketDetailDto(row, qrSecrets) {
-  const canIssueQr = row.bookingStatus === 'CONFIRMED' && row.status !== 'CANCELLED';
+  const canIssueQr =
+    !['PENDING', 'MANUAL_REVIEW'].includes(row.refundStatus) &&
+    row.bookingStatus === 'CONFIRMED' &&
+    row.status !== 'CANCELLED';
   let qrToken = null;
   if (canIssueQr) {
     const secret = resolveQrSecret(qrSecrets, row.qrKeyVersion);
@@ -37,6 +40,8 @@ function buildTicketDetailDto(row, qrSecrets) {
   }
 
   return {
+    ...(row.refundStatus && { refundStatus: row.refundStatus }),
+    ...(row.refundMethod && { refundMethod: row.refundMethod }),
     ticketCode: row.ticketCode,
     bookingCode: row.bookingCode,
     status: row.status,
@@ -122,6 +127,7 @@ export function createBookingTicketsService({ repository, qrSecrets, checkInLead
         bookingCode: booking.bookingCode,
         status: effectiveStatus,
         refundStatus: booking.refundStatus,
+        ...(booking.refundMethod && { refundMethod: booking.refundMethod }),
         paymentUrl: effectiveStatus === 'PENDING_PAYMENT' ? (booking.paymentUrl ?? null) : null,
         showtime: {
           id: booking.showtimeId,

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import * as schema from './ledger.schema.js';
 import {
+  withRefundReview,
   claimRefundQuery,
   insertPayment,
   findPayment,
@@ -110,7 +111,15 @@ export async function refundPayment(
     )
       return conflict;
     const isVnpay = payment.provider === 'VNPAY';
-    if (isVnpay && (!vnpay?.refundIp || !/^[0-9]{1,15}$/.test(payment.provider_reference ?? ''))) {
+    const manual =
+      isVnpay &&
+      body.reason === 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' &&
+      vnpay?.refundMode?.startsWith('MANUAL');
+    if (
+      isVnpay &&
+      !manual &&
+      (!vnpay?.refundIp || !/^[0-9]{1,15}$/.test(payment.provider_reference ?? ''))
+    ) {
       return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
     }
     return {
@@ -123,7 +132,9 @@ export async function refundPayment(
         idempotency_key: key,
         request_hash: hash,
         ...(isVnpay
-          ? { status: 'PENDING', provider_requested_at: true }
+          ? manual
+            ? { status: 'PENDING', resolution_method: vnpay.refundMode }
+            : { status: 'PENDING', provider_requested_at: true, resolution_method: 'AUTO' }
           : simulateRejection
             ? { status: 'FAILED', failure_code: 'REFUND_REJECTED', failure_http_status: 409 }
             : { status: 'REFUNDED' }),
@@ -133,6 +144,8 @@ export async function refundPayment(
   let { row } = result;
   if (!row) return { status: result.status, code: result.code };
   const { payment, created } = result;
+  if (row.status === 'PENDING' && row.resolution_method?.startsWith('MANUAL'))
+    return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
   if (row.status === 'PENDING' && row.provider_requested_at) {
     if (!vnpay?.refundIp) return { status: 409, code: 'REFUND_MANUAL_REVIEW' };
     const claimed = created ? row : await claimRefundQuery(db, row.id);
@@ -149,6 +162,7 @@ export async function refundPayment(
     data: {
       paymentId: row.payment_id,
       refundId: row.id,
+      ...(row.resolution_method?.startsWith('MANUAL') && { method: row.resolution_method }),
       bookingReference: body.bookingReference,
       amountVnd: row.amount_vnd,
       status: 'REFUNDED',
@@ -174,6 +188,7 @@ export async function paymentFacts(db, input) {
       facts.push({
         kind: 'REFUND',
         factId: row.refund_id,
+        ...(row.resolution_method === 'MANUAL_SIMULATED' && { simulated: true }),
         amountVnd: row.refunded_vnd,
         occurredAt: row.refunded_at.toISOString(),
       });
@@ -184,3 +199,134 @@ export async function paymentFacts(db, input) {
     facts: movements.get(bookingReference) ?? null,
   }));
 }
+
+// The original refund key identifies the attempt. A separate fingerprint binds the
+// final decision to its evidence and authenticated operator.
+export async function reviewRefund(db, paymentId, key, input, vnpay) {
+  const [, , bookingId, attempt] = schema.attemptKey.parse(key);
+  const requestedMode = vnpay?.refundMode?.startsWith('MANUAL') ? vnpay.refundMode : null;
+  const method = requestedMode === 'MANUAL_SIMULATED' ? requestedMode : 'MANUAL';
+  const hash = input && fingerprint(input);
+  return withRefundReview(db, paymentId, key, async ({ payment, row, other, audit, save }) => {
+    if (!payment) return missing;
+    if (
+      payment.provider !== 'VNPAY' ||
+      payment.booking_id !== bookingId ||
+      other ||
+      !['SUCCEEDED', 'REFUNDED'].includes(payment.status) ||
+      (row &&
+        (row.payment_id !== paymentId ||
+          row.attempt_no !== attempt ||
+          row.amount_vnd !== payment.amount_vnd ||
+          row.reason !== 'CUSTOMER_CANCELLED_BEFORE_CUTOFF')) ||
+      (payment.status === 'REFUNDED') !== (row?.status === 'REFUNDED')
+    )
+      return conflict;
+    if (
+      input &&
+      (input.amountVnd !== payment.amount_vnd ||
+        input.bookingReference !== payment.booking_reference ||
+        input.attempt !== attempt)
+    )
+      return conflict;
+    if (input && audit?.request_hash !== hash) {
+      if (!requestedMode || audit || (row && row.status !== 'PENDING')) return conflict;
+      // Fail closed: never allow manual terminal decisions (APPROVE/REJECT, MANUAL or
+      // MANUAL_SIMULATED) on an attempt already sent to the provider while outcome is pending.
+      if (row?.provider_requested_at) return conflict;
+      const approve = input.decision === 'APPROVE';
+      const simulated = method === 'MANUAL_SIMULATED';
+      const ref = input.evidence;
+      if (approve && simulated && (input.acknowledgeSimulation !== true || ref || input.refundedAt))
+        return invalidReview;
+      if (
+        approve &&
+        !simulated &&
+        (!/^[0-9]{1,15}$/.test(ref ?? '') ||
+          ref === payment.provider_reference ||
+          (row?.provider_refund_reference && row.provider_refund_reference !== ref) ||
+          !input.refundedAt ||
+          Date.parse(input.refundedAt) < payment.captured_at.getTime() - 999 ||
+          Date.parse(input.refundedAt) > Date.now())
+      )
+        return invalidReview;
+      if (
+        !approve &&
+        (input.refundedAt || input.acknowledgeSimulation || (row?.provider_requested_at && !ref))
+      )
+        return invalidReview;
+      const base = {
+        bookingReference: payment.booking_reference,
+        amountVnd: payment.amount_vnd,
+        paymentId,
+        reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+      };
+      const record = {
+        id: row?.id ?? randomUUID(),
+        payment_id: paymentId,
+        attempt_no: attempt,
+        amount_vnd: payment.amount_vnd,
+        reason: base.reason,
+        idempotency_key: key,
+        request_hash: fingerprint(base),
+      };
+      if (row && row.request_hash !== record.request_hash) return conflict;
+      const now = new Date();
+      row = await save(
+        record,
+        {
+          status: approve ? 'REFUNDED' : 'FAILED',
+          resolution_method: method,
+          resolved_at: now,
+          resolved_by: input.actorId,
+          resolution_note: input.note,
+          updated_at: now,
+          provider_next_query_at: null,
+          ...(approve
+            ? {
+                refunded_at: simulated ? now : new Date(input.refundedAt),
+                manual_reference: simulated ? 'SIM-' + record.id : ref,
+                ...(!simulated && { provider_refund_reference: ref }),
+              }
+            : { failure_code: 'REFUND_REJECTED', failure_http_status: 409 }),
+        },
+        {
+          actor_id: input.actorId,
+          decision: input.decision,
+          note: input.note,
+          evidence: ref ?? null,
+          method,
+          request_hash: hash,
+        },
+      );
+    }
+    return {
+      status: 200,
+      data: {
+        paymentId,
+        bookingReference: payment.booking_reference,
+        amountVnd: payment.amount_vnd,
+        attempt,
+        originalReference: payment.provider_reference,
+        sentToProvider: Boolean(row?.provider_requested_at),
+        method:
+          row?.status && row.status !== 'PENDING'
+            ? (row.resolution_method ?? 'AUTO')
+            : row?.provider_requested_at
+              ? 'AUTO'
+              : method,
+        status: row?.status ?? 'PENDING',
+        refundId: row?.id ?? null,
+        refundedAt: row?.refunded_at?.toISOString() ?? null,
+        manualReference: row?.manual_reference ?? null,
+        resolvedBy: row?.resolved_by ?? null,
+        enabled: Boolean(requestedMode) && !row?.provider_requested_at,
+      },
+    };
+  });
+}
+const invalidReview = {
+  status: 422,
+  code: 'VALIDATION_ERROR',
+  details: [{ path: 'body', issue: 'Invalid review evidence' }],
+};

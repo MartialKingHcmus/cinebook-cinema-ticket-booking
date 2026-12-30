@@ -199,6 +199,22 @@ describe('HTML email redesign (all 5 templates)', () => {
       expect(sent.attachments).toEqual([]);
       expect(sent.html).toContain('225.000');
       expect(sent.html).not.toContain('email-qr');
+      if (code === 'BOOKING_CANCELLED') {
+        await sendTemplateEmail({
+          transport,
+          from: 'no-reply@cinebook.test',
+          webOrigin: WEB_ORIGIN,
+          template: templates[code],
+          message: {
+            ...message,
+            payload: { ...message.payload, refundMethod: 'MANUAL_SIMULATED' },
+          },
+        });
+        const [demo] = transport.sendMail.mock.calls[1];
+        expect(demo.subject).toContain('Sandbox');
+        for (const content of [demo.html, demo.text])
+          expect(content).toContain('Không có chuyển tiền thực tế');
+      }
       if (code === 'LATE_PAYMENT_REFUNDED') {
         expect(sent.html).toContain('chưa phát hành vé');
       } else {
@@ -224,4 +240,78 @@ describe('Horizontal PDF ticket generation', () => {
       expect(pageMatches.length).toBe(count);
     },
   );
+
+  it('renders cancel reason on BOOKING_CANCELLED email and escapes HTML', () => {
+    const html = renderHtmlEmail({
+      templateCode: 'BOOKING_CANCELLED',
+      recipientName: 'Nguyễn Văn An',
+      payload: {
+        bookingCode: 'CBKREASON01',
+        movieTitle: 'Mùa gió qua sân',
+        posterUrl: 'https://cdn.moveek.com/storage/media/cache/short/poster.jpg',
+        cinemaName: 'Cinebook Nguyễn Du',
+        roomName: 'Phòng 01',
+        showtimeStartIso: '2026-12-30T11:00:00.000Z',
+        refundedAt: '2026-12-29T07:30:00.000Z',
+        refundedAmountVnd: 80000,
+        reasonLabel: 'Sự cố <script>vận hành</script>',
+      },
+      webOrigin: 'https://cinebook.example.test',
+    });
+    expect(html).toContain('Lý do hủy');
+    expect(html).toContain('Sự cố &lt;script&gt;vận hành&lt;/script&gt;');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('renders REFUND_REJECTED email cloned from refund layout without QR or PDF', () => {
+    const html = renderHtmlEmail({
+      templateCode: 'REFUND_REJECTED',
+      recipientName: 'Phạm Gia Hân',
+      payload: {
+        bookingCode: 'CBKREJECT01',
+        movieTitle: 'Hẻm nhỏ nhiều chuyện',
+        posterUrl: 'https://cdn.moveek.com/storage/media/cache/short/poster.jpg',
+        cinemaName: 'Cinebook Nguyễn Du',
+        roomName: 'Phòng 02',
+        showtimeStartIso: '2026-12-30T13:00:00.000Z',
+        rejectedAt: '2026-12-30T04:00:00.000Z',
+        amountVnd: 80000,
+        reasonLabel: 'Không tìm thấy giao dịch hoàn tiền',
+      },
+      webOrigin: 'https://cinebook.example.test',
+    });
+    expect(html).toContain('Yêu cầu hoàn tiền bị từ chối');
+    expect(html).toContain('Lý do từ chối');
+    expect(html).toContain('Không tìm thấy giao dịch hoàn tiền');
+    expect(html).toContain('80.000 ₫');
+    expect(html).toContain('Đơn đặt vé vẫn còn hiệu lực nếu chưa đến giờ chiếu');
+    expect(html).toContain('https://cinebook.example.test/bookings/CBKREJECT01');
+    expect(html).not.toContain('email-qr');
+    expect(html).not.toContain('MÃ VÉ');
+  });
+
+  it('renders CANCELLATION_RECEIVED email without QR or PDF', () => {
+    const html = renderHtmlEmail({
+      templateCode: 'CANCELLATION_RECEIVED',
+      recipientName: 'Nguyễn Minh Khôi',
+      payload: {
+        bookingCode: 'CBKRECV01',
+        movieTitle: 'Chuyến tàu cuối cùng',
+        posterUrl: 'https://cdn.moveek.com/storage/media/cache/short/poster.jpg',
+        cinemaName: 'Cinebook Nguyễn Du',
+        roomName: 'Phòng 01',
+        showtimeStartIso: '2026-12-30T11:00:00.000Z',
+        requestedAt: '2026-12-30T05:00:00.000Z',
+        amountVnd: 80000,
+        reasonLabel: 'Yêu cầu hủy từ khách hàng',
+      },
+      webOrigin: 'https://cinebook.example.test',
+    });
+    expect(html).toContain('Đã tiếp nhận yêu cầu hủy');
+    expect(html).toContain('Lý do hủy');
+    expect(html).toContain('Yêu cầu hủy từ khách hàng');
+    expect(html).toContain('80.000 ₫');
+    expect(html).toContain('https://cinebook.example.test/bookings/CBKRECV01');
+    expect(html).not.toContain('email-qr');
+  });
 });

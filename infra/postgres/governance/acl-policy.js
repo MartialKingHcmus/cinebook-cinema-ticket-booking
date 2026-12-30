@@ -423,6 +423,10 @@ export const ACL_OBJECT_MANIFESTS = Object.freeze({
           tv5: ['attempt_count', 'next_retry_at', 'status', 'delivered_at'],
         }),
       }),
+      refund_review_audit: Object.freeze({
+        runtime: ['SELECT', 'INSERT'],
+        devGroups: Object.freeze({}),
+      }),
       payment_refunds: Object.freeze({
         runtime: ['SELECT', 'INSERT', 'UPDATE'],
         devGroups: Object.freeze({

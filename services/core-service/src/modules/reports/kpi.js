@@ -10,6 +10,7 @@ export function showtimeKpis(sellableSeatCount, ticketStatuses) {
 }
 
 export const movement = z.object({
+  simulated: z.boolean().optional(),
   kind: z.enum(['CAPTURE', 'REFUND']),
   factId: z.uuid(),
   occurredAt: z.iso.datetime(),

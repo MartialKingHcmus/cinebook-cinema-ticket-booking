@@ -7,7 +7,12 @@ import { createSafeHttpSerializers } from '@cinebook/contracts/request-context';
 import { createApp } from '../src/app.js';
 import { loadVnpayConfig } from '../src/config/vnpay-env.js';
 import { issueDemoGrant, simulatePayment } from '../src/modules/payments/gateway.service.js';
-import { paymentFacts, refundPayment } from '../src/modules/payments/ledger.service.js';
+import {
+  paymentFacts,
+  refundPayment,
+  reviewRefund,
+} from '../src/modules/payments/ledger.service.js';
+import { settleProviderRefund } from '../src/modules/payments/ledger.repository.js';
 import { buildVnpayCheckoutUrl, vnpayDate } from '../src/modules/payments/vnpay.js';
 import {
   createPaymentInternalRouter,
@@ -102,6 +107,108 @@ function signedRefundResponse(command, fields, overrides = {}) {
 describePaymentDatabase(
   'VNPAY refund recovery',
   (getDb) => {
+    it('does not enable manual decisions when AUTO is explicitly configured', async () => {
+      const db = getDb(),
+        api = buildApp(db, { ...config, refundMode: 'AUTO', refundIp: '192.0.2.5' }),
+        booking = payload();
+      const {
+        body: { data },
+      } = await create(api, booking).expect(201);
+      expect((await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl)))).body.RspCode).toBe('00');
+      const url = '/internal/payments/' + data.paymentId + '/refund-review';
+      const call = (req) =>
+        auth(req).set('Idempotency-Key', 'refund:booking:' + booking.bookingId + ':attempt-1');
+      expect((await call(api.get(url)).expect(200)).body.data.enabled).toBe(false);
+      await call(api.post(url))
+        .send({
+          bookingReference: booking.bookingReference,
+          amountVnd: booking.amountVnd,
+          actorId: randomUUID(),
+          attempt: 1,
+          note: 'test',
+          decision: 'APPROVE',
+          evidence: '55551111',
+          refundedAt: new Date().toISOString(),
+        })
+        .expect(409);
+      expect(await db('payment_refunds').where({ payment_id: data.paymentId })).toHaveLength(0);
+    });
+    it('requires valid evidence for legacy manual review without an existing row', async () => {
+      const db = getDb(),
+        api = buildApp(db, { ...config, refundMode: 'MANUAL' }),
+        b = payload();
+      const {
+        body: { data },
+      } = await create(api, b).expect(201);
+      expect((await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl)))).body.RspCode).toBe('00');
+      const path = '/internal/payments/' + data.paymentId + '/refund-review';
+      const input = {
+        bookingReference: b.bookingReference,
+        amountVnd: b.amountVnd,
+        actorId: randomUUID(),
+        attempt: 1,
+        note: 'confirmed by operator',
+        decision: 'APPROVE',
+      };
+      const submit = (extra) =>
+        auth(api.post(path))
+          .set('Idempotency-Key', 'refund:booking:' + b.bookingId + ':attempt-1')
+          .send({ ...input, ...extra });
+      await submit({}).expect(422);
+      await submit({ attempt: 2 }).expect(409);
+      const result = await submit({
+        evidence: '1234123412',
+        refundedAt: new Date().toISOString(),
+      }).expect(200);
+      expect(result.body.data).toMatchObject({
+        status: 'REFUNDED',
+        method: 'MANUAL',
+        manualReference: '1234123412',
+      });
+    });
+    it.each(['APPROVE', 'REJECT'])('manual Sandbox decision %s is atomic', async (decision) => {
+      const db = getDb(),
+        api = buildApp(db, { ...config, refundMode: 'MANUAL_SIMULATED' }),
+        b = payload();
+      const {
+        body: { data },
+      } = await create(api, b).expect(201);
+      expect((await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl)))).body.RspCode).toBe('00');
+      const url = '/internal/payments/' + data.paymentId + '/refund';
+      const call = (req) =>
+        auth(req).set('Idempotency-Key', 'refund:booking:' + b.bookingId + ':attempt-1');
+      const info = { bookingReference: b.bookingReference, amountVnd: b.amountVnd };
+      await call(api.post(url))
+        .send({ ...info, reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' })
+        .expect(409);
+      const review = url + '-review';
+      await api.get(review).expect(401);
+      const current = await call(api.get(review)).expect(200);
+      expect(current.body.data).toMatchObject({
+        status: 'PENDING',
+        sentToProvider: false,
+        method: 'MANUAL_SIMULATED',
+      });
+      const input = {
+        ...info,
+        actorId: randomUUID(),
+        attempt: 1,
+        note: 'demo',
+        decision,
+        ...(decision === 'APPROVE' && { acknowledgeSimulation: true }),
+      };
+      const submit = () => call(api.post(review)).send(input);
+      const [first, second] = await Promise.all([submit(), submit()]);
+      expect(first.status).toBe(200);
+      expect(first.body.data.status).toBe(decision === 'APPROVE' ? 'REFUNDED' : 'FAILED');
+      expect(second.body.data).toEqual(first.body.data);
+      await call(api.post(review))
+        .send({ ...input, actorId: randomUUID() })
+        .expect(409);
+      expect(
+        await db('refund_review_audit').where({ refund_id: first.body.data.refundId }),
+      ).toHaveLength(1);
+    });
     it.each([
       'timeout',
       'invalid signature',
@@ -213,6 +320,21 @@ describe('VNPAY configuration and checkout', () => {
       PAYMENT_VNPAY_TMN_CODE: config.tmnCode,
       PAYMENT_VNPAY_HASH_SECRET: config.hashSecret,
     };
+    expect(
+      loadVnpayConfig({
+        ...env,
+        ENABLE_PAYMENT_VNPAY_REFUND: 'true',
+        PAYMENT_VNPAY_REFUND_MODE: 'MANUAL_SIMULATED',
+      }),
+    ).toEqual({ ...config, refundMode: 'MANUAL_SIMULATED' });
+    expect(() =>
+      loadVnpayConfig({
+        ...env,
+        PAYMENT_VNPAY_REFUND_MODE: 'MANUAL_SIMULATED',
+        NODE_ENV: 'production',
+      }),
+    ).toThrow();
+    expect(() => loadVnpayConfig({ ...env, PAYMENT_VNPAY_REFUND_MODE: 'AUTO' })).toThrow();
     expect(loadVnpayConfig(env)).toEqual(config);
     expect(
       loadVnpayConfig({
@@ -624,6 +746,114 @@ describePaymentDatabase(
           amountVnd: body.amountVnd,
         }),
       ]);
+    }, 15000);
+
+    it('blocks MANUAL and MANUAL_SIMULATED terminal decisions on AUTO timeout and preserves late REFUNDED settlement', async () => {
+      const db = getDb();
+      const api = buildApp(db);
+      const body = payload();
+      const {
+        body: { data },
+      } = await create(api, body).expect(201);
+      const ipnRes = await api.get(ipn + '?' + sign(ipnFields(data.paymentUrl))).expect(200);
+      expect(ipnRes.body.RspCode).toBe('00');
+
+      const refundKey = 'refund:booking:' + body.bookingId + ':attempt-1';
+      const autoRes = await refundPayment(
+        db,
+        {
+          paymentId: data.paymentId,
+          bookingReference: body.bookingReference,
+          amountVnd: body.amountVnd,
+          reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+        },
+        refundKey,
+        {
+          vnpay: { ...config, refundIp: '192.0.2.5' },
+          fetchImpl: async () => {
+            throw new Error('simulated timeout');
+          },
+        },
+      );
+      expect(autoRes).toEqual({ status: 503, code: 'REFUND_IN_PROGRESS' });
+
+      const pendingRow = await db('payment_refunds')
+        .where({ payment_id: data.paymentId, idempotency_key: refundKey })
+        .first();
+      expect(pendingRow.status).toBe('PENDING');
+      expect(pendingRow.provider_requested_at).toBeTruthy();
+
+      const actorId = randomUUID();
+      for (const refundMode of ['MANUAL', 'MANUAL_SIMULATED']) {
+        const snapshot = await reviewRefund(db, data.paymentId, refundKey, null, { refundMode });
+        expect(snapshot.status).toBe(200);
+        expect(snapshot.data).toMatchObject({
+          status: 'PENDING',
+          refundId: pendingRow.id,
+          sentToProvider: true,
+          method: 'AUTO',
+          enabled: false,
+        });
+
+        const rejectRes = await reviewRefund(
+          db,
+          data.paymentId,
+          refundKey,
+          {
+            decision: 'REJECT',
+            attempt: 1,
+            actorId,
+            bookingReference: body.bookingReference,
+            amountVnd: body.amountVnd,
+            note: 'Attempt reject while AUTO pending',
+            ...(refundMode === 'MANUAL' ? { evidence: 'BANK-CHECK-01' } : {}),
+          },
+          { refundMode },
+        );
+        expect(rejectRes).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+
+        const approveRes = await reviewRefund(
+          db,
+          data.paymentId,
+          refundKey,
+          {
+            decision: 'APPROVE',
+            attempt: 1,
+            actorId,
+            bookingReference: body.bookingReference,
+            amountVnd: body.amountVnd,
+            note: 'Attempt approve while AUTO pending',
+            ...(refundMode === 'MANUAL_SIMULATED'
+              ? { acknowledgeSimulation: true }
+              : { evidence: '15499988', refundedAt: new Date().toISOString() }),
+          },
+          { refundMode },
+        );
+        expect(approveRes).toEqual({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+      }
+
+      expect(await db('refund_review_audit').where({ refund_id: pendingRow.id })).toHaveLength(0);
+
+      const settledAt = new Date(Math.max(Date.now(), pendingRow.provider_requested_at.getTime()));
+      await settleProviderRefund(db, data.paymentId, pendingRow.id, {
+        status: 'REFUNDED',
+        reference: '15499988',
+        refundedAt: settledAt,
+      });
+
+      const finalSnapshot = await reviewRefund(db, data.paymentId, refundKey, null, {
+        refundMode: 'MANUAL',
+      });
+      expect(finalSnapshot.status).toBe(200);
+      expect(finalSnapshot.data).toMatchObject({
+        status: 'REFUNDED',
+        refundId: pendingRow.id,
+        sentToProvider: true,
+        method: 'AUTO',
+      });
+      expect((await db('payment_transactions').where({ id: data.paymentId }).first()).status).toBe(
+        'REFUNDED',
+      );
     }, 15000);
   },
   { concurrentConnections: true },

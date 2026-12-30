@@ -6,6 +6,7 @@ import { createMockPaymentService } from './mock-payment-service.js';
 import { createRefundEmailRepository } from './refund-email.repository.js';
 import { createRefundEmailDispatcher } from './refund-email.js';
 import { createRefundService } from './refund-service.js';
+import { createResendEmailService } from './resend-email-service.js';
 import { createPostgresBookingStore } from './repository.js';
 import { createBookingsRouter, createPaymentWebhookRouter } from './router.js';
 import { createBookingSweeper } from './sweeper.js';
@@ -70,6 +71,13 @@ export function createBookingsModule({
     availabilityBus,
     dispatchRefundEmail,
   });
+  const resendEmailService = createResendEmailService({
+    store,
+    notificationClient,
+    qrSecrets,
+    qrSecret,
+    qrKeyVersion,
+  });
   const mockPaymentService =
     enableMockPaymentProxy === true
       ? createMockPaymentService({
@@ -118,6 +126,7 @@ export function createBookingsModule({
   const router = createBookingsRouter({
     checkoutService,
     refundService,
+    resendEmailService,
     mockPaymentService,
     mockPaymentEnabled: enableMockPaymentProxy === true,
     optionalAuthenticate,

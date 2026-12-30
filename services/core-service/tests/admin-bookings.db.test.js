@@ -13,6 +13,7 @@ const allDiscoveredMigrations = new Map(
     import.meta.glob(
       [
         '../src/db/migrations/2026121400[0-9][0-9]_*.js',
+        '../src/db/migrations/*_manual_refund.js',
         '../src/db/migrations/*_refund_email_outbox.js',
       ],
       { eager: true },
@@ -596,6 +597,118 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
       }
     }
 
+    it.each(['APPROVE', 'REJECT'])(
+      'reconciles a manual cancellation: %s',
+      async (decision) => {
+        await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
+          const id = fixtures.bookingCancellableId;
+          const url = '/api/v1/admin/bookings/' + id;
+          const admin = (call) => call.set('Authorization', 'Bearer admin');
+          await admin(request(app).post(url + '/cancel'))
+            .send({ reason: 'CUSTOMER_REQUEST' })
+            .expect(202);
+          const booking = await db('bookings').where({ id }).first();
+          const path = url + '/refund-review';
+          await request(app).get(path).set('Authorization', 'Bearer manager-a').expect(403);
+          const snapshot = {
+            paymentId: booking.payment_id,
+            bookingReference: booking.booking_code,
+            amountVnd: booking.total_vnd,
+            attempt: 1,
+            refundId: randomUUID(),
+            method: 'MANUAL_SIMULATED',
+            originalReference: '1234',
+            manualReference: null,
+            resolvedBy: null,
+            sentToProvider: true,
+            enabled: true,
+            refundedAt: null,
+            status: 'PENDING',
+          };
+          paymentClient.reviewRefund = vi
+            .fn()
+            .mockResolvedValueOnce(snapshot)
+            .mockResolvedValueOnce({
+              ...snapshot,
+              status: decision === 'APPROVE' ? 'REFUNDED' : 'FAILED',
+              resolvedBy: fixtures.adminId,
+              refundedAt: decision === 'APPROVE' ? new Date().toISOString() : null,
+            });
+          await admin(request(app).get(path)).expect(200);
+          await admin(request(app).post(path))
+            .send({ decision, attempt: 2, note: 'test' })
+            .expect(409);
+          await admin(request(app).post(path))
+            .send({
+              decision,
+              attempt: 1,
+              note: 'test',
+              ...(decision === 'APPROVE' ? { acknowledgeSimulation: true } : { evidence: 'demo' }),
+            })
+            .expect(200);
+          expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+          expect(paymentClient.reviewRefund.mock.calls[1][2].actorId).toBe(fixtures.adminId);
+          const saved = await db('bookings').where({ id }).first();
+          expect(saved.refund_status).toBe(decision === 'APPROVE' ? 'SUCCEEDED' : 'FAILED');
+          expect(saved.status).toBe(decision === 'APPROVE' ? 'CANCELLED' : 'CONFIRMED');
+          const mails = await db('refund_email_outbox');
+          const byCode = (code) => mails.filter((m) => m.message?.templateCode === code);
+          expect(byCode('CANCELLATION_RECEIVED')).toHaveLength(1);
+          if (decision === 'APPROVE') {
+            const cancelled = byCode('BOOKING_CANCELLED');
+            expect(cancelled).toHaveLength(1);
+            expect(cancelled[0].message.payload.refundMethod).toBe('MANUAL_SIMULATED');
+          } else {
+            expect(byCode('REFUND_REJECTED')).toHaveLength(1);
+            expect(byCode('BOOKING_CANCELLED')).toHaveLength(0);
+          }
+        }, 'IDEMPOTENCY_CONFLICT');
+      },
+      30000,
+    );
+    it('uses a read-only lookup after a lost approval response', async () => {
+      await withFixtures(async ({ app, db, fixtures, paymentClient, bookingsMod }) => {
+        const id = fixtures.bookingCancellableId;
+        const url = '/api/v1/admin/bookings/' + id;
+        const admin = (call) => call.set('Authorization', 'Bearer admin');
+        await admin(request(app).post(url + '/cancel'))
+          .send({ reason: 'CUSTOMER_REQUEST' })
+          .expect(202);
+        const booking = await db('bookings').where({ id }).first();
+        paymentClient.reviewRefund = vi
+          .fn()
+          .mockRejectedValueOnce(new Error('timeout'))
+          .mockResolvedValueOnce({
+            paymentId: booking.payment_id,
+            bookingReference: booking.booking_code,
+            amountVnd: booking.total_vnd,
+            attempt: 1,
+            refundId: randomUUID(),
+            method: 'MANUAL_SIMULATED',
+            originalReference: '1234',
+            manualReference: 'SIM-123',
+            resolvedBy: fixtures.adminId,
+            sentToProvider: false,
+            enabled: true,
+            refundedAt: new Date().toISOString(),
+            status: 'REFUNDED',
+          });
+        await admin(request(app).post(url + '/refund-review'))
+          .send({ decision: 'APPROVE', attempt: 1, note: 'test', acknowledgeSimulation: true })
+          .expect(503);
+        const beforeSync = await db('refund_email_outbox');
+        expect(beforeSync.map((m) => m.message?.templateCode)).toEqual(['CANCELLATION_RECEIVED']);
+        await db('bookings').where({ id }).update({ refund_sync_at: db.fn.now() });
+        await bookingsMod.sweeper.processRefundRetries();
+        expect(paymentClient.reviewRefund.mock.calls[1][2]).toBeNull();
+        expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
+        const afterSync = await db('refund_email_outbox');
+        expect(afterSync.map((m) => m.message?.templateCode).sort()).toEqual([
+          'BOOKING_CANCELLED',
+          'CANCELLATION_RECEIVED',
+        ]);
+      }, 'IDEMPOTENCY_CONFLICT');
+    }, 30000);
     it('enforces PG17 cluster scope, redacted DTOs, and admin cancel audit/guards', async () => {
       await withFixtures(async ({ app, db, fixtures, paymentClient }) => {
         // Manager A sees 3 Cluster A bookings (not Cluster B) and NO guest PII or QR.
@@ -833,7 +946,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         const manualRow = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
         expect(manualRow.refund_next_retry_at).toBeNull();
-        expect(await db('refund_email_outbox')).toHaveLength(0);
+        const manualMails = await db('refund_email_outbox');
+        expect(manualMails.map((m) => m.message?.templateCode)).toEqual(['CANCELLATION_RECEIVED']);
         expect(await bookingsMod.sweeper.processRefundRetries()).toBe(0);
 
         // R39-F04 & R39-F06: revoking manager cluster assignment blocks even with stale req.user.clusterIds & returns no-store on errors

@@ -28,6 +28,7 @@ import { downloadTicketPdf } from './ticket-pdf.js';
 import {
   accessGuestTicket,
   fetchCustomerTicket,
+  getRefundStatusLabel,
   getTicketErrorMessage,
   getTicketStatusMeta,
   guestTicketAccessSchema,
@@ -555,6 +556,7 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
   const useCustomerLookup = Boolean(accessToken) && !forceGuestMode;
 
   const customerTicketQuery = useQuery({
+    refetchInterval: (q) => (q.state.data?.status === 'VALID' ? 15000 : false),
     queryKey: ticketsQueryKeys.ticket(normalizedTicketCode, sessionId),
     queryFn: ({ signal }) => fetchCustomerTicket(normalizedTicketCode, { accessToken, signal }),
     enabled: useCustomerLookup && sessionId > 0,
@@ -594,11 +596,36 @@ function TicketDetailContent({ normalizedTicketCode, accessToken, sessionId }) {
     },
   });
 
+  const guestSession = guestAccessMutation.variables;
+  useEffect(() => {
+    if (useCustomerLookup || !guestSession || guestTicket?.status !== 'VALID') return;
+    const controller = new AbortController();
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const data = await accessGuestTicket(guestSession.ticketCode, guestSession.values, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted && isCurrentSession(guestSession)) setGuestTicket(data);
+      } catch {
+        if (!controller.signal.aborted) setGuestTicket(null);
+      }
+    }, 30000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [guestTicket, guestSession, useCustomerLookup]);
   const activeTicket = useCustomerLookup ? customerTicketQuery.data : guestTicket;
 
   if (activeTicket) {
     return (
       <div className="flex flex-col gap-5">
+        {activeTicket.refundStatus && activeTicket.refundStatus !== 'NONE' && (
+          <p role="status">
+            {getRefundStatusLabel(activeTicket.refundStatus, activeTicket.refundMethod)}
+          </p>
+        )}
         <TicketCard ticket={activeTicket} />
         <div className="flex justify-center print:hidden">
           <Button asChild variant="outline">

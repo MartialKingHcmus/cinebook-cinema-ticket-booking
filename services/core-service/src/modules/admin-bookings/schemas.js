@@ -1,3 +1,4 @@
+import { reviewSnapshot, reviewDecision } from '@cinebook/contracts';
 import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
 import {
   createPaginatedResponseSchema,
@@ -25,6 +26,7 @@ export const managerBookingsQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).max(PG_INT32_MAX).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
+    refundStatus: z.enum(['NONE', 'PENDING', 'MANUAL_REVIEW', 'SUCCEEDED', 'FAILED']).optional(),
     cinemaId: z.uuid('cinemaId must be a valid UUID').optional(),
     showtimeId: z.uuid('showtimeId must be a valid UUID').optional(),
     status: z
@@ -69,6 +71,7 @@ export const bookingOpsSummaryDtoSchema = z.object({
   showtimeId: z.uuid(),
   startAt: z.string(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED']),
+  refundMethod: z.enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED']).optional(),
   refundStatus: z.enum(['NONE', 'PENDING', 'SUCCEEDED', 'FAILED', 'MANUAL_REVIEW']),
   totalVnd: z.number().int().positive(),
   createdAt: z.string(),
@@ -96,6 +99,7 @@ export const adminCancelSucceededDtoSchema = z.object({
 export const adminCancelPendingDtoSchema = z.object({
   bookingCode: z.string(),
   status: z.literal('CONFIRMED'),
+  refundMethod: z.enum(['AUTO', 'MANUAL', 'MANUAL_SIMULATED']).optional(),
   refundStatus: z.enum(['PENDING', 'MANUAL_REVIEW']),
   message: z.string(),
 });
@@ -178,6 +182,43 @@ export function registerAdminBookingsOpenApi(registry) {
     },
   });
 
+  for (const method of ['get', 'post']) {
+    registry.registerPath({
+      method,
+      path: '/api/v1/admin/bookings/{bookingId}/refund-review',
+      operationId: method + 'BookingRefundReview',
+      summary: 'Review full VNPAY refund (Admin)',
+      tags: ['Operations Bookings'],
+      security: [{ bearerAuth: [] }],
+      request: {
+        params: bookingIdParamSchema,
+        ...(method === 'post' && {
+          body: { required: true, content: { 'application/json': { schema: reviewDecision } } },
+        }),
+      },
+      responses: {
+        200: {
+          description: 'Review state',
+          content: {
+            'application/json': {
+              schema: createSuccessResponseSchema(
+                reviewSnapshot.extend({ requestedAt: z.iso.datetime() }),
+              ),
+            },
+          },
+        },
+        ...Object.fromEntries(
+          [400, 401, 403, 404, 409, 422, 503].map((status) => [
+            status,
+            {
+              description: 'Review failed',
+              content: { 'application/json': { schema: errorResponseSchema } },
+            },
+          ]),
+        ),
+      },
+    });
+  }
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/bookings/{bookingId}/cancel',

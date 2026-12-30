@@ -1,0 +1,36 @@
+{
+  "request": {
+    "decision": "APPROVE",
+    "attempt": 1,
+    "note": "Xác nhận mô phỏng Sandbox",
+    "acknowledgeSimulation": true
+  },
+  "success": {
+    "data": {
+      "paymentId": "9113eb34-44f4-42ef-83a4-e76d51bd024a",
+      "bookingReference": "CBKDEMO1",
+      "amountVnd": 80000,
+      "attempt": 1,
+      "status": "REFUNDED",
+      "refundId": "270f609e-16ee-428e-8ae4-119173e5014f",
+      "refundedAt": "2026-12-29T18:05:00.000Z",
+      "originalReference": "12345678",
+      "sentToProvider": false,
+      "method": "MANUAL_SIMULATED",
+      "manualReference": "SIM-270f609e-16ee-428e-8ae4-119173e5014f",
+      "resolvedBy": "43408633-0bf7-467e-9b96-6e2fc5543866",
+      "enabled": true,
+      "requestedAt": "2026-12-29T18:00:00.000Z"
+    },
+    "meta": {
+      "requestId": "123e4567-e89b-42d3-a456-426614174000"
+    }
+  },
+  "conflict": {
+    "error": {
+      "code": "REFUND_STATE_CONFLICT",
+      "message": "Refresh the refund review",
+      "requestId": "123e4567-e89b-42d3-a456-426614174000"
+    }
+  }
+}

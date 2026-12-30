@@ -12,6 +12,7 @@ const migrations = new Map(
     import.meta.glob(
       [
         '../src/db/migrations/2026121400[01][0-9]_*.js',
+        '../src/db/migrations/*_manual_refund.js',
         '../src/db/migrations/20261227000[12]_*.js',
       ],
       { eager: true },

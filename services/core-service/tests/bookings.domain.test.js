@@ -236,6 +236,7 @@ describe('bookings schemas, crypto and M03 pricing rules', () => {
       '/api/v1/bookings/payment-options',
       '/api/v1/bookings',
       '/api/v1/bookings/{bookingCode}/cancel',
+      '/api/v1/bookings/{bookingCode}/resend-email',
       '/internal/payment-events',
     ]);
     expect(doc.paths['/api/v1/bookings'].post.responses['503']).toBeDefined();

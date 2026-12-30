@@ -1676,11 +1676,7 @@
   transition: background 0.2s;
 }
 .cine-filter-options button:hover {
-  background: var(--background);
-}
-.cine-filter-options button[aria-pressed='true'] {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  background: var(--surface-hover);
 }
 .cine-filter-chips {
   display: flex;
@@ -2404,11 +2400,28 @@
   }
 }
 .cine-showtime-temporal {
-  color-scheme: light;
   font-variant-numeric: tabular-nums;
 }
-:root[data-theme='dark'] .cine-showtime-temporal {
+
+.cine-app input:is([type='date'], [type='time'], [type='datetime-local']) {
+  color: var(--foreground);
+  background-color: var(--surface);
+  accent-color: var(--primary);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] .cine-app input:is([type='date'], [type='time'], [type='datetime-local']) {
   color-scheme: dark;
+}
+
+.cine-app [role='combobox'][aria-expanded='true']:not([aria-invalid='true']) {
+  border-color: var(--primary);
+}
+
+.cine-app div[role='listbox'] > [role='option'][aria-selected='true']:not(:disabled),
+.cine-filter-options button[aria-pressed='true'] {
+  color: var(--primary);
+  background-color: color-mix(in srgb, var(--primary) 12%, var(--surface));
 }
 .cine-showtime-slot[aria-pressed='true'] {
   border-color: var(--primary);

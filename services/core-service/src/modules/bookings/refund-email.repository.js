@@ -1,7 +1,26 @@
 const table = 'refund_email_outbox';
 
-// Called inside the transaction that records the successful refund.
-export async function recordRefundEmail(trx, booking, templateCode, refundedAt, now) {
+export const ADMIN_CANCEL_REASON_LABELS = Object.freeze({
+  OPERATIONAL_ISSUE: 'Sự cố vận hành rạp / suất chiếu',
+  CUSTOMER_REQUEST: 'Yêu cầu hủy từ khách hàng',
+});
+
+function normalizeReasonLabel(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, 200);
+}
+
+// Called inside the transaction that records the refund outcome.
+export async function recordRefundEmail(
+  trx,
+  booking,
+  templateCode,
+  eventAt,
+  now,
+  { refundId = null, reasonLabel = null, amountVnd = null } = {},
+) {
   const row = await trx('showtimes as st')
     .join('movies as m', 'm.id', 'st.movie_id')
     .join('cinemas as c', 'c.id', 'st.cinema_id')
@@ -18,32 +37,56 @@ export async function recordRefundEmail(trx, booking, templateCode, refundedAt, 
     : { email: booking.guest_email, full_name: booking.guest_name };
   const posterUrl =
     typeof row?.posterUrl === 'string' && row.posterUrl.trim() ? row.posterUrl.trim() : null;
+  const cleanReason = normalizeReasonLabel(reasonLabel);
+  const basePayload = row
+    ? {
+        movieTitle: row.movieTitle,
+        ...(posterUrl ? { posterUrl } : {}),
+        cinemaName: row.cinemaName,
+        roomName: row.roomName,
+        bookingCode: booking.booking_code,
+        showtimeStartIso: booking.showtime_start_at.toISOString(),
+        ...(cleanReason ? { reasonLabel: cleanReason } : {}),
+      }
+    : null;
   const message =
-    row && contact?.email && contact.full_name
+    basePayload && contact?.email && contact.full_name
       ? {
           templateCode,
           recipientEmail: contact.email,
           recipientName: contact.full_name,
-          payload: {
-            movieTitle: row.movieTitle,
-            ...(posterUrl ? { posterUrl } : {}),
-            cinemaName: row.cinemaName,
-            roomName: row.roomName,
-            bookingCode: booking.booking_code,
-            showtimeStartIso: booking.showtime_start_at.toISOString(),
-            refundedAt: refundedAt ?? now.toISOString(),
-            refundedAmountVnd: booking.refund_amount_vnd,
-          },
+          payload:
+            templateCode === 'REFUND_REJECTED'
+              ? {
+                  ...basePayload,
+                  rejectedAt: eventAt ?? now.toISOString(),
+                  amountVnd: amountVnd ?? booking.total_vnd,
+                }
+              : templateCode === 'CANCELLATION_RECEIVED'
+                ? {
+                    ...basePayload,
+                    requestedAt: eventAt ?? now.toISOString(),
+                    amountVnd: amountVnd ?? booking.total_vnd,
+                  }
+                : {
+                    ...basePayload,
+                    ...(booking.refund_method && { refundMethod: booking.refund_method }),
+                    refundedAt: eventAt ?? now.toISOString(),
+                    refundedAmountVnd: booking.refund_amount_vnd,
+                  },
         }
       : null;
-  await trx(table).insert({
-    refund_id: booking.refund_id,
-    booking_id: booking.id,
-    created_at: now,
-    message,
-    status: message ? 'PENDING' : 'FAILED',
-    next_attempt_at: message ? now : null,
-  });
+  await trx(table)
+    .insert({
+      refund_id: refundId ?? booking.refund_id,
+      booking_id: booking.id,
+      created_at: now,
+      message,
+      status: message ? 'PENDING' : 'FAILED',
+      next_attempt_at: message ? now : null,
+    })
+    .onConflict('refund_id')
+    .ignore();
 }
 
 export function createRefundEmailRepository(db) {

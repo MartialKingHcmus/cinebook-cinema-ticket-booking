@@ -157,6 +157,24 @@ export function createHttpPaymentClient({
       }
     },
 
+    async reviewRefund(paymentId, key, input, requestId) {
+      const path =
+        '/internal/payments/' +
+        assertSafePathSegment(paymentId, 'paymentId', { requireUuid: true }) +
+        '/refund-review';
+      const options = {
+        authHeaders: { 'X-Api-Key': apiKey, 'Idempotency-Key': assertIdempotencyKey(key) },
+        requestId,
+      };
+      try {
+        const response = input
+          ? await http.post(path, input, options)
+          : await http.get(path, options);
+        return response.data?.data;
+      } catch (error) {
+        return mapRefundError(error);
+      }
+    },
     async refundPayment(paymentId, payload, { idempotencyKey, signal, requestId } = {}) {
       const encodedId = assertSafePathSegment(paymentId, 'paymentId', { requireUuid: true });
       const key = assertIdempotencyKey(idempotencyKey);

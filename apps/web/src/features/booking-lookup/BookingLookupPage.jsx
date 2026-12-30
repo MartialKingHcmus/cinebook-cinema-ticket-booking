@@ -19,6 +19,7 @@ import {
   cancelBookingRequest,
   fetchPublicBooking,
   getSafePaymentContinuation,
+  resendBookingEmailRequest,
 } from './booking-lookup.api.js';
 
 const STATUS_META = {
@@ -56,7 +57,7 @@ const TICKET_STATUS_LABEL = {
 const REFUND_LABELS = {
   NONE: 'Không có yêu cầu hoàn tiền',
   PENDING: 'Đang chờ hoàn tiền',
-  MANUAL_REVIEW: 'Đang đối soát thủ công (đã dừng thử lại tự động)',
+  MANUAL_REVIEW: 'Đang chờ quản trị viên xác nhận hoàn tiền',
   SUCCEEDED: 'Đã hoàn tiền',
   FAILED: 'Hoàn tiền bị từ chối / thất bại',
 };
@@ -96,6 +97,7 @@ function getCancelErrorMessage(error) {
 function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal, checkIn }) {
   const queryClient = useQueryClient();
   const [showCancelForm, setShowCancelForm] = useState(false);
+  const [showResendForm, setShowResendForm] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [pendingCancelPayload, setPendingCancelPayload] = useState(null);
   const [cancelFeedback, setCancelFeedback] = useState(null);
@@ -115,8 +117,14 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
     resolver: zodResolver(cancelEmailSchema),
     defaultValues: { email: '' },
   });
+  const resendForm = useForm({
+    resolver: zodResolver(cancelEmailSchema),
+    defaultValues: { email: '' },
+  });
 
   const lookupQuery = useQuery({
+    refetchInterval: (q) =>
+      ['MANUAL_REVIEW', 'PENDING'].includes(q.state.data?.data?.refundStatus) ? 15000 : false,
     queryKey: bookingLookupQueryKeys.detail(normalizedCode),
     enabled: Boolean(normalizedCode),
     retry: false,
@@ -179,6 +187,34 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
     },
   });
 
+  const resendMutation = useMutation({
+    mutationFn: ({ targetCode, email }) =>
+      resendBookingEmailRequest(targetCode, { accessToken, email }),
+    onSuccess: (_response, variables) => {
+      if (!mountedRef.current || activeCodeRef.current !== variables.targetCode) return;
+      setShowResendForm(false);
+      resendForm.reset({ email: '' });
+      setCancelFeedback({
+        kind: 'success',
+        message: 'Đã đưa email vé điện tử vào hàng đợi gửi lại.',
+      });
+    },
+    onError: (error, variables) => {
+      if (!mountedRef.current || activeCodeRef.current !== variables.targetCode) return;
+      setCancelFeedback({
+        kind: 'error',
+        message:
+          error?.status === 404
+            ? 'Không tìm thấy đơn hoặc email xác minh không khớp.'
+            : error?.status === 429
+              ? 'Bạn đã gửi lại tối đa số lần cho phép hoặc thao tác quá nhanh.'
+              : error?.code === 'BOOKING_PII_REDACTED'
+                ? 'Thông tin liên hệ của đơn đã được ẩn danh theo chính sách lưu trữ.'
+                : 'Không thể gửi lại email vé lúc này. Vui lòng thử lại sau.',
+      });
+    },
+  });
+
   const booking = lookupQuery.data?.data ?? null;
 
   useEffect(() => {
@@ -226,26 +262,40 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
         <div className="flex flex-col items-end gap-1.5">
           <Badge className={statusMeta.className}>{statusMeta.label}</Badge>
           {booking.refundStatus !== 'NONE' && (
-            <Badge>{REFUND_LABELS[booking.refundStatus] ?? booking.refundStatus}</Badge>
+            <Badge>
+              {booking.refundMethod === 'MANUAL_SIMULATED'
+                ? 'Đã hủy vé và hoàn tiền mô phỏng'
+                : booking.refundMethod === 'MANUAL'
+                  ? 'Đã hủy vé và ghi nhận hoàn tiền'
+                  : (REFUND_LABELS[booking.refundStatus] ?? booking.refundStatus)}
+            </Badge>
           )}
         </div>
       </div>
 
-      {cancelFeedback && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-border-interactive bg-surface-elevated p-4 text-sm text-foreground"
-        >
-          {cancelFeedback.kind === 'success' ? (
-            <CheckCircle2 aria-hidden="true" size={18} className="mt-0.5 text-success-foreground" />
-          ) : cancelFeedback.kind === 'error' ? (
-            <AlertTriangle aria-hidden="true" size={18} className="mt-0.5 text-destructive" />
-          ) : (
-            <Clock3 aria-hidden="true" size={18} className="mt-0.5 text-warning-foreground" />
-          )}
-          <span>{cancelFeedback.message}</span>
-        </div>
-      )}
+      {cancelFeedback &&
+        !(
+          ['SUCCEEDED', 'FAILED'].includes(booking.refundStatus) &&
+          ['info', 'warning'].includes(cancelFeedback.kind)
+        ) && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-border-interactive bg-surface-elevated p-4 text-sm text-foreground"
+          >
+            {cancelFeedback.kind === 'success' ? (
+              <CheckCircle2
+                aria-hidden="true"
+                size={18}
+                className="mt-0.5 text-success-foreground"
+              />
+            ) : cancelFeedback.kind === 'error' ? (
+              <AlertTriangle aria-hidden="true" size={18} className="mt-0.5 text-destructive" />
+            ) : (
+              <Clock3 aria-hidden="true" size={18} className="mt-0.5 text-warning-foreground" />
+            )}
+            <span>{cancelFeedback.message}</span>
+          </div>
+        )}
 
       <div className="space-y-1">
         <h2
@@ -309,10 +359,13 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
                     {ticket.ticketCode}
                   </p>
                   <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
-                    Ghế {ticket.seatCode} · {TICKET_STATUS_LABEL[ticket.status] ?? ticket.status}
+                    Ghế {ticket.seatCode} ·{' '}
+                    {['MANUAL_REVIEW', 'PENDING'].includes(booking.refundStatus)
+                      ? 'Tạm ngưng soát vé'
+                      : (TICKET_STATUS_LABEL[ticket.status] ?? ticket.status)}
                   </p>
                 </div>
-                {personal && (
+                {personal && !['MANUAL_REVIEW', 'PENDING'].includes(booking.refundStatus) && (
                   <Button
                     asChild
                     variant="primary"
@@ -353,12 +406,31 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
           </Button>
         )}
 
+        {!workOnly && booking.status === 'CONFIRMED' && !showResendForm && !showCancelForm && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={resendMutation.isPending}
+            onClick={() => {
+              setCancelFeedback(null);
+              if (accessToken) {
+                resendMutation.mutate({ targetCode: normalizedCode });
+              } else {
+                setShowResendForm(true);
+              }
+            }}
+          >
+            {resendMutation.isPending ? 'Đang gửi lại…' : 'Gửi lại email vé'}
+          </Button>
+        )}
+
         {!workOnly && booking.canCancel && !showCancelForm && (
           <Button
             type="button"
             variant="destructive"
             onClick={() => {
               setCancelFeedback(null);
+              setShowResendForm(false);
               if (accessToken) {
                 setPendingCancelPayload({ targetCode: normalizedCode });
                 setConfirmCancelOpen(true);
@@ -371,6 +443,40 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
           </Button>
         )}
       </div>
+
+      {showResendForm && !accessToken && (
+        <section
+          aria-label="Xác minh gửi lại email vé"
+          className="space-y-3 rounded-lg border border-border bg-surface-elevated p-4"
+        >
+          <h3 className="text-sm font-bold text-foreground">
+            Xác minh email để gửi lại vé {booking.bookingCode}
+          </h3>
+          <form
+            onSubmit={resendForm.handleSubmit((values) => {
+              resendMutation.mutate({ targetCode: normalizedCode, email: values.email });
+            })}
+            className="space-y-3"
+          >
+            <Input
+              id="resendEmail"
+              type="email"
+              label="Email đã dùng khi đặt vé"
+              autoComplete="email"
+              error={resendForm.formState.errors.email?.message}
+              {...resendForm.register('email')}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={resendMutation.isPending}>
+                {resendMutation.isPending ? 'Đang gửi lại…' : 'Xác nhận gửi lại'}
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setShowResendForm(false)}>
+                Đóng
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {showCancelForm && !accessToken && (
         <section

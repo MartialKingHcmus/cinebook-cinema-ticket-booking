@@ -80,6 +80,10 @@ export function MyBookingsPage() {
   const queryParams = { page, pageSize, status: status || undefined, sort, order };
 
   const bookingsQuery = useQuery({
+    refetchInterval: (q) =>
+      q.state.data?.data?.some((b) => ['MANUAL_REVIEW', 'PENDING'].includes(b.refundStatus))
+        ? 15000
+        : false,
     queryKey: ticketsQueryKeys.myBookings(queryParams, sessionId),
     queryFn: ({ signal }) => fetchCustomerBookings(queryParams, { accessToken, signal }),
     enabled: Boolean(accessToken) && sessionId > 0,
@@ -225,7 +229,10 @@ export function MyBookingsPage() {
               <ul className="flex flex-col gap-3.5">
                 {bookingsQuery.data.data.map((booking) => {
                   const statusMeta = getBookingStatusMeta(booking.status);
-                  const refundLabel = getRefundStatusLabel(booking.refundStatus);
+                  const refundLabel = getRefundStatusLabel(
+                    booking.refundStatus,
+                    booking.refundMethod,
+                  );
                   const safePaymentUrl =
                     booking.status === 'PENDING_PAYMENT'
                       ? getSafePaymentContinuation(booking.paymentUrl)

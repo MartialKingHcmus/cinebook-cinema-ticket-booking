@@ -8,6 +8,7 @@ import {
   createBookingBodySchema,
   idempotencyKeyHeaderSchema,
   mockPaymentBodySchema,
+  resendBookingEmailBodySchema,
 } from './schemas.js';
 
 function noopOptionalAuth(_req, _res, next) {
@@ -28,16 +29,17 @@ function createDefaultScopedRateLimiter(keyPrefix, { windowMs = 60_000, limit = 
   });
 }
 
-function resolveScopedLimiters(rateLimitMiddleware, keyPrefix) {
+function resolveScopedLimiters(rateLimitMiddleware, keyPrefix, options) {
   if (rateLimitMiddleware === false) return [];
   if (typeof rateLimitMiddleware === 'function') return [rateLimitMiddleware];
   if (Array.isArray(rateLimitMiddleware)) return rateLimitMiddleware;
-  return [createDefaultScopedRateLimiter(keyPrefix)];
+  return [createDefaultScopedRateLimiter(keyPrefix, options)];
 }
 
 export function createBookingsRouter({
   checkoutService,
   refundService,
+  resendEmailService = null,
   mockPaymentService = null,
   mockPaymentEnabled = false,
   optionalAuthenticate = noopOptionalAuth,
@@ -45,6 +47,9 @@ export function createBookingsRouter({
 }) {
   const router = express.Router();
   const cancelLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-cancel');
+  const resendLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-resend-email', {
+    limit: 5,
+  });
   const mockPaymentLimiters = resolveScopedLimiters(rateLimitMiddleware, 'booking-mock-payment');
 
   router.get('/bookings/payment-options', (req, res) => {
@@ -157,6 +162,61 @@ export function createBookingsRouter({
       }
     },
   );
+
+  if (resendEmailService) {
+    router.post(
+      '/bookings/:bookingCode/resend-email',
+      ...resendLimiters,
+      optionalAuthenticate,
+      async (req, res, next) => {
+        try {
+          const parsedParams = bookingCodeParamSchema.safeParse(req.params);
+          if (!parsedParams.success) {
+            return sendErrorResponse(
+              res,
+              req,
+              400,
+              'INVALID_REQUEST',
+              'Invalid bookingCode parameter',
+              formatZodValidationDetails(parsedParams.error),
+            );
+          }
+
+          const parsedBody = resendBookingEmailBodySchema.safeParse(req.body ?? {});
+          if (!parsedBody.success) {
+            return sendErrorResponse(
+              res,
+              req,
+              422,
+              'VALIDATION_ERROR',
+              'Invalid resend email request body',
+              formatZodValidationDetails(parsedBody.error),
+            );
+          }
+
+          const result = await resendEmailService.resendBookingTicketsEmail({
+            bookingCode: parsedParams.data.bookingCode,
+            userId: req.user?.id ?? null,
+            email: parsedBody.data.email ?? null,
+          });
+
+          return sendSuccess(res, req, result.data, { status: result.statusCode, noStore: true });
+        } catch (error) {
+          if (error instanceof DomainError) {
+            return sendErrorResponse(
+              res,
+              req,
+              error.status,
+              error.code,
+              error.message,
+              error.details,
+            );
+          }
+          return next(error);
+        }
+      },
+    );
+  }
 
   if (mockPaymentEnabled === true && mockPaymentService) {
     router.post(

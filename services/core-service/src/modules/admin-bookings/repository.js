@@ -12,6 +12,7 @@ function mapSummaryRow(row) {
     startAt: toIso(row.startAt),
     status: row.status,
     refundStatus: row.refundStatus,
+    ...(row.refundMethod && { refundMethod: row.refundMethod }),
     totalVnd: Number(row.totalVnd),
     createdAt: toIso(row.createdAt),
   };
@@ -50,6 +51,7 @@ export function createPostgresAdminBookingsRepository(database) {
       cinemaId,
       showtimeId,
       status,
+      refundStatus,
       bookingCode,
       createdFrom,
       createdTo,
@@ -64,6 +66,7 @@ export function createPostgresAdminBookingsRepository(database) {
         }
         if (cinemaId) qb.where('st.cinema_id', cinemaId);
         if (showtimeId) qb.where('b.showtime_id', showtimeId);
+        if (refundStatus) qb.where('b.refund_status', refundStatus);
         if (status) qb.where('b.status', status);
         if (bookingCode) qb.where('b.booking_code', bookingCode);
         if (createdFrom) qb.where('b.created_at', '>=', createdFrom);
@@ -90,6 +93,7 @@ export function createPostgresAdminBookingsRepository(database) {
             'b.showtime_start_at as startAt',
             'b.status',
             'b.refund_status as refundStatus',
+            'b.refund_method as refundMethod',
             'b.total_vnd as totalVnd',
             'b.created_at as createdAt',
           )
@@ -122,6 +126,7 @@ export function createPostgresAdminBookingsRepository(database) {
             'b.showtime_start_at as startAt',
             'b.status',
             'b.refund_status as refundStatus',
+            'b.refund_method as refundMethod',
             'b.total_vnd as totalVnd',
             'b.created_at as createdAt',
           )
