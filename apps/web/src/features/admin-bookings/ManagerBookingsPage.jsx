@@ -7,11 +7,14 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Info,
   Popcorn,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
   Ticket,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -139,7 +142,59 @@ function getEdgeColor(status, refundStatus) {
 
 const TICKET_BAR_PATTERN = [2, 1, 3, 1, 2, 2, 1, 3, 1, 2, 1, 1, 3, 2, 1, 2, 1, 3, 1, 2];
 
-function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdminCancel }) {
+function RefundFeedbackToast({ toast, onDismiss }) {
+  if (!toast) return null;
+  const styles = {
+    success: {
+      Icon: CheckCircle2,
+      className: 'border-success/50 bg-surface text-foreground',
+      iconStyle: { color: 'var(--success-foreground)' },
+    },
+    info: {
+      Icon: Info,
+      className: 'border-border bg-surface text-foreground',
+      iconStyle: { color: 'var(--primary)' },
+    },
+    warning: {
+      Icon: AlertTriangle,
+      className: 'border-warning/60 bg-surface text-foreground',
+      iconStyle: { color: 'var(--warning-foreground, #f5b74a)' },
+    },
+    error: {
+      Icon: XCircle,
+      className: 'border-destructive/50 bg-surface text-foreground',
+      iconStyle: { color: 'var(--destructive)' },
+    },
+  };
+  const cfg = styles[toast.kind] ?? styles.info;
+  const { Icon } = cfg;
+  return (
+    <div
+      role={toast.kind === 'error' || toast.kind === 'warning' ? 'alert' : 'status'}
+      aria-live="polite"
+      className={`fixed bottom-4 right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] items-start gap-2.5 rounded-xl border p-3.5 text-sm shadow-xl ${cfg.className}`}
+    >
+      <Icon className="mt-0.5 h-4 w-4 shrink-0" style={cfg.iconStyle} aria-hidden="true" />
+      <p className="min-w-0 flex-1 leading-snug">{toast.message}</p>
+      <button
+        type="button"
+        aria-label="Đóng thông báo"
+        onClick={onDismiss}
+        className="rounded-md p-0.5 text-muted-foreground hover:text-foreground"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function BookingTicketPanel({
+  bookingId,
+  sessionId,
+  accessToken,
+  canAttemptAdminCancel,
+  onFeedback,
+}) {
   const queryClient = useQueryClient();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('OPERATIONAL_ISSUE');
@@ -173,6 +228,14 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
       adminCancelBooking(targetBookingId, { reason }, { accessToken }),
     onSuccess: (data, variables) => {
       refreshAuthoritativeState();
+      if (data?.status === 'CANCELLED') {
+        onFeedback?.({ kind: 'success', message: 'Đã hủy đơn và ghi nhận hoàn tiền.' });
+      } else {
+        onFeedback?.({
+          kind: 'info',
+          message: 'Yêu cầu hoàn tiền đang được xử lý. Vui lòng chờ kết quả.',
+        });
+      }
       if (!mountedRef.current || activeBookingIdRef.current !== variables.bookingId) {
         return;
       }
@@ -185,6 +248,17 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
     onError: (error, variables) => {
       if (shouldRefreshOnCancelError(error)) {
         refreshAuthoritativeState();
+      }
+      if (error?.status === 409) {
+        onFeedback?.({
+          kind: 'warning',
+          message: 'Yêu cầu đã được xử lý. Trạng thái đơn đã được cập nhật.',
+        });
+      } else if (error?.status === 503 || error?.status === 0 || !error?.status) {
+        onFeedback?.({
+          kind: 'warning',
+          message: 'Chưa xác định được kết quả. Vui lòng đồng bộ trạng thái trước khi tiếp tục.',
+        });
       }
       if (!mountedRef.current || activeBookingIdRef.current !== variables.bookingId) {
         return;
@@ -370,6 +444,42 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
               <ErrorState message={getAdminBookingsErrorMessage(cancelFeedback.error)} />
             )}
 
+            {selectedDetail.refundStatus === 'SUCCEEDED' && (
+              <p
+                role="status"
+                className="flex items-start gap-2 border-t border-dashed border-[var(--border)] pt-3.5 text-xs text-[var(--muted-foreground)]"
+              >
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success-foreground)]"
+                  aria-hidden="true"
+                />
+                <span>Đơn này đã được hoàn tiền. Không thể hoàn tiền lần nữa.</span>
+              </p>
+            )}
+
+            {selectedDetail.refundStatus === 'PENDING' && (
+              <p
+                role="status"
+                className="flex items-start gap-2 border-t border-dashed border-[var(--border)] pt-3.5 text-xs text-[var(--muted-foreground)]"
+              >
+                <Clock
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning-foreground,#f5b74a)]"
+                  aria-hidden="true"
+                />
+                <span>Yêu cầu hoàn tiền đang được xử lý. Vui lòng chờ kết quả.</span>
+              </p>
+            )}
+
+            {selectedDetail.refundStatus === 'FAILED' && (
+              <p
+                role="status"
+                className="flex items-start gap-2 border-t border-dashed border-[var(--border)] pt-3.5 text-xs text-[var(--destructive)]"
+              >
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Hoàn tiền không thành công. Vui lòng kiểm tra lại giao dịch.</span>
+              </p>
+            )}
+
             {canAttemptAdminCancel &&
               selectedDetail.status === 'CONFIRMED' &&
               selectedDetail.refundStatus === 'MANUAL_REVIEW' && (
@@ -379,6 +489,7 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
                   sessionId={sessionId}
                   accessToken={accessToken}
                   refresh={refreshAuthoritativeState}
+                  onFeedback={onFeedback}
                 />
               )}
             {canAttemptAdminCancel &&
@@ -483,7 +594,22 @@ export function ManagerBookingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
   const sessionId = resolveAdminBookingsSessionId(accessToken, user);
+
+  const showToast = (next) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(next);
+    toastTimerRef.current = setTimeout(() => setToast(null), 6000);
+  };
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     setSelectedBookingId(null);
@@ -541,6 +667,12 @@ export function ManagerBookingsPage() {
     queryFn: ({ signal }) => fetchManagerBookings(queryParams, { accessToken, signal }),
     enabled: Boolean(accessToken) && sessionId > 0,
     staleTime: 10_000,
+    refetchInterval: (q) =>
+      (q.state.data?.data ?? []).some((row) =>
+        ['MANUAL_REVIEW', 'PENDING'].includes(row.refundStatus),
+      )
+        ? 15000
+        : false,
   });
 
   const enableFilterLookups =
@@ -1171,6 +1303,7 @@ export function ManagerBookingsPage() {
                               sessionId={sessionId}
                               accessToken={accessToken}
                               canAttemptAdminCancel={canAttemptAdminCancel}
+                              onFeedback={showToast}
                             />
                           )}
                         </li>
@@ -1193,6 +1326,7 @@ export function ManagerBookingsPage() {
           </div>
         </>
       )}
+      <RefundFeedbackToast toast={toast} onDismiss={() => setToast(null)} />
     </section>
   );
 }

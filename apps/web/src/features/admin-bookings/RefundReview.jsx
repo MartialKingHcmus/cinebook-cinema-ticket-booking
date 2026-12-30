@@ -14,11 +14,19 @@ import {
 } from './admin-bookings.api.js';
 
 const refundReasons = [...ADMIN_CANCEL_REASON_OPTIONS, { value: 'OTHER', label: 'Khác' }];
+const rejectReasons = [
+  { value: 'NO_REFUND_RECORD', label: 'Không tìm thấy giao dịch hoàn tiền' },
+  { value: 'CUSTOMER_WITHDREW', label: 'Khách hàng rút lại yêu cầu hoàn tiền' },
+  { value: 'DUPLICATE_REQUEST', label: 'Yêu cầu hoàn tiền trùng lặp' },
+  { value: 'POLICY_NOT_ELIGIBLE', label: 'Không đủ điều kiện hoàn tiền theo chính sách' },
+  { value: 'OTHER', label: 'Khác' },
+];
 
-export function RefundReview({ booking, accessToken, sessionId, refresh }) {
+export function RefundReview({ booking, accessToken, sessionId, refresh, onFeedback }) {
   const methodId = useId();
   const [decision, setDecision] = useState('APPROVE');
   const [reason, setReason] = useState(refundReasons[0].value);
+  const [rejectReason, setRejectReason] = useState(rejectReasons[0].value);
   const [action, setAction] = useState(null);
   const query = useQuery({
     queryKey: [...adminBookingsQueryKeys.all, 'review', sessionId, booking.id],
@@ -30,19 +38,48 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
   const data = query.data;
   const simulated = data?.method === 'MANUAL_SIMULATED';
   const approve = action === 'APPROVE';
-  const preset = approve && ADMIN_CANCEL_REASON_OPTIONS.find((option) => option.value === reason);
+  const reasonOptions = approve ? refundReasons : rejectReasons;
+  const selectedReason = approve ? reason : rejectReason;
+  const preset = reasonOptions.find(
+    (option) => option.value !== 'OTHER' && option.value === selectedReason,
+  );
   const needsProof = approve ? !simulated : data?.sentToProvider;
   const mutation = useMutation({
     mutationFn: (body) => reviewRefund(booking.id, accessToken, body),
     retry: false,
-    onSuccess: () => {
+    onSuccess: (result, variables) => {
+      const outcome = variables?.decision;
       setAction(null);
       refresh();
+      if (onFeedback) {
+        if (outcome === 'REJECT' || (outcome === 'SYNC' && result?.status === 'FAILED')) {
+          onFeedback({
+            kind: 'success',
+            message: 'Đã từ chối yêu cầu hoàn tiền. Đơn đặt vé vẫn còn hiệu lực.',
+          });
+        } else {
+          onFeedback({
+            kind: 'success',
+            message: 'Đã hủy đơn và ghi nhận hoàn tiền.',
+          });
+        }
+      }
     },
     onError: (error) => {
-      if (error.status === 409 || error.status === 503) {
+      if (error.status === 409) {
         setAction(null);
         refresh();
+        onFeedback?.({
+          kind: 'warning',
+          message: 'Yêu cầu đã được xử lý. Trạng thái đơn đã được cập nhật.',
+        });
+      } else if (error.status === 503 || error.status === 0 || !error.status) {
+        setAction(null);
+        refresh();
+        onFeedback?.({
+          kind: 'warning',
+          message: 'Chưa xác định được kết quả. Vui lòng đồng bộ trạng thái trước khi tiếp tục.',
+        });
       }
     },
   });
@@ -83,6 +120,7 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
     mutation.reset();
     reset();
     setReason(refundReasons[0].value);
+    setRejectReason(rejectReasons[0].value);
     setAction(next);
   }
   function submit({ time, ...values }) {
@@ -200,18 +238,18 @@ export function RefundReview({ booking, accessToken, sessionId, refresh }) {
                   error={errors.time?.message}
                 />
               )}
-              {approve && (
-                <Select
-                  label="Lý do hoàn tiền"
-                  value={reason}
-                  options={refundReasons}
-                  onChange={(event) => setReason(event.target.value)}
-                />
-              )}
+              <Select
+                label={approve ? 'Lý do hoàn tiền' : 'Lý do từ chối'}
+                value={selectedReason}
+                options={reasonOptions}
+                onChange={(event) =>
+                  approve ? setReason(event.target.value) : setRejectReason(event.target.value)
+                }
+              />
               {!preset && (
                 <Input
-                  label={approve ? 'Lý do khác' : 'Lý do từ chối'}
-                  placeholder={approve ? 'Nhập lý do hoàn tiền' : undefined}
+                  label={approve ? 'Lý do khác' : 'Lý do từ chối khác'}
+                  placeholder={approve ? 'Nhập lý do hoàn tiền' : 'Nhập lý do từ chối'}
                   {...register('note')}
                   maxLength={500}
                   error={errors.note?.message}
