@@ -107,8 +107,10 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
   const canvas = useRef(null);
   const sparkButton = useRef(null);
   const paused = useRef(stopped);
+  const schedule = useRef(null);
   useEffect(() => {
     paused.current = stopped;
+    schedule.current?.();
   }, [stopped]);
 
   useEffect(() => {
@@ -130,10 +132,11 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
     let particles = [];
     let lanterns = [];
     let sparks = [];
-    let frame;
+    let frame = 0;
     let last = 0;
     let visible = true;
-    const pointer = { x: 0, y: 0, at: -Infinity };
+    const burstTimers = new Set();
+    const pointer = { x: 0, y: 0, at: -Infinity, local: true };
 
     function spawnFireworkCluster(cx, cy, hueShift = 0) {
       const count = 26;
@@ -218,11 +221,17 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
       if (reduced()) return;
       if (!ambient) return;
 
+      const recentlyMoved = now - pointer.at < 120;
+      if (recentlyMoved && !pointer.local) {
+        const rect = layer.getBoundingClientRect();
+        pointer.x -= rect.left;
+        pointer.y -= rect.top;
+        pointer.local = true;
+      }
       for (const p of particles) {
         const dx = p.x - pointer.x;
         const dy = p.y - pointer.y;
-        const distance = Math.hypot(dx, dy);
-        if (now - pointer.at < 120 && distance < 85) {
+        if (recentlyMoved && dx * dx + dy * dy < 85 * 85) {
           p.vx = dx * 3;
           p.vy = dy * 2;
           p.glow = 1;
@@ -247,63 +256,95 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
     }
 
     function resize() {
-      width = layer.clientWidth;
-      height = layer.clientHeight;
+      const nextWidth = layer.clientWidth;
+      const nextHeight = layer.clientHeight;
       const scale = Math.min(window.devicePixelRatio || 1, 2);
-      if (login || (ambient && mouth && card)) {
+      if (mouth && card && (login || ambient)) {
         inBeam = measureBeam(host, layer, mouth, card);
       }
-      layer.width = Math.round(width * scale);
-      layer.height = Math.round(height * scale);
+      const pixelWidth = Math.round(nextWidth * scale);
+      const pixelHeight = Math.round(nextHeight * scale);
+      if (
+        width === nextWidth &&
+        height === nextHeight &&
+        layer.width === pixelWidth &&
+        layer.height === pixelHeight
+      )
+        return;
+      width = nextWidth;
+      height = nextHeight;
+      layer.width = pixelWidth;
+      layer.height = pixelHeight;
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       if (!login && !ambient) {
         const count = width < 640 ? 8 : 15;
         lanterns = Array.from({ length: count }, () => createLantern(true));
       }
-      particles = Array.from({ length: Math.min(88, Math.round(width / 15)) }, () => ({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        size: 2 + Math.random() * 4.8,
-        speed: 24 + Math.random() * 42,
-        phase: Math.random() * Math.PI * 2,
-        vx: 0,
-        vy: 0,
-        glow: 0,
-      }));
+      if (ambient)
+        particles = Array.from({ length: Math.min(88, Math.round(width / 15)) }, () => ({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          size: 2 + Math.random() * 4.8,
+          speed: 24 + Math.random() * 42,
+          phase: Math.random() * Math.PI * 2,
+          vx: 0,
+          vy: 0,
+          glow: 0,
+        }));
       paint(performance.now(), 0);
+    }
+
+    function canAnimate() {
+      return (
+        !document.hidden &&
+        visible &&
+        !reduced() &&
+        !login &&
+        (!paused.current || sparks.length > 0)
+      );
     }
 
     function tick(now) {
+      frame = 0;
       const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
       last = now;
-      if (!paused.current || sparks.length > 0) {
-        paint(now, dt);
-      }
-      frame = requestAnimationFrame(tick);
+      paint(now, dt);
+      sync();
     }
 
     function sync() {
-      cancelAnimationFrame(frame);
-      last = 0;
-      host.dataset.motion = reduced() ? 'off' : 'on';
-      paint(performance.now(), 0);
-      if (!document.hidden && visible && !reduced()) {
-        frame = requestAnimationFrame(tick);
+      if (canAnimate()) {
+        if (!frame) frame = requestAnimationFrame(tick);
+      } else {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        last = 0;
       }
     }
 
     function move(event) {
-      const rect = layer.getBoundingClientRect();
-      pointer.x = event.clientX - rect.left;
-      pointer.y = event.clientY - rect.top;
+      if (!canAnimate()) return;
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
       pointer.at = performance.now();
+      pointer.local = false;
     }
 
     function launchCelebration() {
       if (reduced()) return;
       spawnFireworkCluster(width * 0.72, height * 0.34, 0);
-      window.setTimeout(() => spawnFireworkCluster(width * 0.58, height * 0.25, 1), 220);
-      window.setTimeout(() => spawnFireworkCluster(width * 0.82, height * 0.44, 0), 420);
+      sync();
+      for (const [delay, x, y] of [
+        [220, 0.58, 0.3],
+        [420, 0.82, 0.44],
+      ]) {
+        const timer = window.setTimeout(() => {
+          burstTimers.delete(timer);
+          spawnFireworkCluster(width * x, height * y, 1);
+          sync();
+        }, delay);
+        burstTimers.add(timer);
+      }
     }
 
     const observer = new ResizeObserver(resize);
@@ -315,12 +356,14 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
     });
     visibility.observe(layer);
     // ResizeObserver supplies the initial dimensions after layout.
-    sync();
-    window.addEventListener('pointermove', move, { passive: true });
+    schedule.current = sync;
+    if (ambient && enabled) window.addEventListener('pointermove', move, { passive: true });
     document.addEventListener('visibilitychange', sync);
     triggerBtn?.addEventListener('click', launchCelebration);
     return () => {
+      schedule.current = null;
       cancelAnimationFrame(frame);
+      for (const timer of burstTimers) window.clearTimeout(timer);
       observer.disconnect();
       visibility.disconnect();
       window.removeEventListener('pointermove', move);
@@ -349,7 +392,6 @@ export function FestivalScene({ login = false, stopped = false, burst = 0, ambie
           className="tet-spark-trigger"
           type="button"
           title="Bắn pháo hoa chúc xuân"
-          aria-label="Bắn pháo hoa chúc xuân"
         >
           <Sparkles className="h-4 w-4" aria-hidden="true" />
           <span>Pháo hoa xuân</span>

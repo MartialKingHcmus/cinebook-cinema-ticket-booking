@@ -1,13 +1,13 @@
 import { tmdbPosterSrcSet } from '../features/movies/movie-poster.js';
 import { formatVietnamClock, formatVietnamDate } from '../lib/format.js';
 import { CinemaSectionDivider } from '../components/cinema-section-divider.jsx';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight, Film, Pause, Play, Ticket } from 'lucide-react';
 import { Link } from 'react-router';
 import { Button } from '../components/ui/button.jsx';
 import { ErrorState, LoadingState } from '../components/async-state.jsx';
-import { fetchPublicMovies, movieQueryKeys } from '../features/movies/movies.api.js';
+import { homeMoviesQuery } from './home-queries.js';
 import { MovieCard } from '../features/movies/MovieCard.jsx';
 import { displayMovieDuration } from '../features/movies/movie-presentation.js';
 import { MovieBackdrop } from '../features/movies/MovieBackdrop.jsx';
@@ -23,21 +23,6 @@ const REFERENCE_HERO = [
 ];
 const TILTS = [-2.2, 1.4, -0.8, 2.4, 1.7, -1.6, 2.1, -1.2];
 const dayOptions = { weekday: 'short', day: '2-digit', month: '2-digit' };
-
-function useMovies(status) {
-  const options = {
-    status,
-    pageSize: 50,
-    page: 1,
-    sort: 'releaseDate',
-    order: status === 'coming_soon' ? 'asc' : 'desc',
-  };
-  return useQuery({
-    queryKey: movieQueryKeys.list(options),
-    queryFn: () => fetchPublicMovies(options),
-    staleTime: 30_000,
-  });
-}
 
 function PosterPicture({ movie, className = '', eager = false }) {
   const [failed, setFailed] = useState(false);
@@ -334,17 +319,31 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
   );
 }
 
-function MovieRail({ id, title, status, query, drift }) {
+const MovieRail = memo(function MovieRail({
+  id,
+  title,
+  status,
+  result,
+  pending,
+  error,
+  refetch,
+  drift,
+}) {
   const list = useRef(null),
     drag = useRef(null),
     moved = useRef(false),
     engaged = useRef(false);
   const [edges, setEdges] = useState({ start: true, end: false });
-  const movies = [...(query.data?.data ?? [])].sort(
-    (a, b) =>
-      (status === 'coming_soon' ? 1 : -1) *
-        (a.releaseDate || '').localeCompare(b.releaseDate || '') ||
-      a.title.localeCompare(b.title, 'vi'),
+  const data = result?.data;
+  const movies = useMemo(
+    () =>
+      [...(data ?? [])].sort(
+        (a, b) =>
+          (status === 'coming_soon' ? 1 : -1) *
+            (a.releaseDate || '').localeCompare(b.releaseDate || '') ||
+          a.title.localeCompare(b.title, 'vi'),
+      ),
+    [data, status],
   );
   useEffect(() => {
     const el = list.current;
@@ -404,7 +403,7 @@ function MovieRail({ id, title, status, query, drift }) {
     >
       <CinemaSectionDivider id={id} title={title}>
         <Link to={'/movies?status=' + status}>
-          Xem tất cả {query.data?.meta?.totalItems || movies.length} phim
+          Xem tất cả {result?.meta?.totalItems || movies.length} phim
         </Link>
       </CinemaSectionDivider>
       <div className="cinema-rail-frame">
@@ -426,10 +425,10 @@ function MovieRail({ id, title, status, query, drift }) {
             <ChevronRight size={22} />
           </button>
         </div>
-        {query.isPending ? (
+        {pending ? (
           <LoadingState label="Đang tải phim..." />
-        ) : query.isError ? (
-          <ErrorState message="Không thể tải danh sách phim." onRetry={() => query.refetch()} />
+        ) : error ? (
+          <ErrorState message="Không thể tải danh sách phim." onRetry={() => refetch()} />
         ) : movies.length ? (
           <ul
             ref={list}
@@ -484,11 +483,14 @@ function MovieRail({ id, title, status, query, drift }) {
       </div>
     </section>
   );
-}
+});
 
 export function HomePage() {
-  const showing = useMovies('now_showing'),
-    soon = useMovies('coming_soon');
+  const showing = useQuery(homeMoviesQuery('now_showing'));
+  const soon = useQuery(homeMoviesQuery('coming_soon'));
+  // Let the hero commit before React reconciles the rails below it.
+  const showingRail = useDeferredValue(showing.data, null);
+  const soonRail = useDeferredValue(soon.data, null);
   const schedule = useQuery({
     queryKey: ['cine-home', 'showtimes'],
     queryFn: () => fetchPublicShowtimes({ page: 1, pageSize: 50 }),
@@ -498,7 +500,7 @@ export function HomePage() {
   return (
     <div className="cine-home">
       {showing.isPending ? (
-        <section className="cine-hero cine-hero-empty">
+        <section className="cine-hero cine-hero-empty cine-hero-loading">
           <div className="content-container cine-hero-copy py-16">
             <h1 className="font-display text-3xl font-bold text-foreground">
               Điện ảnh, ngay trong tầm tay
@@ -544,19 +546,25 @@ export function HomePage() {
         />
       )}
       <div className="content-container cine-home-body">
-        {showing.data?.data?.length > 0 && <RankedMovies movies={showing.data.data} />}
+        {showingRail?.data?.length > 0 && <RankedMovies movies={showingRail.data} />}
         <MovieRail
           id="now-showing"
           title="Phim đang chiếu"
           status="now_showing"
-          query={showing}
+          result={showingRail}
+          pending={showing.isPending || Boolean(showing.data && !showingRail)}
+          error={showing.isError}
+          refetch={showing.refetch}
           drift={!stopped}
         />
         <MovieRail
           id="coming-soon"
           title="Phim sắp chiếu"
           status="coming_soon"
-          query={soon}
+          result={soonRail}
+          pending={soon.isPending || Boolean(soon.data && !soonRail)}
+          error={soon.isError}
+          refetch={soon.refetch}
           drift={!stopped}
         />
         <TicketDivider />

@@ -94,6 +94,7 @@ export function fetchPublicMovies({
   pageSize = DEFAULT_MOVIE_PAGE_SIZE,
   sort = 'releaseDate',
   order = 'desc',
+  signal,
 } = {}) {
   return apiRequest(
     `/movies${buildQuery({
@@ -105,6 +106,7 @@ export function fetchPublicMovies({
       sort,
       order,
     })}`,
+    { signal },
   );
 }
 

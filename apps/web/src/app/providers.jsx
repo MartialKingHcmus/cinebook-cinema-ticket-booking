@@ -1,12 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createQueryClient } from './query-client.js';
 import { AuthContext } from './auth-context.js';
 import { AuthRuntimeProvider } from '../features/auth/auth-provider.jsx';
 import { MemberAuthBridge } from './feature-auth-adapters.jsx';
-
-function createQueryClient() {
-  return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
-}
 
 function createSessionScope() {
   const secureCrypto = globalThis.crypto;
@@ -30,11 +27,11 @@ function SessionBoundary({ children }) {
   return children;
 }
 
-export function AppProviders({ children, initializeAuth = true }) {
+export function AppProviders({ children, initializeAuth = true, initialQueryClient }) {
   const [session, setSession] = useState(() => ({
     accessToken: null,
     sessionScope: null,
-    queryClient: createQueryClient(),
+    queryClient: initialQueryClient ?? createQueryClient(),
   }));
   const sessionRef = useRef(session);
 
