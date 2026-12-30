@@ -1,8 +1,8 @@
-# GOV.1 — PostgreSQL Provisioning & Access Control Foundation
+# Quản trị & Phân tách quyền PostgreSQL 17 (`GOV.1` / `GOV.2`)
 
-Thư mục này triển khai nền tảng bootstrap PostgreSQL 17 dùng chung cho `core_db`, `payment_db` và `notification_db` (mốc **GOV.1** thuộc `DB-GOV-01`).
+Thư mục này triển khai nền tảng bootstrap, phân tách credential và kiểm thử bảo mật PostgreSQL 17 dùng chung cho `core_db`, `payment_db` và `notification_db`.
 
-> **Trạng thái & Phạm vi GOV.1:** **DB-GOV-01 chưa Done**, **DB-SEC-01 chưa PASS**, và tài liệu governance vẫn chờ formal approval. GOV.1 chỉ áp dụng **harness-owned fresh bootstrap only** trên cluster PostgreSQL 17 ephemeral tự quản lý vòng đời; không chuyển đổi persistent volume đang có dữ liệu/bảng/Knex metadata. Các mốc tiếp theo tách riêng: **GOV.2** (credential split & runner `migration_meta`), **GOV.3** (startup `compose.yaml` & seed guard), **GOV.4** (ma trận DML/cột 37 bảng), **GOV.5** (full `DB-SEC-01` & backup/restore).
+> **Trạng thái hiện tại (`RC.6`):** Cả hai cổng **`GOV.1`** (`gov1-security-gate`) và **`GOV.2`** (`gov2-credential-separation-gate`, yêu cầu `>= 31` tests pass sau PR #145) đều đã triển khai và chạy bắt buộc trên GitHub Actions CI cho mọi PR/`push` vào `main`/`develop`. Bổ sung thêm vòng đời routine CR-06 cho Google OIDC (`EXT-02`) và kiểm chứng sao lưu/khôi phục mã hóa AES-256-GCM (`GOV-D10`). Các công cụ bootstrap dưới đây chỉ chạy trên **cluster PostgreSQL 17 ephemeral do harness tự quản lý**, không áp trực tiếp lên persistent volume có sẵn dữ liệu.
 
 ## 1. Cấu trúc tệp và trách nhiệm
 
@@ -87,6 +87,6 @@ node --test infra/postgres/governance/credential-separation.test.js
 
 - Chạy song song cùng `checks` và `gov1-security-gate` trên `push` (`main`/`develop`) và `pull_request` (`main`/`develop`) tại `ubuntu-24.04` (`timeout-minutes: 10`), giữ nguyên không sửa `gov1-security-gate`, audit hay coverage.
 - Dùng `npm ci` cho workspace root + cài riêng `ci-fixture` tại `${{ runner.temp }}/gov2-pg17`, xác thực exact version pin `embedded-postgres@17.12.0-beta.19` và `@embedded-postgres/linux-x64@17.12.0-beta.19`.
-- Chạy `GOV_REQUIRE_PG_TESTS=1` với `--test-reporter=tap`, kiểm fail-closed output không rỗng (`^1\.\.\d+`), `tests >= 30`, `pass === tests`, `fail === 0`, `cancelled === 0`, `skipped === 0` (chặn `# SKIP`/`# TODO`/`not ok`), dọn fixture ở `if: always()`.
+- Chạy `GOV_REQUIRE_PG_TESTS=1` với `--test-reporter=tap`, kiểm fail-closed output không rỗng (`^1\.\.\d+`), `tests >= 31`, `pass === tests`, `fail === 0`, `cancelled === 0`, `skipped === 0` (chặn `# SKIP`/`# TODO`/`not ok`), dọn fixture ở `if: always()`.
 
 > **Lưu ý ranh giới GOV.2:** `compose.yaml`, `knexfile.js` legacy, các file migration/seed và `package-lock.json` gốc giữ nguyên cho tới **GOV.3**; việc bật required check trên GitHub branch protection vẫn chờ cấu hình sau merge. Quyền DML 37 bảng thuộc **GOV.4**; runtime mặc định vẫn bị từ chối DML trên bảng nghiệp vụ mới sau migration.

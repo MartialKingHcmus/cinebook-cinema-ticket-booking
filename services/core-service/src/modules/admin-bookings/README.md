@@ -2,15 +2,17 @@
 
 ## Chức năng
 
-Cung cấp API vận hành đơn đặt vé cho quản lý cụm rạp và quản trị viên: liệt kê/lọc đơn hàng theo phạm vi cụm rạp (`GET /manager/bookings`), xem chi tiết đơn hàng (`GET /manager/bookings/:bookingId`) trên snapshot nhất quán `REPEATABLE READ READ ONLY`, và hủy đơn vận hành kèm hoàn tiền qua shared `refundService` (`POST /admin/bookings/:bookingId/cancel`).
+Cung cấp API vận hành đơn đặt vé cho quản lý cụm rạp và quản trị viên: liệt kê/lọc đơn hàng theo phạm vi cụm rạp (`GET /manager/bookings`), xem chi tiết đơn hàng (`GET /manager/bookings/:bookingId`) trên snapshot nhất quán `REPEATABLE READ READ ONLY`, hủy đơn vận hành kèm hoàn tiền qua shared `refundService` (`POST /admin/bookings/:bookingId/cancel`), và đối soát hoàn tiền VNPAY thủ công (`GET/POST /admin/bookings/:bookingId/refund-review`, [ADR-0005](../../../../../docs/adr/0005-manual-refund.md)).
 
 ## Endpoints (`/api/v1`)
 
-| Method | Path                                | Quyền                         | Trạng thái tích hợp                                                                                   |
-| ------ | ----------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `GET`  | `/manager/bookings`                 | `MANAGER` (cluster) / `ADMIN` | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_ADMIN_BOOKINGS` (`runtime-assembly`) |
-| `GET`  | `/manager/bookings/:bookingId`      | `MANAGER` (cluster) / `ADMIN` | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_ADMIN_BOOKINGS`                      |
-| `POST` | `/admin/bookings/:bookingId/cancel` | `ADMIN` only                  | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_ADMIN_BOOKINGS`                      |
+| Method | Path                                       | Quyền                         | Trạng thái tích hợp                                                                                   |
+| ------ | ------------------------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `GET`  | `/manager/bookings`                        | `MANAGER` (cluster) / `ADMIN` | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_ADMIN_BOOKINGS` (`runtime-assembly`) |
+| `GET`  | `/manager/bookings/:bookingId`             | `MANAGER` (cluster) / `ADMIN` | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_ADMIN_BOOKINGS`                      |
+| `POST` | `/admin/bookings/:bookingId/cancel`        | `ADMIN` only                  | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_ADMIN_BOOKINGS`                      |
+| `GET`  | `/admin/bookings/:bookingId/refund-review` | `ADMIN` only                  | Đọc trạng thái đối soát hoàn tiền hiện tại từ Payment Service (`ADR-0005`)                            |
+| `POST` | `/admin/bookings/:bookingId/refund-review` | `ADMIN` only                  | Ghi nhận quyết định `APPROVE` / `REJECT` / `SYNC` gắn với đúng `attempt`, `note` và chứng từ/mô phỏng |
 
 Lưu ý tích hợp runtime (`services/core-service/src/shared/runtime-assembly.js`): bật qua `ENABLE_TV4_ADMIN_BOOKINGS`, yêu cầu `PAYMENT_SERVICE_URL` hợp lệ và `CORE_TO_PAYMENT_API_KEY` (>= 32 ký tự) để khởi tạo HTTP Payment client cho shared `refundService` (từ module `bookings`). Mọi response đều gắn `Cache-Control: no-store`.
 

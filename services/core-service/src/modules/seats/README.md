@@ -6,7 +6,7 @@ Quản lý **Sơ đồ ghế vật lý (`seats`)** và loại ghế (`seat_types
 
 - Public Read (đã mount tại `app.js` qua `createPublicSeatsRouter`):
   - `GET /api/v1/rooms/:roomId/seats` (chạy trong `REPEATABLE READ READ ONLY` snapshot, sắp xếp `display_order ASC, seat_number ASC, id ASC`)
-- Protected Admin Batch Replace (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, PR #73 & #84):
+- Protected Admin Batch Replace (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, đã đăng ký đầy đủ trong OpenAPI 3.1 kèm `bearerAuth`):
   - `PUT /api/v1/admin/rooms/:roomId/seats` (tương thích governed DB ACL: `cb_core_app` chỉ có quyền `DELETE` có phạm vi trên `public.seats` cho ghế chưa từng được tham chiếu; toàn bộ bảng lịch sử đặt vé không có quyền `DELETE`)
 
 ## Concurrency & Invariants

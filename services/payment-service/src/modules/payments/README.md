@@ -1,6 +1,6 @@
-# Cổng thanh toán giả lập
+# Module Payments (Mock, VNPAY Sandbox & Đối soát hoàn tiền)
 
-TV5 dùng mô-đun nội bộ để thử việc chốt kết quả trên một giao dịch đã tồn tại. Xem [contract TV4–TV5 §4.1–4.3](../../../../../docs/api-contracts/tv4-tv5-booking-payment-notification.md). Endpoint demo trong [registry](../../../../../docs/api-contracts/endpoint-registry.md) cần TV1 duyệt bảo mật trước khi mount.
+Module đã được gắn vào runtime của Payment Service qua `runtime-assembly.js`, xử lý giao dịch thanh toán (`payment_transactions`), hoàn tiền (`payment_refunds`), sự kiện (`payment_events`), **Mock Payment** (môi trường `development`/`test` hoặc `CINEBOOK_DEPLOYMENT_PROFILE=cloud-demo`), **VNPAY Sandbox** ([ADR-0002](../../../../../docs/adr/0002-vnpay-sandbox.md), [ADR-0004](../../../../../docs/adr/0004-vnpay-sandbox-refund.md)) và **đối soát hoàn tiền thủ công** (`PAYMENT_VNPAY_REFUND_MODE=AUTO|MANUAL|MANUAL_SIMULATED`, [ADR-0005](../../../../../docs/adr/0005-manual-refund.md)). Xem thêm [contract TV4–TV5 §4.1–4.3](../../../../../docs/api-contracts/tv4-tv5-booking-payment-notification.md) và [contract VNPAY](../../../../../docs/api-contracts/tv5-vnpay-sandbox.md).
 
 Khi có khóa dòng, simulator lấy thời điểm của PostgreSQL và chỉ ghi kết quả cho giao dịch PENDING còn hạn. Cùng kết quả trả REPLAY, khác kết quả trả CONFLICT. Số tiền lấy từ giao dịch. Thay đổi trạng thái, event và lịch gửi cùng commit hoặc cùng rollback trên Payment DB.
 
@@ -8,7 +8,7 @@ Ledger nhận yêu cầu tạo, tra cứu, hoàn toàn phần và lấy dữ li�
 
 Mỗi lần gọi worker chỉ claim một delivery bằng khóa dòng, tăng attempt và đặt thời điểm được claim lại trước khi gọi HTTP. Sau khi nhả khóa, worker ký payload đã lưu, gửi đến Core với timeout và kiểm tra attempt trước khi ghi kết quả. Retry 429 tôn trọng Retry-After trong ngân sách cấu hình. Core chịu trách nhiệm dedup eventId. Worker hết lượt hoặc hết hạn thì dừng và ghi FAILED để đối soát.
 
-Các module chạy độc lập trong test. Chưa mount route, chưa bật lịch gửi hoặc kết nối Core. TV1 và TV4 cần duyệt contract và cấu hình trước khi tích hợp.
+Các route thanh toán, hoàn tiền, đối soát `GET/POST /internal/payments/{paymentId}/refund-review` và webhook worker đã được tích hợp vào `runtime-assembly.js` của Payment Service (hệ thống fail-closed trả `409` nếu gọi `MANUAL_SIMULATED` trên attempt `AUTO` đã gửi sang cổng `provider_requested_at IS NOT NULL`).
 
 ### Mock Payment qua Core proxy
 

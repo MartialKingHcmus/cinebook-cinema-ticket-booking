@@ -4,9 +4,9 @@
 
 ## Kiến trúc và phạm vi xác nhận
 
-- **VERIFIED** về source tại `cbe3f999`. [auth.router.js](auth.router.js) và [users.router.js](users.router.js) có 17 thao tác khớp [schema và OpenAPI](auth.schemas.js). [oidc.router.js](oidc.router.js) có thêm 6 thao tác có điều kiện trong [OIDC OpenAPI](oidc.openapi.js). [Registry](../../shared/openapi.js) đăng ký spec cả khi runtime chưa mount.
-- **IMPLEMENTED_NOT_TESTED** cho vòng đời DB và các luồng HTTP hoàn chỉnh chưa chạy trong lượt tài liệu này. Router quản lý parser, cookie, limiter và HTTP response. [auth.service.js](auth.service.js) điều phối bcrypt, token, thời gian và Notification. [auth.repository.js](auth.repository.js) thực hiện transaction, khóa, cập nhật user và session. [Middleware](../../middlewares/auth.js) xác minh JWT và dựng principal từ DB.
-- **NOT_VERIFIED** cho trạng thái feature flag trên deployment, bàn giao email thật, đăng nhập Google thật, kết quả DB/ACL và coverage của môi trường đích. Xem cuối trang để biết test nào đã thực thi.
+- [auth.router.js](auth.router.js) và [users.router.js](users.router.js) có **17 thao tác** khớp [schema và OpenAPI](auth.schemas.js). [oidc.router.js](oidc.router.js) có thêm **6 thao tác** có điều kiện trong [OIDC OpenAPI](oidc.openapi.js). [Registry](../../shared/openapi.js) đăng ký spec cả khi runtime chưa mount.
+- Router quản lý parser, cookie, limiter và HTTP response. [auth.service.js](auth.service.js) điều phối bcrypt, token, thời gian và Notification. [auth.repository.js](auth.repository.js) thực hiện transaction, khóa, cập nhật user và session. [Middleware](../../middlewares/auth.js) xác minh JWT và dựng principal từ DB.
+- Chính sách tạo tài khoản Google-only (`GOOGLE_OIDC_SIGNUP_ENABLED`) và khôi phục tài khoản tuân theo [ADR-0003](../../../../../docs/adr/0003-google-oidc-customer-signup-and-recovery.md).
 
 ## API mật khẩu và phiên
 
@@ -73,7 +73,7 @@ Repository dùng advisory lock trong transaction để tuần tự hóa thao tá
 
 Dưới `/api/v1/auth/google`, [router](oidc.router.js) cung cấp GET `/capabilities` để đọc khả năng, POST `/start` để khởi tạo, GET `/callback` để nhận phản hồi provider, POST `/preview` và `/complete` để xem trước và hoàn tất, POST `/cancel` để hủy. POST dùng parser giới hạn 8 KiB. Callback có thể trả HTML hoặc chuyển hướng, không áp dụng giả định JSON cho mọi phản hồi.
 
-Xem [schema](oidc.schemas.js), [policy](oidc-policy.js), [provider](oidc-provider.js), [security](oidc-security.js), [service](oidc.service.js) và [repository](oidc.repository.js). Kiểm tra state, nonce, PKCE và cookie ràng buộc trình duyệt. Định danh ngoài dựa trên provider và subject. Không liên kết tự động dựa vào email trùng.
+Xem [schema](oidc.schemas.js), [policy](oidc-policy.js), [provider](oidc-provider.js), [security](oidc-security.js), [service](oidc.service.js) và [repository](oidc.repository.js). Kiểm tra state, nonce, PKCE, `canonicalCallbackUrl` khớp `GOOGLE_OIDC_REDIRECT_URI` và cookie ràng buộc trình duyệt. Tại `/complete`, mọi nhánh lỗi terminal đều **commit** trạng thái `FAILED`/`CANCELLED`/`EXPIRED` (`markCompleteTerminal`) trước khi ném `AppError`, và đánh dấu `CONSUMED` trước khi tạo phiên mới. Định danh ngoài dựa trên `provider` và `subject`; không liên kết tự động dựa vào email trùng.
 
 ## Lược đồ và bất biến
 

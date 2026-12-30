@@ -6,7 +6,7 @@ Quản lý **Quy tắc giá vé (`pricing_rules`)** và dịch vụ **Server Quo
 
 - Public Quote (đã mount tại `app.js` qua `createPublicPricingRouter`):
   - `POST /api/v1/pricing/quote`
-- Admin CRUD (factory `createAdminPricingRouter` trong `pricing.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
+- Protected Admin CRUD (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, đã đăng ký đầy đủ trong OpenAPI 3.1 kèm `bearerAuth`):
   - `GET /api/v1/admin/pricing-rules`, `POST /api/v1/admin/pricing-rules`
   - `PATCH /api/v1/admin/pricing-rules/:ruleId`
 

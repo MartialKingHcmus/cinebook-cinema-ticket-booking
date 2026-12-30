@@ -42,11 +42,9 @@ npm run test -w @cinebook/core-service -- tests/movie-genre.api.db.test.js
 Remove-Item Env:CORE_TEST_DATABASE_URL
 ```
 
-## Ranh giới tích hợp PR #16 và phối hợp TV2
+## Ghi chú tích hợp và thứ tự khóa
 
-C11, showtimes DB tests và README đã merge qua #18. PR #16 chỉ triển khai Movie/Genre API và test catalog. Tám admin operations chưa mount, chờ Auth/RBAC runtime của TV1. catalog-http.js giữ phạm vi hiện có; AppError, validation, pagination, response helpers và error mapping sẽ đồng bộ với M06. JSON sai cú pháp được map thành INVALID_REQUEST tại app.js.
-
-Đề xuất sau cần TV1/TV2/TV4 xác nhận tại #16/#17/#22 trước khi tích hợp Showtime API. PR #16 không triển khai create/publish hoặc thay đổi trạng thái nghiệp vụ.
+Tám thao tác public/admin của `movies` và `genres` đã được mount đầy đủ trong `app.js` / `runtime-assembly.js` và đăng ký OpenAPI 3.1 (`shared/openapi.js`). Các quy tắc khóa chính đang áp dụng:
 
 - Thứ tự đề xuất là movies → cinema_clusters → cinemas → rooms → showtimes → showtime_seats → seat_holds → bookings → tickets. Các ID cùng lớp tăng dần. Khóa cả source/target khi thay đổi movie, room hoặc hierarchy. Không lấy khóa lớp trước sau khi đã giữ khóa lớp sau.
 - patchMovie/deleteMovie giữ movie row lock rồi đọc tham chiếu trong cùng transaction. Showtime create/publish phải lấy cùng movie lock trước hierarchy, đọc lại duration/status và các điều kiện liên quan sau khi chờ khóa, sau đó mới tính thời gian/chấp nhận publish.

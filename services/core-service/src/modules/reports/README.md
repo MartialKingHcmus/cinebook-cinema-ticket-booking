@@ -1,6 +1,6 @@
-# Core Reports · phạm vi T5-04
+# Core Reports (`TV5` · `/api/v1/reports/*`)
 
-Router báo cáo đang được thử độc lập, chưa gắn vào Core. Chưa công bố DTO hay thay đổi hợp đồng Payment. Các điều kiện tích hợp nằm ở [M08](../../../../../docs/implementation-backlog.md).
+Router báo cáo **đã được gắn vào Core runtime** qua [runtime-assembly.js](../../shared/runtime-assembly.js) (khi bật `ENABLE_TV5_REPORTS_CLIENT`), bảo vệ bằng `authenticate`, `authorize('manager', 'admin')` và `scopeToCinema` (`clusterIdsByRole`), phục vụ 6 endpoint `GET`: `overview`, `revenue`, `tickets`, `occupancy`, `by-movie`, `by-cinema`. Đặc tả API nằm tại `reports.openapi.js`.
 
 ## Nguồn quyền
 

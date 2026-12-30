@@ -2,7 +2,7 @@
 
 ## Chức năng
 
-Cung cấp API tra cứu đơn hàng công khai (`GET /bookings/:bookingCode`), mở vé điện tử/QR cho khách vãng lai (`POST /tickets/:ticketCode/access`), lịch sử đặt vé và xem vé của khách hàng đã đăng nhập (`GET /users/me/bookings`, `GET /tickets/:ticketCode`), cùng danh sách khán giả và quét QR check-in nguyên tử cho nhân viên rạp (`GET /staff/showtimes/:showtimeId/attendees`, `POST /staff/check-ins`).
+Cung cấp API tra cứu đơn hàng công khai (`GET /bookings/:bookingCode`), mở vé điện tử/QR cho khách vãng lai (`POST /tickets/:ticketCode/access`), phục vụ ảnh QR ký HMAC cho email (`GET /tickets/email-qr/:ticketId/:signature`), lịch sử đặt vé và xem vé của khách hàng đã đăng nhập (`GET /users/me/bookings`, `GET /tickets/:ticketCode`), cùng danh sách khán giả, xác minh không đột biến (`POST /staff/check-ins/verify`) và quét QR check-in nguyên tử cho nhân viên rạp (`GET /staff/showtimes/:showtimeId/attendees`, `POST /staff/check-ins`).
 
 ## Endpoints (`/api/v1`)
 
@@ -10,9 +10,11 @@ Cung cấp API tra cứu đơn hàng công khai (`GET /bookings/:bookingCode`), 
 | ------ | ---------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `GET`  | `/bookings/:bookingCode`                 | Public (IP + bookingCode rate limit)        | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_BOOKING_TICKETS` (`runtime-assembly`) |
 | `POST` | `/tickets/:ticketCode/access`            | Public (IP rate limit, verify contact)      | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_BOOKING_TICKETS`                      |
+| `GET`  | `/tickets/email-qr/:ticketId/:signature` | Public (ký HMAC, IP rate limit)             | Trả ảnh QR PNG nhúng trong email `BOOKING_TICKETS_QR`                                                  |
 | `GET`  | `/users/me/bookings`                     | `CUSTOMER` (chủ sở hữu `req.user.id`)       | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_BOOKING_TICKETS`                      |
 | `GET`  | `/tickets/:ticketCode`                   | `CUSTOMER` (chủ sở hữu vé)                  | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_BOOKING_TICKETS`                      |
 | `GET`  | `/staff/showtimes/:showtimeId/attendees` | `STAFF`, `MANAGER`, `ADMIN` (cluster scope) | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_BOOKING_TICKETS`                      |
+| `POST` | `/staff/check-ins/verify`                | `STAFF`, `MANAGER`, `ADMIN` (cluster scope) | Xác minh vé chỉ đọc (không thay đổi trạng thái vé) trước khi check-in                                  |
 | `POST` | `/staff/check-ins`                       | `STAFF`, `MANAGER`, `ADMIN` (cluster scope) | Mount qua `mountCoreProtectedFeatureRouters` khi bật `ENABLE_TV4_BOOKING_TICKETS`                      |
 
 Lưu ý tích hợp runtime (`services/core-service/src/shared/runtime-assembly.js`): bật qua `ENABLE_TV4_BOOKING_TICKETS`, bắt buộc `TICKET_QR_SECRET_V1` (>= 32 ký tự) và hỗ trợ key rotation tùy chọn qua `TICKET_QR_SECRET_V2` (>= 32 ký tự). Mọi response đều gắn `Cache-Control: no-store`.

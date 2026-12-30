@@ -1,6 +1,10 @@
-# Database foundation
+# Thiết kế và vận hành Cơ sở dữ liệu
 
-Ba PostgreSQL 17 database độc lập: `core_db` (Core Service; TV1 điều phối bảng TV1–TV4 và báo cáo TV5), `payment_db` (Payment Service; TV5), `notification_db` (Notification Service; TV5). Mỗi service chỉ dùng URL DB của mình, không có FK xuyên database. TV1 đã chọn [Database Design Baseline v1](system-erd-and-order.md). Owner/consumer review, trạng thái triển khai và kiểm thử PostgreSQL có cổng riêng.
+Ba cơ sở dữ liệu **PostgreSQL 17** hoàn toàn độc lập: `core_db` (**25 migrations** — Core Service; TV1 điều phối bảng TV1–TV4 và báo cáo TV5), `payment_db` (**7 migrations** — Payment Service; TV5), và `notification_db` (**8 migrations** — Notification Service; TV5). Mỗi service chỉ kết nối tới database của riêng mình, không có khóa ngoại xuyên database.
+
+- **Thiết kế tổng thể:** [Database Design Baseline v1](system-erd-and-order.md).
+- **Quản trị quyền & kiểm thử bảo mật DB (`GOV.1` / `GOV.2`):** [infra/postgres/governance/README.md](../../infra/postgres/governance/README.md) và [database-governance-and-security.md](database-governance-and-security.md).
+- **Triển khai Cloud (`RC.6`):** 3 DB chạy trên **Neon PostgreSQL 17** (`singapore`) với kết nối bắt buộc **TLS `verify-full`**.
 
 ## Thiết kế theo module
 
