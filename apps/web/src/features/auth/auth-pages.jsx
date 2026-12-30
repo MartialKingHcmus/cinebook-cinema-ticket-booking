@@ -893,24 +893,39 @@ export function ProfilePage() {
               </form>
             </div>
 
-            <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-6 shadow-card sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
-                  <KeyRound className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <h2 className="text-base font-bold text-foreground">Mật khẩu & Bảo mật</h2>
-                  <p className="mt-0.5 text-sm text-muted-foreground">
-                    Đổi mật khẩu mới để bảo vệ tài khoản. Các phiên đăng nhập cũ sẽ tự động đăng
-                    xuất sau khi đổi.
-                  </p>
+            {profile.hasPassword && (
+              <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-6 shadow-card sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="text-base font-bold text-foreground">Mật khẩu & Bảo mật</h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Đổi mật khẩu mới để bảo vệ tài khoản. Các phiên đăng nhập cũ sẽ tự động đăng
+                      xuất sau khi đổi.
+                    </p>
+                  </div>
                 </div>
+                <Button asChild variant="outline" className="shrink-0">
+                  <Link to="/change-password">Đổi mật khẩu</Link>
+                </Button>
               </div>
-              <Button asChild variant="outline" className="shrink-0">
-                <Link to="/change-password">Đổi mật khẩu</Link>
-              </Button>
-            </div>
-            <GoogleAccountLinkSection />
+            )}
+            {profile.googleLinked ? (
+              <section className="rounded-2xl border border-border bg-surface p-6 shadow-card">
+                <h2 className="text-base font-bold text-foreground">
+                  Đã liên kết tài khoản Google
+                </h2>
+                {profile.hasPassword === false && (
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Bạn có thể đăng nhập bằng Google. Tài khoản này chưa có mật khẩu riêng.
+                  </p>
+                )}
+              </section>
+            ) : profile.hasPassword && profile.googleLinked === false ? (
+              <GoogleAccountLinkSection />
+            ) : null}
           </div>
         </div>
       ) : null}

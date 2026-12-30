@@ -51,6 +51,8 @@ Các path sau tính từ `/api/v1`. [users.router.js](users.router.js) yêu cầ
 
 Repository dùng advisory lock trong transaction để tuần tự hóa thao tác khóa hoặc hạ quyền Admin. `409 LAST_ADMIN_REQUIRED` ngăn mất Admin hoạt động cuối cùng. `ROLE_ASSIGNMENT_MISMATCH` báo phân công không phù hợp với role.
 
+GET và PATCH `/users/me` trả thêm hai cờ chỉ đọc cho chủ tài khoản. `hasPassword` phản ánh `users.password_hash IS NOT NULL`. `googleLinked` phản ánh sự tồn tại của bản ghi Google tương ứng trong `user_external_identities`. Cả hai có thể cùng đúng. API quản trị không trả hai cờ này.
+
 ## JWT, quyền nghiệp vụ và scope
 
 [auth-env.js](../../config/auth-env.js) đọc `AUTH_ISSUER` (cinebook-core), `AUTH_AUDIENCE` (cinebook-web), `JWT_ACCESS_KEY_ID`, `JWT_ACCESS_PRIVATE_KEY` (PKCS#8 Ed25519), `JWT_ACCESS_PUBLIC_KEY` (SPKI) hoặc bộ khóa xác minh `JWT_ACCESS_PUBLIC_KEYS_JSON`. Cấp khóa qua môi trường bảo mật. TTL mặc định theo giây cho `JWT_ACCESS_TTL_SECONDS` là 900, `REFRESH_TTL_SECONDS` 604800, `EMAIL_VERIFICATION_TTL_SECONDS` 86400 và `PASSWORD_RESET_TTL_SECONDS` 1800.

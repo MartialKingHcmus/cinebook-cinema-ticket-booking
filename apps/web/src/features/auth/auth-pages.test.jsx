@@ -7,7 +7,67 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AppProviders } from '../../app/providers.jsx';
 import { AuthRuntimeContext } from './auth-runtime-context.jsx';
 import { googleOidcApi } from './google-oidc.api.js';
-import { LoginPage, ChangePasswordPage, RegisterPage, VerifyEmailPage } from './auth-pages.jsx';
+import { authApi } from './auth.api.js';
+import {
+  LoginPage,
+  ChangePasswordPage,
+  RegisterPage,
+  VerifyEmailPage,
+  ProfilePage,
+} from './auth-pages.jsx';
+
+it.each([
+  [true, false, true, 'customer', true],
+  [true, true, true, 'customer', false],
+  [false, true, true, 'customer', false],
+  [true, false, false, 'customer', false],
+  [true, false, true, 'staff', false],
+])(
+  'profile password=%s linked=%s linking=%s role=%s shows link form=%s',
+  async (hasPassword, googleLinked, linkingEnabled, role, showLink) => {
+    const user = {
+      fullName: 'Test User',
+      email: 'user@example.test',
+      roles: [role],
+      status: 'ACTIVE',
+      phone: null,
+      hasPassword,
+      googleLinked,
+    };
+    vi.spyOn(authApi, 'getMe').mockResolvedValue(user);
+    const capabilities = vi
+      .spyOn(googleOidcApi, 'getCapabilities')
+      .mockResolvedValue({ enabled: true, linkingEnabled });
+    const router = createMemoryRouter([{ path: '/profile', element: <ProfilePage /> }], {
+      initialEntries: ['/profile'],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthRuntimeContext.Provider
+          value={{
+            user,
+            isAuthenticated: true,
+            status: 'authenticated',
+            accessToken: 'fixture',
+            sessionScope: 'profile',
+          }}
+        >
+          <RouterProvider router={router} />
+        </AuthRuntimeContext.Provider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('button', { name: 'Lưu hồ sơ' });
+    const heading = { name: 'Liên kết tài khoản Google' };
+    if (showLink) await screen.findByRole('heading', heading);
+    expect(Boolean(screen.queryByRole('heading', heading))).toBe(showLink);
+    expect(Boolean(screen.queryByRole('link', { name: 'Đổi mật khẩu' }))).toBe(hasPassword);
+    expect(Boolean(screen.queryByRole('heading', { name: 'Đã liên kết tài khoản Google' }))).toBe(
+      googleLinked,
+    );
+    expect(Boolean(screen.queryByText(/chưa có mật khẩu riêng/))).toBe(!hasPassword);
+    if (googleLinked) expect(capabilities).not.toHaveBeenCalled();
+  },
+);
 
 it('does not redirect a superseded login', async () => {
   vi.spyOn(googleOidcApi, 'getCapabilities').mockResolvedValue({
