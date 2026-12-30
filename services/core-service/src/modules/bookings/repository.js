@@ -1,4 +1,4 @@
-﻿import { recordRefundEmail } from './refund-email.repository.js';
+﻿import { ADMIN_CANCEL_REASON_LABELS, recordRefundEmail } from './refund-email.repository.js';
 import { DomainError } from './errors.js';
 
 function toIso(value) {
@@ -623,6 +623,7 @@ export function createPostgresBookingStore(db) {
         refundId,
         refundedAmountVnd,
         refundedAt,
+        cancelReasonLabel = null,
         now,
       }) {
         const [updated] = await trx('bookings')
@@ -651,7 +652,29 @@ export function createPostgresBookingStore(db) {
             });
         }
 
-        await recordRefundEmail(trx, updated, 'BOOKING_CANCELLED', refundedAt, now);
+        let resolvedReasonLabel = cancelReasonLabel;
+        if (!resolvedReasonLabel) {
+          const reqEvent = await trx('booking_events')
+            .where({ booking_id: bookingId, event_type: 'REFUND_REQUESTED' })
+            .orderBy('created_at', 'desc')
+            .first('payload');
+          const parsed =
+            typeof reqEvent?.payload === 'string'
+              ? JSON.parse(reqEvent.payload)
+              : reqEvent?.payload;
+          if (parsed?.adminReason && ADMIN_CANCEL_REASON_LABELS[parsed.adminReason]) {
+            resolvedReasonLabel = ADMIN_CANCEL_REASON_LABELS[parsed.adminReason];
+          } else if (
+            parsed?.refundReason === 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' ||
+            updated.refund_reason === 'CUSTOMER_CANCELLED_BEFORE_CUTOFF'
+          ) {
+            resolvedReasonLabel = ADMIN_CANCEL_REASON_LABELS.CUSTOMER_REQUEST;
+          }
+        }
+
+        await recordRefundEmail(trx, updated, 'BOOKING_CANCELLED', refundedAt, now, {
+          reasonLabel: resolvedReasonLabel,
+        });
         await trx('tickets').where({ booking_id: bookingId }).update({ status: 'CANCELLED' });
         await trx('booking_events').insert({
           booking_id: bookingId,
@@ -663,6 +686,22 @@ export function createPostgresBookingStore(db) {
 
         const { seatRows, comboRows } = await loadBookingLines(trx, bookingId);
         return mapBookingRow(updated, seatRows, comboRows);
+      },
+
+      async recordRefundRejectedEmail({
+        bookingId,
+        refundId,
+        reasonLabel = null,
+        rejectedAt,
+        now,
+      }) {
+        const booking = await trx('bookings').where({ id: bookingId }).first('*');
+        if (!booking || !refundId) return;
+        await recordRefundEmail(trx, booking, 'REFUND_REJECTED', rejectedAt, now, {
+          refundId,
+          reasonLabel,
+          amountVnd: booking.total_vnd,
+        });
       },
 
       async completeNonConfirmedBookingRefund({

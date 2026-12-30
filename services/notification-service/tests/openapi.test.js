@@ -29,6 +29,26 @@ describe('Notification OpenAPI 3.1 contract', () => {
     const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const key = 'notify:booking-resend:' + id + ':1';
     expect(idempotencyKeySchema.parse(key)).toBe(key);
+    expect(idempotencyKeySchema.parse('notify:refund-rejected:' + id)).toBe(
+      'notify:refund-rejected:' + id,
+    );
+    expect(
+      enqueueEmailRequestSchema.safeParse({
+        templateCode: 'REFUND_REJECTED',
+        recipientEmail: 'customer@example.test',
+        recipientName: 'Phạm Gia Hân',
+        payload: {
+          bookingCode: 'CBKREJECT01',
+          movieTitle: 'Hẻm nhỏ nhiều chuyện',
+          cinemaName: 'Cinebook Nguyễn Du',
+          roomName: 'Phòng 02',
+          showtimeStartIso: '2026-12-30T13:00:00.000Z',
+          rejectedAt: '2026-12-30T04:00:00.000Z',
+          amountVnd: 80000,
+          reasonLabel: 'Không tìm thấy giao dịch hoàn tiền',
+        },
+      }).success,
+    ).toBe(true);
     for (const bad of [
       'notify:verify-email:' + '-'.repeat(36),
       'notify:booking-resend:' + id + ':0',

@@ -15,6 +15,7 @@ export function matchesKey(code, key) {
         BOOKING_TICKETS_QR: 'booking-confirmed',
         BOOKING_CANCELLED: 'booking-cancelled',
         LATE_PAYMENT_REFUNDED: 'late-refund',
+        REFUND_REJECTED: 'refund-rejected',
       }[code]
   );
 }

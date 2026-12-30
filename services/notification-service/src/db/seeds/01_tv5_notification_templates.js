@@ -40,6 +40,29 @@ Cinebook chưa phát hành vé cho đơn này và đã hoàn lại toàn bộ s�
 ${refundDetails}`,
   },
   {
+    id: '50000000-0000-4000-8000-000000000006',
+    code: 'REFUND_REJECTED',
+    version: 1,
+    subject_template: '[Cinebook] Yêu cầu hoàn tiền bị từ chối',
+    body_template: `Chào {{recipientName}},
+
+Sau khi đối soát giao dịch, Cinebook chưa thể hoàn tiền cho yêu cầu của bạn.
+Đơn đặt vé vẫn còn hiệu lực nếu chưa đến giờ chiếu. Bạn có thể sử dụng vé hiện tại hoặc liên hệ rạp để được hỗ trợ.
+
+Mã đặt vé: {{bookingCode}}
+Phim: {{movieTitle}}
+Rạp: {{cinemaName}} · {{roomName}}
+Suất chiếu: {{showtimeStartIso}}
+
+Số tiền giao dịch: {{amountVnd}} VND
+Thời điểm xử lý: {{rejectedAt}}
+
+Nếu cần hỗ trợ, vui lòng cung cấp mã đặt vé khi liên hệ với rạp.
+
+Trân trọng,
+Đội ngũ Cinebook`,
+  },
+  {
     id: '50000000-0000-4000-8000-000000000001',
     code: 'VERIFY_EMAIL',
     version: 1,

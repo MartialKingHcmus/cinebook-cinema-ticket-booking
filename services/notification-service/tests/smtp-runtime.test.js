@@ -6,6 +6,7 @@ import * as messages from '../src/db/migrations/202612140002_create_notification
 import * as attempts from '../src/db/migrations/202612140003_create_notification_attempts_table.js';
 import * as retention from '../src/db/migrations/202612230001_add_notification_retention_metadata.js';
 import * as refundTemplates from '../src/db/migrations/202612290001_refund_templates.js';
+import * as refundRejectedTemplate from '../src/db/migrations/202612300001_refund_rejected_template.js';
 import * as dueIndex from '../src/db/migrations/202612260002_index_notification_messages_due.js';
 import { seed } from '../src/db/seeds/01_tv5_notification_templates.js';
 import { createSmtpWorker } from '../src/modules/notifications/smtp-runtime.js';
@@ -24,7 +25,15 @@ it('rejects missing or unusable decryption keys before claiming jobs', async () 
 });
 const ENV_NAME = 'NOTIFICATION_TEST_DATABASE_URL';
 const connection = process.env[ENV_NAME];
-const migrations = [templates, messages, attempts, retention, dueIndex, refundTemplates];
+const migrations = [
+  templates,
+  messages,
+  attempts,
+  retention,
+  dueIndex,
+  refundTemplates,
+  refundRejectedTemplate,
+];
 
 describe.skipIf(!connection && !process.env.CI)(
   'createSmtpWorker key version check on PG17',

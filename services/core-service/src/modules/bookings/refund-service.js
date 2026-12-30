@@ -1,5 +1,17 @@
+import { createHash } from 'node:crypto';
 import { reviewSnapshot } from '@cinebook/contracts';
 import { DomainError } from './errors.js';
+
+function deterministicRejectionEmailId(bookingId, attempt) {
+  const bytes = createHash('sha256')
+    .update(`refund-rejected-email:${bookingId}:attempt-${attempt}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 const CANCEL_CUTOFF_MS = 2 * 60 * 60 * 1000;
 const PENDING_RETRY_MIN_AGE_MS = 15 * 1000;
@@ -71,7 +83,13 @@ export function createRefundService({
     return { status: 'RESOLVED', paymentId: persisted.paymentId };
   }
 
-  async function applyRefundSuccess({ bookingId, attempt, refundResponse, review = false }) {
+  async function applyRefundSuccess({
+    bookingId,
+    attempt,
+    refundResponse,
+    review = false,
+    cancelReasonLabel = null,
+  }) {
     const result = await store.withTransaction(async (tx) => {
       const unlocked = await tx.readBookingSummaryUnlocked(bookingId);
       if (!unlocked) return { applied: false, alreadySucceeded: false, booking: null };
@@ -109,6 +127,7 @@ export function createRefundService({
           refundId: refundResponse.refundId,
           refundedAmountVnd: refundResponse.amountVnd,
           refundedAt: refundResponse.refundedAt,
+          cancelReasonLabel,
           now,
         });
         return {
@@ -166,10 +185,10 @@ export function createRefundService({
   }
 
   async function applyDefiniteRejection({ bookingId, attempt, reasonCode }) {
-    return store.withTransaction(async (tx) => {
+    const result = await store.withTransaction(async (tx) => {
       const booking = await tx.lockBookingForUpdate(bookingId);
       if (!booking || booking.refundAttempt !== attempt || booking.refundStatus !== 'PENDING') {
-        return { applied: false, booking };
+        return { applied: false, booking, emailRefundId: null };
       }
       const now = await tx.getClock();
       if (booking.status === 'CONFIRMED') {
@@ -180,7 +199,15 @@ export function createRefundService({
           nextRetryAt: null,
           now,
         });
-        return { applied: true, booking: failed };
+        const emailRefundId = deterministicRejectionEmailId(booking.id, attempt);
+        await tx.recordRefundRejectedEmail?.({
+          bookingId: booking.id,
+          refundId: emailRefundId,
+          reasonLabel: 'Yêu cầu hoàn tiền không thể thực hiện tự động',
+          rejectedAt: now.toISOString(),
+          now,
+        });
+        return { applied: true, booking: failed, emailRefundId };
       }
       if (booking.refundAttempt >= maxLateRefundAttempts) {
         const manual = await tx.markBookingRefundManualReview({
@@ -188,7 +215,7 @@ export function createRefundService({
           errorCode: reasonCode,
           now,
         });
-        return { applied: true, booking: manual };
+        return { applied: true, booking: manual, emailRefundId: null };
       }
       const failed = await tx.markBookingRefundFailed({
         bookingId: booking.id,
@@ -196,8 +223,13 @@ export function createRefundService({
         nextRetryAt: new Date(now.getTime() + REFUND_RETRY_DELAY_MS),
         now,
       });
-      return { applied: true, booking: failed };
+      return { applied: true, booking: failed, emailRefundId: null };
     });
+
+    if (result.applied && result.emailRefundId && dispatchRefundEmail) {
+      void dispatchRefundEmail({ refundId: result.emailRefundId }).catch(() => {});
+    }
+    return { applied: result.applied, booking: result.booking };
   }
 
   async function applyAmbiguousOrConflict({ bookingId, attempt, forceManualReview, errorCode }) {
@@ -634,6 +666,7 @@ export function createRefundService({
           attempt: data.attempt,
           refundResponse: data,
           review: true,
+          cancelReasonLabel: writing ? decision.note : null,
         });
         if (!done.applied && !done.alreadySucceeded) conflict();
       } else {
@@ -646,14 +679,25 @@ export function createRefundService({
             current.refundStatus !== 'MANUAL_REVIEW'
           )
             conflict();
+          const now = await tx.getClock();
           await finishReview(tx, current, data);
           await tx.markBookingRefundFailed({
             bookingId,
             errorCode: 'REFUND_REJECTED',
             nextRetryAt: null,
-            now: await tx.getClock(),
+            now,
+          });
+          await tx.recordRefundRejectedEmail?.({
+            bookingId,
+            refundId: data.refundId,
+            reasonLabel: writing ? decision.note : null,
+            rejectedAt: now.toISOString(),
+            now,
           });
         });
+        if (dispatchRefundEmail) {
+          void dispatchRefundEmail({ refundId: data.refundId }).catch(() => {});
+        }
       }
     }
     return { ...data, requestedAt: booking.refundRequestedAt };
