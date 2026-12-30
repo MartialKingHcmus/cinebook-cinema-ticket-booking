@@ -13,6 +13,7 @@ export function ConfirmDialog({
   disabled = false,
   variant = 'destructive',
   returnFocusRef,
+  hideHeaderClose = false,
 }) {
   return (
     <Dialog
@@ -23,6 +24,7 @@ export function ConfirmDialog({
       title={title}
       busy={loading}
       returnFocusRef={returnFocusRef}
+      hideHeaderClose={hideHeaderClose}
     >
       <p className="text-foreground">{description}</p>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
