@@ -564,17 +564,28 @@ export function createRefundService({
       const reasonLabel =
         (adminReason && ADMIN_CANCEL_REASON_LABELS[adminReason]) ||
         ADMIN_CANCEL_REASON_LABELS.CUSTOMER_REQUEST;
+      let shouldDispatch = false;
       await store.withTransaction(async (tx) => {
+        const current = await tx.lockBookingForUpdate(claim.booking.id);
+        if (
+          !current ||
+          current.status !== 'CONFIRMED' ||
+          current.refundStatus !== 'MANUAL_REVIEW' ||
+          current.refundAttempt !== claim.booking.refundAttempt
+        ) {
+          return;
+        }
         const now = await tx.getClock();
         await tx.recordCancellationReceivedEmail?.({
           bookingId: claim.booking.id,
           refundId: receivedEmailId,
           reasonLabel,
-          requestedAt: result.booking.refundRequestedAt ?? now.toISOString(),
+          requestedAt: current.refundRequestedAt ?? now.toISOString(),
           now,
         });
+        shouldDispatch = true;
       });
-      if (dispatchRefundEmail) {
+      if (shouldDispatch && dispatchRefundEmail) {
         void dispatchRefundEmail({ refundId: receivedEmailId }).catch(() => {});
       }
       return {

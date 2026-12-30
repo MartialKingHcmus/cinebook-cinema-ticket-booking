@@ -69,20 +69,12 @@ export function createResendEmailService({
         qrSecret,
         qrKeyVersion,
       });
-      const now = await tx.getClock();
-      const updated = await tx.incrementBookingNotificationResendCount({
-        bookingId: booking.id,
-        expectedCount: booking.notificationResendCount,
-        now,
-      });
-      if (!updated) {
-        throw new DomainError(409, 'INVALID_STATE', 'Please retry sending the ticket email');
-      }
 
       return {
         bookingId: booking.id,
         bookingCode: booking.bookingCode,
-        sequence: updated.notificationResendCount,
+        expectedCount: booking.notificationResendCount,
+        sequence: booking.notificationResendCount + 1,
         emailRequest,
       };
     });
@@ -108,6 +100,15 @@ export function createResendEmailService({
         'Notification service returned an invalid acknowledgement',
       );
     }
+
+    await store.withTransaction(async (tx) => {
+      const now = await tx.getClock();
+      await tx.incrementBookingNotificationResendCount({
+        bookingId: prepared.bookingId,
+        expectedCount: prepared.expectedCount,
+        now,
+      });
+    });
 
     return {
       statusCode: 202,

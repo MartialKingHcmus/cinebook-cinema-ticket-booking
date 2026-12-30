@@ -652,9 +652,16 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
           expect(saved.refund_status).toBe(decision === 'APPROVE' ? 'SUCCEEDED' : 'FAILED');
           expect(saved.status).toBe(decision === 'APPROVE' ? 'CANCELLED' : 'CONFIRMED');
           const mails = await db('refund_email_outbox');
-          if (decision === 'APPROVE')
-            expect(mails[0].message.payload.refundMethod).toBe('MANUAL_SIMULATED');
-          else expect(mails).toHaveLength(0);
+          const byCode = (code) => mails.filter((m) => m.message?.templateCode === code);
+          expect(byCode('CANCELLATION_RECEIVED')).toHaveLength(1);
+          if (decision === 'APPROVE') {
+            const cancelled = byCode('BOOKING_CANCELLED');
+            expect(cancelled).toHaveLength(1);
+            expect(cancelled[0].message.payload.refundMethod).toBe('MANUAL_SIMULATED');
+          } else {
+            expect(byCode('REFUND_REJECTED')).toHaveLength(1);
+            expect(byCode('BOOKING_CANCELLED')).toHaveLength(0);
+          }
         }, 'IDEMPOTENCY_CONFLICT');
       },
       30000,
@@ -689,12 +696,17 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
         await admin(request(app).post(url + '/refund-review'))
           .send({ decision: 'APPROVE', attempt: 1, note: 'test', acknowledgeSimulation: true })
           .expect(503);
-        expect(await db('refund_email_outbox')).toHaveLength(0);
+        const beforeSync = await db('refund_email_outbox');
+        expect(beforeSync.map((m) => m.message?.templateCode)).toEqual(['CANCELLATION_RECEIVED']);
         await db('bookings').where({ id }).update({ refund_sync_at: db.fn.now() });
         await bookingsMod.sweeper.processRefundRetries();
         expect(paymentClient.reviewRefund.mock.calls[1][2]).toBeNull();
         expect(paymentClient.refundPayment).toHaveBeenCalledTimes(1);
-        expect(await db('refund_email_outbox')).toHaveLength(1);
+        const afterSync = await db('refund_email_outbox');
+        expect(afterSync.map((m) => m.message?.templateCode).sort()).toEqual([
+          'BOOKING_CANCELLED',
+          'CANCELLATION_RECEIVED',
+        ]);
       }, 'IDEMPOTENCY_CONFLICT');
     }, 30000);
     it('enforces PG17 cluster scope, redacted DTOs, and admin cancel audit/guards', async () => {
@@ -934,7 +946,8 @@ describe.skipIf(!databaseConfigured && !process.env.CI)(
 
         const manualRow = await db('bookings').where({ id: fixtures.bookingCancellableId }).first();
         expect(manualRow.refund_next_retry_at).toBeNull();
-        expect(await db('refund_email_outbox')).toHaveLength(0);
+        const manualMails = await db('refund_email_outbox');
+        expect(manualMails.map((m) => m.message?.templateCode)).toEqual(['CANCELLATION_RECEIVED']);
         expect(await bookingsMod.sweeper.processRefundRetries()).toBe(0);
 
         // R39-F04 & R39-F06: revoking manager cluster assignment blocks even with stale req.user.clusterIds & returns no-store on errors

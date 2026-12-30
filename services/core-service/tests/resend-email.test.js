@@ -145,11 +145,45 @@ describe('createResendEmailService', () => {
     ).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
   });
 
-  it('returns 503 when notification service fails', async () => {
-    const { service, sendBookingTicketsEmail } = makeFixture();
+  it('returns 503 without burning resend quota when notification service fails, and retries the same sequence', async () => {
+    const { service, sendBookingTicketsEmail, incrementBookingNotificationResendCount, booking } =
+      makeFixture({ resendCount: 1 });
     sendBookingTicketsEmail.mockRejectedValueOnce(new Error('timeout'));
     await expect(
       service.resendBookingTicketsEmail({ bookingCode: 'CBKRESEND01', userId: USER_ID }),
     ).rejects.toMatchObject({ status: 503, code: 'SERVICE_UNAVAILABLE' });
+    expect(incrementBookingNotificationResendCount).not.toHaveBeenCalled();
+    expect(booking.notificationResendCount).toBe(1);
+
+    const retry = await service.resendBookingTicketsEmail({
+      bookingCode: 'CBKRESEND01',
+      userId: USER_ID,
+    });
+    expect(retry.statusCode).toBe(202);
+    expect(sendBookingTicketsEmail.mock.calls[0][1]).toEqual({
+      idempotencyKey: `notify:booking-resend:${BOOKING_ID}:2`,
+    });
+    expect(sendBookingTicketsEmail.mock.calls[1][1]).toEqual({
+      idempotencyKey: `notify:booking-resend:${BOOKING_ID}:2`,
+    });
+    expect(incrementBookingNotificationResendCount).toHaveBeenCalledTimes(1);
+    expect(booking.notificationResendCount).toBe(2);
+  });
+
+  it('deduplicates concurrent resends with the same idempotency key and returns 202', async () => {
+    const { service, sendBookingTicketsEmail, booking } = makeFixture({ resendCount: 0 });
+    const [r1, r2] = await Promise.all([
+      service.resendBookingTicketsEmail({ bookingCode: 'CBKRESEND01', userId: USER_ID }),
+      service.resendBookingTicketsEmail({ bookingCode: 'CBKRESEND01', userId: USER_ID }),
+    ]);
+    expect(r1.statusCode).toBe(202);
+    expect(r2.statusCode).toBe(202);
+    expect(sendBookingTicketsEmail.mock.calls[0][1]).toEqual({
+      idempotencyKey: `notify:booking-resend:${BOOKING_ID}:1`,
+    });
+    expect(sendBookingTicketsEmail.mock.calls[1][1]).toEqual({
+      idempotencyKey: `notify:booking-resend:${BOOKING_ID}:1`,
+    });
+    expect(booking.notificationResendCount).toBe(1);
   });
 });

@@ -238,7 +238,7 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
       .where({ code: historical.code })
       .orderBy('version');
     expect(versions).toMatchObject([historical, current]);
-    expect(await trx('notification_templates').where({ active: true })).toHaveLength(5);
+    expect(await trx('notification_templates').where({ active: true })).toHaveLength(7);
   });
 
   it('rolls back the seed if a disabled version cannot be inserted as active', async () => {
@@ -250,16 +250,20 @@ describe.skipIf(!connection && !process.env.CI)('Notification migrations on Post
 
   it('preserves refund history on rollback and allows rollback before delivery', async () => {
     await seed(trx);
+    await cancellationReceivedTemplate.down(trx);
+    await refundRejectedTemplate.down(trx);
     await refundTemplates.down(trx);
     expect(await trx('notification_templates')).toHaveLength(3);
     await refundTemplates.up(trx);
+    await refundRejectedTemplate.up(trx);
+    await cancellationReceivedTemplate.up(trx);
     await seed(trx);
     const { id } = await trx('notification_templates').where({ code: 'BOOKING_CANCELLED' }).first();
     await trx('notification_messages').insert(message(id));
     await expect(trx.transaction((tx) => refundTemplates.down(tx))).rejects.toMatchObject({
       code: '23503',
     });
-    expect(await trx('notification_templates')).toHaveLength(5);
+    expect(await trx('notification_templates')).toHaveLength(7);
   });
 
   it('restricts deletion of a seeded template referenced by a message', async () => {
