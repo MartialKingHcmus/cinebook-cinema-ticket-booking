@@ -229,7 +229,7 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
           {booking.refundStatus !== 'NONE' && (
             <Badge>
               {booking.refundMethod === 'MANUAL_SIMULATED'
-                ? 'Đã hủy vé và hoàn tiền mô phỏng'
+                ? 'Đã hủy vé và hoàn tiền'
                 : booking.refundMethod === 'MANUAL'
                   ? 'Đã hủy vé và ghi nhận hoàn tiền'
                   : (REFUND_LABELS[booking.refundStatus] ?? booking.refundStatus)}

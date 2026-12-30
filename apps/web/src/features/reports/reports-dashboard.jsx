@@ -765,8 +765,8 @@ function ReportContent({
     <>
       {report.data.metadata?.simulatedRefundVnd > 0 && (
         <p className="text-warning-foreground">
-          Doanh thu đã trừ {formatVnd(report.data.metadata.simulatedRefundVnd)} hoàn tiền mô phỏng
-          trên Sandbox.
+          Doanh thu đã trừ {formatVnd(report.data.metadata.simulatedRefundVnd)} hoàn tiền trên
+          Sandbox.
         </p>
       )}
       {readTime && (
