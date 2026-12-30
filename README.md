@@ -1,6 +1,6 @@
 # Cinebook – Cinema Ticket Booking System
 
-Nền tảng đồ án cho 5 thành viên: một React SPA, ba Express 5 service và ba PostgreSQL 17 database riêng. Repository này hiện là **foundation**. Chức năng nghiệp vụ, ERD, user stories, API contract và mock tích hợp phải được owner viết/review theo [quyết định giai đoạn 1](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md); health API không được xem là đã hoàn thành nghiệp vụ.
+Cinebook là hệ thống đặt vé xem phim gồm React SPA, ba dịch vụ Express 5 và ba cơ sở dữ liệu PostgreSQL 17. [Core](services/core-service/README.md) quản lý [tài khoản và phân quyền](services/core-service/src/modules/auth/README.md), danh mục, lịch chiếu, giữ ghế, đặt vé và soát vé. Payment xử lý thanh toán và hoàn tiền. Notification gửi email nghiệp vụ. Xem [quyết định kiến trúc](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md) và [hướng dẫn vận hành cloud](docs/deploy/cloud-cd-runbook.md).
 
 ## Thành viên và ownership
 
@@ -117,6 +117,8 @@ OpenAPI 3.1 sinh từ Zod trong từng service; schema nghiệp vụ phải do p
 
 `npm run docs:build` quét đệ quy mọi Markdown trong `docs/`, giữ nội dung đầy đủ và tạo `docs-site/index.html` có thể mở trực tiếp bằng trình duyệt. Push tài liệu lên `main` sẽ kích hoạt workflow Pages sau khi chủ repository bật **Settings → Pages → Build and deployment → GitHub Actions**. Workflow dùng URL Pages do GitHub cấp, không hardcode username/repository. Các quyết định mới dùng [ADR template](docs/adr/0000-template.md); quyết định đã chốt ở docs/09 không được chọn lại bằng ADR mới.
 
-## Việc còn phải chốt trước khi code tích hợp
+## Đối chiếu dữ liệu và hợp đồng khi tích hợp
 
-User stories/use cases, ERD/owner bảng, sơ đồ SOA, contract+mock JSON success/error, transition table TV4/TV5 và credential theo endpoint cần được viết/review như [docs/09](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md). Một cặp module chỉ tích hợp song song sau khi provider và consumer duyệt contract. Mỗi thành viên giữ minh chứng và kiến thức trả lời ở [docs/10](docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md).
+[ERD baseline v1](docs/database/system-erd-and-order.md) ghi lại thiết kế ban đầu. Tại mốc tích hợp hoàn tiền và email, [Core](services/core-service/src/db/migrations) có 24 migration, [Payment](services/payment-service/src/db/migrations) có 6 và [Notification](services/notification-service/src/db/migrations) có 6. Số file migration không phải số bảng hay bằng chứng database đích đã cập nhật. Kiểm tra lịch sử migration riêng cho từng dịch vụ. Core lưu quan hệ giữa khoản hoàn và đơn đặt vé trong `refund_email_outbox`. Thông báo gửi thành công không xác nhận tiền đã về tài khoản.
+
+Khi thay đổi API, đối chiếu [registry](docs/api-contracts/endpoint-registry.md), OpenAPI và consumer với owner. Xem [quyết định kỹ thuật](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md) và [ma trận minh chứng](docs/10_MA_TRAN_YEU_CAU_MINH_CHUNG_VA_TRA_LOI_DANH_GIA.md) để xác định phạm vi cần kiểm thử lại.

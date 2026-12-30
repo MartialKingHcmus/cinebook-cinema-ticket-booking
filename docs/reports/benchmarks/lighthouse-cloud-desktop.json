@@ -1,0 +1,58 @@
+{
+  "benchmark": "LIGHTHOUSE_DESKTOP_HOMEPAGE",
+  "tool": "lighthouse",
+  "lighthouseVersion": "13.9.1",
+  "command": "npx lighthouse https://cinebook-web.cinebook-hoang.workers.dev --preset=desktop --chrome-flags=\"--headless=new --no-sandbox --disable-gpu\" --output=json",
+  "targetUrl": "https://cinebook-web.cinebook-hoang.workers.dev/",
+  "preset": "desktop",
+  "scope": "Automated Lighthouse audit of homepage (/) only; does not by itself prove full-app WCAG AA.",
+  "measuredAtUtc": "2026-12-29T23:55:56.457Z",
+  "provenance": {
+    "deployedCloudBranch": "main",
+    "deployedCloudRelease": "RC.4",
+    "deployedCloudSha": "a5279ed",
+    "localSourceBranch": "develop",
+    "localSourceSha": "6affd8d",
+    "ciChecksRunId": 52569916289,
+    "ciCoverageArtifactId": 18166290860,
+    "ciComposeE2eRunId": 52569916277
+  },
+  "scores": {
+    "performance": 85,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 83
+  },
+  "coreWebVitals": {
+    "firstContentfulPaint": "0.3 s",
+    "largestContentfulPaint": "1.1 s",
+    "totalBlockingTime": "160 ms",
+    "cumulativeLayoutShift": 0.028,
+    "speedIndex": "9.4 s"
+  },
+  "thresholds": {
+    "minDesktopPerformance": 80,
+    "passed": true
+  },
+  "composeInitialBundle": {
+    "sourceRunId": 52569916277,
+    "initialJsPlusCssBytes": 206989,
+    "maxBudgetBytes": 250000,
+    "passed": true,
+    "localBuildBreakdownGzipKb": {
+      "initialEntryJsKb": 174.85,
+      "mainCssKb": 31.56,
+      "homeLazyChunkJsKb": 6.63
+    }
+  },
+  "priorBaseline": {
+    "note": "Earlier measurement captured before RC.4 (#143) merged at 17:00Z; reflected deployed RC.3 (main@e8db99a).",
+    "deployedCloudRelease": "RC.3",
+    "deployedCloudSha": "e8db99a",
+    "measuredAtUtc": "2026-12-29T16:54:06.105Z",
+    "performance": 100,
+    "accessibility": 100,
+    "bestPractices": 96,
+    "seo": 83
+  }
+}

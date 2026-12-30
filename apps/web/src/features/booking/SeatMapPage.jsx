@@ -867,7 +867,9 @@ export function SeatMapPage() {
     if (nextIds.includes(seat.seatId)) {
       setPinnedPovSeatId(seat.seatId);
     } else if (nextIds.length > 0) {
-      setPinnedPovSeatId(nextIds[nextIds.length - 1]);
+      setPinnedPovSeatId(
+        nextIds.includes(activePinnedSeatId) ? activePinnedSeatId : nextIds[nextIds.length - 1],
+      );
     } else {
       setPinnedPovSeatId(null);
     }
@@ -1121,7 +1123,7 @@ export function SeatMapPage() {
                                 hoveredSeatGroupId === unit.groupId ||
                                 unit.seats.some((s) => s.seatId === hoveredSeatId);
                               const isPovActive = unit.seats.some(
-                                (s) => s.seatId === focusedSeat?.seatId,
+                                (s) => s.seatId === povSeat?.seatId,
                               );
                               const combinedPrice = Number.isInteger(firstSeat.groupPriceVnd)
                                 ? firstSeat.groupPriceVnd
@@ -1175,7 +1177,9 @@ export function SeatMapPage() {
                                       selectable ? 'cursor-pointer' : 'opacity-75',
                                       selectable && isHovered
                                         ? cn(
-                                            'z-10 scale-[1.04] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary',
+                                            'z-10 scale-[1.04]',
+                                            !activePinnedSeatId &&
+                                              'ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary',
                                             !isSelected && '[&>span]:bg-surface-hover',
                                           )
                                         : '',
@@ -1233,7 +1237,7 @@ export function SeatMapPage() {
                             const isSelected = selectedSeatIdSet.has(seat.seatId);
                             const selectable = isSeatSelectable(seat, heldSeatIdSet);
                             const isHovered = hoveredSeatId === seat.seatId;
-                            const isPovActive = focusedSeat?.seatId === seat.seatId;
+                            const isPovActive = povSeat?.seatId === seat.seatId;
                             const seatState = resolveSeatIndicatorState(seat, {
                               isSelected,
                               isCurrentHold,
@@ -1294,7 +1298,9 @@ export function SeatMapPage() {
                                       : '',
                                     selectable && isHovered
                                       ? cn(
-                                          'z-10 scale-[1.06] ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary',
+                                          'z-10 scale-[1.06]',
+                                          !activePinnedSeatId &&
+                                            'ring-2 ring-primary ring-offset-1 ring-offset-surface [&>span]:border-primary',
                                           !isSelected && '[&>span]:bg-surface-hover',
                                         )
                                       : '',

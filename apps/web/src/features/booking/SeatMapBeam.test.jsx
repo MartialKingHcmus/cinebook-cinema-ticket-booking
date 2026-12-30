@@ -302,14 +302,20 @@ describe('SeatMapPage beam input-mode arbitration and unified icons', () => {
     fireEvent.pointerMove(seatC, { clientX: 580, clientY: 220, pointerType: 'mouse' });
     expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
 
+    expect(seatC.getAttribute('aria-pressed')).toBe('false');
+    expect(seatC.classList.contains('ring-primary')).toBe(false);
     // Leaving the stage keeps POV pinned on A01
     fireEvent.pointerLeave(scrollEl.firstElementChild);
     expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');
 
+    expect(seatC.classList.contains('ring-primary/60')).toBe(false);
+    expect(seatA.getAttribute('aria-pressed')).toBe('true');
     // Selecting A02 moves pin to A02; clicking chip A01 switches POV cleanly back to A01
     fireEvent.click(seatB);
     expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A02');
 
+    expect(seatA.getAttribute('aria-pressed')).toBe('true');
+    expect(seatB.getAttribute('aria-pressed')).toBe('true');
     const chipA01 = screen.getByRole('button', { name: 'A01' });
     fireEvent.click(chipA01);
     expect(screen.getByTestId('pov-seat-badge').textContent).toBe('A01');

@@ -135,6 +135,7 @@ export function registerAdminRoomOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/cinemas/{cinemaId}/rooms',
+    security: [{ bearerAuth: [] }],
     operationId: 'createRoom',
     tags: ['Admin Rooms'],
     summary: 'Create a room in a cinema (Admin)',
@@ -165,6 +166,7 @@ export function registerAdminRoomOpenApi(registry) {
   registry.registerPath({
     method: 'patch',
     path: '/api/v1/admin/rooms/{roomId}',
+    security: [{ bearerAuth: [] }],
     operationId: 'updateRoom',
     tags: ['Admin Rooms'],
     summary: 'Update or deactivate a room (Admin)',

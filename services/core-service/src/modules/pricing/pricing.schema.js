@@ -236,6 +236,7 @@ export function registerAdminPricingOpenApi(registry) {
   registry.registerPath({
     method: 'get',
     path: '/api/v1/admin/pricing-rules',
+    security: [{ bearerAuth: [] }],
     operationId: 'listPricingRules',
     tags: ['Admin Pricing Rules'],
     summary: 'List pricing rules (Admin)',
@@ -271,6 +272,7 @@ export function registerAdminPricingOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/pricing-rules',
+    security: [{ bearerAuth: [] }],
     operationId: 'createPricingRule',
     tags: ['Admin Pricing Rules'],
     summary: 'Create pricing rule (Admin)',
@@ -314,6 +316,7 @@ export function registerAdminPricingOpenApi(registry) {
   registry.registerPath({
     method: 'patch',
     path: '/api/v1/admin/pricing-rules/{ruleId}',
+    security: [{ bearerAuth: [] }],
     operationId: 'updatePricingRule',
     tags: ['Admin Pricing Rules'],
     summary: 'Update pricing rule mutable fields (Admin)',

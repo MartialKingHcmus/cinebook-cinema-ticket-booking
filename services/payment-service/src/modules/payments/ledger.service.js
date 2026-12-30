@@ -233,6 +233,7 @@ export async function reviewRefund(db, paymentId, key, input, vnpay) {
       if (!requestedMode || audit || (row && row.status !== 'PENDING')) return conflict;
       const approve = input.decision === 'APPROVE';
       const simulated = method === 'MANUAL_SIMULATED';
+      if (simulated && row?.provider_requested_at) return conflict;
       const ref = input.evidence;
       if (approve && simulated && (input.acknowledgeSimulation !== true || ref || input.refundedAt))
         return invalidReview;
@@ -307,13 +308,18 @@ export async function reviewRefund(db, paymentId, key, input, vnpay) {
         originalReference: payment.provider_reference,
         sentToProvider: Boolean(row?.provider_requested_at),
         method:
-          row?.status && row.status !== 'PENDING' ? (row.resolution_method ?? 'AUTO') : method,
+          row?.status && row.status !== 'PENDING'
+            ? (row.resolution_method ?? 'AUTO')
+            : row?.provider_requested_at && method === 'MANUAL_SIMULATED'
+              ? 'MANUAL'
+              : method,
         status: row?.status ?? 'PENDING',
         refundId: row?.id ?? null,
         refundedAt: row?.refunded_at?.toISOString() ?? null,
         manualReference: row?.manual_reference ?? null,
         resolvedBy: row?.resolved_by ?? null,
-        enabled: Boolean(requestedMode),
+        enabled:
+          Boolean(requestedMode) && !(row?.provider_requested_at && method === 'MANUAL_SIMULATED'),
       },
     };
   });

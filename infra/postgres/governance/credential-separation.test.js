@@ -1367,7 +1367,7 @@ describe('GOV.2 credential separation — PostgreSQL 17 security acceptance', ()
       action: 'latest',
     });
     assert.equal(afterXfer.result.applied.length, 0);
-    assert.equal(afterXfer.ownership.businessTables, 4);
+    assert.equal(afterXfer.ownership.businessTables, 5);
     assert.equal(afterXfer.ownership.ledgerObjects, 4);
   });
 

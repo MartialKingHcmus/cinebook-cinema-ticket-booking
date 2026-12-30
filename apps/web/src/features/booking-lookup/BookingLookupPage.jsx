@@ -158,7 +158,8 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
       } else if (result?.refundStatus === 'MANUAL_REVIEW') {
         setCancelFeedback({
           kind: 'warning',
-          message: 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động.',
+          message:
+            'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động. Vui lòng liên hệ rạp và cung cấp mã đặt vé để kiểm tra.',
         });
       } else {
         setCancelFeedback({
