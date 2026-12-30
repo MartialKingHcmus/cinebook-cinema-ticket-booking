@@ -1,5 +1,9 @@
 import { fetchPublicMovies, movieQueryKeys } from '../features/movies/movies.api.js';
 
+export function isCompactHomeViewport() {
+  return window.matchMedia?.('(max-width: 767px)')?.matches ?? false;
+}
+
 export function homeMoviesQuery(status) {
   const options = {
     status,

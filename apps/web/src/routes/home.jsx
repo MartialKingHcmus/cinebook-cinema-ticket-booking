@@ -7,7 +7,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, Film, Pause, Play, Ticket } from
 import { Link } from 'react-router';
 import { Button } from '../components/ui/button.jsx';
 import { ErrorState, LoadingState } from '../components/async-state.jsx';
-import { homeMoviesQuery } from './home-queries.js';
+import { homeMoviesQuery, isCompactHomeViewport } from './home-queries.js';
 import { MovieCard } from '../features/movies/MovieCard.jsx';
 import { displayMovieDuration } from '../features/movies/movie-presentation.js';
 import { MovieBackdrop } from '../features/movies/MovieBackdrop.jsx';
@@ -488,9 +488,12 @@ const MovieRail = memo(function MovieRail({
 export function HomePage() {
   const showing = useQuery(homeMoviesQuery('now_showing'));
   const soon = useQuery(homeMoviesQuery('coming_soon'));
-  // Let the hero commit before React reconciles the rails below it.
-  const showingRail = useDeferredValue(showing.data, null);
-  const soonRail = useDeferredValue(soon.data, null);
+  const [compact] = useState(isCompactHomeViewport);
+  // On mobile the rails are below the fold, so the hero gets the first paint.
+  const deferredShowing = useDeferredValue(compact ? showing.data : null, null);
+  const deferredSoon = useDeferredValue(compact ? soon.data : null, null);
+  const showingRail = compact ? deferredShowing : showing.data;
+  const soonRail = compact ? deferredSoon : soon.data;
   const schedule = useQuery({
     queryKey: ['cine-home', 'showtimes'],
     queryFn: () => fetchPublicShowtimes({ page: 1, pageSize: 50 }),
