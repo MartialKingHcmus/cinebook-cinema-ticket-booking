@@ -23,11 +23,13 @@ import {
   cinemaIdParamsSchema,
   listCinemasQuerySchema,
   pageMetaSchema,
+  registerAdminCinemaOpenApi,
   registerPublicCinemaOpenApi,
 } from '../modules/cinemas/cinemas.schema.js';
 import {
   comboDtoSchema,
   listCombosQuerySchema,
+  registerAdminComboOpenApi,
   registerPublicComboOpenApi,
 } from '../modules/combos/combos.schema.js';
 import {
@@ -38,14 +40,21 @@ import {
   registerAdminMovieOpenApi,
   registerPublicMovieOpenApi,
 } from '../modules/movies/movies.schema.js';
-import { registerPublicPricingOpenApi } from '../modules/pricing/pricing.schema.js';
+import {
+  registerAdminPricingOpenApi,
+  registerPublicPricingOpenApi,
+} from '../modules/pricing/pricing.schema.js';
 import {
   listCinemaRoomsQuerySchema,
+  registerAdminRoomOpenApi,
   registerPublicRoomOpenApi,
   roomDtoSchema,
 } from '../modules/rooms/rooms.schema.js';
 import { registerReportsDraft } from '../modules/reports/reports.openapi.js';
-import { registerPublicSeatOpenApi } from '../modules/seats/seats.schema.js';
+import {
+  registerAdminSeatOpenApi,
+  registerPublicSeatOpenApi,
+} from '../modules/seats/seats.schema.js';
 import {
   registerManagerShowtimeOpenApi,
   registerPublicShowtimeOpenApi,
@@ -95,7 +104,9 @@ export function createOpenApi() {
   registerStaffBookingTicketsOpenApi(registry);
   registerAdminBookingsOpenApi(registry);
   registerPublicCinemaOpenApi(registry);
+  registerAdminCinemaOpenApi(registry);
   registerPublicRoomOpenApi(registry);
+  registerAdminRoomOpenApi(registry);
   registry.registerPath({
     method: 'get',
     path: '/api/v1/admin/cinemas',
@@ -247,8 +258,11 @@ export function createOpenApi() {
     },
   });
   registerPublicSeatOpenApi(registry);
+  registerAdminSeatOpenApi(registry);
   registerPublicPricingOpenApi(registry);
+  registerAdminPricingOpenApi(registry);
   registerPublicComboOpenApi(registry);
+  registerAdminComboOpenApi(registry);
   registerPublicGenreOpenApi(registry);
   registerAdminGenreOpenApi(registry);
   registerPublicMovieOpenApi(registry);

@@ -194,7 +194,7 @@ export function LoginPage() {
   );
 }
 
-function PasswordStrength({ password = '' }) {
+function PasswordStrength({ password = '', showHint }) {
   const meetsLength = password.length >= 12 && new TextEncoder().encode(password).length <= 72;
   const variety = [/[a-z]/, /[A-Z]/, /\d/, /[^\p{L}\d\s]/u].filter((pattern) =>
     pattern.test(password),
@@ -241,13 +241,15 @@ function PasswordStrength({ password = '' }) {
         <span>
           Độ mạnh: <strong className={toneClasses[value]}>{labels[value]}</strong>
         </span>
-        <span
-          className={
-            meetsLength ? 'font-medium text-[var(--success-foreground)]' : 'text-muted-foreground'
-          }
-        >
-          Tối thiểu 12 ký tự
-        </span>
+        {showHint && (
+          <span
+            className={
+              meetsLength ? 'font-medium text-[var(--success-foreground)]' : 'text-muted-foreground'
+            }
+          >
+            Tối thiểu 12 ký tự
+          </span>
+        )}
       </div>
     </div>
   );
@@ -277,13 +279,10 @@ export function RegisterPage() {
   });
   if (verificationEmailQueued !== null) {
     return (
-      <AuthCard
-        title="Kiểm tra email"
-        intro="Nếu đăng ký được tiếp nhận, tài khoản đang chờ xác thực email."
-      >
+      <AuthCard title="Kiểm tra email" intro="Đăng ký thành công!">
         <FormStatus>
           {verificationEmailQueued
-            ? 'Hãy mở email để hoàn tất xác thực. Nếu chưa thấy thư, bạn có thể yêu cầu gửi lại.'
+            ? 'Mở email và nhấn vào liên kết xác thực để kích hoạt tài khoản. Nếu chưa thấy thư, hãy kiểm tra mục thư rác hoặc yêu cầu gửi lại.'
             : 'Tài khoản đã được tạo nhưng email xác thực chưa được xếp hàng. Hãy dùng chức năng gửi lại email để tiếp tục.'}
         </FormStatus>
         <Link className="mt-4 inline-block underline" to="/resend-verification">
@@ -337,7 +336,7 @@ export function RegisterPage() {
             {...form.register('password')}
             error={form.formState.errors.password?.message}
           />
-          <PasswordStrength password={password} />
+          <PasswordStrength password={password} showHint={!form.formState.errors.password} />
           <Field
             id="register-confirm-password"
             label="Nhập lại mật khẩu"

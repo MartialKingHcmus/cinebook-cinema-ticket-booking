@@ -95,56 +95,61 @@ it('removes a one-time verification token from the address bar before submitting
   });
 });
 
-it('explains the recovery path when registration did not queue verification email', async () => {
-  const fetchMock = vi.fn().mockResolvedValue(
-    response(201, {
-      userId: '0ba1d8ef-83e2-4b71-87b4-00cdd2e42bd4',
-      email: 'khoa@example.test',
-      status: 'PENDING_VERIFICATION',
-      verificationEmailQueued: false,
-    }),
-  );
-  vi.stubGlobal('fetch', fetchMock);
-  const router = createMemoryRouter([{ path: '/register', element: <RegisterPage /> }], {
-    initialEntries: ['/register'],
-  });
-  render(
-    <AppProviders initializeAuth={false}>
-      <RouterProvider router={router} />
-    </AppProviders>,
-  );
+it.each([true, false])(
+  'explains the next step after registration (email queued: %s)',
+  async (queued) => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response(201, {
+        userId: '0ba1d8ef-83e2-4b71-87b4-00cdd2e42bd4',
+        email: 'khoa@example.test',
+        status: 'PENDING_VERIFICATION',
+        verificationEmailQueued: queued,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const router = createMemoryRouter([{ path: '/register', element: <RegisterPage /> }], {
+      initialEntries: ['/register'],
+    });
+    render(
+      <AppProviders initializeAuth={false}>
+        <RouterProvider router={router} />
+      </AppProviders>,
+    );
 
-  fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Võ Minh Khoa' } });
-  fireEvent.change(screen.getByLabelText('Email'), {
-    target: { value: 'khoa@example.test' },
-  });
-  fireEvent.change(screen.getByLabelText('Mật khẩu'), {
-    target: { value: 'A long password 123!' },
-  });
-  fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
-    target: { value: 'Mật khẩu không khớp' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
-  const mismatchAlert = await screen.findByText('Mật khẩu xác nhận không khớp.');
-  expect(mismatchAlert).toBeTruthy();
-  expect(mismatchAlert.className).toContain('font-bold');
-  expect(mismatchAlert.className).toContain('text-destructive');
-  expect(mismatchAlert.className).not.toContain('text-destructive-foreground');
-  expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Họ và tên'), { target: { value: 'Võ Minh Khoa' } });
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'khoa@example.test' },
+    });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), {
+      target: { value: 'A long password 123!' },
+    });
+    fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
+      target: { value: 'Mật khẩu không khớp' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
+    const mismatchAlert = await screen.findByText('Mật khẩu xác nhận không khớp.');
+    expect(mismatchAlert).toBeTruthy();
+    expect(mismatchAlert.className).toContain('font-bold');
+    expect(mismatchAlert.className).toContain('text-destructive');
+    expect(mismatchAlert.className).not.toContain('text-destructive-foreground');
+    expect(fetchMock).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
-    target: { value: 'A long password 123!' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
+    fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), {
+      target: { value: 'A long password 123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
 
-  expect((await screen.findByRole('status')).textContent).toContain(
-    'email xác thực chưa được xếp hàng',
-  );
-  expect(screen.getByRole('link', { name: 'Gửi lại email xác thực' }).getAttribute('href')).toBe(
-    '/resend-verification',
-  );
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-});
+    expect((await screen.findByRole('status')).textContent).toContain(
+      queued ? 'liên kết xác thực để kích hoạt tài khoản' : 'email xác thực chưa được xếp hàng',
+    );
+    expect(screen.getByText('Đăng ký thành công!')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Kiểm tra email' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Gửi lại email xác thực' }).getAttribute('href')).toBe(
+      '/resend-verification',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('passes the in-memory bearer to change-password once and expires the old session', async () => {
   const expireSession = vi.fn();
@@ -215,7 +220,7 @@ it('shows a logout-first message on LoginPage when bound cross-owner login retur
   expect(login).toHaveBeenCalledTimes(1);
 });
 
-it('updates the 5-segment password strength meter for weak, medium, and strong passwords', () => {
+it('updates the 5-segment password strength meter for weak, medium, and strong passwords', async () => {
   const router = createMemoryRouter(
     [
       { path: '/register', element: <RegisterPage /> },
@@ -241,6 +246,10 @@ it('updates the 5-segment password strength meter for weak, medium, and strong p
   expect(meter.getAttribute('aria-valuenow')).toBe('1');
   expect(activeCount()).toBe(1);
   expect(screen.getByText('Yếu')).toBeTruthy();
+  expect(screen.getByText('Tối thiểu 12 ký tự')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
+  expect(await screen.findByText('Mật khẩu phải có ít nhất 12 ký tự.')).toBeTruthy();
+  expect(screen.queryByText('Tối thiểu 12 ký tự')).toBeNull();
 
   fireEvent.change(passwordInput, { target: { value: 'abcdefghijkl' } });
   expect(meter.getAttribute('aria-valuenow')).toBe('2');

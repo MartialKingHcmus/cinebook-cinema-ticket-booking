@@ -82,12 +82,12 @@ Tạo một bảng theo dõi với các cột `yêu cầu | owner | PR/code | te
 
 | Tiêu chí chấm | Owner tổng hợp | PR/code | Test/ảnh/số đo | PDF mục/trang | Trạng thái | Reviewer |
 |---|---|---|---|---|---|---|
-| Chức năng 40% và 5 luồng | TV1 + TV2–TV5 | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
-| API/kiến trúc/tài liệu 15% | TV1 + owner API | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
-| Front-end 10% | TV1 + owner UI | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
-| Bảo mật/kiểm thử 15% | TV1 + owner module | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
-| UI/responsive 5% | TV1 + owner UI | Baseline thiết kế UI.1 đã duyệt; còn chờ minh chứng UI sản phẩm | Regression prototype 3/3 PASS; gallery/contact sheets; minh chứng production còn thiếu | Chưa có | Chưa hoàn thành | TV1 / owner UI |
-| Quy trình/triển khai 10% | TV1 + cả nhóm | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
-| Báo cáo/demo 5% | TV1 + cả nhóm | Chưa có | Chưa có | Chưa có | Chưa thực hiện | Chưa phân |
+| Chức năng 40% và 5 luồng | TV1 + TV2–TV5 | PR #96, #99, #100, #101, #102, #114, #118, #137–#142 (`origin/develop @ 6affd8d`) | CI `Compose E2E & Verification` run `52569916277` (5/5 luồng Playwright + Mailpit) PASS | Chốt khi dàn PDF cuối | Hoàn thành code & CI | TV1–TV5 |
+| API/kiến trúc/tài liệu 15% | TV1 + owner API | 3 services SOA + OpenAPI 3.1 generated (`openapi:check` PASS) | `npm run openapi:check`, `docs:check`, Swagger UI & Cloud URLs (`cloud-cd-runbook.md`) | Chốt khi dàn PDF cuối | Hoàn thành code & CI | TV1 + owner API |
+| Front-end 10% | TV1 + owner UI | SPA React 19 + Data Router + TanStack Query + Flux Booking + SSR `/share/movies/:id` | CI `52569916289` (`web` line coverage `75.79%`), Compose `52569916277` initial JS+CSS `206,989 B < 250,000 B`, `measure-csr-ssr-and-assets.mjs` PASS | Chốt khi dàn PDF cuối | Hoàn thành code & CI | TV1 + owner UI |
+| Bảo mật/kiểm thử 15% | TV1 + owner module | `docs/reports/testing-security-lighthouse-evidence.md`, `GOV.1`/`GOV.2`, `vitest.config.js` (`lines ≥ 60%`) | CI `52569916289` (artifact `18166290860`): Web `75.79%`, Core `83.15%` (`820 pass/24 skipped`), Notification `89.24%`, Payment `94.43%` (`172 pass`); `npm audit`: 0 vulns; `dist/` 0 secrets trong SPA bundle & Git pathspec `.env`: 0 tệp | Chốt khi dàn PDF cuối | Hoàn thành minh chứng (theo phạm vi ghi rõ) | TV1 + TV2 |
+| UI/responsive 5% | TV1 + owner UI | PR #114, #118, #141 (`DESIGN.md` + WCAG AA + responsive 360/768/1280 px) | Lighthouse `13.9.1` Desktop trên Cloud RC.4 (`main @ a5279ed`): Performance **85/100**, Accessibility **100/100** (audit tự động trang chủ `/`), Best Practices **100/100**; kèm `tokens.test.js` (98 cặp WCAG AA) & keyboard tests | Chốt khi dàn PDF cuối | Hoàn thành minh chứng (theo phạm vi ghi rõ) | TV1 + owner UI |
+| Quy trình/triển khai 10% | TV1 + cả nhóm | GitHub PR/review đủ 5 TV, Docker Compose, Cloud CD (`deploy-cloud.yml`) | `https://cinebook-web.cinebook-hoang.workers.dev/` (RC.4 `a5279ed`), CI `52569916289` & `52569916277` PASS | Chốt khi dàn PDF cuối | Hoàn thành code & Cloud | TV1 + TV4 |
+| Báo cáo/demo 5% | TV1 + cả nhóm | Bộ báo cáo `docs/reports/*` (`EXPLAIN ANALYZE`, Autocannon, Lighthouse, Security, Coverage) | Đủ số liệu thực đo có provenance rõ; còn bước xuất PDF tổng & quay video ≤ 15 phút | Đang biên soạn PDF | Đang tổng hợp PDF/Video | Cả nhóm |
 
 Tách thêm dòng cho từng yêu cầu ở các mục 1–4 khi bắt đầu triển khai; bảng trên chỉ là mục lục tiến độ theo tiêu chí chấm.

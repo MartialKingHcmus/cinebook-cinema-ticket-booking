@@ -26,7 +26,7 @@ function extractQrFromVideoFrame(video, canvas) {
   return decodeAlignedQrImageData(imageData);
 }
 
-export function QrCameraScanner({ active, onDetect, onClose }) {
+export function QrCameraScanner({ active, onDetect, onClose, getInputRevision }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(null);
@@ -208,13 +208,17 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
 
     const decodeId = fileDecodeIdRef.current + 1;
     fileDecodeIdRef.current = decodeId;
+    const inputRevision = getInputRevision?.();
+    const isStale = () =>
+      !mountedRef.current ||
+      !activeRef.current ||
+      fileDecodeIdRef.current !== decodeId ||
+      getInputRevision?.() !== inputRevision;
     setFileError(null);
     setDecodingFile(true);
     try {
       const decoded = await decodeQrFromImageFile(file);
-      if (!mountedRef.current || !activeRef.current || fileDecodeIdRef.current !== decodeId) {
-        return;
-      }
+      if (isStale()) return;
       if (decoded) {
         onDetectRef.current?.(decoded);
       } else {
@@ -223,9 +227,7 @@ export function QrCameraScanner({ active, onDetect, onClose }) {
         );
       }
     } catch {
-      if (!mountedRef.current || !activeRef.current || fileDecodeIdRef.current !== decodeId) {
-        return;
-      }
+      if (isStale()) return;
       setFileError('Không thể đọc file ảnh đã chọn.');
     } finally {
       if (mountedRef.current && fileDecodeIdRef.current === decodeId) {

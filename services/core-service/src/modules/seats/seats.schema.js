@@ -107,6 +107,7 @@ export function registerAdminSeatOpenApi(registry) {
   registry.registerPath({
     method: 'put',
     path: '/api/v1/admin/rooms/{roomId}/seats',
+    security: [{ bearerAuth: [] }],
     operationId: 'replaceRoomSeats',
     tags: ['Admin Seats'],
     summary: 'Atomically replace physical seat layout of a room (Admin)',

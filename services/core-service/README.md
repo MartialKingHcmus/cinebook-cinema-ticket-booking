@@ -60,11 +60,11 @@ TV2/TV3 thường tách routes → controller → service → repository. Auth v
 
 - [App](src/app.js) phục vụ GET `/health`, `/ready`, `/openapi.json` và Swagger UI tại `/docs`. [SSR](src/modules/movies/movies-share.routes.js) trả HTML tại GET `/share/movies/:movieId`, có handler báo thiếu ID tại `/share/movies/`.
 - [Webhook](src/modules/bookings/router.js) nhận POST `/internal/payment-events` từ Payment. [WebSocket](src/modules/seat-reservations/availability-ws.js) xử lý upgrade `/ws/v1/showtimes/:showtimeId/seats` trên HTTP server.
-- [Registry OpenAPI](src/shared/openapi.js) mô tả cả feature tùy chọn. Đối chiếu [endpoint registry](../../docs/api-contracts/endpoint-registry.md) với mount thực tế khi gặp 404. Ví dụ SSR và WS nằm ngoài luồng JSON, các router ghi Admin TV2 không có đầy đủ đăng ký tương ứng trong registry. Các thư mục `users`, `tickets`, `check-ins` không đại diện router độc lập.
+- [Registry OpenAPI](src/shared/openapi.js) mô tả cả feature tùy chọn. Đối chiếu [endpoint registry](../../docs/api-contracts/endpoint-registry.md) với mount thực tế khi gặp 404. Ví dụ SSR và WS nằm ngoài luồng JSON, các thao tác quản trị rạp, phòng, ghế, giá và combo có trong spec nhưng yêu cầu quyền Admin khi gọi. Các thư mục `users`, `tickets`, `check-ins` không đại diện router độc lập.
 
 ## PostgreSQL và quan hệ
 
-[23 migration Core](src/db/migrations) khai báo **34 bảng nghiệp vụ**. Không tính bảng lịch sử/khóa của Knex. Đọc theo thứ tự migration, gồm cả FK bổ sung sau khi tạo hai phía.
+[24 migration Core](src/db/migrations) khai báo **35 bảng nghiệp vụ**. Không tính bảng lịch sử/khóa của Knex. Đọc theo thứ tự migration, gồm cả FK bổ sung sau khi tạo hai phía.
 
 | Nhóm     | Quan hệ                                                                                                                                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -75,6 +75,8 @@ TV2/TV3 thường tách routes → controller → service → repository. Auth v
 | Đặt vé   | `seat_holds` → `seat_hold_items`. `bookings` → `booking_seats`, `booking_combos`, `booking_events`. `tickets` ràng buộc duy nhất theo `booking_seat_id`. `payment_webhook_events` và `idempotency_keys` phục vụ xử lý lặp |
 
 Đối chiếu [ERD và thứ tự tạo](../../docs/database/system-erd-and-order.md). Khi sửa layout phải xét ghế đã được tham chiếu. Trạng thái hiện trên SeatMap có thể thay đổi trước lúc hold, nên kết quả ghi tại server là quyết định cuối cùng.
+
+Migration [refund email outbox](src/db/migrations/202612290001_tv4_refund_email_outbox.js) bổ sung `refund_email_outbox`. Khóa chính `refund_id` phân biệt từng khoản hoàn. `booking_id` tham chiếu `bookings.id`. Trạng thái gửi thông báo được theo dõi riêng với kết quả hoàn tiền.
 
 ## Quyền, lỗi và vận hành
 

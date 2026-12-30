@@ -415,6 +415,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
     ],
   );
 
+  const getInputRevision = useCallback(() => attemptIdRef.current, []);
   const handleQrDetected = useCallback(
     (rawToken) => {
       if (!mountedRef.current || activeCheckInRef.current || checkInMutation.isPending) return;
@@ -920,6 +921,7 @@ function StaffCheckInForm({ initialShowtimeId, accessToken }) {
                   active={cameraOpen && !isCheckInPending}
                   onDetect={handleQrDetected}
                   onClose={() => setCameraOpen(false)}
+                  getInputRevision={getInputRevision}
                 />
 
                 <div className="space-y-2.5 border-t border-[var(--border)]/70 pt-3">

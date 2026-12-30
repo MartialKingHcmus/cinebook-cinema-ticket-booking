@@ -180,6 +180,8 @@ describe('TV4 manager/admin bookings UI', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/đối soát thủ công \(202\)/i)).toBeTruthy();
+      expect(screen.getByText(/Kiểm tra giao dịch với bộ phận thanh toán/i)).toBeTruthy();
+      expect(screen.queryByText(/Refund escalated for manual reconciliation/i)).toBeNull();
     });
 
     const cancelCall = fetchSpy.mock.calls.find(
