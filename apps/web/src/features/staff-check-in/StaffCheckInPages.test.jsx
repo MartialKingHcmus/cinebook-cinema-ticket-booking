@@ -1210,6 +1210,39 @@ describe('TV4 staff check-in & attendees UI', () => {
     }
   });
 
+  it('keeps manual QR input when the scanner upload resolves late', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
+    let resolveDecode;
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ close: vi.fn() }));
+    vi.stubGlobal(
+      'BarcodeDetector',
+      class DeferredScannerDecoder {
+        detect() {
+          return new Promise((resolve) => {
+            resolveDecode = resolve;
+          });
+        }
+      },
+    );
+
+    renderWithProviders([{ path: '/staff/check-ins', Component: StaffCheckInPage }], {
+      initialEntry: `/staff/check-ins?showtimeId=${SHOWTIME_ID}`,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Quét mã QR', exact: true }));
+    const upload = screen.getByLabelText('Chọn ảnh chứa mã QR vé');
+    fireEvent.change(upload, {
+      target: { files: [new File(['img'], 'ticket.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => expect(resolveDecode).toBeTypeOf('function'));
+
+    const manual = screen.getByLabelText('Mã QR vé');
+    fireEvent.change(manual, { target: { value: 'qr_manual_B' } });
+    await act(async () => resolveDecode([{ rawValue: 'qr_stale_A' }]));
+
+    expect(manual.value).toBe('qr_manual_B');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('ignores stale file decode inside QrCameraScanner after camera closes', async () => {
     const onDetect = vi.fn();
     const onClose = vi.fn();

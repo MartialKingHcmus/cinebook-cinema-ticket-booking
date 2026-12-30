@@ -182,6 +182,7 @@ export function registerAdminComboOpenApi(registry) {
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/combos',
+    security: [{ bearerAuth: [] }],
     operationId: 'createCombo',
     tags: ['Admin Combos'],
     summary: 'Create concession combo with items (Admin)',
@@ -229,6 +230,7 @@ export function registerAdminComboOpenApi(registry) {
   registry.registerPath({
     method: 'patch',
     path: '/api/v1/admin/combos/{comboId}',
+    security: [{ bearerAuth: [] }],
     operationId: 'updateCombo',
     tags: ['Admin Combos'],
     summary: 'Update concession combo and items (Admin)',

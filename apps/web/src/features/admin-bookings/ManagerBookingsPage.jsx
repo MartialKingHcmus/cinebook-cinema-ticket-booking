@@ -354,7 +354,7 @@ function BookingTicketPanel({ bookingId, sessionId, accessToken, canAttemptAdmin
                 </p>
                 <p>
                   {cancelFeedback.data.refundStatus === 'MANUAL_REVIEW'
-                    ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động.'
+                    ? 'Khoản hoàn tiền cần đối soát thủ công; hệ thống đã dừng thử lại tự động. Kiểm tra giao dịch với bộ phận thanh toán trước khi xử lý tiếp.'
                     : 'Yêu cầu hoàn tiền đã được tiếp nhận và đang chờ hệ thống xử lý.'}
                 </p>
               </div>

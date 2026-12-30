@@ -175,6 +175,8 @@ describe('BookingLookupPage (T4-03)', () => {
     expect(
       await screen.findByText(/đối soát thủ công; hệ thống đã dừng thử lại tự động/i),
     ).toBeTruthy();
+    expect(screen.getByText(/liên hệ rạp và cung cấp mã đặt vé/i)).toBeTruthy();
+    expect(screen.queryByText(/Refund requires manual reconciliation/i)).toBeNull();
   });
 
   it('refreshes booking state instead of replaying cancel on 409 REFUND_STATE_CONFLICT', async () => {
