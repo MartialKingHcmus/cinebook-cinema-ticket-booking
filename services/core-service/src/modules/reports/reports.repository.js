@@ -48,6 +48,30 @@ export function reportRepository(db) {
           // bookings: a sale outside this period can still be refunded in it.
           const bookings = await scoped(trx, args)
             .join('bookings as b', 'b.showtime_id', 's.id')
+            // A missing payment ID alone can mean Core has not synced yet.
+            // Skip only expired checkouts with no evidence of payment or refund.
+            .whereNot(function () {
+              this.where({
+                'b.status': 'EXPIRED',
+                'b.payment_id': null,
+                'b.payment_url': null,
+                'b.confirmed_at': null,
+                'b.cancelled_at': null,
+                'b.refund_status': 'NONE',
+                'b.refund_attempt': 0,
+                'b.refund_id': null,
+                'b.refund_requested_at': null,
+                'b.refund_amount_vnd': null,
+              })
+                .whereNotExists(
+                  trx('tickets as t').select('t.id').whereColumn('t.booking_id', 'b.id'),
+                )
+                .whereNotExists(
+                  trx('payment_webhook_events as e')
+                    .select('e.id')
+                    .whereColumn('e.booking_reference', 'b.booking_code'),
+                );
+            })
             .where('b.created_at', '<', args.to)
             .orderBy('b.booking_code')
             .limit(maxBookings + 1)

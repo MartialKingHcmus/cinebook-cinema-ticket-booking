@@ -126,10 +126,45 @@ it.skipIf(
             },
             201,
           );
+        // These holds expired before Core received a payment link. No tickets or Payment rows exist.
+        const source = await db('bookings').where({ id: a.booking }).first();
+        const hold = await db('seat_holds').where({ id: source.hold_id }).first();
+        for (let i = 0; i < 3; i++) {
+          const holdId = randomUUID();
+          await db('seat_holds').insert({ ...hold, id: holdId });
+          await db('bookings').insert({
+            ...source,
+            id: randomUUID(),
+            hold_id: holdId,
+            booking_code: 'CBKEXPIRED' + i,
+            status: 'EXPIRED',
+            confirmed_at: null,
+            notification_status: 'NONE',
+            payment_id: null,
+          });
+        }
         const first = await create(a);
+        await db('bookings').where({ id: a.booking }).update({ payment_id: first.paymentId });
         expect((await report(a.cluster)).totals.revenueVnd).toBe(0);
         expect(batches.at(-1)).toEqual({ refs: [a.reference], status: 200 });
-        // The other cluster still lacks a payment. Never publish partial admin totals.
+        // Any evidence of payment must keep even an expired checkout in reconciliation.
+        const expired = () => db('bookings').where({ booking_code: 'CBKEXPIRED0' });
+        const original = await expired().first();
+        for (const evidence of [
+          { payment_id: randomUUID() },
+          { payment_url: 'https://example.test/pay' },
+          { confirmed_at: source.confirmed_at },
+          { refund_id: randomUUID() },
+          { refund_status: 'SUCCEEDED', refund_reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF' },
+        ]) {
+          await expired().update(evidence);
+          await expect(report(a.cluster)).rejects.toThrow(PaymentFactsUnavailable);
+          expect(batches.at(-1).refs).toContain(original.booking_code);
+          await expired().update(
+            Object.fromEntries(Object.keys(evidence).map((k) => [k, original[k]])),
+          );
+        }
+        // The other confirmed booking still lacks a payment ID. Never publish partial admin totals.
         await expect(report()).rejects.toThrow(PaymentFactsUnavailable);
         expect(batches.at(-1)).toEqual({ refs: [a.reference, b.reference], status: 200 });
         await expect(
@@ -158,10 +193,38 @@ it.skipIf(
         const result = await refund();
         expect(result.status).toBe('REFUNDED');
         expect(await refund()).toEqual(result);
+        // A cancelled booking with no local link still contributes its capture and refund.
+        await db('bookings').where({ id: a.booking }).update({
+          status: 'CANCELLED',
+          cancelled_at: new Date(),
+          payment_id: null,
+        });
         expect((await report(a.cluster)).totals.revenueVnd).toBe(0);
+        expect(batches.at(-1).refs).toEqual([a.reference]);
         const all = await report();
         expect(all.totals.revenueVnd).toBe(95000);
         expect(all.byCinema.find((c) => c.id === b.cinema).revenueVnd).toBe(95000);
+
+        // The ticket alone still links this expired checkout to a possible sale.
+        await db('bookings').where({ id: a.booking }).update({
+          status: 'EXPIRED',
+          confirmed_at: null,
+          cancelled_at: null,
+        });
+        await report(a.cluster);
+        expect(batches.at(-1).refs).toEqual([a.reference]);
+
+        // A webhook can arrive before Core persists the payment ID.
+        await db('payment_webhook_events').insert({
+          event_id: randomUUID(),
+          booking_reference: original.booking_code,
+          payment_id: randomUUID(),
+          amount_vnd: original.total_vnd,
+          event_type: 'PAYMENT_SUCCEEDED',
+          payload: {},
+        });
+        await expect(report(a.cluster)).rejects.toThrow(PaymentFactsUnavailable);
+        expect(batches.at(-1).refs).toContain(original.booking_code);
       });
     });
   },
