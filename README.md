@@ -2,19 +2,21 @@
 
 Cinebook là hệ thống đặt vé xem phim cho chuỗi rạp tại Việt Nam, gồm một ứng dụng **React 19 SPA**, **ba dịch vụ Express 5** và **ba cơ sở dữ liệu PostgreSQL 17 độc lập**. Dự án đã hoàn thiện đầy đủ 5 luồng nghiệp vụ cốt lõi (thiết lập rạp/lịch chiếu, giữ ghế & đặt vé, phát hành vé QR & email, hủy vé & hoàn tiền/đối soát, soát vé & báo cáo), kèm kiểm thử tự động CI/CD và triển khai Cloud (**RC.6**).
 
+- **Web Demo (Cloud):** https://cinebook-web.cinebook-hoang.workers.dev
+- **Swagger UI & OpenAPI:** https://cinebook-web.cinebook-hoang.workers.dev/docs · https://cinebook-web.cinebook-hoang.workers.dev/openapi.json
 - **Website tài liệu & quyết định kiến trúc:** [docs/README.md](docs/README.md) · [docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md](docs/09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md) · [docs/deploy/cloud-cd-runbook.md](docs/deploy/cloud-cd-runbook.md)
 - **Kho mã nguồn:** https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking
 
 ## Bản triển khai Cloud (`RC.6`)
 
-| Thành phần                    | URL / Nền tảng                                                         | Vai trò                                                                                                  |
-| ----------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Web SPA + Reverse Proxy**   | https://cinebook-web.cinebook-hoang.workers.dev (Cloudflare Worker)    | Phục vụ React SPA và proxy cùng origin `/api/*`, `/ws/*`, `/share/movies/*`, `/docs`, `/openapi.json`    |
-| **Swagger UI / OpenAPI JSON** | https://cinebook-web.cinebook-hoang.workers.dev/docs · `/openapi.json` | Đặc tả OpenAPI 3.1 sinh tự động từ Zod                                                                   |
-| **Core Service**              | https://cinebook-core.onrender.com (Render Free)                       | Auth/RBAC, Catalog, Showtimes, Holds, Bookings, Tickets, Check-in, Reports, SSR `/share/movies/:movieId` |
-| **Payment Service**           | https://cinebook-payment.onrender.com (Render Free)                    | Giao dịch, Mock Payment (`cloud-demo`), VNPAY Sandbox, hoàn tiền & đối soát, Webhook HMAC                |
-| **Notification Service**      | https://cinebook-notification.onrender.com (Render Free)               | Hàng đợi email mã hóa AES-256-GCM, 7 mẫu thư kèm QR PNG & PDF vé                                         |
-| **3 Database PostgreSQL 17**  | Neon (`singapore`, TLS `verify-full`)                                  | `core_db`, `payment_db`, `notification_db` tách biệt hoàn toàn                                           |
+| Thành phần                    | URL / Nền tảng                                                                                                      | Vai trò                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Web SPA + Reverse Proxy**   | https://cinebook-web.cinebook-hoang.workers.dev (Cloudflare Worker)                                                 | Phục vụ React SPA và proxy cùng origin `/api/*`, `/ws/*`, `/share/movies/*`, `/docs`, `/openapi.json`    |
+| **Swagger UI / OpenAPI JSON** | https://cinebook-web.cinebook-hoang.workers.dev/docs · https://cinebook-web.cinebook-hoang.workers.dev/openapi.json | Đặc tả OpenAPI 3.1 sinh tự động từ Zod                                                                   |
+| **Core Service**              | https://cinebook-core.onrender.com (Render Free)                                                                    | Auth/RBAC, Catalog, Showtimes, Holds, Bookings, Tickets, Check-in, Reports, SSR `/share/movies/:movieId` |
+| **Payment Service**           | https://cinebook-payment.onrender.com (Render Free)                                                                 | Giao dịch, Mock Payment (`cloud-demo`), VNPAY Sandbox, hoàn tiền & đối soát, Webhook HMAC                |
+| **Notification Service**      | https://cinebook-notification.onrender.com (Render Free)                                                            | Hàng đợi email mã hóa AES-256-GCM, 7 mẫu thư kèm QR PNG & PDF vé                                         |
+| **3 Database PostgreSQL 17**  | Neon (`singapore`, TLS `verify-full`)                                                                               | `core_db`, `payment_db`, `notification_db` tách biệt hoàn toàn                                           |
 
 ## Thành viên và phạm vi sở hữu
 
