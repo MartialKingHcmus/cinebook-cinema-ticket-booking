@@ -21,17 +21,40 @@ Ba cơ sở dữ liệu **PostgreSQL 17** hoàn toàn độc lập: `core_db` (*
 - Dùng transaction cho thay đổi nhiều bảng trong một database; không giữ transaction qua HTTP giữa service. Sự kiện/idempotency cần unique constraint tương ứng.
 - Seed demo phải cố định, không dùng dữ liệu cá nhân thật và có thể chạy từ database trống sau migration. Owner viết seed theo thứ tự của baseline và kiểm chứng trên database thử.
 
-## Lệnh local
+## Khởi tạo PostgreSQL local
 
-Sao chép `.env.example` thành `.env`, rồi `docker compose up -d core-db payment-db notification-db`. Với môi trường Node local, nạp biến trong `.env` (Node 22 hỗ trợ `--env-file`) hoặc chạy migration trong container sau `docker compose up --build -d`:
+Chạy tại gốc repository trên môi trường demo riêng. [Compose](../../compose.yaml) dùng một tác vụ ngắn hạn `db-governed-init` trước khi các API khởi động. [Bootstrap](../../infra/postgres/governance/compose-bootstrap.js) chuẩn bị role, chạy migration bằng migrator, nạp dữ liệu tham chiếu rồi áp dụng và kiểm tra quyền. Các service dùng `cb_core_app`, `cb_payment_app` và `cb_notification_app` để phục vụ request.
 
 ```bash
-docker compose exec core-service npm run migrate:latest -w @cinebook/core-service
-docker compose exec payment-service npm run migrate:latest -w @cinebook/payment-service
-docker compose exec notification-service npm run migrate:latest -w @cinebook/notification-service
+npm ci
+npm run seed:init
+docker compose up --build -d
+docker compose ps -a
 ```
 
-Seed tương ứng bằng `npm run seed:run -w @cinebook/<service>`. Compose hiện tại tự chạy migration khi khởi động cho môi trường local cách ly. Môi trường dùng chung sử dụng governed migration runner và credential tách biệt. Để reset **chỉ dữ liệu local**: `docker compose down -v` rồi `docker compose up --build -d`; lệnh này xóa cả ba volume dữ liệu, không dùng trên môi trường chia sẻ.
+Kết quả mong đợi là `db-governed-init` thoát với mã `0` và ba API trả `200` tại `/ready`. Nếu init trả mã khác, dừng trước bước seed. Kiểm tra đúng project, volume và cấu hình trong môi trường riêng. Không in thông tin kết nối, chạy `migrate:latest` trong container ứng dụng hay xóa volume để thử lại.
+
+### Chọn một bộ dữ liệu cho DB demo mới
+
+| Mục đích                                | Cách thực hiện                                                                                                                                                                                                                           |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Demo đầy đủ, có dữ liệu báo cáo Manager | Giữ `ENABLE_COMPOSE_AUTO_DEMO_SEED=false`. Sau khi hệ thống sẵn sàng, dừng thao tác đặt vé, chạy `npm run seed:run` rồi `npm run seed:check` từ gốc repo. Xem [điều kiện và phạm vi dữ liệu](../../scripts/manager-demo.md).             |
+| Chỉ nạp fixture Core 01–08              | Trước lần `up` đầu tiên, đặt `ENABLE_COMPOSE_AUTO_DEMO_SEED=true` trong `.env` local. Bootstrap dùng `CORE_SEED_DEMO_PASSWORD` do `seed:init` tạo. Sau khi init thành công, đặt lại cờ về `false` trước lần tạo lại container tiếp theo. |
+| Chỉ cần schema và dữ liệu tham chiếu    | Giữ cờ auto seed tắt và bỏ qua lệnh tạo dữ liệu Manager.                                                                                                                                                                                 |
+
+Không chạy lại seed cơ sở trên database đã mở rộng phòng hoặc có giao dịch cần giữ. [Showcase](../../services/core-service/src/db/seeds-showcase/README.md) chỉ dành cho môi trường thử nghiệm tách biệt.
+
+### Migration ngoài Compose
+
+Chỉ dùng trên database đã được provision đúng [chính sách quản trị](database-governance-and-security.md). Trong phiên migrator riêng của từng dịch vụ, cấp đúng biến kết nối và chạy lệnh tương ứng từ gốc repository.
+
+| Dịch vụ      | Biến dành cho migrator                | Lệnh                                                         |
+| ------------ | ------------------------------------- | ------------------------------------------------------------ |
+| Core         | `CORE_MIGRATION_DATABASE_URL`         | `npm run migrate:governed -w @cinebook/core-service`         |
+| Payment      | `PAYMENT_MIGRATION_DATABASE_URL`      | `npm run migrate:governed -w @cinebook/payment-service`      |
+| Notification | `NOTIFICATION_MIGRATION_DATABASE_URL` | `npm run migrate:governed -w @cinebook/notification-service` |
+
+Không cấp biến migrator cho ứng dụng. Trên môi trường dùng chung, chỉ TV1 hoặc job được duyệt thực hiện migration. Xem [governance runner](../../infra/postgres/governance/README.md) để kiểm tra điều kiện kết nối và quyền.
 
 ## Test database infrastructure
 
@@ -43,12 +66,7 @@ C01 tạo users và roles. C02 tạo user_roles, refresh_token_families và hai 
 
 **Core 01 và 03.** Seed 01 tạo bốn role cố định. Với `NODE_ENV=development` hoặc `test`, đặt `CORE_SEED_DEMO_PASSWORD` qua môi trường riêng rồi chạy seed. TV1 dùng bcrypt cost 12 và mỗi tài khoản có salt riêng. Seed 01 tạo admin và customer, seed 02 của TV2 tạo hai cụm HCM/HN, seed 03 gán manager/staff vào HCM. HN là cụm ngoài phạm vi của hai tài khoản này. Admin ID khớp `createdBy` trong ví dụ TV3. Customer ID/email khớp fixture tài khoản TV1. Seed 04/05 của TV2/TV3 chạy theo thứ tự hiện tại. Khi phát hiện UUID/email xung đột, seed rollback transaction và báo lỗi. Production seed TV1 chỉ tạo role, gồm cả khi biến demo password được cấp nhầm.
 
-**Truyền password demo khi chạy Compose.** Seed demo chỉ tạo tài khoản trong development/test; password phải dài ít nhất 12 ký tự và không quá 72 byte UTF-8. Nạp CORE_SEED_DEMO_PASSWORD từ local secret store hoặc môi trường shell, không hardcode vào Compose, .env.example hay repository. Compose local dùng NODE_ENV=development. Lệnh dưới đây kiểm tra biến và truyền tường minh vào container Core Service. Production chỉ tạo role, không tạo demo account kể cả khi password bị cấp nhầm.
-
-```powershell
-if ([string]::IsNullOrWhiteSpace($env:CORE_SEED_DEMO_PASSWORD)) { throw 'Load CORE_SEED_DEMO_PASSWORD from your local secret store first.' }
-docker compose exec -e "CORE_SEED_DEMO_PASSWORD=$env:CORE_SEED_DEMO_PASSWORD" core-service npm run seed:run -w @cinebook/core-service
-```
+**Mật khẩu demo.** Chỉ nạp tài khoản demo trong môi trường `development` hoặc `test` cô lập. Dùng `CORE_SEED_DEMO_PASSWORD` dài ít nhất 12 ký tự và tối đa 72 byte UTF-8. Không ghi mật khẩu vào Git, ví dụ lệnh hoặc log. Với Compose, truyền qua tác vụ init như hướng dẫn ở trên.
 
 **Provisioning trước C11.** Compose Core dùng [bootstrap SQL](../../infra/postgres/core/010_btree_gist.sql) khi khởi tạo volume trống. Với volume đã tồn tại hoặc PostgreSQL riêng, DBA chạy cùng file trên Core DB qua kênh đã được cấp quyền. Ví dụ chạy trên database thử riêng.
 

@@ -1,6 +1,11 @@
 # Hàng đợi thông báo (`notification-service` · TV5)
 
-Module quản lý API xếp hàng (`/internal/notifications/email`), tra cứu trạng thái (`/internal/notifications/{id}`), mã hóa payload **AES-256-GCM** và worker gửi email qua 2 transport (`EMAIL_TRANSPORT=smtp` cho Mailpit/Brevo SMTP cổng `2525` hoặc `EMAIL_TRANSPORT=brevo-https` qua `brevo-https-transport.js`). Tuân thủ chính sách lưu giữ PII tại [ADR-0001](../../../../../docs/adr/0001-notification-pii-retention.md).
+Module nhận yêu cầu gửi thư tại `/internal/notifications/email`, cho phép tra cứu trạng thái tại `/internal/notifications/{id}` và mã hóa payload bằng AES-256-GCM. Xem [router](notifications.routes.js) và [quy tắc lưu giữ PII](../../../../../docs/adr/0001-notification-pii-retention.md).
+
+[Worker](worker.service.js) gửi thư theo `EMAIL_TRANSPORT`:
+
+- `smtp` dùng [SMTP runtime](smtp-runtime.js). Với Compose mặc định, Mailpit nhận SMTP tại `mailpit:1025`. Mở `http://localhost:8025` để xem thư thử. Brevo SMTP có thể dùng cổng `2525` với cấu hình riêng.
+- `brevo-https` dùng [Brevo HTTPS](brevo-https-transport.js). Trạng thái `SENT` xác nhận nhà cung cấp đã nhận yêu cầu. Muốn xác nhận thư đã đến hộp thư, cần kiểm tra phía nhận.
 
 ## Chuẩn hóa origin và tính idempotent
 

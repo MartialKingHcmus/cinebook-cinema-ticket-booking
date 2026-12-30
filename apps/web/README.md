@@ -44,9 +44,15 @@ Các route nặng đều dùng **lazy loading** kèm `HydrateFallback` và `Rout
 
 ## Biến môi trường
 
-Chỉ cấu hình biến công khai bắt đầu bằng `VITE_`:
+Vite đưa các biến `VITE_*` vào mã trình duyệt khi build. Không đặt khóa bí mật trong các biến này. Sau khi thay đổi, khởi động lại Vite hoặc build lại image Web.
 
-- `VITE_API_BASE_URL` — Đường dẫn gốc API (mặc định `/api/v1` khi đi qua reverse proxy Cloudflare Worker hoặc Nginx cùng origin). Tuyệt đối không đưa secret vào biến `VITE_*`.
+| Biến                                | Mặc định                       | Cách dùng                                                                                                |
+| ----------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`                 | `http://localhost:3001/api/v1` | Dùng địa chỉ này khi chạy local. Khi proxy cùng origin chuyển tiếp API đến Core, đặt rõ `/api/v1`.       |
+| `VITE_SEAT_AVAILABILITY_WS_ENABLED` | `false`                        | Bật trên Web và đặt `ENABLE_TV4_SEAT_AVAILABILITY_WS=true` trên Core để nhận cập nhật ghế qua WebSocket. |
+| `VITE_WS_BASE_URL`                  | Trống                          | Khi trống, lấy host từ URL API. Chỉ định riêng nếu WebSocket dùng host khác.                             |
+
+[API client](src/lib/api-client.js) gọi Core. [SeatMap](src/features/booking/seat-availability-ws.js) mở kết nối tới `/ws/v1/showtimes/:showtimeId/seats` qua `ws` hoặc `wss`. Với HTTPS, proxy cần hỗ trợ nâng cấp kết nối WebSocket. Xem [tham số build](../../infra/docker/web.Dockerfile) và [Compose](../../compose.yaml).
 
 ## Lệnh phát triển và kiểm thử
 

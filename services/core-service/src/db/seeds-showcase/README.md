@@ -7,7 +7,7 @@ Thư mục này chứa bộ dữ liệu **Showcase mở rộng** của TV2 (Cụ
 ## 1. Điều kiện tiên quyết (Prerequisites)
 
 - Môi trường PostgreSQL 17 governed development/test cô lập (`NODE_ENV !== 'production'`).
-- Đã chạy đầy đủ migrations `core-service` (`202612140001` → `202612140016`).
+- Đã chạy hết [migration Core](../migrations) của phiên bản đang thử. Dải `202612140001` → `202612140016` là 16 migration ban đầu. RC.6 có 25 migration, đến `202612300002_tv4_manual_refund.js`. Xem [quy trình khởi tạo](../../../../../docs/database/README.md).
 - Đã nạp các base seed của TV2 (`02_tv2_cinema_room_seat.js` và `04_tv2_pricing_combo.js`) vì dữ liệu Showcase tham chiếu `CLUSTER_IDS` và `SEAT_TYPE_IDS` từ seed `02`.
 
 ## 2. Database Principal & Cách chạy được duyệt

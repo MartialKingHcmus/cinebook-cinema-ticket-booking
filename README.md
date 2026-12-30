@@ -83,15 +83,22 @@ Tài liệu chi tiết từng thành phần:
 Yêu cầu **Node.js 22+**, **npm** và **Docker Compose**. Trên Windows PowerShell có thể dùng `npm.cmd` nếu execution policy chặn `npm.ps1`.
 
 ```bash
-git clone https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking.git
+git clone --branch develop https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking.git
 cd cinebook-cinema-ticket-booking
 npm ci
 npm run seed:init
-docker compose up --build -d
-docker compose ps
 ```
 
-Khi Core và Payment hoàn tất migration (`/ready` đều trả HTTP `200`), nạp và đối soát dữ liệu demo đầy đủ từ **thư mục gốc**:
+Để thử **Mock Payment** trên máy cá nhân, đặt `ENABLE_CORE_MOCK_PAYMENT_PROXY=true` và `ENABLE_PAYMENT_DEMO_MODE=true` trong `.env` trước khi khởi động. [Script tạo cấu hình](scripts/generate-local-env.mjs) mặc định tắt cả hai, tạo riêng `PAYMENT_DEMO_GRANT_SECRET` và bật các điều kiện cần là `ENABLE_TV4_BOOKINGS` và `ENABLE_PAYMENT_INTERNAL_API`. Giữ khóa trong môi trường server. Các giao dịch mẫu do seed tạo không chứng minh luồng thanh toán đang bật.
+
+```bash
+docker compose up --build -d
+docker compose ps -a
+```
+
+Chờ `db-governed-init` kết thúc với mã `0`, các dịch vụ chạy thường trực báo `healthy` và cả ba API trả `200` tại `/ready`. Nếu khởi tạo lỗi, xem [hướng dẫn database](docs/database/README.md) trước khi tiếp tục.
+
+Chỉ trên **database demo riêng mới khởi tạo**, tạm dừng đặt vé và chạy từ gốc repository:
 
 ```bash
 npm run seed:run
@@ -130,7 +137,7 @@ Các tài khoản demo chỉ được tạo khi `NODE_ENV=development` hoặc `t
 
 ### 4. Biến môi trường và tính năng tùy chọn
 
-Sao chép và tùy chỉnh từ `.env.example` (chỉ chứa giá trị dev local; đổi toàn bộ khóa trước khi triển khai môi trường chia sẻ; không commit `.env`):
+Dùng `npm run seed:init` cho lần cài local đầu tiên. Nếu đã có `.env`, đối chiếu với `.env.example` và [điều kiện demo](scripts/manager-demo.md). Không thay khóa của hệ thống đã có dữ liệu, không commit `.env`.
 
 | Nhóm biến                                                                         | Mặc định         | Ý nghĩa                                                                                                                                                                                                                                                |
 | --------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -141,7 +148,7 @@ Sao chép và tùy chỉnh từ `.env.example` (chỉ chứa giá trị dev loca
 | `EMAIL_TRANSPORT`                                                                 | `smtp`           | Chọn `smtp` (Mailpit local / Brevo SMTP cổng `2525`) hoặc `brevo-https` (Brevo HTTPS API cho Render Free).                                                                                                                                             |
 | `ENABLE_TV4_SEAT_AVAILABILITY_WS`                                                 | `false`          | Cập nhật trạng thái ghế thời gian thực qua WebSocket (`EXT-04`).                                                                                                                                                                                       |
 
-_(Nạp seed Core riêng biệt trên DB trắng không dùng `npm run seed:run` ở root: truyền tường minh `CORE_SEED_DEMO_PASSWORD` vào `docker compose exec -e "CORE_SEED_DEMO_PASSWORD=..." core-service npm run seed:run -w @cinebook/core-service`.)_
+Để nạp riêng fixture Core thay vì tạo bộ dữ liệu Manager, chọn [quy trình seed qua Compose](docs/database/README.md) ngay từ đầu. Không chạy cả hai quy trình trên cùng DB.
 
 ### 5. Quy mô Migration cơ sở dữ liệu (`RC.6`)
 
@@ -153,9 +160,18 @@ _(Nạp seed Core riêng biệt trên DB trắng không dùng `npm run seed:run`
 
 Xem thêm [docs/database/README.md](docs/database/README.md) và [database-governance-and-security.md](docs/database/database-governance-and-security.md).
 
-### 6. Chạy ứng dụng ngoài Docker Compose
+### 6. Chạy Node trên máy, PostgreSQL và Mailpit trong Compose
 
-Khởi động riêng hạ tầng nền bằng `docker compose up -d core-db payment-db notification-db mailpit`, nạp biến môi trường từ `.env` (Node 22 hỗ trợ `--env-file=.env`), sau đó mở các terminal riêng:
+Dùng cách này khi phát triển từng service. Chọn một cách chạy ứng dụng để tránh trùng cổng và worker. Từ gốc repository, chạy `npm ci` và `npm run seed:init` như mục 1. Với DB local mới, khởi tạo quyền và schema trước khi chạy Node:
+
+```bash
+docker compose up -d --wait core-db payment-db notification-db mailpit
+docker compose run --rm --build --no-deps db-governed-init
+```
+
+Chỉ tiếp tục khi init trả mã `0`. Trên máy host, cấu hình riêng cho từng service theo [Core](services/core-service/README.md), [Payment](services/payment-service/README.md) và [Notification](services/notification-service/README.md). Dùng URL runtime trỏ tới `127.0.0.1` và cổng ở mục 2, SMTP local tại `127.0.0.1:1025`. Kiểm tra các URL gọi giữa service cũng trỏ tới cổng host. Tên DNS như `core-db` và `mailpit` chỉ dùng trong mạng Compose.
+
+Mở bốn terminal tại gốc repo. Nạp biến môi trường của đúng service vào từng phiên trước khi chạy lệnh tương ứng. Không truyền biến quản trị hay migrator cho tiến trình ứng dụng.
 
 ```bash
 npm run dev:web
@@ -164,7 +180,7 @@ npm run dev:payment
 npm run dev:notification
 ```
 
-Front-end chỉ nhận biến public `VITE_API_BASE_URL`; tuyệt đối không đưa secret vào biến `VITE_*`.
+Web đọc `VITE_API_BASE_URL`, `VITE_SEAT_AVAILABILITY_WS_ENABLED` và `VITE_WS_BASE_URL`. Xem [cấu hình Web](apps/web/README.md) để chọn địa chỉ API và WebSocket theo môi trường.
 
 ### 7. Lệnh kiểm thử và build
 

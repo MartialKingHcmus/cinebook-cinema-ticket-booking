@@ -1,6 +1,16 @@
 # Tài liệu hợp đồng API (API Contracts)
 
-Cả ba dịch vụ Express 5 đều sinh tự động đặc tả **OpenAPI 3.1** từ Zod schema (`npm run openapi:generate`) và kiểm tra bằng **Redocly CLI** (`npm run openapi:check`). Swagger UI runtime được phục vụ tại `/docs` và OpenAPI JSON tại `/openapi.json` trên từng dịch vụ (cũng như qua reverse proxy Cloud `/docs`). Xem thêm [quyết định kiến trúc nền](../09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md).
+Mỗi dịch vụ Express 5 sinh đặc tả OpenAPI 3.1 từ schema Zod. Để sinh lại và kiểm tra cả ba đặc tả bằng Redocly CLI, chạy `npm run openapi:check` tại gốc repository.
+
+Nếu chỉ muốn sinh JSON cho một dịch vụ, chọn một lệnh tương ứng:
+
+```bash
+npm run openapi:generate -w @cinebook/core-service
+npm run openapi:generate -w @cinebook/payment-service
+npm run openapi:generate -w @cinebook/notification-service
+```
+
+Khi chạy local, mở `/docs` hoặc `/openapi.json` trên cổng Core `3001`, Payment `3002` hoặc Notification `3003`. Trên Web cloud, hai đường dẫn này trỏ tới Core. Xem [quyết định kiến trúc nền](../09_QUYET_DINH_KY_THUAT_GIAI_DOAN_1.md).
 
 ## Hợp đồng theo module
 

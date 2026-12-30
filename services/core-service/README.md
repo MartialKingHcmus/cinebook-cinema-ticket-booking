@@ -6,22 +6,20 @@ Core là dịch vụ API nghiệp vụ trung tâm của Cinebook (Express 5, Kne
 
 Yêu cầu **Node.js 22+**, npm workspaces và **PostgreSQL 17**. Chạy từ **gốc repository**:
 
-1. `npm ci` để cài dependency và liên kết `@cinebook/contracts`.
-2. Chuẩn bị database riêng theo [quy tắc governance](../../docs/database/database-governance-and-security.md), cấp `CORE_MIGRATION_DATABASE_URL` cho migrator và chạy:
+**Chạy thử toàn hệ thống:** làm theo [README gốc](../../README.md) và chọn một [bộ dữ liệu local](../../docs/database/README.md). Compose tự chạy `db-governed-init`. Không chạy thêm migration hoặc seed bằng tài khoản ứng dụng.
+
+**Phát triển Core bằng Node:**
+
+1. Chạy `npm ci` tại gốc repository để cài dependency và liên kết `@cinebook/contracts`.
+2. Nếu đã khởi tạo DB bằng Compose, chuyển sang bước 3. Với PostgreSQL riêng, provision theo [quy tắc governance](../../docs/database/database-governance-and-security.md). Trong phiên migrator được cấp `CORE_MIGRATION_DATABASE_URL`, chạy `npm run migrate:governed -w @cinebook/core-service`. Lệnh này chỉ chạy migration. [Showcase](src/db/seeds-showcase/README.md) tách khỏi dữ liệu demo thông thường.
+3. Mở terminal runtime riêng, cấp `CORE_DATABASE_URL` cho `cb_core_app` cùng các biến cần cho module đang bật. Chọn một trong hai lệnh:
+
    ```bash
-   npm run migrate:governed -w @cinebook/core-service
+   npm run dev:core                        # Theo dõi thay đổi khi phát triển
+   npm run start -w @cinebook/core-service # Chạy một tiến trình, không watch
    ```
-3. Trên DB demo cô lập đã migrate, chạy seed `01–08` (chỉ tạo tài khoản demo khi `NODE_ENV=development|test` và có `CORE_SEED_DEMO_PASSWORD` hợp lệ `12–72` byte UTF-8):
-   ```bash
-   npm run seed:run -w @cinebook/core-service
-   ```
-   _(Thư mục [`seeds-showcase`](src/db/seeds-showcase/README.md) được tách riêng, không nằm trong chuỗi seed mặc định.)_
-4. Mở phiên runtime với tài khoản least-privilege `CORE_DATABASE_URL` và chạy:
-   ```bash
-   npm run dev:core                        # watch mode
-   npm run start -w @cinebook/core-service # production start
-   ```
-5. Kiểm tra `GET http://localhost:3001/health` và `GET http://localhost:3001/ready` (`200` khi DB sẵn sàng). Swagger UI tại `/docs`, OpenAPI JSON tại `/openapi.json`.
+
+4. Kiểm tra `GET http://localhost:3001/health` và `GET http://localhost:3001/ready` (mong đợi `200`). Mở `/docs` để xem Swagger UI hoặc `/openapi.json` để đọc đặc tả.
 
 ## Cấu hình chính
 

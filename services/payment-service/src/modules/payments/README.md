@@ -41,11 +41,10 @@ Cấu hình bắt buộc gồm `enabled` (boolean), `apiKey` (`CORE_TO_PAYMENT_A
 
 ## Kiểm thử
 
-Đặt `PAYMENT_TEST_DATABASE_URL` trỏ PostgreSQL 17 loopback sạch (`cinebook_payment_test`) và chạy từ gốc repo:
+Từ gốc repository, đặt `PAYMENT_TEST_DATABASE_URL` trỏ tới PostgreSQL 17 loopback sạch (`cinebook_payment_test`) để chạy test Payment có dùng DB. Không dùng database demo hoặc runtime.
 
 ```sh
-npm run test:db:validate
 npm test -w @cinebook/payment-service
 ```
 
-_(Lệnh `test:db:validate` kiểm tra đồng thời cả ba URL test khi chạy đầy đủ môi trường CI.)_
+Nếu cần kiểm tra môi trường chung trước khi chạy cả ba suite, chuẩn bị đủ `CORE_TEST_DATABASE_URL`, `PAYMENT_TEST_DATABASE_URL` và `NOTIFICATION_TEST_DATABASE_URL` theo [hướng dẫn DB test](../../../../../docs/database/test-infrastructure.md), rồi chạy `npm run test:db:validate`. [Script kiểm tra](../../../../../scripts/validate-test-databases.mjs) luôn duyệt cả ba DB.
