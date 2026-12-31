@@ -137,6 +137,13 @@ export const userProfileDtoSchema = userSummaryDtoSchema.extend({
   updatedAt: z.string(),
 });
 
+export const selfProfileDtoSchema = userProfileDtoSchema.extend({
+  hasPassword: z.boolean().describe('A local password is configured for this account.'),
+  googleLinked: z
+    .boolean()
+    .describe('A Google identity is linked, regardless of the current sign-in method.'),
+});
+
 export const adminUserDetailDtoSchema = userProfileDtoSchema.extend({
   clusterAssignments: z.array(clusterAssignmentItemSchema),
 });
@@ -414,7 +421,7 @@ export function registerAuthAndUsersOpenApi(registry) {
       200: {
         description: 'Current user profile',
         content: {
-          'application/json': { schema: createSuccessResponseSchema(userProfileDtoSchema) },
+          'application/json': { schema: createSuccessResponseSchema(selfProfileDtoSchema) },
         },
       },
       401: errResp,
@@ -435,7 +442,7 @@ export function registerAuthAndUsersOpenApi(registry) {
       200: {
         description: 'Updated user profile',
         content: {
-          'application/json': { schema: createSuccessResponseSchema(userProfileDtoSchema) },
+          'application/json': { schema: createSuccessResponseSchema(selfProfileDtoSchema) },
         },
       },
       401: errResp,

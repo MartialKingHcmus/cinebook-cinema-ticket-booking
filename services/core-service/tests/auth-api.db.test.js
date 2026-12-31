@@ -20,7 +20,7 @@ const migrations = new Map(
     import.meta.glob(
       [
         '../src/db/migrations/2026121400[01][0-9]_*.js',
-        '../src/db/migrations/20261227000[12]_*.js',
+        '../src/db/migrations/20261227000[1-4]_*.js',
       ],
       { eager: true },
     ),
@@ -169,6 +169,7 @@ describeDb('M07 PostgreSQL 17 Auth, Refresh Rotation, RBAC & Cluster Scope API',
       .set('Authorization', `Bearer ${accessToken2}`);
     expect(meRes.status).toBe(200);
     expect(meRes.body.data.email).toBe(email);
+    expect(meRes.body.data).toMatchObject({ hasPassword: true, googleLinked: false });
     expect(JSON.stringify(meRes.body)).not.toContain('passwordHash');
 
     // Replay old refresh token cookie1 -> 401 REFRESH_REUSE_DETECTED & revokes family (so accessToken2 also invalidated!)
@@ -183,6 +184,47 @@ describeDb('M07 PostgreSQL 17 Auth, Refresh Rotation, RBAC & Cluster Scope API',
       .get('/api/v1/users/me')
       .set('Authorization', `Bearer ${accessToken2}`);
     expect(meAfterRevoke.status).toBe(401);
+  });
+
+  it('reads account methods for the owner and preserves them on profile updates', async () => {
+    const { id, email } = DEMO_USERS.customer;
+    const login = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email, password: demoPassword })
+      .expect(200);
+    const authorization = `Bearer ${login.body.data.accessToken}`;
+    const subject = randomUUID();
+    await schema
+      .db('user_external_identities')
+      .insert({ id: randomUUID(), user_id: id, provider: 'google', subject });
+    const linked = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', authorization)
+      .expect(200);
+    expect(linked.body.data).toMatchObject({ id, hasPassword: true, googleLinked: true });
+    expect(JSON.stringify(linked.body)).not.toContain(subject);
+    await schema.db('users').where({ id }).update({ password_hash: null });
+    const googleOnly = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', authorization)
+      .expect(200);
+    expect(googleOnly.body.data).toMatchObject({ id, hasPassword: false, googleLinked: true });
+    const saved = await request(app)
+      .patch('/api/v1/users/me')
+      .set('Authorization', authorization)
+      .send({ fullName: 'Updated Customer' })
+      .expect(200);
+    expect(saved.body.data).toMatchObject({
+      id,
+      fullName: 'Updated Customer',
+      hasPassword: false,
+      googleLinked: true,
+    });
+    await request(app)
+      .patch('/api/v1/users/me')
+      .set('Authorization', authorization)
+      .send({ googleLinked: false, hasPassword: true })
+      .expect(422);
   });
 
   it('enforces forgot-password anti-enumeration, reset/change password session revocation, and admin RBAC/clusters', async () => {
