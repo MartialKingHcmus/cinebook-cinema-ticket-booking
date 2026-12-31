@@ -116,7 +116,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
   }, []);
 
   const refreshSession = useCallback(
-    ({ expectedAccessToken, force = false, replaceSession = false } = {}) => {
+    ({ expectedAccessToken, force = false, replaceSession = false, restore = false } = {}) => {
       if (refreshPromiseRef.current) return refreshPromiseRef.current;
       if (!force && expectedAccessToken && tokenRef.current !== expectedAccessToken) {
         return Promise.resolve(tokenRef.current);
@@ -128,7 +128,8 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
         if (!force && expectedAccessToken && tokenRef.current !== expectedAccessToken) {
           return tokenRef.current;
         }
-        const response = await authApi.refresh();
+        const response = restore ? await authApi.restoreSession() : await authApi.refresh();
+        if (restore && response === null) return null;
         await assertTokenResponse(response);
         if (generation !== generationRef.current) return null;
         return acceptTokenResponse(response, { newSession: replaceSession || !tokenRef.current });
@@ -398,7 +399,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
       return undefined;
     }
     let active = true;
-    void refreshSession({ force: true })
+    void refreshSession({ force: true, restore: true })
       .then(() => {
         if (active && tokenRef.current) return;
         if (active && !tokenRef.current)

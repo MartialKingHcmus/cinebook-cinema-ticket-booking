@@ -82,7 +82,7 @@ test.describe('Responsive - báo cáo quản trị', () => {
           return route.fulfill({ status: 204, headers });
         }
         let data = [];
-        if (path.endsWith('/auth/refresh')) {
+        if (['/api/v1/auth/session', '/api/v1/auth/refresh'].includes(path)) {
           data = {
             accessToken: 'responsive-fixture',
             tokenType: 'Bearer',
@@ -149,7 +149,7 @@ test.describe('Responsive - soát vé & danh sách khách', () => {
         body = null;
       }
 
-      if (path.endsWith('/auth/refresh')) {
+      if (['/api/v1/auth/session', '/api/v1/auth/refresh'].includes(path)) {
         return route.fulfill({
           headers,
           json: {

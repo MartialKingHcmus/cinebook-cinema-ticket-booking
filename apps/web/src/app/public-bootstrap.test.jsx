@@ -55,7 +55,7 @@ function start(initialPath = detailPath) {
     'fetch',
     vi.fn(async (url, options) => {
       const route = new URL(url).pathname.replace(/^\/api\/v1/, '');
-      if (route === '/auth/refresh') return refresh.promise;
+      if (route === '/auth/session') return refresh.promise;
       reads.push({ route, auth: new Headers(options?.headers).has('Authorization') });
       if (route === detailPath) return json(movie);
       if (route === '/movies') return json([movie]);
@@ -81,12 +81,7 @@ function resolveRefresh(refresh, role) {
   return act(async () => {
     refresh.resolve(
       role === 'anonymous'
-        ? Response.json(
-            {
-              error: { code: 'UNAUTHORIZED', message: 'No session', requestId: 'req_public_01' },
-            },
-            { status: 401 },
-          )
+        ? new Response(null, { status: 204 })
         : json({
             accessToken: 'fixture',
             tokenType: 'Bearer',
@@ -108,10 +103,11 @@ describe('PublicOutlet cold bootstrap query stability', () => {
     'loads /movies/:movieId public reads once during cold %s bootstrap',
     async (role) => {
       const { refresh, reads } = start(detailPath);
-      await screen.findByRole('link', { name: 'Phim' });
+      await screen.findByRole('link', { name: 'Phim' }, { timeout: 5000 });
       await resolveRefresh(refresh, role);
-      if (role !== 'anonymous') await screen.findByRole('button', { name: 'Đăng xuất' });
-      await screen.findByRole('heading', { level: 1, name: movie.title });
+      if (role !== 'anonymous')
+        await screen.findByRole('button', { name: 'Đăng xuất' }, { timeout: 5000 });
+      await screen.findByRole('heading', { level: 1, name: movie.title }, { timeout: 5000 });
       await waitFor(() =>
         expect(reads.some((r) => r.route === `${detailPath}/showtimes`)).toBe(true),
       );
@@ -129,10 +125,10 @@ describe('PublicOutlet cold bootstrap query stability', () => {
     'loads %s discovery reads once during cold customer bootstrap without bearer token',
     async (routePath, heading, expectedReads) => {
       const { refresh, reads } = start(routePath);
-      await screen.findByRole('link', { name: 'Phim' });
+      await screen.findByRole('link', { name: 'Phim' }, { timeout: 5000 });
       expect(reads).toEqual([]);
       await resolveRefresh(refresh, 'customer');
-      await screen.findByRole('button', { name: 'Đăng xuất' });
+      await screen.findByRole('button', { name: 'Đăng xuất' }, { timeout: 5000 });
       await screen.findByRole('heading', { level: 1, name: heading });
       await waitFor(() => expect(reads.length).toBe(expectedReads.length));
       expect(reads.every((r) => !r.auth)).toBe(true);

@@ -47,6 +47,12 @@ export const authApi = {
     const { authResponseSchema } = await import('./auth.schemas.js');
     return parseResponse(authResponseSchema, dataOf(response), '/auth/refresh');
   },
+  async restoreSession(options) {
+    const response = await request('/auth/session', 'POST', options);
+    if (response.status === 204) return null;
+    const { authResponseSchema } = await import('./auth.schemas.js');
+    return parseResponse(authResponseSchema, dataOf(response), '/auth/session');
+  },
   async logout(options) {
     await request('/auth/logout', 'POST', { ...options });
   },

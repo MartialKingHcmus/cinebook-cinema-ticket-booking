@@ -59,6 +59,20 @@ it('sends one scoped request with the Core trace and accepts reordered results i
   expect(headers.has('X-Api-Key')).toBe(false);
 });
 
+it('preserves explicit unknown references for the report service in both adapters', async () => {
+  const body = success();
+  body.data[0].facts = null;
+  const { readFacts } = setup({ fetchImpl: async () => response(body) });
+  const productionReader = createM065PaymentFactsReader({
+    client: { getPaymentFactsBatch: async () => body.data },
+    requestId,
+    timeoutMs: 500,
+  });
+  for (const read of [readFacts, productionReader]) {
+    expect(await read(input, options)).toEqual(body.data);
+  }
+});
+
 it('rejects invalid batches before issuing credentials', async () => {
   const { issueToken, readFacts } = setup();
   for (const bookingReferences of [
@@ -86,7 +100,7 @@ it.each([
   ['missing row', (b) => b.data.pop()],
   ['duplicate row', (b) => (b.data[1] = b.data[0])],
   ['unexpected reference', (b) => (b.data[0].bookingReference = 'other')],
-  ['unknown payment', (b) => (b.data[0].facts = null)],
+  ['missing facts field', (b) => delete b.data[0].facts],
   ['wrong trace', (b) => (b.meta.requestId = randomUUID())],
   ['unsafe amount', (b) => (b.data[0].facts[0].amountVnd = 1.5)],
   ['invalid timestamp', (b) => (b.data[0].facts[0].occurredAt = '2026-12-25')],
@@ -239,7 +253,7 @@ it('adapts M06.5 getPaymentFactsBatch with strict validation and safe failure ma
   // Strict schema & completeness failures
   for (const mutate of [
     (rows) => {
-      rows[0].facts = null;
+      delete rows[0].facts;
     },
     (rows) => rows.pop(),
     (rows) => {

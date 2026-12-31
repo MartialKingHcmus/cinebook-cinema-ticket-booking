@@ -315,6 +315,28 @@ export function registerAuthAndUsersOpenApi(registry) {
 
   registry.registerPath({
     method: 'post',
+    path: '/api/v1/auth/session',
+    operationId: 'bootstrapBrowserSession',
+    summary: 'Restore a browser session or return no content for a guest',
+    tags: ['Auth'],
+    security: [],
+    responses: {
+      200: {
+        description: 'Session rotated',
+        content: {
+          'application/json': { schema: createSuccessResponseSchema(authTokenDataDtoSchema) },
+        },
+      },
+      204: { description: 'No refresh cookie, no session to restore' },
+      400: errResp,
+      401: errResp,
+      403: errResp,
+      429: errResp,
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
     path: '/api/v1/auth/logout',
     operationId: 'logout',
     summary: 'Revoke refresh session family',

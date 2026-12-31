@@ -30,6 +30,7 @@ const migrations = new Map(
     .sort(([a], [b]) => a.localeCompare(b)),
 );
 const allMigrations = [...migrations.keys()];
+const WEB_ORIGIN = 'http://localhost:5173';
 const demoPassword = 'DemoPassword#12345';
 
 const describeDb = describe.skipIf(!process.env.CORE_TEST_DATABASE_URL && !process.env.CI);
@@ -89,6 +90,25 @@ describeDb('M07 PostgreSQL 17 Auth, Refresh Rotation, RBAC & Cluster Scope API',
   afterAll(async () => {
     await schema?.close();
     await context?.close();
+  });
+
+  it('restores an optional session with the same Origin and cookie rules as refresh', async () => {
+    const guest = await request(app).post('/api/v1/auth/session').set('Origin', WEB_ORIGIN);
+    expect(guest.status).toBe(204);
+    expect(guest.headers['cache-control']).toContain('no-store');
+    expect(guest.headers['set-cookie']).toBeUndefined();
+    expect((await request(app).post('/api/v1/auth/refresh').set('Origin', WEB_ORIGIN)).status).toBe(
+      401,
+    );
+    expect((await request(app).post('/api/v1/auth/session')).status).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/auth/session')
+          .set('Origin', WEB_ORIGIN)
+          .set('Cookie', 'cb_refresh=invalid')
+      ).status,
+    ).toBe(401);
   });
 
   it('runs complete register -> verify -> login -> refresh rotation -> reuse detection -> logout flow', async () => {
@@ -153,9 +173,9 @@ describeDb('M07 PostgreSQL 17 Auth, Refresh Rotation, RBAC & Cluster Scope API',
     expect(badOriginRefresh.status).toBe(403);
     expect(badOriginRefresh.body.error.code).toBe('INVALID_ORIGIN');
 
-    // Valid refresh rotates cookie and returns new accessToken
+    // Browser session restoration rotates cookie and returns a new access token
     const refreshRes = await request(app)
-      .post('/api/v1/auth/refresh')
+      .post('/api/v1/auth/session')
       .set('Origin', 'http://localhost:5173')
       .set('Cookie', cookie1);
     expect(refreshRes.status).toBe(200);

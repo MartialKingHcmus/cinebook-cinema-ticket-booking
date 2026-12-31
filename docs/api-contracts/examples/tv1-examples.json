@@ -143,6 +143,23 @@
         }
       }
     },
+    "sessionGuest": {
+      "request": { "origin": "https://cinebook.example.test" },
+      "success": {
+        "status": 204,
+        "headers": { "Cache-Control": "no-store" }
+      },
+      "error": {
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "INVALID_ORIGIN",
+            "message": "Request origin is not permitted",
+            "requestId": "65d7f707-2c35-4cbb-98ec-185a9b40fa5c"
+          }
+        }
+      }
+    },
     "logout": {
       "request": {
         "cookie": "cb_refresh=<opaque>",

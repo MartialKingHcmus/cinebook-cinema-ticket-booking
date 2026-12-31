@@ -18,6 +18,7 @@ Tiền tố `/api/v1/auth`. Tất cả các hàng sau là **POST** trong [auth.r
 | `/verify-email`        | `token`                                           | 200, xác minh và chuyển sang `ACTIVE`                                     |
 | `/resend-verification` | `email`                                           | 202, cấp lại token cho tài khoản đủ điều kiện                             |
 | `/login`               | `email`, `password`                               | 200, access token, `tokenType`, `expiresIn`, user và cookie refresh       |
+| `/session`             | Origin đúng, cookie refresh nếu có                | 204 và no-store khi chưa có cookie, 200 và xoay cookie khi phiên hợp lệ   |
 | `/refresh`             | Cookie refresh, Origin đúng                       | 200, access token mới và cookie đã xoay                                   |
 | `/logout`              | Cookie nếu có, Origin đúng                        | 204, thu hồi phiên phù hợp, xóa cookie theo kết quả service               |
 | `/forgot-password`     | `email`                                           | 202, yêu cầu được tiếp nhận                                               |
@@ -30,7 +31,7 @@ Tiền tố `/api/v1/auth`. Tất cả các hàng sau là **POST** trong [auth.r
 2. Service băm mật khẩu bằng bcrypt. Repository ghi user, role Customer và hash token xác minh. Notification nhận yêu cầu `VERIFY_EMAIL` khi đã cấu hình. Kiểm tra `verificationEmailQueued` nếu cần resend. Việc enqueue chưa chứng minh thư tới inbox.
 3. Verify và reset dùng token một lần (đầu vào 16–256 ký tự sau trim). DB lưu SHA-256, kiểm tra thời hạn và dấu đã sử dụng. Resend và forgot trả phản hồi chung để hạn chế dò tài khoản. Forgot dùng `PASSWORD_RESET`. Sau reset, đăng nhập lại. Change yêu cầu có mật khẩu cục bộ và xác minh mật khẩu hiện tại.
 4. Login kiểm tra hash và trạng thái user. Khi thành công server tạo refresh family, lưu hash refresh token và phát JWT. Client giữ access token trong bộ nhớ, gửi Bearer cho route bảo vệ. Dùng `credentials: include` khi cần cookie qua origin được phép.
-5. Refresh và logout yêu cầu một Origin khớp `WEB_ORIGIN`. `cb_refresh` là HttpOnly, SameSite Strict, path `/api/v1/auth`, Secure theo cấu hình production. Cookie ràng buộc trình duyệt `cb_oidc_browser` có SameSite Lax riêng. Không đưa token vào log hoặc persistent storage.
+5. Khôi phục phiên, refresh và logout yêu cầu một Origin khớp `WEB_ORIGIN`. `cb_refresh` là HttpOnly, SameSite Strict, path `/api/v1/auth`, Secure theo cấu hình production. Cookie ràng buộc trình duyệt `cb_oidc_browser` có SameSite Lax riêng. Không đưa token vào log hoặc persistent storage. `/session` và `/refresh` dùng chung giới hạn request. Cookie trùng trả 400 và cookie sai hoặc hết hạn trả 401.
 6. `rotateRefreshSession` khóa và kiểm tra lại trạng thái thay đổi được trong transaction. Token cũ được thay thế bằng token mới trong cùng family. Nếu phát hiện reuse trên family đang hoạt động, repository thu hồi cả family và commit trước khi service trả 401 `REFRESH_REUSE_DETECTED`. Client nên đồng bộ refresh, không tự phát lại request của user cũ khi đổi phiên.
 7. Logout xử lý theo token và binding hiện tại. Không suy ra đăng xuất mọi thiết bị từ 204. Reset/change password, khóa user, thay role hoặc assignment đi qua đường thu hồi phiên tại repository.
 

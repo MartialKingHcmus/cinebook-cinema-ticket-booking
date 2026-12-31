@@ -15,7 +15,7 @@ const factsDataSchema = z
   .array(
     z.strictObject({
       bookingReference: reference,
-      facts: z.array(movement.strict()),
+      facts: z.array(movement.strict()).nullable(),
     }),
   )
   .max(100);
