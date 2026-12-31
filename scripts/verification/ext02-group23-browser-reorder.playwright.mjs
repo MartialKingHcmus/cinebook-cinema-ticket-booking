@@ -3,7 +3,7 @@
 //
 // Verifies actual Chromium cookie jar (`context.cookies()`), NOT React state or mocked fetch:
 //   - Compares SHA-256 fingerprints only (NEVER logs raw cookie/token values).
-//   1. Delayed stale /api/v1/auth/refresh 401 after Account B login does NOT wipe B's cb_refresh cookie jar.
+//   1. Delayed stale /api/v1/auth/session 401 after Account B login does NOT wipe B's cb_refresh cookie jar.
 //   2. Delayed stale /api/v1/auth/logout does NOT log out Account B or erase B's cookie jar.
 //   3. Reloading Tab 2 preserves Account B session from real cookie jar + /users/me.
 //   4. Navigating Back after auth switch does not resurrect Account A or replay mutations.
@@ -124,7 +124,7 @@ try {
   let delayedStatus = null;
   let delayedSetCookieClearsRefresh = false;
 
-  await tab1.route('**/api/v1/auth/refresh', async (route) => {
+  await tab1.route('**/api/v1/auth/session', async (route) => {
     const reqCookieHeader = capturedCookieA;
     markRefreshEntered();
     await delayedRefreshGate;
@@ -158,7 +158,7 @@ try {
     });
   });
 
-  // Trigger Tab 1 reload -> wait until /refresh genuinely enters route handler with Account A's cookie.
+  // Trigger Tab 1 reload -> wait until /session genuinely enters route handler with Account A's cookie.
   const tab1Nav = tab1.goto(`${BASE_URL}/profile`, { waitUntil: 'domcontentloaded' });
   await refreshEntered;
 

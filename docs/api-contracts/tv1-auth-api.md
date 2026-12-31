@@ -102,3 +102,7 @@ TV2–TV5 không tự viết middleware auth khác. `scopeToCinema` và resolver
 ## 4. Review và test bắt buộc trước code tích hợp
 
 TV2/TV3/TV4/TV5 review `req.user`, 401/403/404, resolver scope, route tương ứng. TV5 review email payload/credential. TV1 test token sai `alg/iss/aud/exp`, account LOCKED, refresh rotation/reuse, logout/revoke, role đổi giữa hai request, cluster ngoài scope, IDOR, Origin lạ, CORS credentials, rate limit, forgot-password enumeration và cookie attributes ở local/prod. Các giá trị TTL verification/reset, rule role đa trị và `Path` production là **Proposed** đến khi review; quyết định nền 15 phút/EdDSA/rotation/Strict đã chốt ở `09`.
+
+### Khôi phục phiên khi mở SPA
+
+Đề xuất dành cho PR #152. POST /api/v1/auth/session dùng cùng Origin, cookie, bộ giới hạn request và DTO trả 200 như POST /api/v1/auth/refresh. Khi cookie refresh vắng mặt, trả 204 với body trống và Cache-Control no-store. Ví dụ lỗi cookie hết hạn hoặc không hợp lệ theo mẫu lỗi 401 của refresh. Cookie trùng trả 400, Origin không hợp lệ trả 403 và vượt giới hạn trả 429.

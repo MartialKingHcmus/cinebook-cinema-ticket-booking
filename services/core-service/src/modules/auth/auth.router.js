@@ -298,13 +298,16 @@ export function createAuthRouter({
     }
   });
 
-  router.post('/refresh', ...refreshLimiters, async (req, res, next) => {
+  async function handleRefresh(req, res, next, { allowGuest = false } = {}) {
     try {
       service.assertTrustedOrigin(readSingleOriginHeader(req));
       if (hasDuplicateGuardedCookie(req)) {
         return sendErrorResponse(res, req, 400, 'VALIDATION_ERROR', 'Duplicate auth cookie header');
       }
       const rawRefreshToken = readRefreshCookie(req);
+      if (allowGuest && !Object.hasOwn(req.cookies ?? {}, REFRESH_COOKIE_NAME)) {
+        return sendNoContent(res, req, { noStore: true });
+      }
       const result = await service.refresh({
         rawRefreshToken,
         browserBindingHash: readBrowserBindingHash(req),
@@ -331,7 +334,12 @@ export function createAuthRouter({
       }
       return next(error);
     }
-  });
+  }
+
+  router.post('/refresh', ...refreshLimiters, (req, res, next) => handleRefresh(req, res, next));
+  router.post('/session', ...refreshLimiters, (req, res, next) =>
+    handleRefresh(req, res, next, { allowGuest: true }),
+  );
 
   router.post('/logout', async (req, res, next) => {
     try {
