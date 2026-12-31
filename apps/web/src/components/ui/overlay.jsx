@@ -20,6 +20,7 @@ function Modal({
   contentClassName,
   fullScreen = false,
   hideHeader = false,
+  hideHeaderClose = false,
   formPanel = false,
   footer,
   busy = false,
@@ -99,22 +100,23 @@ function Modal({
           >
             {title}
           </h2>
-          {formPanel ? (
-            <Button
-              type="button"
-              variant="ghost"
-              className="shrink-0 px-2"
-              aria-label="Đóng biểu mẫu"
-              onClick={onClose}
-              disabled={busy}
-            >
-              <X size={20} aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
-              Đóng
-            </Button>
-          )}
+          {!hideHeaderClose &&
+            (formPanel ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="shrink-0 px-2"
+                aria-label="Đóng biểu mẫu"
+                onClick={onClose}
+                disabled={busy}
+              >
+                <X size={20} aria-hidden="true" />
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+                Đóng
+              </Button>
+            ))}
         </header>
       )}
       <div

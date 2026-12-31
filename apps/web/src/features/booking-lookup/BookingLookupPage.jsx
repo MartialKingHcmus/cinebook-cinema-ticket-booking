@@ -520,6 +520,7 @@ function BookingDetailSection({ normalizedCode, accessToken, workOnly, personal,
 
       <ConfirmDialog
         open={confirmCancelOpen}
+        hideHeaderClose
         loading={cancelMutation.isPending}
         variant="destructive"
         title={`Xác nhận hủy toàn bộ đơn ${booking.bookingCode}?`}

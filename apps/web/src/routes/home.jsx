@@ -1,12 +1,13 @@
+import { tmdbPosterSrcSet } from '../features/movies/movie-poster.js';
 import { formatVietnamClock, formatVietnamDate } from '../lib/format.js';
 import { CinemaSectionDivider } from '../components/cinema-section-divider.jsx';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ChevronLeft, ChevronRight, Film, Pause, Play, Ticket } from 'lucide-react';
 import { Link } from 'react-router';
 import { Button } from '../components/ui/button.jsx';
 import { ErrorState, LoadingState } from '../components/async-state.jsx';
-import { fetchPublicMovies, movieQueryKeys } from '../features/movies/movies.api.js';
+import { homeMoviesQuery, isCompactHomeViewport } from './home-queries.js';
 import { MovieCard } from '../features/movies/MovieCard.jsx';
 import { displayMovieDuration } from '../features/movies/movie-presentation.js';
 import { MovieBackdrop } from '../features/movies/MovieBackdrop.jsx';
@@ -23,27 +24,14 @@ const REFERENCE_HERO = [
 const TILTS = [-2.2, 1.4, -0.8, 2.4, 1.7, -1.6, 2.1, -1.2];
 const dayOptions = { weekday: 'short', day: '2-digit', month: '2-digit' };
 
-function useMovies(status) {
-  const options = {
-    status,
-    pageSize: 50,
-    page: 1,
-    sort: 'releaseDate',
-    order: status === 'coming_soon' ? 'asc' : 'desc',
-  };
-  return useQuery({
-    queryKey: movieQueryKeys.list(options),
-    queryFn: () => fetchPublicMovies(options),
-    staleTime: 30_000,
-  });
-}
-
 function PosterPicture({ movie, className = '', eager = false }) {
   const [failed, setFailed] = useState(false);
   return movie.posterUrl && !failed ? (
     <img
       className={className}
       src={movie.posterUrl}
+      srcSet={tmdbPosterSrcSet(movie.posterUrl)}
+      sizes="(max-width: 767px) 45vw, 300px"
       alt={movie.title}
       loading={eager ? 'eager' : 'lazy'}
       onError={() => setFailed(true)}
@@ -162,14 +150,17 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
           {movie ? (
             <MovieBackdrop movie={movie} className="cine-hero-backdrop hero-settle" />
           ) : (
-            <img
-              className="cine-hero-backdrop"
-              src="/tet-town.webp"
-              alt=""
-              width={1920}
-              height={640}
-              fetchPriority="high"
-            />
+            <picture>
+              <source media="(width < 768px)" srcSet="/tet-town-mobile.webp" />
+              <img
+                className="cine-hero-backdrop"
+                src="/tet-town.webp"
+                alt=""
+                width={1920}
+                height={640}
+                fetchPriority="high"
+              />
+            </picture>
           )}
           <div className={'cine-source-shade ' + (movie ? 'hero-shade' : 'hero-shade-hot')} />
         </div>
@@ -328,32 +319,54 @@ function Featured({ movies, showtimes, stopped, setStopped }) {
   );
 }
 
-function MovieRail({ id, title, status, query, drift }) {
+const MovieRail = memo(function MovieRail({
+  id,
+  title,
+  status,
+  result,
+  pending,
+  error,
+  refetch,
+  drift,
+}) {
   const list = useRef(null),
     drag = useRef(null),
     moved = useRef(false),
     engaged = useRef(false);
   const [edges, setEdges] = useState({ start: true, end: false });
-  const movies = [...(query.data?.data ?? [])].sort(
-    (a, b) =>
-      (status === 'coming_soon' ? 1 : -1) *
-        (a.releaseDate || '').localeCompare(b.releaseDate || '') ||
-      a.title.localeCompare(b.title, 'vi'),
+  const data = result?.data;
+  const movies = useMemo(
+    () =>
+      [...(data ?? [])].sort(
+        (a, b) =>
+          (status === 'coming_soon' ? 1 : -1) *
+            (a.releaseDate || '').localeCompare(b.releaseDate || '') ||
+          a.title.localeCompare(b.title, 'vi'),
+      ),
+    [data, status],
   );
   useEffect(() => {
     const el = list.current;
     if (!el) return;
-    const measure = () =>
-      setEdges({
-        start: el.scrollLeft <= 1,
-        end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1,
+    let frame = 0;
+    function scheduleMeasure() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const start = el.scrollLeft <= 1;
+        const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+        setEdges((previous) =>
+          previous.start === start && previous.end === end ? previous : { start, end },
+        );
       });
-    measure();
-    el.addEventListener('scroll', measure, { passive: true });
-    const obs = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    }
+    scheduleMeasure();
+    el.addEventListener('scroll', scheduleMeasure, { passive: true });
+    const obs = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleMeasure) : null;
     obs?.observe(el);
     return () => {
-      el.removeEventListener('scroll', measure);
+      cancelAnimationFrame(frame);
+      el.removeEventListener('scroll', scheduleMeasure);
       obs?.disconnect();
     };
   }, [movies.length]);
@@ -361,13 +374,9 @@ function MovieRail({ id, title, status, query, drift }) {
     if (!drift || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
     const timer = window.setInterval(() => {
       const el = list.current;
-      if (
-        !el ||
-        engaged.current ||
-        el.getBoundingClientRect().top > innerHeight ||
-        el.getBoundingClientRect().bottom < 0
-      )
-        return;
+      if (!el || engaged.current) return;
+      const bounds = el.getBoundingClientRect();
+      if (bounds.top > innerHeight || bounds.bottom < 0) return;
       const item = el.querySelector('li');
       if (item)
         el.scrollBy({
@@ -394,7 +403,7 @@ function MovieRail({ id, title, status, query, drift }) {
     >
       <CinemaSectionDivider id={id} title={title}>
         <Link to={'/movies?status=' + status}>
-          Xem tất cả {query.data?.meta?.totalItems || movies.length} phim
+          Xem tất cả {result?.meta?.totalItems || movies.length} phim
         </Link>
       </CinemaSectionDivider>
       <div className="cinema-rail-frame">
@@ -416,10 +425,10 @@ function MovieRail({ id, title, status, query, drift }) {
             <ChevronRight size={22} />
           </button>
         </div>
-        {query.isPending ? (
+        {pending ? (
           <LoadingState label="Đang tải phim..." />
-        ) : query.isError ? (
-          <ErrorState message="Không thể tải danh sách phim." onRetry={() => query.refetch()} />
+        ) : error ? (
+          <ErrorState message="Không thể tải danh sách phim." onRetry={() => refetch()} />
         ) : movies.length ? (
           <ul
             ref={list}
@@ -474,11 +483,17 @@ function MovieRail({ id, title, status, query, drift }) {
       </div>
     </section>
   );
-}
+});
 
 export function HomePage() {
-  const showing = useMovies('now_showing'),
-    soon = useMovies('coming_soon');
+  const showing = useQuery(homeMoviesQuery('now_showing'));
+  const soon = useQuery(homeMoviesQuery('coming_soon'));
+  const [compact] = useState(isCompactHomeViewport);
+  // On mobile the rails are below the fold, so the hero gets the first paint.
+  const deferredShowing = useDeferredValue(compact ? showing.data : null, null);
+  const deferredSoon = useDeferredValue(compact ? soon.data : null, null);
+  const showingRail = compact ? deferredShowing : showing.data;
+  const soonRail = compact ? deferredSoon : soon.data;
   const schedule = useQuery({
     queryKey: ['cine-home', 'showtimes'],
     queryFn: () => fetchPublicShowtimes({ page: 1, pageSize: 50 }),
@@ -488,7 +503,7 @@ export function HomePage() {
   return (
     <div className="cine-home">
       {showing.isPending ? (
-        <section className="cine-hero cine-hero-empty">
+        <section className="cine-hero cine-hero-empty cine-hero-loading">
           <div className="content-container cine-hero-copy py-16">
             <h1 className="font-display text-3xl font-bold text-foreground">
               Điện ảnh, ngay trong tầm tay
@@ -534,19 +549,25 @@ export function HomePage() {
         />
       )}
       <div className="content-container cine-home-body">
-        {showing.data?.data?.length > 0 && <RankedMovies movies={showing.data.data} />}
+        {showingRail?.data?.length > 0 && <RankedMovies movies={showingRail.data} />}
         <MovieRail
           id="now-showing"
           title="Phim đang chiếu"
           status="now_showing"
-          query={showing}
+          result={showingRail}
+          pending={showing.isPending || Boolean(showing.data && !showingRail)}
+          error={showing.isError}
+          refetch={showing.refetch}
           drift={!stopped}
         />
         <MovieRail
           id="coming-soon"
           title="Phim sắp chiếu"
           status="coming_soon"
-          query={soon}
+          result={soonRail}
+          pending={soon.isPending || Boolean(soon.data && !soonRail)}
+          error={soon.isError}
+          refetch={soon.refetch}
           drift={!stopped}
         />
         <TicketDivider />

@@ -825,6 +825,12 @@
   overflow: hidden;
   background: transparent;
 }
+/* Match the loaded hero on desktop. On narrow screens its height follows the film content. */
+@media (min-width: 1024px) {
+  .cine-hero-loading {
+    min-height: clamp(625px, calc(100svh - var(--header-h)), 760px);
+  }
+}
 .cine-stage {
   position: absolute;
   inset: 0;

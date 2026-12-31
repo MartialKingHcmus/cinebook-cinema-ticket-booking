@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { tmdbPosterSrcSet } from '../features/movies/movie-poster.js';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Film } from 'lucide-react';
 import { CinemaSectionDivider } from '../components/cinema-section-divider.jsx';
@@ -63,7 +64,7 @@ const rankPaths = [
   'M8 2H94V31H36L34 56C61 39 98 54 98 99Q98 150 49 150Q5 150 2 108H34C38 131 66 127 66 100C66 74 42 72 34 88L3 84Z',
 ];
 
-export function RankedMovies({ movies }) {
+export const RankedMovies = memo(function RankedMovies({ movies }) {
   const preferred = PICKS.flatMap((id) => movies.find((movie) => movie.id === id) ?? []);
   const picked = [...preferred, ...movies.filter((movie) => !preferred.includes(movie))].slice(
     0,
@@ -88,7 +89,13 @@ export function RankedMovies({ movies }) {
                 </svg>
                 <div className="rank-poster">
                   {movie.posterUrl ? (
-                    <img src={movie.posterUrl} alt="" loading="lazy" />
+                    <img
+                      src={movie.posterUrl}
+                      srcSet={tmdbPosterSrcSet(movie.posterUrl)}
+                      sizes="(max-width: 767px) 45vw, 300px"
+                      alt=""
+                      loading="lazy"
+                    />
                   ) : (
                     <Film aria-hidden="true" />
                   )}
@@ -111,7 +118,17 @@ export function RankedMovies({ movies }) {
       </ol>
     </section>
   );
+});
+
+function ServiceImage({ image }) {
+  return (
+    <picture>
+      <source media="(width < 768px)" srcSet={ART + image.replace('.webp', '-700.webp')} />
+      <img src={ART + image} alt="" width={1400} height={1000} loading="lazy" />
+    </picture>
+  );
 }
+
 export function ReferenceServices() {
   const [roomy, setRoomy] = useState(() =>
     Boolean(
@@ -152,7 +169,7 @@ export function ReferenceServices() {
     const ask = () => {
       frame ||= requestAnimationFrame(read);
     };
-    read();
+    ask();
     window.addEventListener('scroll', ask, { passive: true });
     window.addEventListener('resize', ask);
     return () => {
@@ -168,7 +185,7 @@ export function ReferenceServices() {
         <ul>
           {SERVICES.map((service) => (
             <li key={service.id} id={service.id}>
-              <img src={ART + service.image} alt="" width={1400} height={1000} loading="lazy" />
+              <ServiceImage image={service.image} />
               <h3>{service.title}</h3>
               <p>{service.text}</p>
               <Link className="cine-inline-link" to={service.to}>
@@ -229,7 +246,7 @@ export function ReferenceServices() {
         <div className="cine-service-pictures">
           {SERVICES.map((service, i) => (
             <div key={service.id} className="service-picture" data-on={i === active || undefined}>
-              <img src={ART + service.image} alt="" width={1400} height={1000} loading="lazy" />
+              <ServiceImage image={service.image} />
             </div>
           ))}
         </div>

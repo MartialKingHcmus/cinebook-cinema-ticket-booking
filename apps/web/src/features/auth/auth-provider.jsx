@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { registerAuthRecoveryHandler } from '../../lib/api-client.js';
 import { useAuth } from '../../app/auth-context.js';
 import { authApi } from './auth.api.js';
-import { googleOidcApi } from './google-oidc.api.js';
-import { authResponseSchema } from './auth.schemas.js';
 import { AuthRuntimeContext } from './auth-runtime-context.jsx';
 
 const AUTH_LOCK_NAME = 'cinebook-auth-session-mutation-v1';
@@ -36,8 +34,11 @@ async function withAuthLock(callback, channel) {
   return locks.request(AUTH_LOCK_NAME, { mode: 'exclusive' }, callback);
 }
 
-function validTokenResponse(response) {
-  return authResponseSchema.safeParse(response).success;
+async function assertTokenResponse(response) {
+  const { authResponseSchema } = await import('./auth.schemas.js');
+  if (!authResponseSchema.safeParse(response).success) {
+    throw new TypeError('Auth endpoint returned an invalid token response.');
+  }
 }
 
 export function AuthRuntimeProvider({ children, initialize = true }) {
@@ -100,9 +101,6 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
   );
 
   const acceptTokenResponse = useCallback((response, { newSession = false } = {}) => {
-    if (!validTokenResponse(response)) {
-      throw new TypeError('Auth endpoint returned an invalid token response.');
-    }
     if (newSession) sessionRef.current.startSession(response.accessToken);
     else if (tokenRef.current) sessionRef.current.refreshAccessToken(response.accessToken);
     else sessionRef.current.startSession(response.accessToken);
@@ -131,6 +129,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
           return tokenRef.current;
         }
         const response = await authApi.refresh();
+        await assertTokenResponse(response);
         if (generation !== generationRef.current) return null;
         return acceptTokenResponse(response, { newSession: replaceSession || !tokenRef.current });
       }, channelRef.current).catch((error) => {
@@ -155,6 +154,7 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
       setState((previous) => ({ ...previous, busy: true, error: null }));
       try {
         const response = await withAuthLock(() => authApi.login(body), channelRef.current);
+        await assertTokenResponse(response);
         if (generation !== generationRef.current) return null;
         acceptTokenResponse(response, { newSession: true });
         if (!publish('session-replaced')) throw coordinationErrorRef.current;
@@ -214,10 +214,11 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
       const generation = ++generationRef.current;
       setState((previous) => ({ ...previous, busy: true, error: null }));
       try {
-        const response = await withAuthLock(
-          () => googleOidcApi.completeLogin(confirmationId),
-          channelRef.current,
-        );
+        const response = await withAuthLock(async () => {
+          const { googleOidcApi } = await import('./google-oidc.api.js');
+          return googleOidcApi.completeLogin(confirmationId);
+        }, channelRef.current);
+        await assertTokenResponse(response);
         if (generation !== generationRef.current) return null;
         acceptTokenResponse(response, { newSession: true });
         if (!publish('session-replaced')) throw coordinationErrorRef.current;
@@ -237,10 +238,10 @@ export function AuthRuntimeProvider({ children, initialize = true }) {
       const generation = generationRef.current;
       setState((previous) => ({ ...previous, busy: true, error: null }));
       try {
-        const result = await withAuthLock(
-          () => googleOidcApi.completeLink(confirmationId, tokenRef.current),
-          channelRef.current,
-        );
+        const result = await withAuthLock(async () => {
+          const { googleOidcApi } = await import('./google-oidc.api.js');
+          return googleOidcApi.completeLink(confirmationId, tokenRef.current);
+        }, channelRef.current);
         if (generation !== generationRef.current) return null;
         ++generationRef.current;
         sessionTokensRef.current.clear();

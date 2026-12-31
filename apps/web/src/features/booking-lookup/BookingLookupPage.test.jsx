@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -169,8 +169,19 @@ describe('BookingLookupPage (T4-03)', () => {
     fireEvent.change(screen.getByLabelText(/Email đã dùng khi đặt vé/i), {
       target: { value: 'guest@example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục hủy/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận hủy đơn/i }));
+    const continueButton = screen.getByRole('button', { name: /Tiếp tục hủy/i });
+    continueButton.focus();
+    fireEvent.click(continueButton);
+
+    const dialog = await screen.findByRole('dialog', { name: /Xác nhận hủy toàn bộ đơn/i });
+    const actions = within(dialog);
+    expect(actions.getAllByRole('button')).toHaveLength(2);
+    fireEvent.click(actions.getByRole('button', { name: 'Đóng', exact: true }));
+    expect(screen.queryByRole('dialog', { name: /Xác nhận hủy toàn bộ đơn/i })).toBeNull();
+    expect(document.activeElement).toBe(continueButton);
+
+    fireEvent.click(continueButton);
+    fireEvent.click(await actions.findByRole('button', { name: /Xác nhận hủy đơn/i }));
 
     expect(
       await screen.findByText(/đối soát thủ công; hệ thống đã dừng thử lại tự động/i),

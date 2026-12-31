@@ -1,0 +1,10 @@
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/fonts/*
+  Cache-Control: public, max-age=86400, must-revalidate
+/tet-town.webp
+  Cache-Control: public, max-age=86400, must-revalidate
+/tet-town-mobile.webp
+  Cache-Control: public, max-age=86400, must-revalidate
+/reference-medi-cine/art/*
+  Cache-Control: public, max-age=86400, must-revalidate
