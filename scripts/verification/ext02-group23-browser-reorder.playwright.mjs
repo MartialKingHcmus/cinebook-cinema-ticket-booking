@@ -4,7 +4,7 @@
 // Verifies actual Chromium cookie jar (`context.cookies()`), NOT React state or mocked fetch:
 //   - Compares SHA-256 fingerprints only (NEVER logs raw cookie/token values).
 //   1. Delayed stale /api/v1/auth/session 401 after Account B login does NOT wipe B's cb_refresh cookie jar.
-//   2. Delayed stale /api/v1/auth/logout does NOT log out Account B or erase B's cookie jar.
+//   2. With binding enabled, delayed stale /api/v1/auth/logout does NOT log out Account B or erase B's cookie jar.
 //   3. Reloading Tab 2 preserves Account B session from real cookie jar + /users/me.
 //   4. Navigating Back after auth switch does not resurrect Account A or replay mutations.
 //   5. Two sequential BIND calls keep browser cookie binding stable (no epoch reset).
@@ -73,7 +73,69 @@ const deadline = setTimeout(() => {
   process.exit(124);
 }, TIMEOUT_MS);
 
+async function verifyQueuedLogin() {
+  const sessionLock = 'cinebook-auth-session-mutation-v1';
+  const context = await browser.newContext();
+  try {
+    const holder = await context.newPage();
+    const loginPage = await context.newPage();
+    await holder.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
+    await loginPage.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
+    await loginPage.fill('#login-email', EMAIL_B);
+    await loginPage.fill('#login-password', PASSWORD_B);
+
+    await holder.evaluate(
+      (name) =>
+        new Promise((entered) => {
+          void navigator.locks.request(
+            name,
+            () =>
+              new Promise((release) => {
+                window.releaseTestAuthLock = release;
+                entered();
+              }),
+          );
+        }),
+      sessionLock,
+    );
+
+    let loginRequests = 0;
+    loginPage.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/auth/login')) loginRequests += 1;
+    });
+    let loginResponse;
+    try {
+      const form = loginPage.locator('form').filter({ has: loginPage.locator('#login-password') });
+      await form.locator('button[type="submit"]').click();
+      await loginPage.waitForFunction(
+        async (name) => {
+          const { held, pending } = await navigator.locks.query();
+          return (
+            held.some((lock) => lock.name === name) && pending.some((lock) => lock.name === name)
+          );
+        },
+        sessionLock,
+        { polling: 50, timeout: 8000 },
+      );
+      assert.equal(loginRequests, 0, 'Login submission must wait while another tab holds the lock');
+      loginResponse = loginPage.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith('/auth/login'),
+      );
+    } finally {
+      await holder.evaluate(() => window.releaseTestAuthLock());
+    }
+    assert.equal((await loginResponse).status(), 200);
+    assert.equal(loginRequests, 1, 'The queued login must send once after release');
+    const apiBaseUrl = process.env.CORE_API_BASE_URL ?? 'http://localhost:3001/api/v1';
+    await context.request.post(`${apiBaseUrl}/auth/logout`, { headers: { Origin: BASE_URL } });
+    return true;
+  } finally {
+    await context.close();
+  }
+}
+
 try {
+  const webLockHoldsConcurrentTab = await verifyQueuedLogin();
   const context = await browser.newContext();
   const tab1 = await context.newPage();
   const tab2 = await context.newPage();
@@ -94,7 +156,11 @@ try {
   await tab1.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
   await tab1.fill('#login-email', EMAIL_A);
   await tab1.fill('#login-password', PASSWORD_A);
-  await tab1.click('button[type="submit"]');
+  await tab1
+    .locator('form')
+    .filter({ has: tab1.locator('#login-password') })
+    .locator('button[type="submit"]')
+    .click();
   await tab1.waitForURL((u) => u.pathname === '/' || u.pathname === '/profile', {
     timeout: 15_000,
   });
@@ -162,18 +228,7 @@ try {
   const tab1Nav = tab1.goto(`${BASE_URL}/profile`, { waitUntil: 'domcontentloaded' });
   await refreshEntered;
 
-  // Verify real-browser cross-tab Web Locks mutual exclusion:
-  // Tab 1 holds the exclusive auth lock while /refresh is in flight; Tab 2 UI submit must queue (NOT fire login).
   const apiBaseUrl = process.env.CORE_API_BASE_URL ?? 'http://localhost:3001/api/v1';
-  let uiLoginFiredWhileLocked = false;
-  await tab2.route('**/api/v1/auth/login', async (route) => {
-    uiLoginFiredWhileLocked = true;
-    await route.continue();
-  });
-  await tab2.goto(`${BASE_URL}/login`, { waitUntil: 'domcontentloaded' });
-  await tab2.waitForTimeout(300);
-  await tab2.unroute('**/api/v1/auth/login');
-  const webLockHoldsConcurrentTab = !uiLoginFiredWhileLocked;
 
   // Simulate true out-of-order response delivery on the SHARED real Chromium cookie jar.
   // When browser binding is active (EXT-02 bound session), logging in Account B while Account A's
@@ -192,11 +247,11 @@ try {
       409,
       `Bound cross-owner login without logout expected 409, got ${crossOwnerSwitchStatus}`,
     );
-    const logoutARes = await context.request.post(`${apiBaseUrl}/auth/logout`, {
-      headers: { Origin: BASE_URL },
-    });
-    assert.equal(logoutARes.status(), 204, `Account A logout returned ${logoutARes.status()}`);
   }
+  const logoutARes = await context.request.post(`${apiBaseUrl}/auth/logout`, {
+    headers: { Origin: BASE_URL },
+  });
+  assert.equal(logoutARes.status(), 204, `Account A logout returned ${logoutARes.status()}`);
 
   const loginBRes = await context.request.post(`${apiBaseUrl}/auth/login`, {
     headers: { Origin: BASE_URL, 'Content-Type': 'application/json' },
@@ -211,17 +266,14 @@ try {
   assert.ok(jarAfterB.hasRefreshCookie, 'Account B must receive cb_refresh cookie');
   assert.notEqual(jarAfterB.cbRefreshFp, jarAfterA.cbRefreshFp, 'cb_refresh must rotate for B');
 
-  // Release Tab 1's delayed stale /refresh (bearing Account A's original Cookie header!) and wait.
+  const staleResponse = tab1.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith('/auth/session'),
+  );
   releaseDelayedRefresh();
   await tab1Nav;
-  await tab1.waitForTimeout(800);
-  await tab2.waitForLoadState('networkidle');
+  await staleResponse;
 
-  // Verify delayed stale Account A /refresh returned 401 with NO Set-Cookie clearing cb_refresh.
-  // Note: once Tab 1 releases the Web Lock, Tab 2's queued /login bootstrap /refresh may legitimately
-  // rotate Account B's cookie (B1 -> B2), so we assert: (a) 401 + no clear header from A,
-  // (b) jar retains a live cookie distinct from A, (c) Account B owns the active jar (/users/me),
-  // and (d) stale Account A /logout does NOT modify the settled Account B cookie fingerprint.
+  // Tab 2 opens the app after these assertions, so no concurrent bootstrap rotates B's cookie.
   const jarAfterStale = await readJarFingerprints(context);
   assert.equal(
     delayedStatus,
@@ -243,29 +295,35 @@ try {
     jarAfterA.cbRefreshFp,
     'Cookie jar reverted to Account A after delayed stale refresh!',
   );
-  const rotatedBForCheck = jarAfterStale.cbRefreshFp !== jarAfterB.cbRefreshFp;
-
-  // Replay delayed /logout carrying Account A's captured Cookie header (NOT Account B's jar!).
-  const staleLogoutRes = await fetch(`${apiBaseUrl}/auth/logout`, {
-    method: 'POST',
-    headers: { Origin: BASE_URL, Cookie: capturedCookieA },
-  });
-  const staleLogoutStatus = staleLogoutRes.status;
-  const staleLogoutSetCookies = staleLogoutRes.headers.getSetCookie?.() ?? [];
-  const staleLogoutClearedRefresh = staleLogoutSetCookies.some((sc) =>
-    /cb_refresh=\s*(?:;|$)|cb_refresh=[^;]*;\s*Max-Age=0/i.test(sc),
-  );
   assert.equal(
-    staleLogoutClearedRefresh,
-    false,
-    `Stale logout (${staleLogoutStatus}) cleared Account B cb_refresh cookie`,
-  );
-  const jarAfterStaleLogout = await readJarFingerprints(context);
-  assert.equal(
-    jarAfterStaleLogout.cbRefreshFp,
     jarAfterStale.cbRefreshFp,
-    'Cookie jar fingerprint changed after stale logout!',
+    jarAfterB.cbRefreshFp,
+    'Stale bootstrap changed the new cookie',
   );
+
+  // The stale logout cookie guarantee belongs to the bound epoch flow.
+  let staleLogoutStatus = null;
+  if (browserBindingEnabled) {
+    // Replay delayed /logout carrying Account A's captured Cookie header (NOT Account B's jar!).
+    const staleLogoutRes = await fetch(`${apiBaseUrl}/auth/logout`, {
+      method: 'POST',
+      headers: { Origin: BASE_URL, Cookie: capturedCookieA },
+    });
+    staleLogoutStatus = staleLogoutRes.status;
+    const staleLogoutSetCookies = staleLogoutRes.headers.getSetCookie?.() ?? [];
+    const staleLogoutClearedRefresh = staleLogoutSetCookies.some((sc) =>
+      /cb_refresh=\s*(?:;|$)|cb_refresh=[^;]*;\s*Max-Age=0/i.test(sc),
+    );
+    assert.equal(
+      staleLogoutClearedRefresh,
+      false,
+      `Stale logout (${staleLogoutStatus}) cleared Account B cb_refresh cookie`,
+    );
+  }
+  const jarAfterStaleLogout = await readJarFingerprints(context);
+  assert.equal(jarAfterStaleLogout.cbRefreshFp, jarAfterStale.cbRefreshFp);
+
+  await tab2.goto(`${BASE_URL}/profile`, { waitUntil: 'networkidle' });
 
   // Scenario 5 (opt-in when OIDC enabled): two sequential BIND calls preserve browser binding cookie.
   let bindStabilityCheck = 'NOT_RUN_OIDC_DISABLED';
@@ -414,9 +472,26 @@ try {
     Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
   });
   const noLockPage = await noLockCtx.newPage();
+  let noLockAuthRequests = 0;
+  noLockPage.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (['/api/v1/auth/session', '/api/v1/auth/refresh', '/api/v1/auth/login'].includes(path)) {
+      noLockAuthRequests += 1;
+    }
+  });
   await noLockPage.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle' });
-  const noLockBody = (await noLockPage.textContent('body')) ?? '';
-  const noLockFailClosed = /khóa phiên an toàn|đồng bộ/i.test(noLockBody);
+  assert.equal(await noLockPage.evaluate(() => typeof navigator.locks), 'undefined');
+  await noLockPage.fill('#login-email', EMAIL_B);
+  await noLockPage.fill('#login-password', PASSWORD_B);
+  const noLockForm = noLockPage
+    .locator('form')
+    .filter({ has: noLockPage.locator('#login-password') });
+  await noLockForm.locator('button[type="submit"]').click();
+  await noLockForm
+    .getByRole('alert')
+    .filter({ hasText: /khóa phiên an toàn|đồng bộ/i })
+    .waitFor();
+  assert.equal(noLockAuthRequests, 0, 'Missing Web Locks must prevent session or login requests');
   await noLockCtx.close();
 
   console.log(
@@ -427,11 +502,10 @@ try {
       staleLogoutStatus,
       crossOwnerSwitchWithoutLogoutStatus: crossOwnerSwitchStatus,
       webLockHoldsConcurrentTab,
-      tab2BootstrapRotatedB: rotatedBForCheck,
       bindStabilityCheck,
       caseBResult,
       lostAckResult,
-      noLockFailClosed,
+      noLockFailClosed: true,
       jarFingerprints: {
         afterA: jarAfterA.cbRefreshFp,
         afterB: jarAfterB.cbRefreshFp,

@@ -3,7 +3,7 @@ import express from 'express';
 import { exportPKCS8, exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { createErrorMiddleware } from '@cinebook/contracts/http-errors';
+import { AppError, createErrorMiddleware } from '@cinebook/contracts/http-errors';
 import { createRequestIdMiddleware } from '@cinebook/contracts/request-context';
 import { loadCoreAuthConfig } from '../src/config/auth-env.js';
 import { createAuthMiddlewares, resolveRoleScopedClusterIds } from '../src/middlewares/auth.js';
@@ -530,6 +530,41 @@ describe('M07 Auth configuration, JWT & RBAC middlewares', () => {
     await expect(
       twoAdminRepo.updateUserStatus({ userId: secondAdminId, status: 'LOCKED' }),
     ).rejects.toMatchObject({ status: 409, code: 'LAST_ADMIN_REQUIRED' });
+  });
+
+  it('shares the session and refresh quota and rejects duplicate cookies', async () => {
+    const app = express();
+    const refresh = vi.fn(async () => {
+      throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Missing refresh token');
+    });
+    app.use(
+      '/api/v1/auth',
+      createAuthRouter({
+        service: { assertTrustedOrigin: vi.fn(), refresh },
+        authenticate: () => (_req, _res, next) => next(),
+        secureCookie: false,
+      }),
+    );
+    app.use(createErrorMiddleware({ service: 'core' }));
+    const post = (path) =>
+      request(app)
+        .post('/api/v1/auth/' + path)
+        .set('Origin', 'http://localhost:5173');
+
+    for (const route of ['session', 'refresh']) {
+      await post(route).set('Cookie', 'cb_refresh=token-a; cb_refresh=token-b').expect(400);
+    }
+    expect(refresh).not.toHaveBeenCalled();
+
+    for (let i = 0; i < 14; i += 1) {
+      await post('session').expect(204);
+      await post('refresh').expect(401);
+    }
+    for (const route of ['session', 'refresh']) {
+      const result = await post(route).expect(429);
+      expect(result.headers['retry-after']).toBeDefined();
+    }
+    expect(refresh).toHaveBeenCalledTimes(14);
   });
 
   it('isolates per-endpoint and normalized email-hash rate limits with Retry-After and supports 201 queued=false recovery', async () => {
