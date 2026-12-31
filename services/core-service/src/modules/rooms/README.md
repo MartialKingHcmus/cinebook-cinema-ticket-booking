@@ -6,7 +6,7 @@ Quản lý **Phòng chiếu (`rooms`)** thuộc từng rạp (`cinemas`), cấu 
 
 - Public Read (đã mount tại `app.js` qua `createPublicRoomsRouter`):
   - `GET /api/v1/cinemas/:cinemaId/rooms`
-- Admin CRUD (factory `createAdminRoomsRouter` trong `rooms.routes.js`, nhận guards `authenticate`/`authorize('ADMIN')` từ Auth module; chưa mount trực tiếp trong `app.js`):
+- Protected Admin CRUD (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, đã đăng ký đầy đủ trong OpenAPI 3.1 kèm `bearerAuth`):
   - `POST /api/v1/admin/cinemas/:cinemaId/rooms`
   - `PATCH /api/v1/admin/rooms/:roomId`
 

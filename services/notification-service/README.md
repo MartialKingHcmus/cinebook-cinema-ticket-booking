@@ -1,30 +1,56 @@
-# Notification Service
+# Cinebook Notification Service
 
-Notification tiếp nhận yêu cầu gửi email từ Core, lưu công việc trong `notification_db` và giao cho SMTP worker. Core có thể hoàn tất đặt vé ngay cả khi SMTP tạm ngừng. ACK xác nhận yêu cầu đã vào hàng đợi. Trạng thái `SENT` xác nhận SMTP đã nhận thư.
+Notification Service tiếp nhận yêu cầu gửi email nghiệp vụ từ Core, mã hóa payload bằng **AES-256-GCM**, xếp hàng trong `notification_db` (**8 migrations** trên mốc **RC.6**) và xử lý bất đồng bộ qua worker. Core hoàn tất luồng nghiệp vụ ngay cả khi nhà cung cấp email tạm gián đoạn.
 
-## Chạy local
+> Ngữ nghĩa giao nhận là **`at-least-once`**: trạng thái `SENT` xác nhận transport/nhà cung cấp đã chấp nhận yêu cầu (`accepted`), không đồng nghĩa chắc chắn thư đã vào inbox người nhận.
 
-Dùng Node.js 22 trở lên và PostgreSQL 17. Từ gốc repo chạy `npm ci`, chuẩn bị database theo [hướng dẫn](../../docs/database/README.md) và đặt `NOTIFICATION_DATABASE_URL` cho đúng tài khoản runtime. Đặt `WEB_ORIGIN` trùng origin của SPA. `NOTIFICATION_PORT` mặc định 3003. Chạy `npm start -w @cinebook/notification-service`.
+## Khởi động và kiểm tra
 
-- Kiểm tra `GET /health`, `GET /ready`, `GET /docs` và `GET /openapi.json`. Chạy `npm run openapi:check -w @cinebook/notification-service`.
-- Bản `edc804c` cần bên ghép runtime truyền router nội bộ và khởi động worker. Xem [#73](https://github.com/MartialKingHcmus/cinebook-cinema-ticket-booking/pull/73). Readiness chỉ kiểm tra DB. Để nghiệm thu gửi thư, kiểm tra thêm hàng đợi, lần gửi và inbox Mailpit.
-- Trong Compose, Mailpit nhận thư ở `mailpit:1025` và mở inbox trên máy host tại `http://localhost:8025`. Dùng dữ liệu demo và SMTP cô lập khi test.
+Yêu cầu **Node.js 22+** và **PostgreSQL 17**. Chạy từ **thư mục gốc repository**:
 
-## API, worker và lưu trữ
+1. `npm ci` và chuẩn bị `notification_db` theo [quy định database](../../docs/database/README.md).
+2. Cấp `NOTIFICATION_DATABASE_URL` (tài khoản runtime), `WEB_ORIGIN` (origin SPA), keyring mã hóa payload và cấu hình transport. `NOTIFICATION_PORT` mặc định `3003`.
+3. Chạy `npm start -w @cinebook/notification-service` (hoặc `npm run dev:notification`).
+4. Kiểm tra: `GET /health`, `GET /ready`, `GET /docs`, `GET /openapi.json` và `npm run openapi:check -w @cinebook/notification-service`.
+5. Trong Docker Compose local, **Mailpit** nhận thư tại `mailpit:1025` và mở hộp thư tại `http://localhost:8025`.
 
-| API khi router được gắn              | Scope Ed25519        | Hành vi                                                            |
-| ------------------------------------ | -------------------- | ------------------------------------------------------------------ |
-| `POST /internal/notifications/email` | `notifications:send` | Kiểm tra template, payload và `Idempotency-Key` trước khi xếp hàng |
-| `GET /internal/notifications/{id}`   | `notifications:read` | Tra cứu trạng thái bằng ID                                         |
+## Transport gửi email (`EMAIL_TRANSPORT`)
 
-Core gửi `X-Request-Id` và token dịch vụ có audience `notification-service`. Dùng khóa riêng cho mã hóa payload và fingerprint, giữ phiên bản khóa còn được hàng đợi sử dụng. Không ghi token, email, đường dẫn xác thực hoặc mã QR vào log.
+| Giá trị                 | Mục đích & Cấu hình chính                                                                                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`smtp`** _(mặc định)_ | Dùng cho **Mailpit local** hoặc **Brevo SMTP port `2525`** (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, tùy chọn `SMTP_USER`/`SMTP_PASS`).                                                 |
+| **`brevo-https`**       | Gọi trực tiếp `POST https://api.brevo.com/v3/smtp/email` bằng `fetch` sẵn có của Node 22 (`BREVO_API_KEY`, `BREVO_SENDER_NAME`), vượt giới hạn chặn port `25/465/587` trên Render Free. |
 
-`notification_templates` chứa [mẫu thư](src/modules/templates/README.md). `notification_messages` lưu công việc và trạng thái. `notification_attempts` lưu từng lần thử. Xem [cơ chế hàng đợi và lưu giữ dữ liệu](src/modules/notifications/README.md). Không truy vấn DB Core hoặc Payment.
+## API nội bộ
+
+| Endpoint                             | Scope Ed25519        | Hành vi                                                                                   |
+| ------------------------------------ | -------------------- | ----------------------------------------------------------------------------------------- |
+| `POST /internal/notifications/email` | `notifications:send` | Xác minh template, payload, `WEB_ORIGIN` và `Idempotency-Key` rồi lưu mã hóa vào hàng đợi |
+| `GET /internal/notifications/{id}`   | `notifications:read` | Tra cứu trạng thái giao nhận theo ID                                                      |
+
+Log tuyệt đối không ghi token, địa chỉ người nhận, đường dẫn đặt lại mật khẩu, API key hoặc mã QR.
+
+## Cơ sở dữ liệu (`8` migrations) và `7` mẫu email
+
+Thư mục [src/db/migrations](src/db/migrations) gồm **3 bảng** qua 8 migration (`202612140001..0003`, `202612230001`, `202612260002`, `202612290001`, `202612300001..0002`):
+
+- `notification_templates` — **7 mẫu thư**: `VERIFY_EMAIL`, `PASSWORD_RESET`, `BOOKING_TICKETS_QR` (kèm QR PNG + PDF vé), `BOOKING_CANCELLED`, `LATE_PAYMENT_REFUNDED`, `REFUND_REJECTED`, `CANCELLATION_RECEIVED`.
+- `notification_messages` — công việc trong hàng đợi, payload mã hóa AES-256-GCM và retention metadata.
+- `notification_attempts` — lịch sử từng lần thử gửi.
+
+Xem chi tiết cơ chế hàng đợi ở [src/modules/notifications/README.md](src/modules/notifications/README.md) và chi tiết 7 mẫu thư ở [src/modules/templates/README.md](src/modules/templates/README.md).
+
+## Thứ tự triển khai khi bổ sung mẫu thư (`ADR-0005`)
+
+Triển khai `notification-service` mới, chạy migration rồi chạy lại seed tham chiếu `01_tv5_notification_templates.js` để có đủ **7 mẫu thư** trước khi bật `core-service` & `payment-service` mới. Cần ít nhất một instance Core bật `ENABLE_TV4_BOOKINGS` và `ENABLE_CORE_BOOKING_SWEEPER` để phục hồi thư chưa có ACK trong `refund_email_outbox`. Không xóa migration Notification nếu đã có lịch sử gửi tham chiếu mẫu mới.
 
 ## Kiểm thử
 
-Đặt `NOTIFICATION_TEST_DATABASE_URL` trỏ DB riêng `cinebook_notification_test` theo [quy trình test](../../docs/database/test-infrastructure.md). Chạy `npm test -w @cinebook/notification-service -- --maxWorkers=3`. Để kiểm tra qua SMTP thật trên máy local, chạy Mailpit cô lập, đặt `TV5_ISOLATED_MAILPIT=1` cùng `MAILPIT_SMTP_PORT` và `MAILPIT_HTTP_PORT` tương ứng. Kiểm tra năm template, ACK khi gửi lại và các ca SMTP lỗi.
+Đặt `NOTIFICATION_TEST_DATABASE_URL` trỏ PostgreSQL 17 loopback sạch (`cinebook_notification_test`) theo [docs/database/test-infrastructure.md](../../docs/database/test-infrastructure.md):
 
-## Triển khai thư hoàn tiền
+```bash
+npm test -w @cinebook/notification-service -- --maxWorkers=3
+npm run test:coverage -w @cinebook/notification-service
+```
 
-Chạy migration Notification rồi chạy lại seed tham chiếu `01_tv5_notification_templates.js` để có đủ năm mẫu. Cập nhật Notification và worker trước khi bật Core mới. Chạy migration Core và áp dụng ACL cho `refund_email_outbox`. Cần ít nhất một Core bật `ENABLE_TV4_BOOKINGS` và `ENABLE_CORE_BOOKING_SWEEPER` để phục hồi thư chưa có ACK, kể cả yêu cầu do tiến trình chỉ bật admin ghi nhận. Theo dõi số dòng FAILED và PENDING quá hạn, không ghi nội dung thư vào log. Dừng tạo việc mới và xử lý hết hàng chờ trước khi rollback. Giữ migration Notification nếu đã có lịch sử gửi tham chiếu mẫu mới.
+Để thử SMTP thật qua Mailpit cô lập, đặt `TV5_ISOLATED_MAILPIT=1` kèm `MAILPIT_SMTP_PORT` và `MAILPIT_HTTP_PORT`.

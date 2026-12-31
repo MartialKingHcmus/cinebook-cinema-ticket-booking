@@ -6,58 +6,45 @@ Quản lý lịch chiếu (`showtimes`), lọc lịch chiếu công khai theo ph
 
 ## Endpoints (`/api/v1`)
 
-| Method  | Path                                     | Quyền                     | Trạng thái tích hợp                                                                                      |
-| ------- | ---------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `GET`   | `/showtimes`                             | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
-| `GET`   | `/movies/:movieId/showtimes`             | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
-| `GET`   | `/cinemas/:cinemaId/showtimes`           | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
-| `GET`   | `/showtimes/:showtimeId`                 | Public                    | Đã nối trong `app.js` và `shared/openapi.js`                                                             |
-| `GET`   | `/manager/showtimes`                     | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC + `scopeToCinema`, PR #73/#84)         |
-| `POST`  | `/manager/showtimes`                     | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (chống overlap GiST `tstzrange &&` PR #76, Auth/RBAC + cluster scope)   |
-| `GET`   | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (`enableTv3Protected`, Auth/RBAC + `scopeToCinema`, PR #73/#84)         |
-| `PATCH` | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (kèm `bookingReferenceAdapter` đọc `bookings`/`seat_holds`, PR #73/#84) |
-| `POST`  | `/manager/showtimes/:showtimeId/publish` | Manager (cluster) / Admin | Đã nối qua `runtime-assembly.js` (kèm `seatSetAdapter` của TV4 khởi tạo `showtime_seats`, PR #73/#84)    |
+| Method  | Path                                     | Quyền                     | Mô tả                                                                           |
+| ------- | ---------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
+| `GET`   | `/showtimes`                             | Public                    | Lọc lịch chiếu công khai theo phim, rạp, ngày và định dạng                      |
+| `GET`   | `/movies/:movieId/showtimes`             | Public                    | Lịch chiếu công khai theo phim                                                  |
+| `GET`   | `/cinemas/:cinemaId/showtimes`           | Public                    | Lịch chiếu công khai theo rạp                                                   |
+| `GET`   | `/showtimes/:showtimeId`                 | Public                    | Chi tiết suất chiếu công khai                                                   |
+| `GET`   | `/manager/showtimes`                     | Manager (cluster) / Admin | Danh sách suất chiếu trong cụm được phân công (`runtime-assembly.js`)           |
+| `POST`  | `/manager/showtimes`                     | Manager (cluster) / Admin | Tạo suất chiếu kèm chống trùng lịch GiST `tstzrange &&` (`runtime-assembly.js`) |
+| `GET`   | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Chi tiết suất chiếu cho Manager/Admin                                           |
+| `PATCH` | `/manager/showtimes/:showtimeId`         | Manager (cluster) / Admin | Cập nhật suất chiếu kèm `bookingReferenceAdapter` kiểm tra tham chiếu đặt vé    |
+| `POST`  | `/manager/showtimes/:showtimeId/publish` | Manager (cluster) / Admin | Mở bán (`draft -> on_sale`), khởi tạo `showtime_seats` qua `seatSetAdapter`     |
 
-> **Endpoint hỗ trợ chọn rạp/phòng cho Manager UI:** TV1 đã mount `GET /api/v1/manager/cinemas` và `GET /api/v1/manager/cinemas/:cinemaId/rooms` trong `runtime-assembly.js` (PR #84); client FE TV3 cung cấp `fetchManagerCinemas` / `fetchManagerRooms` tương ứng.
+Endpoint hỗ trợ chọn rạp/phòng cho Manager UI: `GET /api/v1/manager/cinemas` và `GET /api/v1/manager/cinemas/:cinemaId/rooms`.
 
-## Hiệu năng, Tối ưu GiST & Không N+1
+## Hiệu năng, tối ưu GiST & Không N+1
 
 - `listShowtimes` thực hiện hằng số **2 truy vấn SQL ($O(1)$, 0 N+1 theo `pageSize`)**: (1) `COUNT(*)`, (2) 1 truy vấn JOIN trực tiếp `showtimes` + `movies` + `cinemas` (+ `rooms` nếu cần).
-- `findOverlappingShowtime` đã chuyển sang toán tử `tstzrange(start_at, occupied_until_at, '[)') && tstzrange(?, ?, '[)')` (PR #76, `edc804c`) để tận dụng trực tiếp chỉ mục GiST `ex_showtimes_room_occupied` của `C11` (**nhanh hơn 31.5×, giảm 98.1% shared buffers** so với điều kiện vô hướng trước đó).
-- Seed `06_tv3_showtime.js` tạo 6 suất `on_sale`, 1 suất `draft` và 1 suất `completed`, đồng bộ trực tiếp với `07_tv4_showtime_seats.js` (PR #78/#84).
+- `findOverlappingShowtime` dùng toán tử `tstzrange(start_at, occupied_until_at, '[)') && tstzrange(?, ?, '[)')` để tận dụng trực tiếp chỉ mục GiST `ex_showtimes_room_occupied` của `C11` (**nhanh hơn 31.5×, giảm 98.1% shared buffers** so với điều kiện vô hướng).
+- Seed `06_tv3_showtime.js` tạo 6 suất `on_sale`, 1 suất `draft` và 1 suất `completed`, đồng bộ với `07_tv4_showtime_seats.js`.
 - Xem đầy đủ `EXPLAIN (ANALYZE, BUFFERS)` tại `docs/reports/tv3-performance-benchmark.md`.
 
 ## Bảng dữ liệu và protocol khóa
 
-C11 thuộc TV3, giữ nguyên migration đã merge. PR #22 đồng bộ `develop` (`e938441`, đã gồm PR #17 TV2, PR #24 M06.1, PR #16 Movie/Genre, PR #27 GOV.1, PR #25 Pricing & Combo, PR #30 M06.2, PR #36 GOV.2, PR #23 Seat Reservations và các PR UI/docs) để regression dùng service/repository thật của TV2/TV3/TV4 trên schema C01–C16.
+Thứ tự khóa thống nhất toàn cục: `movies → cinema_clusters → cinemas → rooms → showtimes → showtime_seats → seat_holds → bookings → tickets`. Nhiều ID cùng lớp tăng dần; khóa cả source/target khi chuyển movie/room/cinema.
 
-Protocol khóa đã thống nhất với TV1, TV2 và TV4: `movies → cinema_clusters → cinemas → rooms → showtimes → showtime_seats → seat_holds → bookings → tickets`. Nhiều ID cùng lớp tăng dần; khóa cả source/target khi chuyển movie/room/cinema.
+- Prefix Movie/cluster/cinema dùng `FOR SHARE`, phòng và suất dùng `FOR UPDATE`. Sau khi chờ khóa, đọc lại status/duration, hierarchy/scope, format và layout; kiểm tra quan hệ cinema–cluster/room–cinema sau khi khóa.
+- Khi lock set thay đổi, rollback toàn transaction rồi thử lại tối đa 3 lần từ Movie. Hết retry trả `503 DEPENDENCY_UNAVAILABLE`.
+- Phòng được giữ trong suốt publish và adapter initialization. Các pricing rule được chọn giữ `FOR SHARE`, ổn định tối đa 3 lần nếu thay đổi trong lúc chờ khóa, và đối chiếu lại `clock_timestamp() < start_at` trước khi ghi trạng thái.
+- Ghi trạng thái mở bán bằng guarded update (`WHERE id = ? AND status = 'draft' AND clock_timestamp() < start_at` kèm `NOT EXISTS` kiểm các `pricing_rules` đã chọn vẫn `ACTIVE` và `clock_timestamp() < valid_to`).
+- `seat-reservations` khóa `movies (FOR SHARE) → rooms (FOR SHARE) → showtimes (FOR SHARE)` trước `showtime_seats (FOR UPDATE) → seat_holds (FOR UPDATE)`, cùng chiều với `showtimes` nên không tạo lock inversion.
 
-- Prefix Movie/cluster/cinema dùng `FOR SHARE`, phòng và suất dùng `FOR UPDATE`. `SHARE` chặn thay đổi trạng thái/duration/hierarchy nhưng tương thích FK `KEY SHARE` và các request Showtime cùng đọc movie/hierarchy.
-- Chỉ dùng Movie đã thực sự khóa, không nhận row được insert sau lúc truy vấn lock bị thiếu. Sau khi chờ khóa, đọc lại status/duration, hierarchy/scope, format và layout. Kiểm tra quan hệ cinema–cluster/room–cinema sau khi khóa. PATCH/publish kiểm lại `movie_id`/`cinema_id`/`room_id` sau showtime lock.
-- Khi lock set thay đổi, rollback toàn transaction rồi thử lại tối đa 3 lần từ Movie. Không lấy thêm room/movie lock sau showtime. Hết retry trả `503 DEPENDENCY_UNAVAILABLE`, không commit mutation dở dang.
-- Phòng được giữ trong suốt publish và adapter initialization. Các pricing rule được chọn giữ `FOR SHARE`, ổn định tối đa 3 lần kiểm tra nếu rule chọn thay đổi trong lúc chờ khóa, và đối chiếu lại `clock_timestamp() < start_at` trước khi ghi trạng thái.
-- Ghi trạng thái mở bán bằng guarded update (`WHERE id = ? AND status = 'draft' AND clock_timestamp() < start_at` kèm `NOT EXISTS` kiểm các `pricing_rules` đã chọn vẫn `ACTIVE` và `clock_timestamp() < valid_to`) để bảo đảm không chuyển `on_sale` khi đã chạm/quá `start_at` hoặc `valid_to` sau lock wait. Không dùng thời điểm bắt đầu transaction.
-- Ranh giới với Seat Reservations (TV4 PR #23): Seat Reservations khóa `movies (FOR SHARE) -> rooms (FOR SHARE) -> showtimes (FOR SHARE)` trước `showtime_seats (FOR UPDATE) -> seat_holds (FOR UPDATE)`, cùng chiều với TV3 và không tạo lock inversion.
+## Integration adapters
 
-## Integration adapters và runtime readiness
+Hai adapter được inject qua `createShowtimesService` trong `services/core-service/src/shared/runtime-assembly.js`:
 
-Hai adapter bắt buộc được inject qua `createShowtimesService` khi thực hiện mutation liên quan.
-
-- `bookingReferenceAdapter.hasShowtimeReferences(trx, showtimeId)` kiểm tham chiếu TV4 trước PATCH. Thiếu adapter trả `503 DEPENDENCY_UNAVAILABLE`, không mặc định `false`.
-- `seatSetAdapter.initializeShowtimeSeats(trx, { showtime, activeSeats })` tạo snapshot TV4 và trả `sellableSeatCount` trong chính transaction đó. Thiếu adapter trả `503`, không mặc định chỉ trả số ghế.
-- `publishShowtime` kiểm tra invariant sức chứa: `sellableSeatCount` phải bằng chính xác số ghế `ACTIVE` đủ điều kiện bán (`activeSeats.length`, gồm cả các vị trí vật lý của ghế `COUPLE`; ghế `INACTIVE` được khởi tạo `BLOCKED`). Nếu lệch sẽ trả `409 SHOWTIME_NOT_SELLABLE` và rollback toàn bộ transaction.
-- Create draft chưa cần hai adapter. PATCH cần reference adapter; lần publish đầu cần seat initializer. Repeat publish `on_sale` hợp lệ là no-op, giữ snapshot cũ và không gọi initializer lại.
-- Production TV4 adapter (`seatSetAdapter` & `bookingReferenceAdapter`) và 5 manager routes đã được TV1 nối chính thức trong `services/core-service/src/shared/runtime-assembly.js` (PR #73/#84). Fixture adapter trong test vẫn ghi C12 thật để xác minh atomic rollback, capacity invariant và idempotency độc lập.
-- Lifecycle sync dùng giờ PostgreSQL, không mở endpoint ghi status tùy ý.
-
-## Regression và giới hạn xác nhận
-
-`tests/showtimes-locking.db.test.js` dùng migration C01–C16 thật, catalog service và Cinema/Seat services thật. Kiểm cả hai thứ tự Movie mutation–create/publish, hierarchy–create và layout–publish; đồng thời kiểm move–publish, concurrent moves, retry hữu hạn, scope sau hierarchy change, adapter rollback/capacity invariant, pricing `FOR SHARE` wait và guarded `clock_timestamp() < start_at` boundary.
-
-tests/support/showtimes-race.js chỉ là helper test. Mỗi transaction/request được track ngay khi bắt đầu, readiness cạnh tranh cả task failure. Xác minh đúng blocker PID và waiter PID qua pg_blocking_pids(waiter), không dùng sleep để suy ra đã tranh khóa. finally giải phóng tất cả gates và đợi mọi task settle; có fault injection cho assertion/query failure. Không tăng pool limit hoặc timeout để che lỗi.
-
-OpenAPI tách generic ErrorResponse (details optional) và ShowtimeValidationErrorResponse (details strict path/issue). Đủ 429/500/503 cho chín operations và 413 cho POST/PATCH; body JSON sai trả INVALID_REQUEST qua middleware hiện có.
+- `bookingReferenceAdapter.hasShowtimeReferences(trx, showtimeId)`: kiểm tham chiếu đặt vé/giữ ghế trước `PATCH`. Thiếu adapter trả `503 DEPENDENCY_UNAVAILABLE`.
+- `seatSetAdapter.initializeShowtimeSeats(trx, { showtime, activeSeats })`: khởi tạo snapshot `showtime_seats` và trả `sellableSeatCount` trong cùng transaction. Thiếu adapter trả `503`.
+- `publishShowtime` kiểm tra invariant sức chứa: `sellableSeatCount` phải bằng chính xác số ghế `ACTIVE` đủ điều kiện bán (`activeSeats.length`, gồm cả các vị trí vật lý của ghế `COUPLE`; ghế `INACTIVE` được khởi tạo `BLOCKED`). Nếu lệch trả `409 SHOWTIME_NOT_SELLABLE` và rollback.
+- Lặp lại `publish` trên suất `on_sale` hợp lệ là no-op, giữ nguyên snapshot cũ.
 
 ## Kiểm thử
 

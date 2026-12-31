@@ -6,7 +6,7 @@ Quản lý **Combo bắp nước (`combos`)** và **Thành phần combo (`combo_
 
 - Public Read (đã mount tại `app.js` qua `createPublicCombosRouter`):
   - `GET /api/v1/combos` (chỉ trả combo `ACTIVE`)
-- Protected Admin CRUD (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, PR #73 & #84):
+- Protected Admin CRUD (mounted qua `shared/runtime-assembly.js` với `authenticate`/`authorize('admin')`, đã đăng ký đầy đủ trong OpenAPI 3.1 kèm `bearerAuth`):
   - `GET /api/v1/admin/combos` (hỗ trợ lọc `ACTIVE`/`INACTIVE`, `Cache-Control: no-store`)
   - `POST /api/v1/admin/combos`, `PATCH /api/v1/admin/combos/:comboId`
 
