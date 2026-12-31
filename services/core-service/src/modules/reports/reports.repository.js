@@ -48,34 +48,26 @@ export function reportRepository(db) {
           // bookings: a sale outside this period can still be refunded in it.
           const bookings = await scoped(trx, args)
             .join('bookings as b', 'b.showtime_id', 's.id')
-            // A missing payment ID alone can mean Core has not synced yet.
-            // Skip only expired checkouts with no evidence of payment or refund.
-            .whereNot(function () {
-              this.where({
-                'b.status': 'EXPIRED',
-                'b.payment_id': null,
-                'b.payment_url': null,
-                'b.confirmed_at': null,
-                'b.cancelled_at': null,
-                'b.refund_status': 'NONE',
-                'b.refund_attempt': 0,
-                'b.refund_id': null,
-                'b.refund_requested_at': null,
-                'b.refund_amount_vnd': null,
-              })
-                .whereNotExists(
-                  trx('tickets as t').select('t.id').whereColumn('t.booking_id', 'b.id'),
-                )
-                .whereNotExists(
-                  trx('payment_webhook_events as e')
-                    .select('e.id')
-                    .whereColumn('e.booking_reference', 'b.booking_code'),
-                );
-            })
             .where('b.created_at', '<', args.to)
             .orderBy('b.booking_code')
             .limit(maxBookings + 1)
-            .select(...labels, 'b.booking_code as reference');
+            // Always ask Payment, even when its create response never reached Core.
+            .select(
+              ...labels,
+              'b.booking_code as reference',
+              trx.raw(`
+              (b.status = 'EXPIRED'
+                AND b.payment_id IS NULL AND b.payment_url IS NULL
+                AND b.confirmed_at IS NULL AND b.cancelled_at IS NULL
+                AND b.refund_status = 'NONE' AND b.refund_attempt = 0
+                AND b.refund_id IS NULL AND b.refund_requested_at IS NULL
+                AND b.refund_amount_vnd IS NULL
+                AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.booking_id = b.id)
+                AND NOT EXISTS (SELECT 1 FROM payment_webhook_events e
+                                WHERE e.booking_reference = b.booking_code)
+              ) AS "allowMissingPayment"
+            `),
+            );
           if (bookings.length > maxBookings) throw new ReportLimitExceeded();
           await constrainStatement();
           const showtimes = await scoped(trx, args)

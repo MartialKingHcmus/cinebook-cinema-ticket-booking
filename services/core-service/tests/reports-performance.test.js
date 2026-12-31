@@ -148,10 +148,10 @@ async function runScope(core, pay, client, cluster) {
     facts = [],
     elapsed = [];
   const onCore = (q) => {
-    if (/^select .* from /i.test(q.sql)) sql.push(q);
+    if (/^select .* from /is.test(q.sql)) sql.push(q);
   };
   const onPay = (q) => {
-    if (/^select .* from /i.test(q.sql)) facts.push(q);
+    if (/^select .* from /is.test(q.sql)) facts.push(q);
   };
   core.on('query', onCore);
   pay.on('query', onPay);

@@ -1,3 +1,4 @@
+import { PaymentFactsUnavailable } from '../src/modules/reports/payment-facts.client.js';
 import { randomUUID } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
 import { buildReport as generate } from '../src/modules/reports/reports.service.js';
@@ -56,7 +57,7 @@ it('weights occupancy by historical capacity', async () => {
   expect(report.totals).toEqual({ sold: 2, occupancyPercent: 20, revenueVnd: 0 });
 });
 it('does not silently report zero for missing facts', async () => {
-  await expect(execute(null)).rejects.toThrow('Incomplete');
+  await expect(execute(null)).rejects.toThrow(PaymentFactsUnavailable);
 });
 it('reconciles the shared M08 fixture before and after a successful refund replay', async () => {
   const { success, rejectedRefund } = fixture;
@@ -69,7 +70,7 @@ it('reconciles the shared M08 fixture before and after a successful refund repla
   const after = await report(async () => [{ ...paid, facts: [...paid.facts, paid.facts[1]] }]);
   expect(after.daily).toEqual([{ day: days.from, sold: 0, occupancyPercent: null, revenueVnd: 0 }]);
   expect((await execute(empty.facts)).totals.revenueVnd).toBe(0);
-  await expect(execute(unknown.facts)).rejects.toThrow('Incomplete');
+  await expect(execute(unknown.facts)).rejects.toThrow(PaymentFactsUnavailable);
   await expect(
     report(async () => {
       throw new Error('Payment timeout');

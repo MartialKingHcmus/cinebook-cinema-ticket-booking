@@ -1,4 +1,5 @@
 import { ReportLimitExceeded, ReportDeadlineExceeded } from './reports.errors.js';
+import { PaymentFactsUnavailable } from './payment-facts.client.js';
 import { withCancellation } from './with-cancellation.js';
 import { z } from 'zod';
 import { netRevenueVnd, showtimeKpis } from './kpi.js';
@@ -42,7 +43,7 @@ const factsBatch = z
   .array(
     z.object({
       bookingReference: z.string().min(1),
-      facts: z.array(z.unknown()),
+      facts: z.array(z.unknown()).nullable(),
     }),
   )
   .max(100);
@@ -130,6 +131,11 @@ export async function buildReport({ repository, readFacts, limits }, resolvedSco
     if (index.size !== refs.length) throw new Error('Incomplete reconciliation');
     for (const row of rows) {
       const facts = index.get(row.reference);
+      // Only an explicit unknown reference from Payment can clear an unpaid expiry.
+      if (facts === null) {
+        if (row.allowMissingPayment === true) continue;
+        throw new PaymentFactsUnavailable();
+      }
       if (netRevenueVnd(facts, from, to) === null) throw new Error('Incomplete reconciliation');
       for (const fact of facts) {
         const id = fact.kind + ':' + fact.factId.toLowerCase();

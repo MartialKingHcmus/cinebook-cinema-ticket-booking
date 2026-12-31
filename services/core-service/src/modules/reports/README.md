@@ -10,7 +10,7 @@ Caller phải xác thực và phân quyền trước, rồi truyền nguyên `re
 
 Core đọc danh sách booking và suất chiếu trong cùng transaction PostgreSQL REPEATABLE READ, READ ONLY. `metadata.coreReadAt` là thời điểm lấy mẫu trong transaction Core. Sau khi transaction đóng, mỗi batch Payment có thể thấy thay đổi mới hơn. Báo cáo có tính nhất quán sau cùng. Refund phát sinh giữa hai batch có thể chỉ hiện đầy đủ khi chạy lại. Không dùng kết quả này làm sổ chốt tài chính. Muốn chốt đồng thời cần thống nhất watermark với Payment ở M08.
 
-- Ngày theo Asia/Ho_Chi_Minh, từ 00:00 ngày đầu đến trước 00:00 ngày sau ngày cuối. `revenueVnd` theo occurredAt, CAPTURE trừ REFUND. Thu trước kỳ nhưng hoàn trong kỳ cho doanh thu âm. Không lọc bỏ booking cũ. Thiếu facts hoặc dữ liệu xung đột thì dừng toàn báo cáo.
+- Ngày theo Asia/Ho_Chi_Minh, từ 00:00 ngày đầu đến trước 00:00 ngày sau ngày cuối. `revenueVnd` theo occurredAt, CAPTURE trừ REFUND. Thu trước kỳ nhưng hoàn trong kỳ cho doanh thu âm. Không lọc bỏ booking cũ. Thiếu dòng phản hồi hoặc dữ liệu xung đột thì dừng toàn báo cáo.
 - Vé và tỷ lệ lấp đầy theo ngày chiếu startAt, căn cứ trạng thái vé lúc Core đọc. Đếm VALID và CHECKED_IN, loại CANCELLED. Mẫu số là tổng sức chứa lịch sử của suất đã công bố. Không chia cho 0, thiếu sức chứa hay số bán vượt sức chứa thì tỷ lệ là null. Schema hiện tại có draft, on_sale, started, completed. Không có trạng thái hủy suất. Nếu TV3 bổ sung, phải thống nhất lại cách tính trước khi tích hợp.
 - `daily` trả những ngày có suất hoặc biến động tiền. Ngày chỉ có doanh thu có sold bằng 0 và occupancyPercent bằng null. Phim và rạp sắp xếp theo ID, ngày tăng dần.
 
@@ -26,7 +26,7 @@ Phạm vi độc lập dựa trên [contract nháp của PR #57](https://github.
 
 - Caller tạo readFacts cho từng request bằng createPaymentFactsReader với origin từ cấu hình tin cậy, requestId do Core cấp, timeoutMs tối đa 5000 và hàm cấp service token Ed25519. Hàm này nhận audience payment-service, scope payments:facts:read và signal. TV1 cần xác nhận khóa, issuer và hạn tối đa 60 giây. Không truyền token người dùng.
 - Mỗi lô gửi một POST /internal/payments/facts/batch với 1–100 mã khác nhau. Không theo redirect, không tự retry. Timeout bao gồm cấp token, gửi và đọc body, luôn chịu giới hạn thời gian còn lại của báo cáo.
-- Chỉ nhận 200 JSON có X-Request-Id và meta.requestId trùng với request. Mỗi mã phải có đúng một dòng, thứ tự tùy ý. Mảng rỗng cho biết chưa có biến động. Null, sai mã, lỗi HTTP hoặc dữ liệu không hợp lệ làm dừng báo cáo. Lỗi PaymentFactsUnavailable cần được ánh xạ sang 503 khi tích hợp HTTP. Không đưa nội dung lỗi từ Payment vào log hoặc response.
+- Chỉ nhận 200 JSON có X-Request-Id và meta.requestId trùng với request. Mỗi mã phải có đúng một dòng, thứ tự tùy ý. Mảng rỗng cho biết chưa có biến động. Core gửi cả mã đơn EXPIRED chưa đồng bộ payment_id. Nếu Payment trả facts là null cho đúng mã, chỉ bỏ qua khi đơn đã hết hạn và Core không có dấu hiệu thanh toán, hoàn tiền, vé hoặc webhook. Mọi biến động Payment trả về đều được đối soát, kể cả khi Core thiếu liên kết. Các trường hợp null khác, thiếu dòng, sai mã, lỗi HTTP hoặc dữ liệu không hợp lệ làm dừng báo cáo. Lỗi PaymentFactsUnavailable cần được ánh xạ sang 503 khi tích hợp HTTP. Không đưa nội dung lỗi từ Payment vào log hoặc response.
 - Kiểm tra bằng npm run test -w @cinebook/core-service -- tests/reports-payment-client.test.js. Test dùng dữ liệu giả, không cần khóa thật. OpenAPI phía provider nằm trong PR #57. Client không bổ sung API công khai.
 
 ## Kiểm thử tích hợp M08 qua HTTP

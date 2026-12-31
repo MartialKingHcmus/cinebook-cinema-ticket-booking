@@ -143,10 +143,12 @@ it.skipIf(
             payment_id: null,
           });
         }
+        const expiredRefs = ['CBKEXPIRED0', 'CBKEXPIRED1', 'CBKEXPIRED2'];
+        const clusterRefs = [...expiredRefs, a.reference].sort();
         const first = await create(a);
         await db('bookings').where({ id: a.booking }).update({ payment_id: first.paymentId });
         expect((await report(a.cluster)).totals.revenueVnd).toBe(0);
-        expect(batches.at(-1)).toEqual({ refs: [a.reference], status: 200 });
+        expect(batches.at(-1)).toEqual({ refs: clusterRefs, status: 200 });
         // Any evidence of payment must keep even an expired checkout in reconciliation.
         const expired = () => db('bookings').where({ booking_code: 'CBKEXPIRED0' });
         const original = await expired().first();
@@ -166,7 +168,7 @@ it.skipIf(
         }
         // The other confirmed booking still lacks a payment ID. Never publish partial admin totals.
         await expect(report()).rejects.toThrow(PaymentFactsUnavailable);
-        expect(batches.at(-1)).toEqual({ refs: [a.reference, b.reference], status: 200 });
+        expect(batches.at(-1)).toEqual({ refs: [...clusterRefs, b.reference].sort(), status: 200 });
         await expect(
           report(a.cluster, (opts) => sign({ ...opts, scope: 'notifications:send' })),
         ).rejects.toThrow(PaymentFactsUnavailable);
@@ -178,7 +180,7 @@ it.skipIf(
         }
         expect((await report()).totals.revenueVnd).toBe(190000);
         expect((await report(a.cluster)).totals.revenueVnd).toBe(95000);
-        expect(batches.at(-1).refs).toEqual([a.reference]);
+        expect(batches.at(-1).refs).toEqual(clusterRefs);
         const refund = () =>
           post(
             '/' + first.paymentId + '/refund',
@@ -200,7 +202,7 @@ it.skipIf(
           payment_id: null,
         });
         expect((await report(a.cluster)).totals.revenueVnd).toBe(0);
-        expect(batches.at(-1).refs).toEqual([a.reference]);
+        expect(batches.at(-1).refs).toEqual(clusterRefs);
         const all = await report();
         expect(all.totals.revenueVnd).toBe(95000);
         expect(all.byCinema.find((c) => c.id === b.cinema).revenueVnd).toBe(95000);
@@ -212,7 +214,27 @@ it.skipIf(
           cancelled_at: null,
         });
         await report(a.cluster);
-        expect(batches.at(-1).refs).toEqual([a.reference]);
+        expect(batches.at(-1).refs).toEqual(clusterRefs);
+
+        // Payment committed but Core never received the response or webhook.
+        const lost = await db('bookings').where({ booking_code: 'CBKEXPIRED1' }).first();
+        const late = await create({ booking: lost.id, reference: lost.booking_code });
+        expect((await capture(late.paymentId)).outcome).toBe('RECORDED');
+        expect((await report(a.cluster)).totals.revenueVnd).toBe(95000);
+        expect((await report()).totals.revenueVnd).toBe(190000);
+        expect((await report(b.cluster)).totals.revenueVnd).toBe(95000);
+        await post(
+          '/' + late.paymentId + '/refund',
+          'refund:booking:' + lost.id + ':attempt-1',
+          {
+            bookingReference: lost.booking_code,
+            amountVnd: 95000,
+            reason: 'CUSTOMER_CANCELLED_BEFORE_CUTOFF',
+          },
+          200,
+        );
+        expect((await report(a.cluster)).totals.revenueVnd).toBe(0);
+        expect((await report()).totals.revenueVnd).toBe(95000);
 
         // A webhook can arrive before Core persists the payment ID.
         await db('payment_webhook_events').insert({
